@@ -83,10 +83,12 @@ def admit_to_life_graph(conversation: Any) -> bool:
 
 
 def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
-    """Require a non-owner decision for every segment (ruling: R-20261026-02).
+    """Require an explicit non-owner decision for every segment (ruling: R-20261026-02).
 
     A resolved receipt allows ``no_match`` to decide because the pass included the owner voiceprint.
-    ``unknown`` and ``ambiguous`` still abstain, including for enrolled users with too little evidence.
+    Missing ``speaker_identity_status`` (for example, unenrolled users or legacy segments where
+    ``is_user`` defaults to False), ``unknown``, and ``ambiguous`` all abstain so personal
+    extraction is never silently blocked without positive non-owner evidence.
     """
     rows = list(segments or ())
     if not rows:
@@ -96,10 +98,7 @@ def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
         if _field(segment, 'is_user') is True:
             return False
         status = _field(segment, 'speaker_identity_status')
-        if status is None:
-            if _field(segment, 'is_user') is not False:
-                return False
-        elif status not in NON_OWNER_STATUSES and not (status == 'no_match' and owner_compared):
+        if status not in NON_OWNER_STATUSES and not (status == 'no_match' and owner_compared):
             return False
     return True
 

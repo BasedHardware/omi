@@ -45,6 +45,7 @@ import importlib
 import logging
 import os
 import queue
+import sys
 import threading
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -774,6 +775,17 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
     return run
 
 
+def bind_privacy_worker(ctx: contextvars.Context) -> Any:
+    """SCA-3508: bind a copied context to the running privacy permit, if any.
+
+    A permit scope can exist only once ``database.batch_privacy_cert`` is loaded,
+    so an unloaded module means no scope and nothing is imported here (no cycle,
+    no extra closure for runtimes that never load it).
+    """
+    cert = sys.modules.get('database.batch_privacy_cert')
+    return cert.bind_worker(ctx) if cert is not None else None
+
+
 def submit_with_context(
     executor: ThreadPoolExecutor, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs
 ) -> Future[T]:
@@ -781,10 +793,15 @@ def submit_with_context(
 
     Callers overwhelmingly discard the Future, so a raised exception would otherwise
     be retained on it and never surface. The done callback logs it instead; callers
-    that do read the Future keep their own handling.
+    that do read the Future keep their own handling. Inside a privacy pre-call
+    permit scope the Future is tracked, so the permit's drain count outlives a
+    caller that stops waiting (SCA-3508).
     """
     ctx = contextvars.copy_context()
+    worker = bind_privacy_worker(ctx)
     future = executor.submit(ctx.run, _classify_byok_halt_in_context(fn), *args, **kwargs)
+    if worker is not None:
+        worker.track(future)
     future.add_done_callback(functools.partial(_log_background_failure, getattr(fn, '__name__', repr(fn))))
     return future
 
@@ -794,7 +811,10 @@ def submit_with_context_retry(
 ) -> Future[T]:
     """Sync fire-and-forget admission with a bounded retry queue on saturation."""
     ctx = contextvars.copy_context()
+    worker = bind_privacy_worker(ctx)
     future = cast(Future[T], executor.submit_when_available(ctx.run, fn, *args, **kwargs))
+    if worker is not None:
+        worker.track(future)
     future.add_done_callback(functools.partial(_log_background_failure, getattr(fn, '__name__', repr(fn))))
     return future
 

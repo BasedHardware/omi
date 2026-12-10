@@ -14646,6 +14646,16 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mês no primeiro ano';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Cobrado anualmente: $price no primeiro ano, depois $yearly por ano';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'O mesmo plano, pago uma vez por ano';
 
   @override
@@ -14657,10 +14667,23 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primeiro ano';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mês, $price por ano';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar hoje';
 
   @override
   String get yearlySwitchRenews => 'Renova em';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date por $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclui crédito pelo restante deste mês.';

@@ -14650,6 +14650,16 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Річний: $monthly/міс у перший рік';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Оплата раз на рік: $price за перший рік, потім $yearly на рік';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Той самий план, оплата раз на рік';
 
   @override
@@ -14661,10 +14671,23 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Перший рік';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/міс, $price на рік';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'До сплати сьогодні';
 
   @override
   String get yearlySwitchRenews => 'Поновлення';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Містить кредит за решту цього місяця.';

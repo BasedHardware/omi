@@ -14737,6 +14737,16 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Taunan: $monthly/buwan sa unang taon';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Sinisingil taun-taon: $price sa unang taon, pagkatapos $yearly kada taon';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Parehong plan, isang bayad bawat taon';
 
   @override
@@ -14748,10 +14758,23 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Unang taon';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/buwan, $price kada taon';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Babayaran ngayon';
 
   @override
   String get yearlySwitchRenews => 'Magre-renew';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date sa $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Kasama ang credit para sa natitirang bahagi ng buwang ito.';

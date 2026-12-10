@@ -14681,6 +14681,16 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'వార్షికం: మొదటి సంవత్సరం నెలకు $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'సంవత్సరానికి ఒకసారి బిల్లు: మొదటి సంవత్సరం $price, ఆ తర్వాత సంవత్సరానికి $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'అదే ప్లాన్, ఏడాదికి ఒకసారి చెల్లింపు';
 
   @override
@@ -14692,10 +14702,23 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'మొదటి సంవత్సరం';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'నెలకు $monthly, సంవత్సరానికి $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'ఈరోజు చెల్లించాల్సినది';
 
   @override
   String get yearlySwitchRenews => 'పునరుద్ధరణ';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateన $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'ఈ నెలలో మిగిలిన రోజులకు క్రెడిట్ ఉంటుంది.';
