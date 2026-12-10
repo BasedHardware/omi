@@ -18,6 +18,7 @@ from database.batch_pipeline_privacy import (
     erased_predecessors,
 )
 from database.batch_pipeline_purge import purge_batch_owner
+from database.batch_pipeline_staging import ORPHAN_GRACE, ResultReservationUnavailable, artifact_id, reap_one
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline import retention
 from utils.batch_pipeline.contracts import WorkItem, WorkResult, Priority
@@ -81,6 +82,70 @@ def work(uid, segment='a', conversation='source'):
         conversation_id=conversation,
         privacy_generation=0,
     )
+
+
+@pytest.mark.parametrize('reaper_wins', [False, True])
+def test_result_reservation_fences_generation_and_reaper(state, monkeypatch, reaper_wins):
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'batch_result_attach_retirement')
+    store, uid, _, _, _ = state
+    queue = Scheduler(store)
+    item = work(uid)
+    queue.enqueue(item, 0)
+    lease = queue.pull(0)[0]
+    name = 'gs://synthetic/same-name'
+    previous_uri = f'{name}#40'
+    current_uri = f'{name}#41'
+    key = artifact_id(item.segment_id, previous_uri)
+    assert key == artifact_id(item.segment_id, current_uri)
+    receipt = store.client.collection(f'{store.namespace}_artifacts').document(key)
+    now = datetime.now(timezone.utc)
+    deadline = now - ORPHAN_GRACE
+    current = {
+        'uri': name,
+        'kind': 'results',
+        'owner_id': uid,
+        'owner_key': privacy_owner_key(uid),
+        'segment_id': item.segment_id,
+        'privacy_generation': item.privacy_generation,
+        'capture_at': item.capture_at,
+        'duration_seconds': item.duration_seconds,
+        'write_pending_until': deadline,
+        'result_reservation_id': 'replacement-upload',
+    }
+    receipt.set(current)
+    with pytest.raises(ResultReservationUnavailable, match='replaced'):
+        retention.bind_result_generation(store, item, previous_uri, 'previous-upload')
+    assert receipt.get().to_dict() == current
+    retention.bind_result_generation(store, item, current_uri, 'replacement-upload')
+    retention.bind_result_generation(store, item, current_uri, 'replacement-upload')
+    bound = {**current, 'result_object_generation': '41'}
+    assert receipt.get().to_dict() == bound
+    with pytest.raises(ResultReservationUnavailable, match='generation mismatch'):
+        queue.complete(WorkResult(item.segment_id, previous_uri), lease.token, 1)
+    assert receipt.get().to_dict() == bound
+
+    result = WorkResult(item.segment_id, current_uri)
+    if reaper_wins:
+        assert reap_one(store, key, now)
+        with pytest.raises(ResultReservationUnavailable, match='unavailable'):
+            retention.bind_result_generation(store, item, current_uri, 'replacement-upload')
+        with pytest.raises(ResultReservationUnavailable, match='unavailable'):
+            queue.complete(result, lease.token, 1)
+        assert receipt.get().to_dict()['cleanup_after'] == now
+        assert not store.run(lambda tx: tx.get('jobs', item.segment_id)).get('result')
+    else:
+        assert queue.complete(result, lease.token, 1)
+        assert queue.complete(result, lease.token, 1)
+        assert not reap_one(store, key, now)  # A pass already selected this receipt.
+        assert 'cleanup_after' not in receipt.get().to_dict()
+        assert store.run(lambda tx: tx.get('jobs', item.segment_id))['result'] == result.to_dict()
+    saved = receipt.get().to_dict()
+    assert 'write_pending_until' not in saved
+    assert saved['late_erasure_pending_until'] == deadline
+    if reaper_wins:
+        delete_uri = Mock()
+        assert cleanup_completed_artifacts(store, now, delete_uri=delete_uri) == 1
+        delete_uri.assert_called_once_with(uid, current_uri)
 
 
 def delete_source(user):

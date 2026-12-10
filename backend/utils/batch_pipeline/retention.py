@@ -29,6 +29,16 @@ from database.batch_privacy_attempt import current_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.guarded_scan import GuardedScan
+from database.batch_pipeline_staging import (
+    RESULT_RESERVATION_OUTCOMES,
+    RESULT_RESERVATION_READS,
+    ResultReservationUnavailable,
+    artifact_id as staging_artifact_id,
+    check_result_generation,
+    check_result_reservation,
+    cleanup_artifact_uri,
+    result_uri_generation,
+)
 
 from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
 from utils.batch_pipeline.voice_centroids import deadline as voice_deadline, FINALIZED_TTL
@@ -118,6 +128,7 @@ def _register_batch_artifact(
     item: Any = None,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    result_reservation_id: str | None = None,
 ) -> str:
     """Register BEFORE object upload; rejected late upload must delete its object.
 
@@ -306,6 +317,7 @@ def _register_batch_artifact(
                     'record_origin': origin,
                     **({'record_lane_owner': lane} if lane is not None else {}),
                     'write_pending_until': datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_PENDING_SECONDS),
+                    **({'result_reservation_id': result_reservation_id} if result_reservation_id else {}),
                     **({'cleanup_after': voice_due} if voice_write else {}),
                     **(
                         {'shadow': True, 'cleanup_after': datetime.now(timezone.utc) + timedelta(hours=1)}
@@ -316,6 +328,10 @@ def _register_batch_artifact(
             )
         else:
             old = existing.to_dict() or {}
+            if result_reservation_id:
+                # Recover a deterministic existing upload under its original reservation.
+                # A new upload must never inherit the old reservation's authority.
+                raise ResultReservationUnavailable('result already reserved')
             provenance = {}
             if origin is not None and old.get('record_origin') is None:
                 provenance['record_origin'] = origin
@@ -329,6 +345,36 @@ def _register_batch_artifact(
     register(client.transaction())
     mirror_refresh(namespace, [('artifacts', artifact_id)])  # A2 shadow: no-op unless shadow mode
     return artifact_id
+
+
+def bind_result_generation(store, item, uri: str, reservation_id: str) -> None:
+    generation = result_uri_generation(uri)
+    client = store.client
+    key = staging_artifact_id(item.segment_id, uri)
+    reference = client.collection(f'{store.namespace}_artifacts').document(key)
+
+    @firestore.transactional
+    def bind(transaction):
+        RESULT_RESERVATION_READS.labels('bind').inc()
+        receipt = reference.get(transaction=transaction, timeout=5, retry=None).to_dict() or {}
+        check_result_reservation(receipt, item.segment_id, uri, item.owner_id, item.privacy_generation)
+        if receipt.get('result_reservation_id') != reservation_id:
+            raise ResultReservationUnavailable('result reservation replaced')
+        if receipt.get('result_object_generation') is not None:
+            check_result_generation(receipt, uri)
+            return 'replay'
+        transaction.update(reference, {'result_object_generation': generation})
+        return 'bound'
+
+    try:
+        outcome = bind(client.transaction(max_attempts=1))
+    except ResultReservationUnavailable:
+        RESULT_RESERVATION_OUTCOMES.labels('bind', 'refused').inc()
+        raise
+    except Exception:
+        RESULT_RESERVATION_OUTCOMES.labels('bind', 'error').inc()
+        raise
+    RESULT_RESERVATION_OUTCOMES.labels('bind', outcome).inc()
 
 
 def _expire_completed_segment(store: Any, uid: str, segment_id: str, now: float) -> bool:
@@ -529,7 +575,7 @@ def _cleanup_one(
             tally['held'] += 1
             return True
     # A failed delete raises to the guarded scan: the receipt stays due, unchanged, and the pass reads on.
-    delete_uri(data['owner_id'], data['uri'])
+    delete_uri(data['owner_id'], uri if erasure_requested else cleanup_artifact_uri(data))
     touched.append(('artifacts', artifact.id))
     # Deletion races must never recreate a purged metadata document.
     try:
@@ -644,6 +690,7 @@ def batch_artifact_register(
     *,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    result_reservation_id: str | None = None,
 ) -> None:
     """B's register_artifact(item, uri, kind, context) callback (before upload)."""
     register_batch_artifact(
@@ -656,6 +703,7 @@ def batch_artifact_register(
         item=item,
         record_origin=record_origin,
         record_lane_owner=record_lane_owner,
+        result_reservation_id=result_reservation_id,
     )
 
 
@@ -691,6 +739,7 @@ def register_batch_artifact(
     item: Any = None,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    result_reservation_id: str | None = None,
 ) -> str:
     """Scoped entry point (lever bpp_attempt_scope, key = uid); see _register_batch_artifact."""
     from database.batch_privacy_attempt import scoped_privacy_attempt
@@ -706,6 +755,7 @@ def register_batch_artifact(
             item=item,
             record_origin=record_origin,
             record_lane_owner=record_lane_owner,
+            result_reservation_id=result_reservation_id,
         )
 
 
