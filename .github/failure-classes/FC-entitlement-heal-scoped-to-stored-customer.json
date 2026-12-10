@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-entitlement-heal-scoped-to-stored-customer",
+  "family": "other",
+  "violated_contract": "An owner who holds an active paid Stripe subscription must be stored with that plan, whichever Stripe customer the subscription belongs to. A repair path that looks only at the stored customer leaves an owner who pays on a second customer on Basic until that subscription sends its next event.",
+  "canonical_prevention": "When the stored customer has no active paid subscription, search Stripe on metadata.uid with status active (at most once per owner per day, fail closed) and adopt the subscription together with its customer. BILLING_UID_SUBSCRIPTION_HEAL=false turns the fallback off.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_subscription_lapsed_paid_heal.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/subscription.py",
+    "backend/utils/stripe_uid_heal.py"
+  ],
+  "status": "open"
+}

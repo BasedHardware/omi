@@ -60,29 +60,39 @@ def load_real_module(name: str, path: Path):
     return module
 
 
-_REAL_OBSERVABILITY_MODULES = {}
+_REAL_MODULES = {}
+# Real modules that also survive cleanup(); see cleanup().
+_PROCESS_MODULES = ('utils.observability.firestore_request_reads', 'utils.sync.upload_response_attribution')
 
 
-def _real_observability_module(name: str, marker: str):
-    """Load utils/observability/<name>.py once per process and serve it under the stub package.
+def _real_module_once(qualified: str, path: Path, marker: str):
+    """Load ``path`` as ``qualified`` once per process and serve it under the stub packages.
 
-    These submodules register Prometheus series at import (reasons: omi_reason_total; the
-    speaker_evidence_erasure counters that utils.metrics imports), and cleanup() drops
-    harness-loaded modules, so a re-exec would duplicate the series. ``marker`` is an
-    attribute only the real module defines, so a stub left in sys.modules is not reused.
+    Some real submodules register Prometheus series at import (reasons: omi_reason_total; the
+    speaker_evidence_erasure counters that utils.metrics imports; the SCA-3376 sync upload
+    answer counters), and cleanup() drops harness-loaded modules, so a re-exec would duplicate
+    the series. ``marker`` is an attribute only the real module defines, so a stub left in
+    sys.modules is not reused.
     """
-    qualified = f'utils.observability.{name}'
     loaded = sys.modules.get(qualified)
     if loaded is not None and hasattr(loaded, marker):
-        _REAL_OBSERVABILITY_MODULES[name] = loaded
-    module = _REAL_OBSERVABILITY_MODULES.get(name)
+        _REAL_MODULES[qualified] = loaded
+    module = _REAL_MODULES.get(qualified)
     if module is None:
-        spec = importlib.util.spec_from_file_location(qualified, BACKEND_DIR / 'utils' / 'observability' / f'{name}.py')
+        spec = importlib.util.spec_from_file_location(qualified, path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[qualified] = module
         spec.loader.exec_module(module)
-        _REAL_OBSERVABILITY_MODULES[name] = module
+        _REAL_MODULES[qualified] = module
+    sys.modules[qualified] = module
     return module
+
+
+def _real_observability_module(name: str, marker: str):
+    """Serve the real utils/observability/<name>.py (once per process) under the stub package."""
+    return _real_module_once(
+        f'utils.observability.{name}', BACKEND_DIR / 'utils' / 'observability' / f'{name}.py', marker
+    )
 
 
 def _real_reasons_module():
@@ -101,6 +111,11 @@ def cleanup(saved):
             sys.modules.pop(name, None)
         else:
             sys.modules[name] = module
+    # A real module the rest of the process imports normally (outside these stubs) stays
+    # loaded: dropping it would make the next plain import re-register its Prometheus series.
+    for name in _PROCESS_MODULES:
+        if name in _REAL_MODULES and sys.modules.get(name) is None:
+            sys.modules[name] = _REAL_MODULES[name]
 
 
 def wire_common_stubs(install) -> SimpleNamespace:
@@ -172,6 +187,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     executors.llm_executor = MagicMock()
     executors.storage_executor = MagicMock()
     executors.sync_executor = MagicMock()
+    executors.submit_with_context = MagicMock()
 
     async def run_blocking_side_effect(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -224,6 +240,16 @@ def wire_common_stubs(install) -> SimpleNamespace:
     evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
     sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
     observability.speaker_evidence_erasure = evidence_erasure
+    # routers.chat -> routers.chat_video -> utils.multipart -> utils.sync.upload_response_attribution
+    # imports the request read trace from utils.observability and registers the SCA-3376
+    # omi_sync_upload_* counters at import; serve both real modules once per process.
+    request_reads = _real_observability_module('firestore_request_reads', 'RequestReadTrace')
+    observability.firestore_request_reads = request_reads
+    _real_module_once(
+        'utils.sync.upload_response_attribution',
+        BACKEND_DIR / 'utils' / 'sync' / 'upload_response_attribution.py',
+        'RESPONSES',
+    )
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 

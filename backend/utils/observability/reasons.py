@@ -832,6 +832,7 @@ class LocalPreviewOutcome(StrEnum):
     CUSTOM_STT = 'custom_stt'
     MULTI_CHANNEL = 'multi_channel'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
@@ -1171,6 +1172,10 @@ class ChatResponseFailureReason(StrEnum):
     EMPTY_ANSWER = 'empty_answer'
     STREAM_FAILURE = 'stream_failure'
     PERSISTENCE_FAILURE = 'persistence_failure'
+    AGENT_TURN_BUDGET = 'agent_turn_budget'
+    AGENT_TOOL_BUDGET = 'agent_tool_budget'
+    AGENT_TOKEN_BUDGET = 'agent_token_budget'
+    TOOL_SAFETY_STOP = 'tool_safety_stop'
 
 
 class ListenNoAudioCloseReason(StrEnum):
@@ -1190,6 +1195,11 @@ _CHAT_STAGED_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
     'empty_answer': ChatResponseFailureReason.EMPTY_ANSWER,
     'provider_refusal': ChatResponseFailureReason.PROVIDER_REFUSAL,
     'stream_failure': ChatResponseFailureReason.STREAM_FAILURE,
+    'deadline': ChatResponseFailureReason.TIMEOUT,
+    'turn_budget': ChatResponseFailureReason.AGENT_TURN_BUDGET,
+    'tool_budget': ChatResponseFailureReason.AGENT_TOOL_BUDGET,
+    'token_budget': ChatResponseFailureReason.AGENT_TOKEN_BUDGET,
+    'tool_safety_stop': ChatResponseFailureReason.TOOL_SAFETY_STOP,
 }
 # Exception class names that reach callback_data['error'] as type(error).__name__.
 _CHAT_EXCEPTION_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
@@ -1220,6 +1230,11 @@ def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
         return ChatResponseFailureReason.UNKNOWN
     if staged in _CHAT_STAGED_FAILURE_REASONS:
         return _CHAT_STAGED_FAILURE_REASONS[staged]
+    # The agent runners prefix provider exception classes before staging them.
+    if staged.startswith('provider_'):
+        error_type = exception_class_name(staged)
+        if error_type is not None:
+            return _CHAT_EXCEPTION_FAILURE_REASONS.get(error_type, ChatResponseFailureReason.PROVIDER_ERROR)
     return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
 
 
@@ -1239,8 +1254,27 @@ class BackgroundSttResumeOutcome(StrEnum):
     UNAVAILABLE = 'unavailable'
 
 
+class BatchRealtimeWebhookOutcome(StrEnum):
+    """``omi_batch_realtime_webhook_dispatch_total{outcome}``: batch-arrival realtime webhook/app dispatch (SCA-3363)."""
+
+    UNKNOWN = 'unknown'
+    DISPATCHED = 'dispatched'
+    SKIPPED_DISABLED = 'skipped_disabled'
+    SKIPPED_EMPTY = 'skipped_empty'
+    SKIPPED_LOCKED = 'skipped_locked'
+    SKIPPED_REDRIVE = 'skipped_redrive'
+    SKIPPED_LIVE_COVERED = 'skipped_live_covered'
+    SKIPPED_STALE = 'skipped_stale'
+    SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
+    SKIPPED_DEDUPE = 'skipped_dedupe'
+    DROPPED_FULL = 'dropped_full'
+    ERROR = 'error'
+
+
 def exception_class_name(value: object) -> str | None:
-    """The value when it is shaped like an exception class name, else None (no message text ever passes)."""
-    if isinstance(value, str) and _EXCEPTION_CLASS_NAME.fullmatch(value):
-        return value
+    """Extract the exception class from a bare or provider-prefixed chat error."""
+    if isinstance(value, str):
+        error_type = value.removeprefix('provider_')
+        if _EXCEPTION_CLASS_NAME.fullmatch(error_type):
+            return error_type
     return None

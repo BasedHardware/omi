@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-diagnostics-cached-firmware-unattributed",
+  "family": "other",
+  "violated_contract": "A device diagnostics report reused cached firmware metadata without recording its source. The report could not distinguish an installed revision read from a cached value.",
+  "canonical_prevention": "Read the firmware characteristic once on the existing matching Omi connection when the user requests a report. Fence the connection epoch and distinguish fresh, cached and unavailable evidence in the bundle.",
+  "canonical_prevention_artifact": [
+    "app/test/widgets/device_diagnostics_send_support_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/pages/settings/device_diagnostics.dart",
+    "app/lib/providers/device_provider.dart",
+    "app/lib/services/devices/firmware_device_session.dart"
+  ],
+  "status": "open"
+}

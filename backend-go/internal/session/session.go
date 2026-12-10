@@ -78,6 +78,7 @@ type Chunk struct {
 	Result        json.RawMessage
 	SpeechSeconds float64
 	Paid          bool
+	Kind          Kind
 }
 
 // Session tracks the publication state of a group of captured chunks.
@@ -100,6 +101,14 @@ type Session struct {
 	FirstFlush          bool
 	Empty, DrainedEmpty bool
 	ConversationVersion time.Time
+	Kind                Kind
+	RecordRanges        []RecordRange
+	// Finish is a native recording's explicit Finish. FinishedAt is when its
+	// promotion was published; it is cleared when a later Finish replaces it.
+	Finish     *Finish
+	FinishedAt time.Time
+	// Drained means no chunk of the session awaits compute.
+	Drained bool
 }
 
 // OwnerUsage is incremented in the same transaction that settles a chunk.

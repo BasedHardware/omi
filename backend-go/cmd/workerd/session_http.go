@@ -35,6 +35,8 @@ type sessionHTTP struct {
 	vendor        map[session.Route]sessionVendor
 	observeIntake func(outcome string)
 	admitUpload   func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
+	nativeRecord bool
 }
 
 type sessionAudioWire struct {
@@ -51,6 +53,7 @@ type sessionAdmissionWire struct {
 	ContentID string                   `json:"content_id,omitempty"`
 	Keys      []session.IdempotencyKey `json:"chunk_keys"`
 	Chunks    []sessionAudioWire       `json:"chunks"`
+	sessionRecordWire
 }
 
 type sessionOwnerProof struct {
@@ -126,6 +129,11 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 			return
 		}
 	}
+	kind, refusal := wire.recordDetails(s.nativeRecord, wire.Chunks)
+	if refusal != 0 {
+		batchComputeError(w, refusal)
+		return
+	}
 	input, spans, validationErr := s.admissionChunks(wire.Chunks)
 	if validationErr != nil {
 		batchComputeError(w, http.StatusUnprocessableEntity)
@@ -136,7 +144,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 	var receipt session.UploadReceipt
 	upload := func() error {
 		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys, EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID})
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys, EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
+			Kind: kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish})
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)

@@ -19,7 +19,7 @@ type ReaderOption struct{ count func(op string) }
 
 // WithReadCounter records each read attempt, including empty results and failures.
 // The callback may run concurrently and receives only the operation name:
-// lookup, scan_children, or read_deletion_marker.
+// lookup, scan_children, count, or read_deletion_marker.
 func WithReadCounter(count func(op string)) ReaderOption {
 	return ReaderOption{count: count}
 }
