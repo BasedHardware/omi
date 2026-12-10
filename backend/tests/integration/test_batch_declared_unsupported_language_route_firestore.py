@@ -142,7 +142,7 @@ def world(tmp_path, monkeypatch):
                 'private_cloud_sync_enabled': False,
                 'language': language,
                 'transcription_preferences': {'single_language_mode': False},
-                'live_stt_language_sessions': profile,
+                'live_stt_language_sessions_v2': profile,
             }
         )
         conversation_id = None

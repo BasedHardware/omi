@@ -96,9 +96,16 @@ def test_two_confirmed_releases_cover_first_four_endpoint_families():
 def test_ci_release_wiring_selects_fixture_only_changes(tmp_path):
     # Execute the existing job's actual scope shell with a read-only Git stub.
     workflow = (ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text()
-    block = next(block for block in re.findall(r'        run: \|\n((?:          .*\n|\n)+)', workflow)
-                 if 'changed_files=' in block)
-    script = '\n'.join(line[10:] for line in block.splitlines())
+    if 'uses: ./.github/actions/detect-changes' not in workflow:
+        raise RuntimeError('workflow no longer delegates to detect-changes')
+    if not re.search(r"backend_hermetic:\s*'true'", workflow):
+        raise RuntimeError('workflow no longer enables backend_hermetic')
+    action = (ROOT / '.github/actions/detect-changes/action.yml').read_text()
+    block = next((block for block in re.findall(r'      run: \|\n((?:        .*\n|\n)+)', action)
+                  if 'changed_files=' in block), None)
+    if block is None:
+        raise RuntimeError('hermetic scope shell moved out of detect-changes')
+    script = '\n'.join(line[8:] for line in block.splitlines())
     git = tmp_path / 'git'
     git.write_text('#!/bin/sh\ncase "$1" in\ncat-file) exit 0;;\ndiff) printf "%s\\n" "$CASE_PATH";;\n*) exit 2;;\nesac\n')
     git.chmod(0o755)
@@ -108,10 +115,11 @@ def test_ci_release_wiring_selects_fixture_only_changes(tmp_path):
         output = tmp_path / 'output'
         output.write_text('')
         env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ['PATH'],
-                   EVENT_NAME='pull_request', PR_BASE_REF='origin/main', GITHUB_OUTPUT=str(output), CASE_PATH=path)
+                   EVENT_NAME='pull_request', PR_BASE_REF='origin/main', NIGHTLY_MAIN_SHA='',
+                   GITHUB_OUTPUT=str(output), CASE_PATH=path)
         result = subprocess.run(['bash', '-c', script], cwd=tmp_path, env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        assert output.read_text().strip() == 'applies=' + expected, path
+        assert 'applies=' + expected in output.read_text().splitlines(), path
 
 
 @pending("C10")

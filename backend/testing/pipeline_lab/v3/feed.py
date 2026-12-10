@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from testing.pipeline_lab.chain.order import CAPTURE_FIELDS, pre_finalization_row
@@ -235,3 +236,32 @@ V3_CAPTURE_FIELDS = CAPTURE_FIELDS | frozenset({'recorded_start', 'recorded_end'
 def pre_v3_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """The recording as a fresh capture end: capture facts only, no v3 or derived state."""
     return pre_finalization_row(row, keep=V3_CAPTURE_FIELDS)
+
+
+def apply_stt_cassette(rows: list[dict[str, Any]], run_dir: Path, selection: Any) -> dict[str, int]:
+    """Use the ingest stage's cassette projection, or precomputed projections in a private directory."""
+    from testing.pipeline_lab.chain.ingest import apply_ingest
+
+    if selection is True:
+        used = apply_ingest(rows, run_dir)
+    elif isinstance(selection, str) and selection:
+        used = apply_ingest(rows, cassette_bundle(selection))
+    elif selection is False or selection is None:
+        used = {'stored': len(rows), 'replayed': 0}
+    else:
+        raise ValueError('v3 stt_cassette must be a boolean or a private bundle path')
+    return {key: used[key] for key in ('stored', 'replayed')}
+
+
+def cassette_bundle(selection: str) -> Path:
+    from testing.pipeline_lab.store import ensure_private_dir
+
+    directory = Path(selection).expanduser()
+    if not directory.is_absolute():
+        raise ValueError('v3 STT cassette bundle needs an absolute path')
+    ingest = directory / 'ingest'
+    if not ingest.is_dir():
+        raise ValueError('v3 STT cassette bundle needs an ingest directory')
+    ensure_private_dir(directory)
+    ensure_private_dir(ingest)
+    return directory

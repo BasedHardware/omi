@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from diarizer import batch_pipeline_startup as startup
+from utils.batch_pipeline.session_objects import fetch_session_audio
 
 
 def test_cpu_fp32_loader_keeps_pins_and_real_adapter_composition(monkeypatch):
@@ -44,8 +45,10 @@ def test_cpu_fp32_loader_keeps_pins_and_real_adapter_composition(monkeypatch):
     assert ('restore', 'checkpoint', 'cpu') in calls
     assert ('pyannote', 1, 'cpu') in calls
     assert ('checkpoint', 'nvidia/parakeet-tdt-0.6b-v3', 'parakeet-tdt-0.6b-v3.nemo', startup.ASR_REVISION) in calls
+    fetch_audio = worker['fetch_audio']
+    assert fetch_audio.func is fetch_session_audio and fetch_audio.args == (artifacts,)
     assert worker == dict(
-        fetch_audio=artifacts.fetch_audio,
+        fetch_audio=fetch_audio,
         persist_result=artifacts.persist_result,
         vad_model=vad,
         parakeet_model=asr,

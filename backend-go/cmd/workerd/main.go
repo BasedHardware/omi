@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -30,9 +33,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) == 1 && args[0] == "preflight" {
+		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate]")
+		return errors.New("usage: workerd [migrate|preflight]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
@@ -53,19 +59,30 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if migrate {
 		defer store.Close()
 		defer endStartup()
-		if migrationErr := store.Migrate(startup); migrationErr != nil {
-			reportQueueError(logger, "migrate", migrationErr)
-			return errors.New("could not migrate PostgreSQL queue")
-		}
-		return nil
+		return migrateWorkerd(startup, store, cfg.databaseURL, logger)
 	}
+	return serveWorkerd(ctx, startup, endStartup, cfg, store, registry, logger)
+}
+
+func migrateWorkerd(ctx context.Context, store *queue.Store, databaseURL string, logger *slog.Logger) error {
+	if err := store.Migrate(ctx); err != nil {
+		reportQueueError(logger, "migrate", err)
+		return errors.New("could not migrate PostgreSQL queue")
+	}
+	if err := migrateSession(ctx, databaseURL); err != nil {
+		return errors.New("could not migrate PostgreSQL session log")
+	}
+	return nil
+}
+
+func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, cfg config, store *queue.Store, registry *prometheus.Registry, logger *slog.Logger) error {
 	if readyErr := store.Ready(startup); readyErr != nil {
 		reportQueueError(logger, "ready", readyErr)
 		endStartup()
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, newFinalizationFirestoreAccounting(registry))
 	if err != nil {
 		endStartup()
 		store.Close()
@@ -76,7 +93,24 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 			logger.Warn("could not close finalization adapters")
 		}
 	}()
-	handlers := workerdHandlers(maintenance.family)
+	var sessionLog *sessionRuntime
+	if key := os.Getenv("GO_BATCH_SESSION_EDGE_KEY"); key != "" {
+		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv, key, logger)
+		if err != nil {
+			endStartup()
+			store.Close()
+			return err
+		}
+		defer sessionLog.close()
+		cfg.sessionHandler = sessionLog.handler
+	}
+
+	intake, err := openIntakeServer(cfg.intake, cfg.sessionHandler)
+	if err != nil {
+		endStartup()
+		store.Close()
+		return err
+	}
 
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
 	endStartup()
@@ -86,7 +120,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	defer closeErase()
 
-	workers, err := queue.Start(ctx, store, handlers, func(err error) {
+	// The signal context tells serve when to shut down. It must not be the
+	// parent passed to Start: that would cancel in-flight handlers before Drain
+	// can let them finish for SHUTDOWN_SECONDS.
+	workerCtx, cancelWorkers := workerParent(ctx)
+	defer cancelWorkers()
+	workers, err := queue.Start(workerCtx, store, workerdHandlers(maintenance.family), func(err error) {
 		reportQueueError(logger, "worker", err)
 	})
 	if err != nil {
@@ -97,6 +136,25 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry.MustRegister(newStrandedCollector(workers), newCustomerWaitCollector(store))
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
-		maintenance.run(ctx, logger)
-	}, eraseServer)
+		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
+	}, func(mux *http.ServeMux) {
+		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
+			mux.Handle("POST "+finalizationStatusPath, status)
+		}
+		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
+}
+
+// workerParent stays live when the signal context is cancelled. Drain cancels
+// handler contexts itself, after the grace, and only then refunds leases.
+// Values from the signal context are kept; its cancellation is not.
+func workerParent(signal context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithoutCancel(signal))
+}
+
+func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
+	var group sync.WaitGroup
+	group.Go(func() { maintenance.run(ctx, logger) })
+	session.run(ctx, logger)
+	group.Wait()
 }

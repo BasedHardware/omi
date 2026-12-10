@@ -733,4 +733,29 @@ void main() {
       async.flushTimers();
     });
   });
+
+  test('reconnectSavedDeviceFromUser forwards userInitiated to clear manual disconnect block', () {
+    fakeAsync((async) {
+      pairPendant();
+      linkUp = true;
+      nativeReplaysReady = true;
+      final deviceService = ServiceManager.instance().device;
+      deviceService.reconnectSavedDevice('launch');
+      async.elapse(const Duration(seconds: 5));
+      expect(deviceService.connectionFor(_deviceId)?.status, DeviceConnectionState.connected);
+
+      deviceService.disconnectDevice(_deviceId, userInitiated: true);
+      async.elapse(const Duration(seconds: 2));
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(_deviceId));
+
+      final provider = DeviceProvider();
+      provider.reconnectSavedDeviceFromUser('phone_mic_sheet');
+      async.elapse(const Duration(seconds: 5));
+
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isNot(contains(_deviceId)));
+      expect(deviceService.connectionFor(_deviceId)?.status, DeviceConnectionState.connected);
+      provider.dispose();
+      async.flushTimers();
+    });
+  });
 }

@@ -60,6 +60,9 @@ cloud_run:
   # Set on every staging Cloud Run service (added or overriding prod).
   env_all:
     OMI_DEPLOYMENT: staging
+    # The production Batch intake is private to prod. Staging has no edge or cohort secret binding.
+    GO_BATCH_WORKERD_URL: ''
+    GO_BATCH_WORKERD_AUDIENCE: ''
     OMI_ENV_STAGE: prod
     GOOGLE_CLOUD_PROJECT: based-hardware-dev
     OMI_CUSTOMER_DATA_PROJECT: based-hardware-dev
@@ -79,6 +82,8 @@ cloud_run:
     # The prod overlay sets this as-captured bucket and storage reads it first; empty keeps staging
     # on its own sync bucket (2026-11-03 sync split window: 403 reading the prod bucket).
     BUCKET_AUDIO_DERIVED: ''
+    # Staging inherits the prod overlay but must keep canonical audio on its own sync bucket.
+    BUCKET_AUDIO_CANONICAL_REGIONAL: ''
     # Code defaults point at production (api.omi.me, mail.omi.me); the fence requires these in staging.
     # Staging has no RESEND_API_KEY, so email is no-send; the senders only keep the default out.
     MCP_AUTHORIZATION_SERVER_URL: '{run_url:backend}'

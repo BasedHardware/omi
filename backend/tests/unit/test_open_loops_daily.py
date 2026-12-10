@@ -493,7 +493,10 @@ def test_timeout_fallback_writes_loops_cards_and_usage_once(pass_env, monkeypatc
     timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
     result = LLMResult(
         generations=[],
-        llm_output={'model_name': 'gpt-5-nano', 'token_usage': {'prompt_tokens': 20, 'completion_tokens': 10}},
+        llm_output={
+            'model_name': 'omi:auto:open-loop-daily-fallback',
+            'token_usage': {'prompt_tokens': 20, 'completion_tokens': 10},
+        },
     )
 
     def invoke_primary(messages):
@@ -517,18 +520,18 @@ def test_timeout_fallback_writes_loops_cards_and_usage_once(pass_env, monkeypatc
 
     assert get_llm.call_args_list == [
         call('open_loop_daily', request_timeout=20, max_retries=0),
-        call('daily_summary_simple', request_timeout=fallback_timeout, max_retries=0),
+        call('open_loop_daily_fallback', request_timeout=fallback_timeout, max_retries=0),
     ]
     primary.invoke.assert_called_once()
     fallback.invoke.assert_called_once_with(*primary.invoke.call_args.args)
     claim.assert_called_once()
     upsert.assert_called_once()
     set_cards.assert_called_once()
-    write_usage.assert_called_once_with(UID, Features.OPEN_LOOP_DAILY, 'gpt-5-nano', 20, 10)
+    write_usage.assert_called_once_with(UID, Features.OPEN_LOOP_DAILY, 'omi:auto:open-loop-daily-fallback', 20, 10)
     telemetry.assert_called_once_with(
         component='daily_summary',
         from_mode='open_loops_daily_pass',
-        to_mode='daily_summary_simple',
+        to_mode='open_loop_daily_fallback',
         reason='timeout',
         outcome='recovered',
     )
@@ -556,6 +559,39 @@ def test_timeout_exhaustion_leaves_the_day_unrun(pass_env, monkeypatch, elapsed,
     assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
     claim = daily.open_loops_db._claim_ref(UID, DATE_STR, pass_env.fake).get().to_dict()
     assert claim['state'] == 'failed' and claim['attempts'] == 1
+
+
+def test_fallback_timeout_fails_open_with_one_degraded_metric(pass_env, monkeypatch, caplog):
+    from utils.other import notifications
+
+    timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
+    primary = Mock(invoke=Mock(side_effect=timeout))
+    fallback = Mock(invoke=Mock(side_effect=timeout))
+    get_llm = Mock(side_effect=[primary, fallback])
+    telemetry = Mock()
+    monkeypatch.setattr(daily, 'get_llm', get_llm)
+    monkeypatch.setattr(daily, 'monotonic', Mock(side_effect=[100, 120]))
+    monkeypatch.setattr(notifications, '_record_daily_summary_fallback', telemetry)
+    run_daily_pass = daily.run_daily_pass
+
+    def run_with_fake_store(uid, **kwargs):
+        return run_daily_pass(uid, now=NOW, firestore_client=pass_env.fake, **kwargs)
+
+    monkeypatch.setattr(daily, 'run_daily_pass', run_with_fake_store)
+    notifications._run_open_loops_daily_pass(UID, DATE_STR, None, None, 'UTC')
+
+    assert get_llm.call_args_list == [
+        call('open_loop_daily', request_timeout=20, max_retries=0),
+        call('open_loop_daily_fallback', request_timeout=10, max_retries=0),
+    ]
+    primary.invoke.assert_called_once()
+    fallback.invoke.assert_called_once_with(*primary.invoke.call_args.args)
+    telemetry.assert_called_once_with(
+        from_mode='open_loops_daily_pass', to_mode='skipped', reason='error', outcome='degraded'
+    )
+    assert sum(record.message.startswith('open_loops_daily_pass_failed ') for record in caplog.records) == 1
+    assert get_loops(UID, firestore_client=pass_env.fake) == []
+    assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
 
 
 def test_concurrent_runs_make_exactly_one_model_call(pass_env):

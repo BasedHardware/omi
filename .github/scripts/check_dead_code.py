@@ -34,11 +34,14 @@ Trap catalogue encoded (each produced a false result until encoded):
     truncate a scan.
 
 Ratchet contract (monorepo rules: deterministic, hermetic, actionable):
-- `--check` (default) fails only on files that are newly dead relative to the
+- `--check` (default) fails on files that are newly dead relative to the
   area baseline + allowlist, and tells the developer the exact fix: delete the
-  file, or add it to the area allowlist with a reason.
+  file, or add it to the area allowlist with a reason. It also fails on stale
+  allowlist entries (the file was deleted or is reachable again), so the
+  allowlist only ever names files that are dead today.
 - `--update-baseline` rewrites the baseline from the current state (deletions
-  shrink it; the allowlist is never touched or auto-pruned).
+  shrink it; the allowlist is never auto-edited: stale entries are removed by
+  hand, which `--check` enforces).
 - No network, no git history: pure filesystem analysis of the checkout. Files
   git ignores are not part of that checkout — CI never sees them — so they are
   excluded before reachability runs (see `_git_ignored_paths`).
@@ -576,15 +579,14 @@ def check_area(root: Path, area: str) -> tuple[list[str], list[str], AreaScan]:
     floor, floor_warnings = load_baseline(root, area)
     warnings.extend(floor_warnings)
     allowed, allow_errors = load_allowlist(root, area)
-    allowed_stale = sorted(allowed - set(scan.dead))
-    if allowed_stale:
-        warnings.append(
-            f"{area}: allowlist entries no longer dead (remove them or leave for review): "
-            + ", ".join(allowed_stale)
-        )
     failures = list(allow_errors)
     if failures:
         return failures, warnings, scan
+    allowlist_rel = posixpath.join(DATA_DIR_REL, f"{area}.allowlist.json")
+    for path in sorted(allowed - set(scan.dead)):
+        failures.append(
+            f"{path}\n      fix: stale allowlist entry (deleted or reachable again); remove it from {allowlist_rel}"
+        )
     new_dead = sorted(set(scan.dead) - floor - allowed)
     for path in new_dead:
         hint = FIX_HINT.format(allowlist=posixpath.join(DATA_DIR_REL, f"{area}.allowlist.json"))
@@ -617,7 +619,7 @@ def update_baseline_area(root: Path, area: str) -> tuple[list[str], list[str], A
     kept = len(previous & floor)
     warnings.append(
         f"{area}: baseline now {len(floor)} file(s) ({kept} carried over, {pruned} pruned, "
-        f"{len(set(scan.dead) & allowed)} covered by the allowlist, which is never auto-pruned)"
+        f"{len(set(scan.dead) & allowed)} covered by the allowlist, which --check keeps free of stale entries)"
     )
     return [], warnings, scan
 

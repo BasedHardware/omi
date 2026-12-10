@@ -129,6 +129,12 @@ def validate_workflow(text: str) -> list[str]:
     )
 
     triggers = on_trigger_keys(text)
+    on_block = mapping_block(text, "on", 0) or ""
+    push = mapping_block(on_block, "push", 2) or ""
+    if '    branches: ["development"]' not in push.splitlines():
+        errors.append("admin deploy must limit push triggers to development")
+    if set(triggers) - {"push", "workflow_dispatch"}:
+        errors.append("admin deploy must use only push and workflow_dispatch triggers")
     if "workflow_dispatch" not in triggers:
         errors.append("admin deploy must keep workflow_dispatch so manual recovery stays available")
     dispatch = mapping_block(text, "workflow_dispatch", 2)

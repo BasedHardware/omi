@@ -1,0 +1,9 @@
+id: battery/depleted-dock-boot
+summary: VIN supports boot during precharge or when /CHG floats at low voltage.
+initial: {vin: true, charging: false, battery_mv: 3200}
+timeline: []
+end: 50000
+expect:
+  boot_count: 1
+  boots:
+    - {exit: stop, log: ["3200 mV charging=0 SOC=0"], not_log: ["Battery critical level reached", "Critical battery at startup"]}

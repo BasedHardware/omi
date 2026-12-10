@@ -8,6 +8,9 @@ environments:
       ingress_name: dev-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+          value: omi-uc1
+          category: service_discovery
         PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
         PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
       static_address_name: dev-llm-gateway-ilb-ip-address
@@ -35,6 +38,7 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST:
             value: 'true'
             category: ops_kill
@@ -122,6 +126,15 @@ environments:
               name: dev-omi-backend-config
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+            value: 'off'
+            category: ops_kill
           BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
@@ -229,6 +242,7 @@ environments:
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'false'}
           STT_LIVE_DEMAND_PERCENT: {value: '0', category: rollout}
+          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: ''}
           STT_LIVE_DEMAND_MIN_DWELL_SECONDS: {value: '15', category: rollout}
           STT_FAILOVER_RECOVERY_ENABLED: {category: rollout, value: 'false'}
@@ -396,6 +410,9 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+            value: omi-uc1
+            category: service_discovery
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
@@ -499,19 +516,14 @@ environments:
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
-          DELETION_MARKER_FOUND_CACHE:
-            value: 'false'
-            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST:
-            value: 'true'
-            category: ops_kill
-          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -629,6 +641,15 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '0'
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+            value: omi-uc1
+            category: service_discovery
+          DELETION_MARKER_FOUND_CACHE:
+            value: 'false'
+            category: ops_kill
+          BATCH_READY_COUNT_CAP_ENABLED:
+            value: 'true'
+            category: ops_kill
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -952,6 +973,9 @@ environments:
           value: desktop-backend
         PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
         PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
+        OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+          value: omi-uc1
+          category: service_discovery
         OMI_FIRESTORE_DATA_PLANE_PROJECT:
           value: based-hardware
         CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
@@ -1021,6 +1045,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1033,6 +1058,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -1135,6 +1161,15 @@ environments:
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
               category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -1220,6 +1255,9 @@ environments:
             CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
             PROMETHEUS_SIDECAR_PORT:
               value: '9090'
+              category: telemetry
+            CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT:
+              value: 'off'
               category: telemetry
             LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
             MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
@@ -1331,6 +1369,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             PREPAID_CODE_REDEEM: {value: 'off', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
@@ -1446,6 +1487,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1458,6 +1500,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -1539,6 +1582,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -1625,11 +1677,6 @@ environments:
               provisional: true
               value: 'true'
               category: rollout
-            SYNC_BACKFILL_UID_SEQUENCER:
-              provisional: true
-              value: 'off'
-              category: rollout
-            SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM: {category: rollout, value: 'false'}
             SYNC_REPROCESS_SETTLE_SECONDS: {value: '600', category: rollout}
             USE_VERTEX_AI:
               value: 'true'
@@ -1747,6 +1794,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -1860,6 +1910,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1872,6 +1923,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -1890,15 +1942,6 @@ environments:
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
-            SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED:
-              value: 'on'
-              category: ops_kill
-            SYNC_BACKFILL_OWNER_CONCURRENCY:
-              value: '2'
-              category: reliability
-            SYNC_BACKFILL_OWNER_CONCURRENCY_THRESHOLD:
-              value: '8'
-              category: reliability
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
@@ -1962,6 +2005,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -2042,11 +2094,6 @@ environments:
               provisional: true
               value: 'true'
               category: rollout
-            SYNC_BACKFILL_UID_SEQUENCER:
-              provisional: true
-              value: 'off'
-              category: rollout
-            SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM: {category: rollout, value: 'false'}
             SYNC_REPROCESS_SETTLE_SECONDS: {value: '600', category: rollout}
             USE_VERTEX_AI:
               value: 'true'
@@ -2147,6 +2194,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -2264,6 +2314,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -2276,6 +2327,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -2356,6 +2408,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -2510,6 +2571,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -2673,6 +2737,11 @@ environments:
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -2749,6 +2818,9 @@ environments:
             OMI_ENV_STAGE:
               value: dev
               category: runtime_identity
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             REDIS_DB_HOST:
               value: redis-10797.c62.us-east-1-4.ec2.redns.redis-cloud.com
             REDIS_DB_PORT:
@@ -2802,6 +2874,9 @@ environments:
               default: dev-omi-frame-requests-temporary
               provisional: false
               category: storage_retention
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -2864,6 +2939,9 @@ environments:
             DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
               value: 'false'
               category: lifecycle_email
+            OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             BASE_API_URL:
@@ -2892,6 +2970,10 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+        FIRESTORE_DATABASE_ID:
+          value: omi-uc1
+          category: service_discovery
         OMI_FLAGS_FIRESTORE_PROJECT:
           value: based-hardware
           category: service_discovery
@@ -2946,6 +3028,7 @@ environments:
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST:
             value: 'true'
             category: ops_kill
@@ -3033,6 +3116,15 @@ environments:
               name: prod-omi-backend-config
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+            value: 'off'
+            category: ops_kill
           BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
@@ -3054,10 +3146,10 @@ environments:
             category: reliability
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
-          BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+          BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'true'}
@@ -3140,6 +3232,7 @@ environments:
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'true'}
           STT_LIVE_DEMAND_PERCENT: {value: '0', category: rollout}
+          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           STT_LIVE_DEMAND_MIN_DWELL_SECONDS: {value: '15', category: rollout}
           STT_FAILOVER_RECOVERY_ENABLED: {category: rollout, value: 'true'}
@@ -3307,6 +3400,10 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          FIRESTORE_DATABASE_ID:
+            value: omi-uc1
+            category: service_discovery
+          BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT:
             secret:
@@ -3409,6 +3506,10 @@ environments:
             value: omi-flags
             category: service_discovery
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
           PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3495,6 +3596,18 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: MCP_OAUTH_CLIENTS_JSON
+          OMI_PLUGIN_SIGNER_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_SIGNER_JSON
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_VERIFY_KEYS
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_TRANSPORT_JSON
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
           SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           CONVERSATIONS_V3_STAGE:
@@ -3534,19 +3647,14 @@ environments:
             category: ops_kill
           LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
           LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
-          DELETION_MARKER_FOUND_CACHE:
-            value: 'false'
-            category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
           BPP_FENCE_PRECONDITION_EXEMPT:
             value: 'true'
             category: ops_kill
+          LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST:
-            value: 'true'
-            category: ops_kill
-          BATCH_READY_COUNT_CAP_ENABLED:
             value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -3614,10 +3722,10 @@ environments:
           CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS: {value: '30', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
-          BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
+          AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+          BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'true'}
@@ -3664,6 +3772,9 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '100'
+          FIRESTORE_DATABASE_ID:
+            value: omi-uc1
+            category: service_discovery
           AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3734,6 +3845,10 @@ environments:
             value: omi-flags
             category: service_discovery
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+          AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
           HOSTED_DIARIZATION_API_URL:
             value: http://172.16.160.20/diarizer-batch
             category: service_discovery
@@ -3758,6 +3873,18 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: POSTHOG_PROJECT_API_KEY
+          OMI_PLUGIN_SIGNER_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_SIGNER_JSON
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_VERIFY_KEYS
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_TRANSPORT_JSON
           PROACTIVITY_REDIS_HOST:
             config_map:
               name: prod-omi-backend-config
@@ -3906,6 +4033,9 @@ environments:
           CONVERSATIONS_V3_FIRST_APP_BUILD:
             source: literal
             value: ''
+          GO_QUEUE_ERASE_REQUIRED:
+            source: literal
+            value: 'false'
     region: us-central1
     desktop_backend:
       env:
@@ -3983,6 +4113,9 @@ environments:
           value: desktop-backend
         PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
         PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
+        FIRESTORE_DATABASE_ID:
+          value: omi-uc1
+          category: service_discovery
         OMI_FLAGS_FIRESTORE_PROJECT:
           value: based-hardware
           category: service_discovery
@@ -4076,6 +4209,15 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -4115,10 +4257,20 @@ environments:
             MCP_OAUTH_CLIENTS_JSON:
               secret: MCP_OAUTH_CLIENTS_JSON
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
             PLAY_ACCOUNT_ID_HMAC_KEY:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4131,6 +4283,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -4233,6 +4386,15 @@ environments:
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
               category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -4259,7 +4421,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -4318,6 +4480,9 @@ environments:
             CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
             PROMETHEUS_SIDECAR_PORT:
               value: '9090'
+              category: telemetry
+            CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT:
+              value: 'off'
               category: telemetry
             LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
             MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
@@ -4429,6 +4594,24 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
+            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
             OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
@@ -4601,7 +4784,11 @@ environments:
               value: omi-flags
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
-            MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '0', category: rollout}
+            MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -4639,6 +4826,9 @@ environments:
             DREAM_AGENT_DAILY_USD: {value: '20', category: rollout}
             DREAM_AGENT_TOKENS_PER_MINUTE: {value: '2000000', category: rollout}
             POSTHOG_BILLING_API_KEY:
+              value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
+              category: telemetry
+            POSTHOG_CAPTURE_MARK_TOKEN:
               value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
               category: telemetry
             MENTOR_PIPELINE: {value: cohort, category: rollout}
@@ -4719,7 +4909,6 @@ environments:
               env_var: MCP_OAUTH_CLAUDE_REDIRECT_URIS
               category: oauth_metadata
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
-            SYNC_DURABLE_STATUS_RECONCILIATION: {value: 'true', category: rollout}
             SYNC_TASKS_OIDC_AUDIENCE:
               env_var: SYNC_TASKS_HANDLER_URL
               default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
@@ -4737,6 +4926,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync:
           capabilities:
@@ -4764,6 +4954,15 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -4773,7 +4972,17 @@ environments:
             DREAM_AGENT_FEEDBACK_SALT:
               secret: DREAM_AGENT_FEEDBACK_SALT
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4786,6 +4995,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -4868,6 +5078,15 @@ environments:
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
               category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -4894,7 +5113,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             OMI_VERTEX_RESERVATION_PROJECT:
               value: based-hardware
@@ -4953,11 +5172,6 @@ environments:
               provisional: true
               value: 'true'
               category: rollout
-            SYNC_BACKFILL_UID_SEQUENCER:
-              provisional: true
-              value: 'on'
-              category: rollout
-            SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM: {category: rollout, value: 'false'}
             SYNC_REPROCESS_SETTLE_SECONDS: {value: '600', category: rollout}
             USE_VERTEX_AI:
               value: 'true'
@@ -5075,6 +5289,19 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
@@ -5217,7 +5444,7 @@ environments:
               value: '168'
               category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             FIRST_WEEK_FORCED_CLOSE_ENABLED:
               value: 'false'
@@ -5251,6 +5478,10 @@ environments:
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -5332,8 +5563,6 @@ environments:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
-            SYNC_BACKFILL_ORDER: {value: newest, category: rollout}
-            SYNC_BACKFILL_ORDER_PERCENT: {value: '100', category: rollout}
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -5346,10 +5575,8 @@ environments:
             SYNC_BACKFILL_TASKS_QUEUE:
               value: sync-backfill-fresh
               category: reliability
-            SYNC_DURABLE_REDRIVE_GUARD: {value: 'true', category: rollout}
             SYNC_JOB_COMPLETED_TTL_SECONDS: {value: '21600', category: rollout}
             SYNC_JOB_METRIC_ONCE_TTL_SECONDS: {value: '3600', category: rollout}
-            SYNC_LEGACY_COMPLETION_CONVERGENCE: {value: 'true', category: rollout}
             SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             SYNC_TASKS_MAX_ATTEMPTS:
               value: '5'
@@ -5374,9 +5601,17 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           flags:
             --timeout: 3600s
           forbidden_env:
+          - SYNC_LEGACY_FRESH_ENABLED
+          - SYNC_LEGACY_FRESH_PERCENT
+          - SYNC_LEGACY_FRESH_BURST_TOKENS
+          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+          - SYNC_POLL_BACKOFF_ENABLED
+          - SYNC_POLL_BACKOFF_PERCENT
+          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -5408,13 +5643,32 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -5427,6 +5681,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -5445,15 +5700,6 @@ environments:
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
-            SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED:
-              value: 'on'
-              category: ops_kill
-            SYNC_BACKFILL_OWNER_CONCURRENCY:
-              value: '2'
-              category: reliability
-            SYNC_BACKFILL_OWNER_CONCURRENCY_THRESHOLD:
-              value: '8'
-              category: reliability
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
@@ -5518,6 +5764,15 @@ environments:
             BATCH_PROJECTION_OUTBOX:
               value: 'false'
               category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -5544,7 +5799,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -5597,11 +5852,6 @@ environments:
               provisional: true
               value: 'true'
               category: rollout
-            SYNC_BACKFILL_UID_SEQUENCER:
-              provisional: true
-              value: 'on'
-              category: rollout
-            SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM: {category: rollout, value: 'false'}
             SYNC_REPROCESS_SETTLE_SECONDS: {value: '600', category: rollout}
             USE_VERTEX_AI:
               value: 'true'
@@ -5702,6 +5952,17 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -5875,6 +6136,10 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -5951,8 +6216,6 @@ environments:
               value: '100'
               category: ops_kill
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
-            SYNC_BACKFILL_ORDER: {value: newest, category: rollout}
-            SYNC_BACKFILL_ORDER_PERCENT: {value: '0', category: rollout}
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -5965,10 +6228,8 @@ environments:
             SYNC_BACKFILL_TASKS_QUEUE:
               value: sync-backfill-fresh
               category: reliability
-            SYNC_DURABLE_REDRIVE_GUARD: {value: 'true', category: rollout}
             SYNC_JOB_COMPLETED_TTL_SECONDS: {value: '21600', category: rollout}
             SYNC_JOB_METRIC_ONCE_TTL_SECONDS: {value: '3600', category: rollout}
-            SYNC_LEGACY_COMPLETION_CONVERGENCE: {value: 'true', category: rollout}
             SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             SYNC_TASKS_MAX_ATTEMPTS:
               value: '5'
@@ -5993,8 +6254,16 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           provisional: true
           forbidden_env:
+          - SYNC_LEGACY_FRESH_ENABLED
+          - SYNC_LEGACY_FRESH_PERCENT
+          - SYNC_LEGACY_FRESH_BURST_TOKENS
+          - SYNC_LEGACY_FRESH_HOURLY_TOKENS
+          - SYNC_POLL_BACKOFF_ENABLED
+          - SYNC_POLL_BACKOFF_PERCENT
+          - LIVE_SPEAKER_SPAN_RESOLUTION
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -6031,13 +6300,32 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6050,6 +6338,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -6129,7 +6418,16 @@ environments:
               default: '0'
               category: rollout
             BATCH_PROJECTION_OUTBOX:
-              value: 'true'
+              value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'true'}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -6157,7 +6455,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -6284,6 +6582,21 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -6436,7 +6749,7 @@ environments:
               value: '168'
               category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             FIRST_WEEK_FORCED_CLOSE_ENABLED:
               value: 'false'
@@ -6484,6 +6797,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
               value: '900'
               category: reliability
+            BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS:
+              value: '172800'
+              category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
@@ -6496,6 +6812,10 @@ environments:
             BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED:
               value: 'true'
               category: ops_kill
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:
@@ -6561,6 +6881,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -6603,7 +6924,17 @@ environments:
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6616,6 +6947,7 @@ environments:
             BPP_FENCE_PRECONDITION_EXEMPT:
               value: 'true'
               category: ops_kill
+            LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
             PUSHER_CREATOR_FILTER_FIRST:
               value: 'true'
               category: ops_kill
@@ -6696,6 +7028,15 @@ environments:
             BATCH_PROJECTION_OUTBOX:
               value: 'false'
               category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -6722,7 +7063,7 @@ environments:
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
+            AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '100'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
               value: '13151'
@@ -6849,6 +7190,14 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
+            BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -7049,9 +7398,16 @@ environments:
             BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
               value: '900'
               category: reliability
+            BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS:
+              value: '172800'
+              category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
+            BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
+            AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'false', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:
@@ -7123,6 +7479,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7139,10 +7496,16 @@ environments:
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
           - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
+          - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+          - GO_BATCH_SESSION_EDGE_KEY
+          - GO_BATCH_SESSION_UID_ALLOWLIST
+          - GO_BATCH_WORKERD_URL
+          - GO_BATCH_WORKERD_AUDIENCE
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
           - BPP_CERT_MODE
+          - FIRESTORE_MIGRATION_EPOCH
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
@@ -7213,7 +7576,12 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
-            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7302,6 +7670,9 @@ environments:
             OMI_ENV_STAGE:
               value: prod
               category: runtime_identity
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7362,6 +7733,9 @@ environments:
               default: prod-omi-frame-requests-temporary
               provisional: false
               category: storage_retention
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7429,6 +7803,9 @@ environments:
             DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
               value: 'false'
               category: lifecycle_email
+            FIRESTORE_DATABASE_ID:
+              value: omi-uc1
+              category: service_discovery
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill

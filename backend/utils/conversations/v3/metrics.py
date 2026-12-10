@@ -49,6 +49,21 @@ RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and proce
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
 )
+END_LOCK_WAIT_SECONDS = Histogram(
+    'omi_conversations_v3_end_lock_wait_seconds',
+    'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
+    '(not held), busy (held, answered at once), got or gave_up (after waiting, end_priority.py), stopped',
+    ['outcome'],
+    buckets=(0.25, 0.5, 1, 2, 3, 5, 8, 12),
+)
+END_LOCK_YIELDS = Counter(
+    'omi_conversations_v3_end_lock_yields_total',
+    'Background builder passes that met a waiting End before an outline model call, by what they did: '
+    'yielded, capped (four yields in the 60-second window opened by the first yield) or redis_error',
+    ['outcome'],
+)
+
+
 RACES = Counter(
     'omi_conversations_v3_races_total',
     'Retryable reconcile outcomes answered with a coalesced wake or a task retry',
@@ -64,6 +79,14 @@ MEMORY_EXTRACTIONS = Counter(
     'Memory extraction and redrive outcomes for work owed by a summary pass',
     ['outcome'],
 )
+MEMORY_BUSY = Counter(
+    'omi_conversations_v3_memory_busy_total',
+    'Retryable memory route responses from the owner lock or conversation claim',
+    ['reason'],
+)
+MEMORY_BUSY.labels('lock')
+MEMORY_BUSY.labels('claim')
+
 STAGE_HANDOFFS = Counter(
     'omi_conversations_v3_stage_handoffs_total',
     'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',

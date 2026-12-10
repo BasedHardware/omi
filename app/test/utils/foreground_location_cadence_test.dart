@@ -79,6 +79,23 @@ void main() {
     expect(cadence.attemptAt, t0.add(backgroundLocationRefreshInterval));
   });
 
+  test('the microphone cadence wakes sync without ever starting location', () async {
+    final cadence = BackgroundLocationCadence(locationEnabled: false);
+    var wakes = 0;
+    Future<void> refresh() async => fail('microphone task started a location fix');
+
+    await cadence.onStart(refreshLocation: refresh);
+    for (final minutes in [5, 10, 15, 20, 60]) {
+      await cadence.onRepeat(
+        now: t0.add(Duration(minutes: minutes)),
+        sendSyncWake: () => wakes++,
+        refreshLocation: refresh,
+      );
+    }
+    expect(wakes, 5);
+    expect(cadence.attemptAt, isNull);
+  });
+
   test('a 5-minute repeat sends the wake and does not refresh location', () async {
     var wakes = 0;
     var refreshes = 0;

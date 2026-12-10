@@ -227,6 +227,30 @@ func TestOnlyTheDocstoreMayImportTheFirestoreClient(t *testing.T) {
 	}
 }
 
+func TestOnlyTheShadowAdapterAndBinaryMayUseTheDocstoreReader(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	reader := "\nimport docs \"" + module + "/internal/platform/docstore\"\n" +
+		"var _ *docs.Reader\nvar _ = docs.OpenReader\n"
+	files["internal/adapters/pythonbatch/reader.go"] = "package pythonbatch" + reader
+	files["cmd/batchshadowd/main.go"] = "package main" + reader
+	files["internal/adapters/stripe/reader.go"] = "package stripe" + reader
+	files["cmd/workerd/reader.go"] = "package main" + reader
+	files["cmd/workerd/reader_test.go"] = "package main\nimport . \"" + module + "/internal/platform/docstore\"\n"
+	found := problems(t, files)
+	for _, path := range []string{"internal/adapters/stripe/reader.go", "cmd/workerd/reader.go"} {
+		expect(t, found, path, "may use docstore.Reader")
+		expect(t, found, path, "may use docstore.OpenReader")
+	}
+	expect(t, found, "cmd/workerd/reader_test.go", "dot import of docstore")
+	for _, problem := range found {
+		if strings.Contains(problem, "may use docstore.") &&
+			(strings.HasPrefix(problem, "internal/adapters/pythonbatch/") || strings.HasPrefix(problem, "cmd/batchshadowd/")) {
+			t.Errorf("a shadow reader user was reported: %s", problem)
+		}
+	}
+}
+
 func TestACapabilityCannotBeForgedStoredOrMintedOutsideTests(t *testing.T) {
 	t.Parallel()
 	files := clean()

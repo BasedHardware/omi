@@ -23,11 +23,13 @@ closes when no audio arrives for ``IDLE_SECONDS``, and audio held while Soniox i
 
 Off, the endpoint refuses every connection.
 
-Deployment: production's load balancer sends only the exact paths ``/v3/listen``, ``/v4/listen`` and
-``/v4/web/listen`` to the listen service. Until ``/v4/live-words`` has a rule of its own it lands on the
-main backend service (as it does on the local prod-parity stack, whose edge follows the same map). A
-separate path is deliberate: a server build without this module refuses it, where an extra parameter on
-``/v4/listen`` would open a real listening session from display audio.
+Deployment: production's load balancer has sent display traffic to the listen service since the
+2026-12-04 URL-map patch, in the same path rule as ``/v3/listen``, ``/v4/listen`` and ``/v4/web/listen``,
+so a weighted Listen stage moves display connections onto the candidate build with capture. The local
+prod-parity stack follows the same map. A separate path is deliberate: a server build without this
+module refuses it, where an extra parameter on ``/v4/listen`` would open a real listening session from
+display audio. A future rule of its own for ``/v4/live-words`` is read as display-only: the route reader
+leaves it on the incumbent through a stage instead of failing the listener preflight.
 """
 
 import asyncio

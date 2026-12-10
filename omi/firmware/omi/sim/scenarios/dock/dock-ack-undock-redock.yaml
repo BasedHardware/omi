@@ -1,0 +1,18 @@
+id: dock/dock-ack-undock-redock
+summary: Placing a powered-off pendant on the dock flashes a brief dim green ack, sleeps silently, re-arms on undock, and acks again on redock.
+tags: [dock, guard]
+timeline:
+  - {t: 5000, hold: 3200}
+  - {t: 20000, vin: on}
+  - {t: 30000, vin: off}
+  - {t: 40000, vin: on}
+end: 55000
+expect:
+  boot_count: 4
+  final: "off"
+  boots:
+    - {exit: poweroff, vin_arm: 1, dock_ack_count: 0}
+    - {reset: off-wake, exit: poweroff, vin: true, vin_arm: 2, dock_ack_count: 1, dock_ack_duty: 10, dock_ack_ms: 300, settings_writes: 0, sd_mount_attempts: 0, log: ["Dock wake: showing brief charging acknowledgment"], not_log: ["Device initialized successfully"]}
+    - {reset: off-wake, exit: poweroff, vin: false, vin_arm: 1, dock_ack_count: 0, settings_writes: 0, sd_mount_attempts: 0, log: ["Dock wake: silent undock re-arm"], not_log: ["Device initialized successfully"]}
+    - {reset: off-wake, exit: poweroff, vin: true, vin_arm: 2, dock_ack_count: 1, dock_ack_duty: 10, dock_ack_ms: 300, settings_writes: 0, sd_mount_attempts: 0, log: ["Dock wake: showing brief charging acknowledgment"]}
+  invariants: [no-stuck-safe, poweroff-waits-release, no-watchdog]

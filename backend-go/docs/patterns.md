@@ -87,8 +87,9 @@ interface it declares and the binary fills in. A new family needs no entry in an
 ## 6. Every write is fenced, every external call is guarded, every paid call is recoverable
 
 - A worker changes its job only through `Run` methods, which apply the change only while the
-  claim's token still holds an unexpired lease. A worker that lost its lease gets
-  `queue.ErrLease` and must write nothing more.
+  claim's token is still the job's. The deadline decides when another replica may take the job
+  over, not whether the holder may write: a takeover issues a new token, and only a superseded
+  token gets `queue.ErrLease` and must write nothing more.
 - A call that leaves the process is a port method that takes a `queue.Guarded` (in a worker) or a
   `queue.Admitting` (in admission). The only way to get one is to be inside `Run.Guard` or
   `Store.Tenant`. An erase waits for the call and nothing for that tenant starts after it.

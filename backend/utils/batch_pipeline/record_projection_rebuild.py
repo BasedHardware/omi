@@ -38,11 +38,19 @@ def projection_owner_gone(uid: str, conversation_id: str) -> bool:
     return not doc.exists
 
 
+class RawProjectionInvalid(ValueError):
+    """Strict validation refused retained raw audio for playback projection."""
+
+
 def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False):
     if not audio_archive.admitted(uid, 'READ'):
         return chunks
     if validate_raw:
-        raw = validated_uncovered_packs(storage.get_private_cloud_sync_bucket(), uid, cid, chunks)
+        bucket = storage.get_private_cloud_sync_bucket()
+        try:
+            raw = validated_uncovered_packs(bucket, uid, cid, chunks)
+        except ValueError as error:
+            raise RawProjectionInvalid('strict raw playback validation failed') from error
         if diagnostics is not None:
             diagnostics['samples'] = sum(item['span']['samples'] for item in raw)
         return sorted([*chunks, *raw], key=lambda chunk: chunk['timestamp'])
@@ -84,7 +92,28 @@ def discover(
     return expected, chunks, files, raw_complete
 
 
-def rebuild(uid: str, cid: str) -> bool | Literal['no_objects'] | None:
+def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, timeout: float) -> bool:
+    """Fail closed on inventory errors and include older object generations."""
+    primary = storage.get_private_cloud_sync_bucket()
+    regional = audio_archive.derived_audio_bucket()
+    buckets = [primary]
+    if regional and regional != primary.name:
+        buckets.append(primary.client.bucket(regional))
+    for bucket in buckets:
+        for prefix in ('chunks', 'audio', 'raw-live', 'merged', 'playback', 'audio-outbox'):
+            blobs = bucket.list_blobs(
+                prefix=f'{prefix}/{uid}/{conversation_id}/',
+                versions=True,
+                max_results=1,
+                timeout=timeout,
+                retry=None,
+            )
+            if next(iter(blobs), None) is not None:
+                return True
+    return False
+
+
+def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
     None retains debt for incomplete discovery. Uncovered originals are decoded
@@ -99,12 +128,16 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects'] | None:
         discovery = discover(uid, cid, strict_raw=True, validate_raw=True, diagnostics=diagnostics)
         if discovery is None:
             return False
-        expected, _, files, _ = discovery
+        expected, chunks, files, _ = discovery
         if not files:
-            return 'no_objects'
+            return 'no_objects' if not chunks and audio_archive.admitted(uid, 'READ') else None
         try:
             applied = jobs.apply_projection(
-                uid, cid, {'audio_files': [af.model_dump() for af in files]}, expected_audio_files=expected
+                uid,
+                cid,
+                {'audio_files': [af.model_dump() for af in files]},
+                expected_audio_files=expected,
+                skip_unchanged=True,
             )
             if applied is True:
                 SAMPLES.labels(stage='recovered').inc(diagnostics.get('samples', 0))
@@ -169,7 +202,7 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
 
     for attempt in range(attempts):
         try:
-            v3_triggers.changed(uid, cid, wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
+            v3_triggers.changed(uid, cid, source='playback_rebuild', wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
             return
         except Exception:
             if attempt + 1 == attempts:

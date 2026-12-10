@@ -1,13 +1,10 @@
 """Regression pins for the diarizer-batch release autoscaling contract.
 
-The batch diarizer holds one n1-standard-8 + T4 node per replica; its only
-scale signal is the per-pod omi_diarization_v2_queue_depth metric exposed by
-the prometheus-adapter. The gauge reports 0..3 (AdmissionQueue capacity,
-backend/diarizer/admission.py). These pins keep the queue-depth target
-(raised 1 -> 2 on 2026-11-01, marginfleet) from silently reverting to
-one-node-per-item provisioning, keep it strictly below the metric ceiling so
-a saturated pod always reads above target and scales out, and keep the
-David-only floor at 1.
+The batch diarizer holds one n1-standard-8 + T4 node per replica. Production
+scales on the busiest ready pod's queue-depth metric; development retains its
+per-pod metric. The gauge reports 0..3 (AdmissionQueue capacity,
+backend/diarizer/admission.py). These pins keep the production target below
+the metric ceiling and the no-warm-pod, one-replica floor.
 """
 
 from __future__ import annotations
@@ -77,18 +74,15 @@ def test_batch_values_pin_queue_depth_target_and_floor():
     assert values["enabled"] is True
     assert values["minReplicas"] == 1, "floor is David-only at 1; see file header"
     assert values["maxReplicas"] == 5
-    assert _load(BATCH_VALUES)["warmFallback"]["maxTotalReplicas"] == values["maxReplicas"] + 1 == 6
-    target = values["queueDepthAverageValue"]
-    assert target == 2, (
-        "target 1 provisions one T4 node per queued item (2026-11-01 measurement: "
-        "queue p50=0, max=4, ~3 idle T4 nodes); raise only with a fresh queue read"
-    )
+    assert _load(BATCH_VALUES)["warmFallback"]["enabled"] is False
+    target = values["queueDepthExternalValue"]
+    assert target == 1.5
     assert values["requestLatencyP99"] is None, "batch release must not scale on live p99"
 
 
 def test_batch_queue_depth_target_stays_below_metric_ceiling():
     capacity = _admission_capacity()
-    target = _load(BATCH_VALUES)["autoscaling"]["queueDepthAverageValue"]
+    target = _load(BATCH_VALUES)["autoscaling"]["queueDepthExternalValue"]
     assert target < capacity, (
         f"the queue-depth gauge reports 0..{capacity} (AdmissionQueue capacity); at "
         f"target >= {capacity} a saturated pod reads at or below target and the HPA "
@@ -96,12 +90,12 @@ def test_batch_queue_depth_target_stays_below_metric_ceiling():
     )
 
 
-def test_batch_hpa_renders_single_queue_depth_metric():
+def test_batch_hpa_renders_single_busiest_pod_metric():
     spec = _render()["spec"]
     assert spec["minReplicas"] == 1
     assert spec["maxReplicas"] == 5
     metrics = spec["metrics"]
     assert len(metrics) == 1, f"expected only the queue-depth metric, got {metrics}"
-    pods = metrics[0]["pods"]
-    assert pods["metric"]["name"] == "omi_diarization_v2_queue_depth"
-    assert pods["target"] == {"type": "AverageValue", "averageValue": "2"}
+    external = metrics[0]["external"]
+    assert external["metric"]["name"] == "omi_diarization_v2_queue_depth_max"
+    assert external["target"] == {"type": "Value", "value": "1.5"}

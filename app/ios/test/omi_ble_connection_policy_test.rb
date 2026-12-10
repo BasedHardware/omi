@@ -36,6 +36,8 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       'func centralManager(_ central: CBCentralManager, didDiscover ',
       'func centralManager(_ central: CBCentralManager, didFailToConnect ',
       'func centralManager(_ central: CBCentralManager, didDisconnectPeripheral ',
+      'private func emitPeripheralDisconnected(',
+      'func releaseCentralForPicker(', 'func restoreCentralAfterPicker(', 'private func finishPickerRestore(',
     ]
     methods = signatures.map do |signature|
       start = manager.index("    #{signature}")
@@ -46,7 +48,9 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     # Replace only radio/scheduler boundaries, preserving production control flow.
     methods = methods.gsub('private func', 'func')
       .gsub(/\bCBCentralManager\b/, 'TestCentral').gsub(/\bCBPeripheral\b/, 'TestPeripheral')
+      .gsub(/\bPigeonError\b/, 'TestDeliveryError')
       .gsub('UIApplication.shared', 'TestApplication.shared')
+      .gsub('CBManager.authorization', 'self.bluetoothAuthorization')
       .gsub('canDrainAfterRelaunch(uuid)', 'canDrainAfterRelaunch(uuid, defaults: reconnectDefaults)')
       .gsub('DispatchWorkItem', 'TestWorkItem')
       .gsub('DispatchQueue.main.asyncAfter', 'self.queue.asyncAfter')
@@ -72,8 +76,10 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       binary = File.join(directory, 'test')
       File.write(source, harness)
       stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', POLICY_SOURCE,
+        File.join(IOS_ROOT, 'Runner/Ble/OmiBlePairingPolicy.swift'),
         File.join(IOS_ROOT, 'Runner/SafeFoundationSinks.swift'),
         File.join(IOS_ROOT, 'Runner/Ble/OmiCaptureHealth.swift'),
+        File.join(IOS_ROOT, 'Runner/Ble/OmiBleEnergyPolicy.swift'),
         File.join(IOS_ROOT, 'Runner/Ble/OmiDeviceHealthStore.swift'), source, '-o', binary)
       assert compile.success?, "manager harness compile failed:\n#{stdout}\n#{stderr}"
       stdout, stderr, run = Open3.capture3(binary)

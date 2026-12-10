@@ -9,7 +9,7 @@ sat at p50 0.15s.
 Root cause: `search_apps_db` streamed `approved==True AND private==False` from Firestore on every
 request. That is 3,247 documents / ~25MB in prod. The marketplace list path
 (`utils.apps.get_approved_available_apps`) already serves exactly those documents from a 10-minute
-Redis cache under `get_public_approved_apps_data`; search was the one reader that bypassed it.
+Redis cache; search was the one reader that bypassed it.
 
 These tests drive the real route over HTTP with only the Firestore client and the Redis cache
 helpers stubbed, so the router, `search_apps_db` and the cache read all execute.
@@ -127,7 +127,7 @@ def test_search_populates_the_shared_cache_on_a_cold_read(env):
     assert [a['id'] for a in response.json()['data']] == ['a1']
     assert env.firestore.collection_obj.streams == 1
 
-    cached = env.cache['get_public_approved_apps_data']
+    cached = env.cache[apps_db.PUBLIC_APPROVED_APPS_CACHE_KEY]
     assert [a['id'] for a in cached] == ['a1', 'a2', 'a3']
     # Cached as reduced records, matching the marketplace list path.
     assert 'chat_prompt' not in cached[0]

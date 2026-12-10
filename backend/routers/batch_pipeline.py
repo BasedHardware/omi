@@ -21,7 +21,7 @@ from utils.batch_pipeline.admission import authorize
 from utils.batch_pipeline.serving import serving_for_stage
 from utils.batch_pipeline.shadow_projection import run as run_shadow_projection
 from utils.executors import db_executor, run_blocking, sync_executor
-from utils.workers.retry import retry_response
+from utils.workers.retry import firestore_retry_reason, retry_response
 from utils.observability.reasons import RetryReason
 from utils.sync.stage import current_stage, require_http_stage
 
@@ -159,6 +159,10 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     started = time.monotonic()
     try:
         outcome = await service.recovery.recover_async(body.segment_id, job['owner_id'])
+    except Exception as error:
+        if reason := firestore_retry_reason(error):
+            return retry_response(reason)
+        raise
     finally:
         logger.info('event=batch_recovery_stage stage=recognition duration_seconds=%.3f', time.monotonic() - started)
     if outcome == 'held':

@@ -3,7 +3,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import utils.memory.memory_service as service_mod
+from models.memories import compute_veracity
+from utils.mcp_server.handlers import memories
 from utils.memory.default_read_rollout import MemoryReadDecision
 from utils.mcp_memories import (
     McpMemoryListResult,
@@ -194,3 +198,50 @@ def test_mcp_search_projects_known_provenance_without_exposing_evidence(monkeypa
     assert result[0]['source_at'] == captured
     assert result[0]['extracted_at'] is None
     assert 'evidence' not in result[0]
+
+
+def test_hosted_compatibility_list_reports_partial_read_budget(monkeypatch):
+    calls = []
+
+    class PartialService:
+        def __init__(self, **kwargs):
+            pass
+
+        def read(self, uid, *, limit, offset, budget):
+            assert 0 < budget.remaining_seconds <= 24
+            calls.append((limit, offset))
+            budget.mark_exhausted('deadline')
+            return [_Memory('partial')]
+
+    monkeypatch.setattr(memories, 'MemoryService', PartialService)
+    monkeypatch.setattr(
+        memories, 'authorize_memory_external_default_memory_read', lambda *args, **kwargs: SimpleNamespace(allowed=True)
+    )
+    result = memories.get_memories('owner', {'limit': 100}, auth_context=SimpleNamespace())
+    assert calls == [(200, 0)]
+    assert result['source_window_limit'] == 200
+    assert result['scan_truncated'] is True
+    assert result['returned_count'] == result['scanned_count'] == 1
+    assert result['memories'][0]['id'] == 'partial'
+
+
+@pytest.mark.parametrize('capture', [0.65, 0.8, None])
+def test_mcp_read_confidence_projects_present_evidence_without_priors(capture):
+    evidence = [] if capture is None else [{'capture_confidence': capture, 'independence_group': 'one'}]
+    memory = {'capture_confidence': None, 'veracity': None, 'evidence': evidence}
+    payload = memories._memory_list_payload(memory)
+    assert payload['capture_confidence'] == capture
+    assert payload['veracity'] == (compute_veracity(evidence) if evidence else None)
+    assert memory['capture_confidence'] is None
+
+
+def test_mcp_confidence_keeps_populated_values_and_uses_first_numeric_evidence():
+    evidence = [{'capture_confidence': None}, {'capture_confidence': 0.65}, {'capture_confidence': 0.8}]
+    assert memories._project_confidence({'evidence': evidence, 'veracity': 0.9}) == {
+        'capture_confidence': 0.65,
+        'veracity': 0.9,
+    }
+    assert memories._project_confidence({'evidence': evidence, 'capture_confidence': 0.2, 'veracity': 0.9}) == {
+        'capture_confidence': 0.2,
+        'veracity': 0.9,
+    }

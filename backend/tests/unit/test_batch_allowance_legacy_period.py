@@ -186,6 +186,17 @@ def test_legacy_unit_is_admitted_without_the_current_month_allowance(monkeypatch
     assert reservations.calls == [('batch_gpu', '2026-10')]
 
 
+@pytest.mark.parametrize('stamp', [None, '2026-11'])
+def test_idle_gpu_seal_preserves_only_preexisting_legacy_stamp(monkeypatch, stamp):
+    store, receipt, _, _, _ = setup_admission(monkeypatch, NOV_ENQUEUE)
+    job = store.rows['jobs', 'segment']
+    job['idle_backlog'] = {'period': '2026-10'}
+    if stamp:
+        job[FIELD] = stamp
+    assert receipt()['allowed'] == ['segment']
+    assert store.rows['jobs', 'segment'].get(FIELD) == stamp
+
+
 def test_new_unit_keeps_the_current_month_allowance_check(monkeypatch):
     store, receipt, funded, _, reservations = setup_admission(monkeypatch, DEC_ENQUEUE)
     assert receipt()['held_reason'] == {'segment': 'allowance_exhausted'}
@@ -290,6 +301,47 @@ def test_projection_splits_a_mixed_month_binding_by_capture_month(monkeypatch):
         if path[0] != 'hourly_usage'
     }
     assert sorted(monthly.values()) == [30, 30, 60] and len(monthly) == 3
+
+
+@pytest.mark.parametrize('also_idle', [False, True])
+def test_projection_legacy_idle_and_ordinary_months(monkeypatch, also_idle):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv(SWITCH, 'off')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    legacy = {**LEGACY, FIELD: '2026-11'}
+    if also_idle:
+        legacy['idle_backlog'] = {'period': '2026-10'}
+    store, binding = projection({'legacy': legacy, 'idle': {'idle_backlog': {'period': '2026-10'}}, 'new': FRESH})
+    for sid, seconds in [('legacy', 10.25), ('idle', 20.5), ('new', 30.25)]:
+        store.client.rows['batch_pipeline_dev_results', sid]['projection']['speech_seconds'] = seconds
+    accounting = store.prepare_accounting(binding, DEC_NOW)
+    assert {hour: doc['speech_seconds'].value for hour, doc in accounting['billing_hours'].items()} == {
+        '2026-10-31-23': 21,
+        '2026-11-30-23': 10,
+        '2026-12-01-06': 30,
+    }
+    assert accounting['billing_delta'] == 61
+    assert accounting['idle_seconds'] == {'2026-10': 20.5}
+    assert accounting['idle_billed'] == {'2026-10': 21}
+
+
+def test_partial_completion_charges_only_speech_added_after_legacy_partial(monkeypatch):
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = projection({'nov': {FIELD: '2026-11'}, 'dec': FRESH})
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    ledger = store.client.rows[ledger_ref.path]
+    ledger.update(job_id=binding.job_id)
+    first = store.prepare_accounting(replace(binding, segment_ids=('nov',)), DEC_NOW, held=True)
+    assert first['nonidle_periods'] == {'2026-11': 30}
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger, binding, first, 30, DEC_NOW)
+    ledger.update(tx.update.call_args.args[1], status=BATCH_PARTIAL_STATUS)
+    followup = store.prepare_accounting(binding, DEC_NOW)
+    assert set(followup['billing_hours']) == {'2026-12-01-06'}
+    assert followup['billing_delta'] == 30
 
 
 # --- provider-STT route ---------------------------------------------------------------------------
