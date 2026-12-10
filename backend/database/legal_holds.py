@@ -773,6 +773,10 @@ def _mark_remote_erasure_transaction(
             raise DestructiveGateTakeover("an unresolved remote erasure still holds the gate")
         if gate.get("remote_unit") != unit:
             return  # Only a unit's own mark is cleared; another unit's stays for its settlement.
+        if gate.get("remote_recovery_claim") or gate.get("remote_recovery_reason"):
+            # Recovery has claimed (or tried) this unit and may have its own request out: only a
+            # claimed settlement clears it now, so the gate stays held.
+            raise DestructiveGateTakeover("remote erasure is already under recovery")
     identity = {}
     if unit is not None or "remote_unit" in gate:
         # Identified units (journal erasure) let recovery claim and settle one exact unit.
@@ -780,6 +784,7 @@ def _mark_remote_erasure_transaction(
             "remote_unit": unit if inflight else None,
             "remote_recovery_claim": None,
             "remote_recovery_claimed_at": None,
+            "remote_recovery_reason": None,
         }
     transaction.set(
         gate_ref,

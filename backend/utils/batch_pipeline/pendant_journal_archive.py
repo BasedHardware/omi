@@ -188,6 +188,34 @@ def fence_late_creation(bucket, intent: ObjectLocator, *, timeout=10, deadline=N
     return generation
 
 
+def _list_versions(bucket, path, *, limit, timeout, deadline):
+    """Up to ``limit`` versions of ``path``, one page request at a time, each capped by ``deadline``.
+
+    The SDK iterator fixes one timeout for every page it fetches; paging by token re-checks the
+    deadline before each request instead.
+    """
+    found, token = [], None
+    while len(found) < limit:
+        page_kwargs = {'page_token': token} if token else {}
+        listing = bucket.list_blobs(
+            prefix=path,
+            versions=True,
+            max_results=limit - len(found),
+            timeout=call_timeout(timeout, deadline),
+            retry=None,
+            **page_kwargs,
+        )
+        pages = getattr(listing, 'pages', None)
+        if pages is None:  # local and fake buckets return the whole listing
+            found.extend(listing)
+            break
+        found.extend(next(iter(pages), ()))
+        token = getattr(listing, 'next_page_token', None)
+        if not isinstance(token, str) or not token:
+            break
+    return found[:limit]
+
+
 def erase_versions(bucket, intent: ObjectLocator, *, limit=16, timeout=10, deadline=None):
     """Erase obsolete versions after fencing late creation. Return False if another page is needed.
 
@@ -201,9 +229,7 @@ def erase_versions(bucket, intent: ObjectLocator, *, limit=16, timeout=10, deadl
         raise ValueError('invalid erase page size')
     marker = fence_late_creation(bucket, intent, timeout=timeout, deadline=deadline)
     seen = 0
-    for item in bucket.list_blobs(
-        prefix=intent.path, versions=True, max_results=limit + 1, timeout=call_timeout(timeout, deadline), retry=None
-    ):
+    for item in _list_versions(bucket, intent.path, limit=limit + 1, timeout=timeout, deadline=deadline):
         if item.name != intent.path:
             raise ValueError('unexpected object sharing the intent prefix')
         generation = int(item.generation or 0)

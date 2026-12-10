@@ -821,3 +821,92 @@ def test_an_expired_replay_cannot_settle_or_release_after_a_new_claim(gates):
     )
     gate = gates.docs[GATE]
     assert gate['state'] == 'running' and gate['remote_inflight'] is True and gate['remote_recovery_claim'] == 'B'
+
+
+# --- fix-check on 50d9e7a: paging, the protected-share probe, and a late live clear under recovery ---
+
+
+class _Listing:
+    def __init__(self, page, token):
+        self.pages, self.next_page_token = iter([page]), token
+
+
+class _PagedBucket(_Bucket):
+    """Real SDK shape: one request per page, each page possibly short or empty with a next token."""
+
+    def __init__(self, clock, cost, pages):
+        super().__init__(clock, cost, 0)
+        self.pages = pages  # list of (items, next_token) keyed by the token that requests them
+
+    def list_blobs(self, *, prefix, versions, max_results, timeout, retry, page_token=None):
+        assert retry is None
+        self.calls.append(('list', timeout))
+        self.clock.now += self.cost
+        items, token = self.pages[page_token]
+        return _Listing([SimpleNamespace(name=prefix, generation=g) for g in items][:max_results], token)
+
+
+def test_listing_pages_one_capped_request_at_a_time(monkeypatch):
+    from utils.batch_pipeline import pendant_journal_archive as archive
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(archive.time, 'monotonic', lambda: clock.now)
+    pages = {None: ([], 'p2'), 'p2': ([1], 'p3'), 'p3': ([], 'p4'), 'p4': ([2, 3], None)}
+    bucket = _PagedBucket(clock, cost=1.0, pages=pages)
+    found = archive._list_versions(bucket, 'x', limit=5, timeout=5, deadline=100.0)
+    assert [item.generation for item in found] == [1, 2, 3] and len(bucket.calls) == 4
+    # Endless empty pages stop at the deadline: every request is capped and none is sent after it.
+    endless = {None: ([], 'n'), 'n': ([], 'n')}
+    bucket = _PagedBucket(clock, cost=2.0, pages=endless)
+    start = clock.now
+    with pytest.raises(archive.ErasureDeadlineReached):
+        archive._list_versions(bucket, 'x', limit=5, timeout=5, deadline=start + 7.0)
+    at = start
+    for name, timeout in bucket.calls:
+        assert 0 < timeout <= min(5, start + 7.0 - at)
+        at += 2.0
+
+
+def test_listing_stops_on_a_mock_like_token():
+    from utils.batch_pipeline import pendant_journal_archive as archive
+
+    listing = SimpleNamespace(pages=iter([[]]), next_page_token=object())
+    bucket = SimpleNamespace(list_blobs=lambda **k: listing)
+    assert archive._list_versions(bucket, 'x', limit=3, timeout=5, deadline=None) == []
+
+
+@pytest.mark.parametrize('probe', ['check_journal', '_check_journal_generation'])
+def test_unit_privacy_probe_refuses_a_revoked_journal_generation(probe):
+    # _prefer_protected, unit_anchor, stage_in_transaction and source fallback all probe through it.
+    from database.batch_pipeline_policy import check_unit_privacy
+
+    seen = []
+
+    def journal(uid, generation):
+        seen.append(generation)
+        raise BatchPrivacyBlocked('recording_privacy_changed')
+
+    tx = SimpleNamespace(check_privacy=lambda *a: 0, **{probe: journal})
+    with pytest.raises(BatchPrivacyBlocked):
+        check_unit_privacy(tx, {'owner_id': UID, 'conversation_id': 'c1', 'journal_generation': 5})
+    check_unit_privacy(tx, {'owner_id': UID, 'conversation_id': 'c1'})  # no journal read
+    check_unit_privacy(SimpleNamespace(check_privacy=lambda *a: 0), {'owner_id': UID, 'journal_generation': 5})
+    assert seen == [5]
+
+
+@pytest.mark.parametrize(
+    'recovery', [{'remote_recovery_claim': 'B'}, {'remote_recovery_reason': 'unavailable'}], ids=['claimed', 'tried']
+)
+def test_a_late_live_unit_never_clears_a_mark_under_recovery(gates, recovery):
+    _seed(gates, unit='u1', age=erasure._STUCK_SECONDS + 1, **recovery)
+    with pytest.raises(legal_holds.DestructiveGateTakeover):
+        _mark(gates, False, unit='u1')
+    gate = gates.docs[GATE]
+    assert gate['remote_inflight'] is True and gate['remote_unit'] == 'u1'
+
+
+def test_a_new_unit_never_inherits_an_earlier_recovery_reason(gates):
+    _seed(gates, unit=None, age=1, remote_recovery_reason='incomplete')
+    gates.docs[GATE]['remote_inflight'] = False
+    _mark(gates, True, unit='u2', target=ARCHIVE)
+    assert gates.docs[GATE]['remote_unit'] == 'u2' and gates.docs[GATE]['remote_recovery_reason'] is None
