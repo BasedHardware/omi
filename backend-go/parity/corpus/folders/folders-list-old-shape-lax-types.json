@@ -1,0 +1,76 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-list-old-shape-lax-types",
+ "rules": [
+  "folders.old-shape"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1/folders/folder-lax": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-lax"
+     },
+     "name": {
+      "stringValue": "Folder folder-lax"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "doubleValue": 3.0
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "integerValue": "1"
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "stringValue": "2"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/folders",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

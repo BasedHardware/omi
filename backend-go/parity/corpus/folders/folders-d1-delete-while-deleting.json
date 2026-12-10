@@ -1,0 +1,193 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-d1-delete-while-deleting",
+ "rules": [
+  "D1"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1/folders/folder-a": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-a"
+     },
+     "name": {
+      "stringValue": "Folder folder-a"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "0"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-1/folders/folder-b": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-b"
+     },
+     "name": {
+      "stringValue": "Folder folder-b"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "1"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-1/conversations/conv-1": {
+    "fields": {
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "started_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "finished_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "language": {
+      "stringValue": "en"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "title": {
+         "stringValue": "Synthetic conv-1"
+        },
+        "overview": {
+         "stringValue": "A synthetic overview."
+        },
+        "emoji": {
+         "stringValue": "🧠"
+        },
+        "category": {
+         "stringValue": "work"
+        },
+        "action_items": {
+         "arrayValue": {
+          "values": []
+         }
+        },
+        "events": {
+         "arrayValue": {
+          "values": []
+         }
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "folder_id": {
+      "stringValue": "folder-a"
+     }
+    }
+   },
+   "account_deletions/uid-test-1": {
+    "fields": {
+     "wipe_status": {
+      "stringValue": "wiping"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "DELETE",
+  "path": "/v1/folders/folder-a",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
