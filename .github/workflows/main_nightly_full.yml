@@ -1,6 +1,6 @@
 name: Main Nightly Full
 
-# All path-filtered PR test workflows, using their own runners, commands and caps.
+# PR test workflows and backend slow timing tests use their own runners, commands and caps.
 # main.yml is issue sync and intentionally absent. Deploy/release/live-eval and
 # firmware workflows are outside this offline test run. No secrets are inherited.
 on:
@@ -63,8 +63,15 @@ jobs:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
     permissions:
       contents: read
-      actions: read
+      # Permission ceiling for the merge-group-only cancel jobs in the callee.
+      actions: write
       issues: write
+
+  backend-slow-timing-tests:
+    needs: source
+    uses: ./.github/workflows/backend-slow-timing-tests.yml
+    with:
+      nightly_main_sha: ${{ needs.source.outputs.main_sha }}
 
   backend-unit-tests:
     needs: source
@@ -77,6 +84,11 @@ jobs:
     uses: ./.github/workflows/backend-go-checks.yml
     with:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: read
 
   desktop-backend-contracts:
     needs: source
@@ -97,7 +109,8 @@ jobs:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
     permissions:
       contents: read
-      actions: read
+      # Permission ceiling for the merge-group-only cancel jobs in the callee.
+      actions: write
       issues: write
 
   desktop-windows-ci:
@@ -207,6 +220,7 @@ jobs:
       - backend-emulator-proofs
       - backend-go-checks
       - backend-hermetic-e2e
+      - backend-slow-timing-tests
       - backend-unit-tests
       - desktop-backend-contracts
       - desktop-checks

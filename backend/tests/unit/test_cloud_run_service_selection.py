@@ -25,6 +25,8 @@ def step(name):
 def render(script):
     values = {
         'inputs.project_id': 'based-hardware',
+        'steps.selected-sync-workers.outputs.count': '',
+        'steps.selected-sync-workers.outputs.revision_max': '60',
         'inputs.admitted_sha': 'a' * 40,
         'inputs.region': 'us-central1',
         'inputs.runtime_env': 'prod',
@@ -92,6 +94,84 @@ print(json.dumps({'metadata': {'name': n, 'labels': {'serving.knative.dev/servic
     assert all(n.removesuffix('-aabbccd-17-1') in selected(service) for n in seen)
     if stamp == 'a' * 40:
         assert seen == [s + '-aabbccd-17-1' for s in selected(service)]
+
+
+@pytest.mark.parametrize(('setting', 'expected'), [(None, '1'), ('1', '1'), ('2', '2'), ('3', None)])
+def test_selected_sync_reads_the_exact_revisions_ingress_worker_count(setting, expected):
+    name = 'backend-sync-incumbent'
+    key = 'OMI_BACKEND_SYNC_WORKERS'
+    revision = {
+        'metadata': {'name': name, 'labels': {'serving.knative.dev/service': 'backend-sync'}},
+        'spec': {
+            'containers': [
+                {'env': [{'name': key, 'value': '2'}]},
+                {
+                    'ports': [{'containerPort': 8080}],
+                    'env': [] if setting is None else [{'name': key, 'value': setting}],
+                },
+            ]
+        },
+    }
+    script = ROOT / 'backend/scripts/selected_sync_workers.py'
+    result = subprocess.run(['python3', '-I', script, name], input=json.dumps(revision), capture_output=True, text=True)
+    assert (result.returncode == 0) == (expected is not None)
+    assert result.stdout.strip() == (expected or '')
+
+
+@pytest.mark.parametrize(
+    ('candidate_count', 'cap', 'allowed'), [('1', '60', True), ('2', '60', False), ('1', '80', False)]
+)
+def test_named_sync_refuses_another_worker_count_or_cap(tmp_path, candidate_count, cap, allowed):
+    verify = step('Verify ${{ inputs.service }} release provenance')['run']
+    script = render(verify.replace('${{ steps.selected-sync-workers.outputs.count }}', '1'))
+    fake = tmp_path / 'gcloud'
+    fake.write_text('''#!/usr/bin/env python3
+import json, os, sys
+print(json.dumps({
+    'metadata': {'name': sys.argv[4], 'labels': {'serving.knative.dev/service': 'backend-sync'},
+                 'annotations': {'autoscaling.knative.dev/maxScale': os.environ['CANDIDATE_CAP']}},
+    'spec': {'containers': [
+        {'name': 'collector', 'env': [{'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': '2'}]},
+        {'name': 'app', 'ports': [{'containerPort': 8080}], 'env': [
+            {'name': 'OMI_BACKEND_RELEASE_SHA', 'value': 'a' * 40},
+            {'name': 'OMI_BACKEND_SYNC_WORKERS', 'value': os.environ['CANDIDATE_COUNT']},
+        ]},
+    ]},
+}))
+''')
+    fake.chmod(0o700)
+    env = dict(
+        os.environ,
+        PATH=f'{tmp_path}:{os.environ["PATH"]}',
+        DEPLOY_CONTROL_SCRIPTS=str(ROOT / 'backend/scripts'),
+        SELECTED_CLOUD_RUN_SERVICES='backend-sync',
+        CANDIDATE_COUNT=candidate_count,
+        CANDIDATE_CAP=cap,
+    )
+    result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) == allowed, result.stderr
+    if not allowed:
+        assert ('Sync worker count mismatch' if cap == '60' else 'Sync revision maxScale mismatch') in result.stderr
+
+
+@pytest.mark.parametrize(('donor', 'live', 'expected'), [('60', 80, 60), ('80', 60, 60), (None, 80, 80)])
+def test_named_sync_binds_effective_capacity(donor, live, expected):
+    name = 'backend-sync-donor'
+    doc = {
+        'metadata': {
+            'name': name,
+            'labels': {'serving.knative.dev/service': 'backend-sync'},
+            'annotations': {} if donor is None else {'autoscaling.knative.dev/maxScale': donor},
+        },
+        'spec': {'containers': [{}]},
+    }
+    cmd = ['python3', '-I', ROOT / 'backend/scripts/selected_sync_workers.py', name, '--deployment-max', str(live)]
+    result = subprocess.run(cmd, input=json.dumps(doc), capture_output=True, text=True, check=True)
+    assert result.stdout.splitlines() == [
+        'assignment=OMI_BACKEND_SYNC_WORKERS=1',
+        'count=1',
+        f'revision_max={expected}',
+    ]
 
 
 def test_every_role_explicitly_stamps_the_admitted_source():
@@ -230,6 +310,18 @@ def test_step_census_refuses_an_unclassified_new_step():
         'Verify the split candidate preserves the admitted donor configuration',
     ):
         assert step(name)['if'].startswith("${{ inputs.cloud_run_service == 'backend' &&")
+    # The named Sync release reads its recorded predecessor before staging and verifies the candidate before promotion.
+    workers = step('Read worker count from the admitted Sync revision')
+    assert (
+        workers['if']
+        == "${{ inputs.cloud_run_service == 'backend-sync' && inputs.runtime_env == 'prod' && inputs.selected_split_binding == '' }}"
+    )
+    assert workers['env']['REVISION'] == '${{ inputs.rollback_revision }}'
+    assert (
+        'steps.selected-sync-workers.outputs.assignment'
+        in step('Deploy ${{ inputs.service }}-sync to Cloud Run')['with']['env_vars']
+    )
+    assert 'steps.selected-sync-workers.outputs.count' in step('Verify ${{ inputs.service }} release provenance')['run']
     # Only a completed bound promotion publishes a receipt for its selected service.
     receipt = step('Persist completed bound promotion receipt')
     assert "inputs.selected_split_binding != ''" in receipt['if']
@@ -242,7 +334,7 @@ def test_step_census_refuses_an_unclassified_new_step():
     )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
-        == "7df1aedf4b09b55f07b21fe4e16e2766692e2848a7be6ec19aa29fb602d3ed18"
+        == "6c8daf89d74f06f89c9b15650d6035a0f697e526566f37a67320b04968ca3275"
     )
 
 

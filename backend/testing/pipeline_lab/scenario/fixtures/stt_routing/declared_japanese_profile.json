@@ -3,7 +3,7 @@
   "user": {
     "language": "ja",
     "transcription_preferences": {"single_language_mode": false},
-    "live_stt_language_sessions": [{"en": 4, "ja": 21}, {"ja": 33}, {"en": 17, "ja": 30}]
+    "live_stt_language_sessions_v2": [{"en": 4, "ja": 21}, {"ja": 33}, {"en": 17, "ja": 30}]
   },
   "default_conversation": {},
   "legacy_sync": "dark"

@@ -18,6 +18,9 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
 
 from fastapi import HTTPException
 import stripe
+
+from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
+from database.firestore_read_scope import request_read_budget
 from utils import screen_vector_entitlements
 
 import database.users as users_db
@@ -626,7 +629,14 @@ def is_purchasable_price_id(price_id: str) -> bool:
 
 
 def validate_stripe_price_ids():
-    """Validate configured Stripe price IDs at startup outside the dev environment."""
+    """Check that each configured Stripe price ID resolves, outside the dev environment.
+
+    Operator/test use only. Do not call this at import or startup: every booting container would
+    issue one ``stripe.Price.retrieve`` per configured price, and a fleet-wide Cloud Run rollout
+    exhausts the account's shared Stripe rate limit (429s that also reach user requests). Plan
+    identity comes from the local catalog, and ``/v1/payments/available-plans`` handles Stripe
+    errors per request.
+    """
     if os.getenv('OMI_ENV_STAGE', '').strip().lower() == 'dev':
         record_fallback(
             component='other',
@@ -648,8 +658,8 @@ def validate_stripe_price_ids():
                 stripe.Price.retrieve(price_id)
             except Exception as e:
                 logger.error(
-                    f"STARTUP: Stripe price validation failed for {definition['plan_id']} {interval} "
-                    f"(price_id={price_id}): {sanitize(str(e))} — this plan will be invisible to users"
+                    f"Stripe price validation failed for {definition['plan_id']} {interval} "
+                    f"(price_id={price_id}): {sanitize(str(e))}"
                 )
 
 
@@ -1158,11 +1168,19 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    return _find_active_paid_subscription_for_customer(uid, customer_id)
+
+
+def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
-        subs = stripe.Subscription.list(customer=customer_id, status='active', limit=10)
+        subs = stripe_read(
+            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
+        )
     except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
 
@@ -1846,7 +1864,13 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def reconcile_basic_plan_with_stripe(
+def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
+    if customer_id and isinstance(customer_id, str):
+        users_db.set_stripe_customer_id(uid, customer_id)
+    users_db.update_user_subscription(uid, subscription.model_dump())
+
+
+async def reconcile_basic_plan_with_stripe(
     uid: str, subscription: Subscription | None, *, stripe_snapshot: Optional[Dict[str, Any]] = None
 ) -> Subscription | None:
     """
@@ -1865,11 +1889,19 @@ def reconcile_basic_plan_with_stripe(
     try:
         if subscription.stripe_subscription_id:
             try:
-                stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
-            except Exception as e:
-                logger.warning(
-                    f"[reconcile_basic_plan_with_stripe] Could not retrieve sub {subscription.stripe_subscription_id}: {e}"
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
                 )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
                 stripe_sub = None
             stripe_sub_dict: Optional[Dict[str, Any]] = (
                 stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
@@ -1901,19 +1933,23 @@ def reconcile_basic_plan_with_stripe(
                                 subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
                                 subscription.current_price_id = price_id
                                 subscription.limits = get_plan_limits(plan_type)
-                                customer_id = stripe_sub_dict.get('customer')
-                                if customer_id and isinstance(customer_id, str):
-                                    users_db.set_stripe_customer_id(uid, customer_id)
-                                users_db.update_user_subscription(uid, subscription.model_dump())
+                                await read_billing_db(
+                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
+                                )
                                 return subscription
 
-        active = find_active_paid_subscription_for_user(uid)
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        if not customer_id:
+            return subscription
+        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
         if active:
-            users_db.update_user_subscription(uid, active.model_dump())
+            await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
 
     except Exception as e:
-        # Don't break user flows on reconciliation issues; just log and continue with existing data.
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
         logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
 
     return subscription

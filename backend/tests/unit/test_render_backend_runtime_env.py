@@ -737,6 +737,10 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
         assert env_config['desktop_backend']['env'].get(key) == env_config['cloud_run']['services']['backend'][
             'env'
         ].get(key)
+    # SCA-6184: the database setting reaches desktop-backend only through the manifest pass-through.
+    assert deploy_env.splitlines().count('${{ steps.desktop-expected-env.outputs.firestore_database_env_vars }}') == 1
+    for key in _MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']:
+        assert f'{key}=' not in workflow
 
     literal_project = {'dev': 'based-hardware-dev', 'prod': 'based-hardware'}[env_name]
     for entry in state['services']['desktop-backend']['env']:
@@ -748,7 +752,7 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
         if name in _MODULE['FIRESTORE_READ_RUNTIME_ENV_NAMES']:
             assert '${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}' in workflow
             continue
-        if name in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES']:
+        if name in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES'] + _MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']:
             continue
         if value == literal_project:
             # Supplied to the workflow as ${{ vars.GCP_PROJECT_ID }}.
@@ -773,6 +777,22 @@ def test_desktop_lever_output_tracks_manifest_value_and_escapes_deploy_delimiter
     assert '\n__BACKEND_RUNTIME_ENV_firestore_read_env_vars__\n' in output
     assert 'CONVERSATIONS_V3_STAGE=beta\n' in output
     assert 'CONVERSATIONS_V3_FIRST_APP_BUILD=123\n' in output
+
+
+@pytest.mark.parametrize(
+    'env_name,name', (('prod', 'FIRESTORE_DATABASE_ID'), ('dev', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID'))
+)
+def test_desktop_firestore_database_output_passes_the_manifest_value_through(monkeypatch, tmp_path, env_name, name):
+    """SCA-6184: desktop-backend gets its Firestore database from the manifest, only under its environment's name."""
+    state = tmp_path / 'state.json'
+    monkeypatch.setattr('sys.argv', [str(_SCRIPT), '--env', env_name, '--desktop-state-output', str(state)])
+    assert _MODULE['main']() == 0
+    delimiter = '__BACKEND_RUNTIME_ENV_firestore_database_env_vars__'
+    assert f'firestore_database_env_vars<<{delimiter}\n{name}=omi-uc1\n{delimiter}\n' in _read_workflow_outputs()
+    entries = json.loads(state.read_text())['services']['desktop-backend']['env']
+    assert {'name': name, 'value': 'omi-uc1'} in entries
+    other = set(_MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']) - {name}
+    assert not other & set(_MANIFEST['environments'][env_name]['desktop_backend']['env'])
 
 
 def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_path):
@@ -932,8 +952,15 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
     }
+    # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
+    plugin_transport = {
+        'OMI_PLUGIN_SIGNER_JSON',
+        'OMI_PLUGIN_VERIFY_KEYS',
+        'OMI_PLUGIN_TRANSPORT_JSON',
+    }
     service_baseline = {
         'backend': common
+        | plugin_transport
         | {
             'METRICS_SECRET',
             'LIFECYCLE_EMAIL_SIGNING_SECRET',
@@ -954,10 +981,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'PLAY_ACCOUNT_ID_HMAC_KEY',
         },
         'backend-sync': common
+        | plugin_transport
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
-        'backend-sync-backfill': common,
-        'backend-integration': common | {'POSTHOG_EVENTS_API_KEY'},
-        'backend-projection-pump': common | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-sync-backfill': common | plugin_transport,
+        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-projection-pump': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
     }
     job_baseline = {
         'notifications-job': {
@@ -991,12 +1019,20 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
     # builder runner; the projection pump inherits it from integration.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
+    recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
+    # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
+    batch_step0 = {
+        ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
+        ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
+    }
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older},
+        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older, recovery_dsn}
+        | batch_step0,
         **{
-            ('services', name): {settle_older}
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+            ('services', name): {settle_older, recovery_dsn} | batch_step0
+            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
         },
+        ('services', 'backend-projection-pump'): {settle_older},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):

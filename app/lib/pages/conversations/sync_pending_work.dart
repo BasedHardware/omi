@@ -19,6 +19,7 @@ import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Pending audio at or above this reads as "catching up" on Home instead of a
@@ -41,6 +42,40 @@ String walAttentionLabel(WalSyncDisplayState state, AppLocalizations l, {String?
         },
       _ => l.syncStatusFailed,
     };
+
+/// The status of a recording no upload is running for. "Waiting to sync" promises the app sends it
+/// by itself; with automatic upload [off], a recording on the phone waits for the user's Sync.
+String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? off) =>
+    off != null && wals.any(walWaitsForManualSync) ? l.syncStatusAutoUploadOff : l.syncStatusWaiting;
+
+/// Why automatic upload is off and what sends the recordings, in one line.
+String autoUploadOffLine(AutoUploadOff off, AppLocalizations l) => switch (off) {
+      AutoUploadOff.customStt => l.autoUploadOffCustomStt,
+      AutoUploadOff.autoSyncOff => l.autoUploadOffAutoSync,
+    };
+
+/// That line under the Offline Sync card, only while a recording on the phone waits for a manual
+/// Sync. [off] is `autoUploadOffShown`: the line names the Sync action, so it goes while one runs.
+class AutoUploadOffLine extends StatelessWidget {
+  const AutoUploadOffLine({super.key, required this.wals, required this.off});
+
+  final Iterable<Wal> wals;
+  final AutoUploadOff? off;
+
+  @override
+  Widget build(BuildContext context) {
+    final off = this.off;
+    if (off == null || !wals.any(walWaitsForManualSync)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.sm, OmiSpacing.xxs, 0),
+      child: Text(
+        autoUploadOffLine(off, context.l10n),
+        key: const Key('offline_sync_auto_upload_off'),
+        style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+      ),
+    );
+  }
+}
 
 /// Recordings still on their way to becoming conversations, as Home's pending
 /// row and the On the Way page read them from [SyncProvider].

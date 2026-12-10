@@ -174,17 +174,18 @@ void main() {
       await tester.tap(_button(l10n.continueButton));
       await tester.pumpAndSettle();
 
-      // Step 2: feedback.
+      // Step 2: feedback. An empty field offers only Skip for Now.
       expect(find.text(l10n.tellUsMore), findsOneWidget);
-      _expectReachable(_button(l10n.continueButton));
+      expect(_button(l10n.continueButton), findsNothing);
       _expectReachable(_button(l10n.skipForNow));
       await tester.tap(_button(l10n.skipForNow));
       await tester.pumpAndSettle();
 
-      // Step 3: the retention offer never pushes Cancel off screen.
+      // Step 3: the retention offer never pushes Cancel off screen, and its price stays next to its button.
       expect(find.text(l10n.justAMoment), findsOneWidget);
       _expectReachable(_button(l10n.retentionOfferAccept(50)));
       _expectReachable(_button(l10n.cancelSubscription));
+      _expectOfferTermsAboveStay(tester, l10n);
       await tester.tap(_button(l10n.cancelSubscription));
       await tester.pump();
       await tester.pump(const Duration(seconds: 5));
@@ -211,7 +212,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_button(l10n.continueButton));
       await tester.pumpAndSettle();
-      await tester.tap(_button(l10n.continueButton));
+      await tester.tap(_button(l10n.skipForNow));
       await tester.pumpAndSettle();
 
       _expectReachable(_button(l10n.keepSubscription));
@@ -221,6 +222,39 @@ void main() {
       expect(result, isFalse);
       expect(tester.takeException(), isNull);
     });
+
+    for (final size in [_iphone17Pro, _iphoneSE, _iphoneSE1]) {
+      testWidgets(
+          'cancel offer terms stay whole above Stay, Cancel stays reachable, '
+          '${size.width.toInt()}x${size.height.toInt()} at text scale $scale', (tester) async {
+        await _loadSfPro(tester);
+        final home = await _pumpHost(tester, scale, _proPayer(), size: size);
+        Navigator.of(home).push<bool>(
+            MaterialPageRoute(builder: (_) => CancelSubscriptionFlow(loadOffer: () async => _retentionOffer())));
+        await tester.pumpAndSettle();
+        final l10n = AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
+        final reason = find.text(l10n.cancelReasonTooExpensive);
+        await tester.ensureVisible(reason);
+        await tester.pumpAndSettle();
+        await tester.tap(reason);
+        await tester.pumpAndSettle();
+        await tester.tap(_button(l10n.continueButton));
+        await tester.pumpAndSettle();
+        await tester.tap(_button(l10n.skipForNow));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull, reason: 'layout overflow');
+        _expectOfferTermsAboveStay(tester, l10n);
+        _expectFullLabel(tester, const ValueKey('cancel_stay_offer'), l10n.retentionOfferAccept(50));
+        _expectReachable(_button(l10n.cancelSubscription));
+        expect(find.text(l10n.retentionOfferBody(r'US$15.00', 3)), findsOneWidget);
+        // English fits without shrinking the pinned block, even on the smallest phone.
+        final terms = find.descendant(
+            of: find.byKey(const ValueKey('cancel_retention_offer_terms')), matching: find.byType(Text));
+        expect(tester.getRect(terms).height, closeTo(tester.renderObject<RenderParagraph>(terms).size.height, 0.5),
+            reason: 'the English footer was scaled down');
+      });
+    }
 
     testWidgets('30-day offer pins the card note, renewal terms, price, Claim and No Thanks at text scale $scale',
         (tester) async {
@@ -311,6 +345,61 @@ void main() {
     }
   }
 
+  // Long translations on the smallest phone: the pinned offer terms, Stay and Cancel shrink together, so Cancel
+  // stays whole on screen and one tap still cancels.
+  for (final locale in [const Locale('tl'), const Locale('hu')]) {
+    for (final scale in [2.0, 53 / 17]) {
+      testWidgets('cancel stays whole and tappable at 320x568 in $locale at text scale $scale', (tester) async {
+        await _loadSfPro(tester);
+        final usage = _proPayer();
+        final home = await _pumpHost(tester, scale, usage, size: _iphoneSE1, locale: locale);
+        bool? result;
+        Navigator.of(home)
+            .push<bool>(
+                MaterialPageRoute(builder: (_) => CancelSubscriptionFlow(loadOffer: () async => _retentionOffer())))
+            .then((value) => result = value);
+        await tester.pumpAndSettle();
+        final l10n = AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
+        final reason = find.text(l10n.cancelReasonTooExpensive);
+        await tester.ensureVisible(reason);
+        await tester.pumpAndSettle();
+        await tester.tap(reason);
+        await tester.pumpAndSettle();
+        // Steps 1 and 2 may scroll their actions at this size; only the last step is under test.
+        for (final label in [l10n.continueButton, l10n.skipForNow]) {
+          await tester.ensureVisible(_button(label));
+          await tester.pumpAndSettle();
+          await tester.tap(_button(label));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text(l10n.justAMoment), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'layout overflow');
+
+        _expectOfferTermsAboveStay(tester, l10n);
+        _expectFullLabel(tester, const ValueKey('cancel_stay_offer'), l10n.retentionOfferAccept(50));
+        final cancel = _button(l10n.cancelSubscription);
+        final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+        final rect = tester.getRect(cancel);
+        expect(screen.top <= rect.top && rect.bottom <= screen.bottom && 0 <= rect.left && rect.right <= screen.right,
+            isTrue,
+            reason: 'Cancel is drawn at $rect, outside the screen $screen');
+        final label = find.descendant(of: cancel, matching: find.text(l10n.cancelSubscription));
+        expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse);
+        final labelRect = tester.getRect(label);
+        expect(rect.top <= labelRect.top && labelRect.bottom <= rect.bottom, isTrue, reason: 'Cancel label is cut');
+        _expectReachable(cancel);
+
+        await tester.tap(cancel);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(usage.cancelReasons, ['too_expensive']);
+        expect(result, isTrue);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('30-day offer Claim is locked while checkout runs, and a declined charge stays on the sheet',
       (tester) async {
     final home = await _pumpHost(tester, 1.0, _Usage());
@@ -356,6 +445,23 @@ void main() {
     expect(result, isTrue);
     expect(tester.takeException(), isNull);
   });
+}
+
+/// The cancel offer's terms are drawn whole, on screen without scrolling, in primary text on no fill,
+/// directly above the Stay button that takes the offer.
+void _expectOfferTermsAboveStay(WidgetTester tester, AppLocalizations l10n) {
+  final line = find.byKey(const ValueKey('cancel_retention_offer_terms'));
+  final text = find.descendant(of: line, matching: find.byType(Text));
+  final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+  final visible = Rect.fromLTRB(screen.left, screen.top, screen.right, screen.bottom - tester.view.padding.bottom);
+  _expectFullyShown(tester, text, visible, 'the offer terms');
+  expect(tester.widget<Text>(text).style?.color, OmiColors.textPrimary);
+  expect(find.ancestor(of: text, matching: find.byType(DecoratedBox)), findsNothing,
+      reason: 'the offer sits on a slab');
+  final stay = tester.getRect(_button(l10n.retentionOfferAccept(50)));
+  final terms = tester.getRect(text);
+  expect(terms.bottom, lessThanOrEqualTo(stay.top));
+  expect(stay.top - terms.bottom, lessThanOrEqualTo(OmiSpacing.md), reason: 'the offer terms are not next to Stay');
 }
 
 final _sheetScroll = find.byKey(const Key('trial_upsell_scroll'));

@@ -69,6 +69,15 @@ def _driver(
 
 
 _driver(
+    'llm_gateway.gateway.notes_result_sweep.sweep_expired_notes_results',
+    neutrals={'now': NOW},
+    patchers=(lambda _: unittest.mock.patch.dict(os.environ, {'LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED': 'on'}),),
+    profile='maintenance-keyed-notes-payload-expiry',
+    serving=False,
+)
+
+
+_driver(
     'utils.batch_pipeline.record_seal_nojob.discover',
     domains={'after': [None, f'users/{UID}/conversations/record']},
     neutrals={'limit': (128, 'bounds the operator discovery page only')},
@@ -524,14 +533,6 @@ for key, reason in {
 
 def _completed_status_enabled(client):
     return unittest.mock.patch.dict(os.environ, {'SYNC_DURABLE_STATUS_RECONCILIATION': 'true', 'OMI_ENV_STAGE': 'prod'})
-
-
-_driver(
-    'utils.sync.completed_status.get_completed_legacy_status',
-    base={'job_id': 'legacy-job', 'uid': UID, 'job': None},
-    patchers=(_completed_status_enabled,),
-    profile='expired-legacy-handle',
-)
 
 
 _driver(

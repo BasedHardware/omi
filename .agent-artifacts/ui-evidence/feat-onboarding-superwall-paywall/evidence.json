@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-superwall-paywall-yearly.png",
+      "platform": "mobile-ios",
+      "description": "Superwall onboarding paywall (arm superwall), yearly selected",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-superwall-paywall-monthly.png",
+      "platform": "mobile-ios",
+      "description": "Superwall onboarding paywall after tapping Monthly",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-superwall-start-trial-checkout.png",
+      "platform": "mobile-ios",
+      "description": "Start free trial opens Omi's own checkout (offline Stripe stub)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

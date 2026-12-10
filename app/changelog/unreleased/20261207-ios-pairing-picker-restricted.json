@@ -1,0 +1,4 @@
+{
+  "change": "When no Omi is set up yet, the app now frees Bluetooth before it asks to open the pairing window, because holding it could keep the window from opening",
+  "platforms": ["ios"]
+}

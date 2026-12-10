@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"google.golang.org/api/cloudkms/v1"
 	"google.golang.org/api/storage/v1"
@@ -32,12 +33,27 @@ type Reader struct {
 	Docs    *docstore.Store
 	Storage *storage.Service
 	KMS     *cloudkms.Service
+	// ReadTimeout bounds one Read. Zero uses defaultReadTimeout.
+	ReadTimeout time.Duration
+}
+
+// defaultReadTimeout fails a blackhole before a queue lease is the only backstop.
+const defaultReadTimeout = 30 * time.Second
+
+func (r Reader) callCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := r.ReadTimeout
+	if budget <= 0 {
+		budget = defaultReadTimeout
+	}
+	return context.WithTimeout(ctx, budget)
 }
 
 // Read resolves the pointer from a guarded Load for finalization. It checks the
 // conversation and key authority before I/O and again before returning speech.
 // Call it outside the transaction that supplied pointer.
 func (r Reader) Read(ctx context.Context, live docstore.Live, owner, conversation string, pointer map[string]any) ([]json.RawMessage, error) {
+	ctx, cancel := r.callCtx(ctx)
+	defer cancel()
 	if err := live.Err(); err != nil {
 		return nil, err
 	}

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Add internal app-attributed battery measurements and local power tooling without a user-visible change."
+}

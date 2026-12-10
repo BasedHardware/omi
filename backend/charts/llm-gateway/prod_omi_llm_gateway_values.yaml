@@ -57,6 +57,9 @@ ingress:
   tls: []
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
   # proactivity_v2 is served from the Omi flag store, so the gateway no longer reads PostHog.
   - name: OMI_FLAGS_FIRESTORE_PROJECT
     value: "based-hardware"

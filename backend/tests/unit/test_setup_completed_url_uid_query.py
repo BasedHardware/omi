@@ -88,6 +88,7 @@ def _exchange_token(setup_completed_url: str) -> list[str]:
         oauth.AppModel = _ExternalApp
         oauth.is_user_app_enabled = lambda _uid, _app_id: False
         oauth.get_auth_client = lambda: client
+        oauth.get_pinned_delivery_client = lambda: client
         result = asyncio.run(
             oauth.oauth_token(
                 firebase_id_token='token',
@@ -112,3 +113,25 @@ def test_setup_url_with_a_query_gets_uid_as_its_own_param(check):
 @pytest.mark.parametrize('check', [_enable, _exchange_token], ids=['apps-enable', 'oauth-token'])
 def test_setup_url_without_a_query_is_unchanged(check):
     assert check('https://provider.test/status') == ['https://provider.test/status?uid=user-1']
+
+
+@pytest.mark.parametrize('check', [_enable, _exchange_token], ids=['apps-enable', 'oauth-token'])
+@pytest.mark.parametrize('registered', [False, True], ids=['legacy', 'signed'])
+def test_setup_url_replaces_every_stale_uid_before_dispatch(check, registered, monkeypatch):
+    import json
+
+    from testing.plugin_transport_test_keys import config_for
+    from utils.plugin_transport import PluginTransport
+    from utils.plugin_transport_wire import launch_digest
+
+    if registered:
+        for name, value in config_for().items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({'app-1': {'base_url': 'https://app.test'}}))
+    (url,) = check('https://app.test/status?uid=stale&theme=light&%75id=duplicate&theme=')
+    params = httpx.URL(url).params
+    assert params.get_list('uid') == ['user-1']
+    assert params.get_list('theme') == ['light', '']
+    if registered:
+        claims = PluginTransport('app-1', 'https://app.test').decode(params['omi_token'], 'status')
+        assert claims['query_sha256'] == launch_digest(params.multi_items())

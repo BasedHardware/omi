@@ -17,6 +17,11 @@ LIVE_TITLE_STATE = 'v3_live_title_state'
 # Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
 # its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
 END_RECORD = 'v3_end_record'
+# With it: the instant of that End's last live word, kept until stored speech has reached it. The landing
+# that reaches it owes the row one summary pass on the whole stored transcript (end_record.caught_up).
+END_WORDS_UNTIL = 'v3_end_words_until'
+# Only capture times from the bounded live tail. Remove them when every expected speech interval lands.
+END_WORD_TIMES = 'v3_end_word_times'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
 SETTLE_UNTIL_FIELD = 'v3_settle_until'

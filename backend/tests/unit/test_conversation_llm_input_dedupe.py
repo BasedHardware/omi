@@ -665,6 +665,7 @@ def test_key_modes_do_not_read_dependency_metadata_per_call(enabled, monkeypatch
         ('notes-8', 200),
         ('notes-8', 6000),
         ('notes-10', 6000),
+        ('notes-11', 200),
         ('notes-11', 6000),
     ],
 )

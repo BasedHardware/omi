@@ -74,5 +74,8 @@ conversations and sends neither audio nor transcript nor summary.
 `/reprocess` regenerates intelligence from the saved transcript; it does not
 rerun STT. The cloud re-transcription action stays hidden for these recordings.
 Phone energy, thermal behavior, unattended scheduling, phone throughput, and
-long-session conversation boundaries remain unmeasured. Mac benchmark numbers
+long-session conversation boundaries remain unmeasured. Automatic runs wait
+while the phone reports serious thermal pressure, charger or not (see
+`.github/agent-docs/on-device-speech.md`, Heat); how often that happens in the
+field is also unmeasured. Mac benchmark numbers
 are disagreement with cloud, not truth-labelled accuracy.

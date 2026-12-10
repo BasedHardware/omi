@@ -22,7 +22,7 @@ GO_CHECK_PATHS = (
     ".github/workflows/backend-go-checks.yml",
     "backend-go/docs/port-map.yaml",
 )
-GO_CHECK_PREFIXES = ("backend-go/", "backend/testing/finalization_replay/")
+GO_CHECK_PREFIXES = ("backend-go/",)
 
 
 # Use the replay oracle's reviewed normalization for volatile fixture document IDs.

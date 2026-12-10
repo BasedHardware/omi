@@ -75,8 +75,11 @@ class ScriptedGpu:
         return results
 
 
-def new_upload(env, owner: str, sids: tuple[str, ...], capture_at: float) -> None:
-    """One upload of ``sids`` (one unit each, captured back to back), through the route's admission."""
+def new_upload(env, owner: str, sids: tuple[str, ...], capture_at: float, source_key: str | None = None) -> None:
+    """One upload of ``sids`` (one unit each, captured back to back), through the route's admission.
+
+    ``source_key``: the exact-source identity of the audio. Two uploads of one account that name the same
+    key carry the same audio, so the later one is written as an alias of the earlier one's row."""
     binding = ProjectionBinding(
         owner,
         f'job-{uuid4().hex}',
@@ -95,6 +98,7 @@ def new_upload(env, owner: str, sids: tuple[str, ...], capture_at: float) -> Non
             Priority.DEEP,
             conversation_id=chunk_identity(owner, 'omi', DEVICE, False, capture_at + index * UNIT_SECONDS),
             privacy_generation=0,
+            source_reuse_key=source_key,
         )
         for index, sid in enumerate(sids)
     ]
@@ -150,7 +154,7 @@ def wait_parked(env, sid: str, head_wait: float, follower: str, seconds: float =
 def seed(env, queue: Scheduler, plan: dict) -> dict:
     """Accounts and their old stock: units admitted days ago that will never get a result."""
     jobs = env.client.collection(f'{NAMESPACE}_jobs')
-    counts = {'dead': 0, 'aged': 0, 'vendor': 0, 'stuck': 0}
+    counts = {'dead': 0, 'aged': 0, 'vendor': 0, 'stuck': 0, 'stuck_rows': 0}
     for owner in plan['owners']:
         env.client.collection('users').document(owner['id']).set({'data_protection_level': 'standard'})
     for owner in plan['owners']:
@@ -186,15 +190,20 @@ def seed(env, queue: Scheduler, plan: dict) -> dict:
                     )
                 counts[kind] += 1
         elif kind == 'stuck':
-            # Old uploads of two units whose second never finishes: the first is committed (the writing
-            # instances write it) and then stays unfinished, so every scan keeps reading it.
+            # Old uploads of ``units`` units (two unless the account says otherwise) whose last never
+            # finishes: the others are committed (the writing instances write them) and then stay
+            # unfinished, so every scan keeps reading them.
             for index in range(int(owner.get('old', 1))):
-                first, second = f's-{uuid4().hex[:12]}', f'n-{uuid4().hex[:12]}'
-                new_upload(env, uid, (first, second), base + 60.0 * index)
-                leases = lease(queue, [first, second])
-                done = WorkResult(first, f'gs://synthetic/results/{first}#1', 'success')
-                if not queue.complete(done, leases[first].token, time.time()):
-                    raise RuntimeError('seeded unit was not completed')
+                size = max(2, int(owner.get('units', 2)))
+                finished = [f's-{uuid4().hex[:12]}' for _ in range(size - 1)]
+                second = f'n-{uuid4().hex[:12]}'
+                new_upload(env, uid, (*finished, second), base + (60.0 if size == 2 else 600.0) * index)
+                leases = lease(queue, [*finished, second])
+                for first in finished:
+                    done = WorkResult(first, f'gs://synthetic/results/{first}#1', 'success')
+                    if not queue.complete(done, leases[first].token, time.time()):
+                        raise RuntimeError('seeded unit was not completed')
+                    counts['stuck_rows'] += 1
                 jobs.document(second).update(
                     {
                         'state': 'provider_pending',
@@ -220,8 +229,18 @@ def wake_sender(config: dict, sent: dict):
         with urllib.request.urlopen(request, timeout=5) as response:
             return json.loads(response.read())['accepted']
 
+    def routed() -> tuple[str, list[int]]:
+        # The driver can re-route wakes while the world runs (``World.route_wakes``): a file next to ``go``.
+        try:
+            with open(config['go'] + '.wake') as handle:
+                route = json.load(handle)
+            return route.get('mode') or mode, [int(port) for port in route.get('ports') or ports]
+        except (OSError, ValueError):
+            return mode, ports
+
     def send(owner_ids: list[str]) -> int:
         sent['calls'] += 1
+        mode, ports = routed()
         try:
             if mode == 'unreachable':
                 # A loopback port nothing listens on: the connection is refused, as for an endpoint that is down.
@@ -275,6 +294,11 @@ async def main(config: dict) -> None:
     def snapshot() -> dict:
         return {
             **progress,
+            'firestore': {
+                kind: sum(value for name, _, value in samples if name == f'omi_firestore_billed_{kind}_by_origin_total')
+                for samples in [metrics_snapshot()['samples']]
+                for kind in ('reads', 'writes')
+            },
             'seeded': seeded,
             'timers_pending': len(pump._wait_timers),
             'wakes_waiting_to_send': len(sender._pending),
@@ -295,7 +319,8 @@ async def main(config: dict) -> None:
     def admit_one(unit: dict, started: float) -> None:
         for attempt in range(4):
             try:
-                new_upload(env, unit['owner'], (unit['sid'],), started + float(unit['capture']))
+                capture = unit.get('fixed_capture', started + float(unit['capture']))
+                new_upload(env, unit['owner'], (unit['sid'],), capture, unit.get('source_key'))
                 progress['admitted'] += 1
                 return
             except Exception as error:

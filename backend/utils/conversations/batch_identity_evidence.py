@@ -8,17 +8,20 @@ retention extension, whole-pass diarization or transcription is performed.
 
 import hashlib
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
+from google.api_core.exceptions import DeadlineExceeded
 
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
 from utils.speaker_tag_prompts.clips import pcm_to_wav
-from utils.observability.owner_recognition_diagnostics import batch_embedding
+from utils.observability.owner_recognition_diagnostics import batch_embedding, resolver_counts
 
 
 @dataclass
@@ -52,9 +55,31 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     artifacts = batch.artifacts_for(store)
     diagnostics = {}
     failure = batch.UnitFailureContext()
-    references = batch.read_unit_references(store, uid, conversation, units, budget, diagnostics, failure)
+    timings = dict.fromkeys(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'), 0.0)
+
+    @contextmanager
+    def measured(stage):
+        began = time.monotonic()
+        try:
+            yield
+        except Exception:
+            resolver_counts(stop_stage=stage, stop_reason='failed')
+            raise
+        finally:
+            timings[stage] += time.monotonic() - began
+            resolver_counts(**timings)
+
+    resolver_counts(effective_attempt_cap=max_attempts, stop_reason='complete')
+    with measured('reference_read_s'):
+        try:
+            references = batch.read_unit_references(store, uid, conversation, units, budget, diagnostics, failure)
+        except (ArtifactReadLimit, TimeoutError, DeadlineExceeded):
+            reason('read_budget')
+            resolver_counts(stop_stage='reference_read_s', stop_reason='read_budget')
+            return None  # No references passed the complete privacy and ownership check.
     if any(not reference[2].private_cloud_sync_enabled for reference in references.values()):
         reason('private_cloud_disabled')
+        resolver_counts(stop_stage='reference_read_s', stop_reason='private_cloud_disabled')
         raise PermissionError('source privacy forbids durable identity evidence')
     # Whole-unit sharing, erasure, expiry and receipt ownership refusals are
     # intentionally identical to the established reconstruction contract.
@@ -65,20 +90,30 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     used_windows = []
     segments = {s.id: s for s in conversation.transcript_segments}
     try:
-        for item, pcm, words, validate in batch.decode_unit_evidence(
-            uid,
-            conversation,
-            references,
-            store,
-            artifacts,
-            budget,
-            deadline,
-            diagnostics,
-            failure,
-            identity_turns=original_turns,
-        ):
-            if not validate():
-                raise PermissionError('batch evidence changed')
+        decoded = iter(
+            batch.decode_unit_evidence(
+                uid,
+                conversation,
+                references,
+                store,
+                artifacts,
+                budget,
+                deadline,
+                diagnostics,
+                failure,
+                identity_turns=original_turns,
+            )
+        )
+        while True:
+            with measured('artifact_decode_s'):
+                entry = next(decoded, None)
+            if entry is None:
+                break
+            item, pcm, words, validate = entry
+            del entry
+            with measured('revalidation_s'):
+                if not validate():
+                    raise PermissionError('batch evidence changed')
             checks.append(validate)
             unit = item.segment_id
             reference = references[unit]
@@ -155,16 +190,24 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                 # The extractor must skip cached labels, while retaining their
                 # intervals as overlap exclusions. No extra model pass for a hit.
                 missing = [label for label in by_label if label not in hits]
-                allowed = set(missing[: max(0, max_attempts - result.attempted)])
-                payload = voice_centroids.extract(
-                    pcm_to_wav(pcm),
-                    all_turns,
-                    item.capture_at,
-                    embed,
-                    execution_deadline=deadline,
-                    exclude_labels={turn['speaker'] for turn in all_turns} - allowed,
-                    measured_windows=measured_windows,
-                )
+
+                # Under the attempt cap, embed the labels holding the most proven word speech.
+                def speech(label):
+                    return sum(w['timestamp'][1] - w['timestamp'][0] for w in by_label[label][0])
+
+                allowed = set(longest_first(missing, speech)[: max(0, max_attempts - result.attempted)])
+                if len(allowed) < len(missing):
+                    resolver_counts(stop_reason='max_embeddings')
+                with measured('embedding_s'):
+                    payload = voice_centroids.extract(
+                        pcm_to_wav(pcm),
+                        all_turns,
+                        item.capture_at,
+                        embed,
+                        execution_deadline=deadline,
+                        exclude_labels={turn['speaker'] for turn in all_turns} - allowed,
+                        measured_windows=measured_windows,
+                    )
                 for row in payload['labels']:
                     label = row['label']
                     vector = np.asarray(row['vector'], dtype=np.float32)
@@ -212,15 +255,17 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                     seconds -= assigned
             for refusal in set(diagnostics.values()):
                 reason(refusal)
-    except (ArtifactReadLimit, TimeoutError):
+    except (ArtifactReadLimit, TimeoutError, DeadlineExceeded):
         # A bounded partial result can still qualify earlier proven units.
         # No retry or playback extraction is added within this invocation.
         reason('read_budget')
+        resolver_counts(stop_reason='read_budget')
 
     def revalidate():
-        for check in checks:
-            if not check():
-                raise PermissionError('batch evidence changed')
+        with measured('revalidation_s'):
+            for check in checks:
+                if not check():
+                    raise PermissionError('batch evidence changed')
 
     revalidate()
     for key in list(cache):

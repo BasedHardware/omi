@@ -21,7 +21,7 @@ func (s Store) Absorb(ctx context.Context, g queue.Guarded, claim finalization.C
 	if plan.SurvivorID == "" || plan.SurvivorID == claim.Intent.Ref.ID {
 		return result, finalization.ErrInvalid
 	}
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, _ docstore.Ref, job document, now time.Time) error {
+	err := s.withJob(ctx, g, claim, "smart_absorb", func(tx *docstore.Tx, _ jobTarget, job document, now time.Time, _ boundReader) error {
 		if !owns(job, claim) || !field[time.Time](job, "lease_expires_at").After(now) || field[string](job, "fanout_status") != "pending" {
 			return queue.ErrLease
 		}
@@ -150,6 +150,7 @@ func (s Store) absorbTargetPatch(rows absorbRows, donorRef finalization.Ref, ids
 		return nil, finalization.SmartAbsorbResult{}, err
 	}
 	patch := document{"transcript_segments": cut.value, "transcript_segments_compressed": cut.compressed,
+		"home_list_transcript": nil, "home_list_transcript_source_version": nil,
 		"finished_at": field[time.Time](donor, "finished_at"), "has_content": true,
 		"sync_content_revision": rev + 1, "sync_merged_from": ids, "smart_merge": state}
 	if field[string](target, "data_protection_level") == "standard" && field[string](donor, "data_protection_level") == "enhanced" {

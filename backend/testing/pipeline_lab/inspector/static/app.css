@@ -645,3 +645,10 @@ ul.highlights { padding-left: 18px; margin: 6px 0 0; }
 .cell { grid-template-columns: minmax(0, 1fr); }
 .cell > * { min-width: 0; }
 .c-top { overflow: hidden; }
+
+.quality { margin-block: .65rem; padding: .65rem 1rem; }
+.quality summary { cursor: pointer; font-weight: 600; }
+.quality dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .35rem 1.5rem; }
+.quality dl div { display: flex; justify-content: space-between; gap: .7rem; }
+.quality dd { margin: 0; }
+.quality summary .chip { margin-inline-start: .55rem; }

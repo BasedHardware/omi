@@ -211,3 +211,161 @@ The November 15 stock drain adds independent hash partitions, continuous fresh
 priority and newest-first refills. Production placement/resources, the separate
 repair image pin, read/capacity estimates and exact target-only patch/rollback
 commands are in [the stock-drain change note](../../docs/listen_pusher_pipeline/changes/2026-11-15-sharded-seal-stock-drain.md).
+
+## Temporary playback projection repair
+
+The production batch worker chart schedules the projection consumer and its
+depth census separately from seal repair. Enable the one-off terminal-marker
+sweep with `recordProjectionRebuild.sweepEnabled` after the consumer is serving.
+It walks a fixed cohort by marker ID and ends when it reaches the end of the
+range. `PUSHER_PROJECTION_DEBT_DURABLE_ENABLED=false` stops projection job work.
+Set `recordProjectionRebuild.enabled=false` to remove the standalone jobs and
+their scrape target when the queue retires.
+
+## SCA-6848 jobs-only projection cutover
+
+The release operator uses the pinned chart as a renderer. This packet creates
+only `record-projection-consume`, `record-projection-census`, and their
+`record-projection-rebuild` PodMonitoring. It patches the existing
+`record-seal-repair` CronJob in place, taking its new image and standalone flag
+from the chart while preserving its live job policy. The C2 sweep stays disabled.
+This route leaves the worker Helm revision and its GPU HPA, primary, fallback,
+seal-worker and seal-sweeper specs outside the write set. Serialize under the
+production batch-pipeline-worker release lock. The standard full-chart route
+requires separate reconciliation before it can take over these resources.
+
+Use `prod-omi-backend` on the production GKE context. Verify the HPA is 6–12,
+the four protected workload specs match intake, and the three new names and
+the C2 sweep CronJob are absent. Resolve both explicit `repository@sha256:…`
+bindings from the release receipts. The repair image must contain the
+`RECORD_PROJECTION_STANDALONE` handoff. The projection image must contain the
+consumer and census entrypoint. Confirm eligibility, index readiness, holds
+and leases through the release gate. Keep the packet private because it carries
+the live repair policy.
+
+```bash
+set -euo pipefail
+umask 077
+stage=$(mktemp -d)
+ns=prod-omi-backend
+tool=backend/deploy/record-seal-repair/render_projection_cutover.py
+packet="$stage/packet"
+kubectl -n "$ns" get cronjob record-seal-repair -o json > "$stage/intake.json"
+python3 "$tool" prepare --intake "$stage/intake.json" --repair-image "$repair_image" \
+  --projection-image "$projection_image" --out "$packet"
+
+kubectl -n "$ns" patch cronjob record-seal-repair --type=json \
+  --patch-file "$packet/repair-forward.json" --dry-run=server -o json > "$stage/forward-admitted.json"
+jq -e --slurpfile receipt "$packet/receipt.json" '.spec == $receipt[0].after' "$stage/forward-admitted.json"
+kubectl -n "$ns" patch cronjob record-seal-repair --type=json \
+  --patch-file "$packet/repair-roundtrip.json" --dry-run=server -o json > "$stage/restore-admitted.json"
+jq -e --slurpfile receipt "$packet/receipt.json" '.spec == $receipt[0].before' "$stage/restore-admitted.json"
+
+for name in record-projection-rebuild record-projection-census record-projection-consume; do
+  kubectl -n "$ns" create -f "$packet/$name.json" --dry-run=server -o name
+done
+```
+
+The round trip tests restoring the entire intake repair spec on the API server
+in one request. The exact delete requests below need existing object identities.
+Rehearse those requests against matching disposable resources in a rehearsal
+environment before approval. A create dry-run alone does not test deletion.
+
+After approval, create the PodMonitoring and both CronJobs from the packet,
+using `kubectl create` so a name collision fails. Apply the guarded repair
+forward patch only after all three creates succeed. Record which creates
+succeeded. Existing repair Jobs keep their original spec and may finish their
+inline prepass. Wait for those Jobs to finish before attributing a scheduled
+pass to the standalone consumer. Compare the protected workloads to intake and
+retain the receipt until the rollback window closes.
+
+### Exact inverse
+
+Prepare the inverse for the new objects that were actually created, with fresh
+GETs. Delete the consumer and census first using foreground propagation and
+wait until their Jobs and Pods are gone. Then delete their PodMonitoring.
+The rollback generator checks the packet marker and emits UID and
+resourceVersion preconditions. If a delete races with a status update, re-read
+the same object and regenerate its DeleteOptions. Stop on a marker mismatch.
+
+Use the following helper in the disposable rehearsal shell, with the
+rehearsal packet and scratch directory from preparation.
+
+```bash
+prepare_projection_delete() {
+  local kind=$1 name=$2
+  kubectl -n "$ns" get "$kind" "$name" -o json > "$stage/current.json" || return
+  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
+    --out "$packet/delete-$name.json"
+}
+```
+
+For rehearsal, run this block only on the isolated disposable API server.
+Use a bare URI and put the dry-run directive in the DeleteOptions body.
+Verify that each fixture still has the same UID and resourceVersion and has
+no deletion timestamp or foreground-deletion finalizer.
+
+```bash
+for target in \
+  'cronjob record-projection-consume /apis/batch/v1' \
+  'cronjob record-projection-census /apis/batch/v1' \
+  'podmonitoring record-projection-rebuild /apis/monitoring.googleapis.com/v1'; do
+  read -r kind name api <<< "$target"
+  prepare_projection_delete "$kind" "$name"
+  uri="$api/namespaces/$ns/${kind}s/$name"
+  jq '.dryRun = ["All"]' "$packet/delete-$name.json" > "$packet/rehearse-delete-$name.json"
+  kubectl delete --raw "$uri" -f "$packet/rehearse-delete-$name.json"
+done
+```
+
+For an approved rollback, start a fresh Bash shell at the repository root.
+Enter the absolute path to the original cutover packet and the context named
+in the rollback authorization. Run the entire block in that shell. For a
+partially applied cutover, omit entries for resources that were never created.
+Each DELETE uses fresh guarded options written to a new private scratch
+directory. A failed GET, generation, DELETE, or wait exits the rollback shell
+before it touches any later target.
+
+```bash
+set -euo pipefail
+umask 077
+ns=prod-omi-backend
+tool=backend/deploy/record-seal-repair/render_projection_cutover.py
+read -r -p 'Original cutover packet directory: ' packet
+read -r -p 'Authorized Kubernetes context: ' context
+test -n "$context" && test "${packet:0:1}" = / &&
+  test -r "$packet/receipt.json" && test -r "$tool" || exit 1
+stage=$(mktemp -d)
+
+for target in \
+  'cronjob record-projection-consume /apis/batch/v1' \
+  'cronjob record-projection-census /apis/batch/v1' \
+  'podmonitoring record-projection-rebuild /apis/monitoring.googleapis.com/v1'; do
+  read -r kind name api <<< "$target"
+  kubectl --context "$context" -n "$ns" get "$kind" "$name" -o json > "$stage/current.json" || exit 1
+  options="$stage/delete-$name.json"
+  python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
+    --out "$options" || exit 1
+  uri="$api/namespaces/$ns/${kind}s/$name"
+  kubectl --context "$context" delete --raw "$uri" -f "$options" || exit 1
+  kubectl --context "$context" -n "$ns" wait --for=delete "$kind/$name" --timeout=120s || exit 1
+done
+```
+
+If the repair forward patch took effect, generate the guarded inverse below
+in the same rollback shell. If repair already
+matches the receipt's intake spec, it needs no patch.
+
+```bash
+kubectl --context "$context" -n "$ns" get cronjob record-seal-repair -o json > "$stage/current.json"
+python3 "$tool" rollback --receipt "$packet/receipt.json" --current "$stage/current.json" \
+  --out "$packet/repair-inverse.json"
+kubectl --context "$context" -n "$ns" patch cronjob record-seal-repair --type=json \
+  --patch-file "$packet/repair-inverse.json" --dry-run=server -o json > "$stage/restore-admitted.json"
+jq -e --slurpfile receipt "$packet/receipt.json" '.spec == $receipt[0].before' "$stage/restore-admitted.json"
+```
+
+Apply the admitted inverse patch without `--dry-run=server` and verify the
+full repair spec equals intake, including the exact backend digest. Verify the
+three new resources are gone and the HPA and four protected specs still match
+intake. Do not use a Helm revision rollback for this packet.

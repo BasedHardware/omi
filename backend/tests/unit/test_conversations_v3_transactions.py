@@ -4,6 +4,7 @@ from database import conversations_v3_leases as leases
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 
 from database import conversations_v3_processing as writers
+from database import summary_auto_retry_arm
 
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
@@ -13,7 +14,7 @@ import importlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.cloud import firestore
 
 
@@ -916,6 +917,35 @@ def test_projection_partitions_bytes_and_keeps_pending_until_last_batch(
     assert len(strict.rows[R]['claims']) == 128
 
 
+def test_committed_outline_failures_arm_the_automatic_summary_retry(strict, monkeypatch):
+    """SCA-6950: outline failures are the largest retryable cohort; transcription failures never arm."""
+    strict.rows[R] = {'id': 'r', 'recording': True, 'v3_pending': True, 'status': 'completed'}
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    rows = [
+        {
+            'id': cid,
+            'started_at': AT,
+            'finished_at': AT,
+            'v3_recording_ids': ['r'],
+            'transcript_segments': [{'text': 'hello there'}],
+            **writers.failure_patch(reason=reason),
+        }
+        for cid, reason in (('outline', 'outline'), ('transcription', 'transcription'))
+    ]
+    armed = []
+
+    def arm(uid, row, *, firestore_client=None):
+        if summary_auto_retry_arm.v3_armable(row, row):
+            armed.append((uid, row['id']))
+        return True
+
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', arm)
+    store.commit_projection(
+        'synthetic', token, {'r': {**strict.rows[R], '_v3_revision': 1}}, {}, rows, [], firestore_client=strict
+    )
+    assert armed == [('synthetic', 'outline')]
+
+
 def test_terminal_failure_metric_failure_does_not_stop_later_projection_batches(strict, monkeypatch):
     strict.rows[R] = {'id': 'r', 'recording': True, 'v3_pending': True, 'status': 'completed'}
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
@@ -1605,6 +1635,34 @@ def test_open_can_promote_summary_only_until_background_result_returns(strict):
     assert leases.acquire(uid, key, promote_llm=True, firestore_client=strict) is not None
     with pytest.raises(store.Conflict, match='lease_lost'):
         leases.mark_llm_preemptible(uid, key, token, False, firestore_client=strict)
+
+
+@pytest.mark.parametrize('failures', [1, 3])
+def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch, failures):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    attempts = []
+
+    def transactional(body):
+        def run(tx):
+            attempts.append(tx)
+            if len(attempts) <= failures:
+                raise InvalidArgument('The referenced transaction has expired or is no longer valid.')
+            return body(tx)
+
+        return run
+
+    monkeypatch.setattr(leases.firestore, 'transactional', transactional)
+    if failures == 3:
+        with pytest.raises(FirestoreContentionExhausted):
+            leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert 'llm_preemptible' not in strict.rows[L]
+        assert len(attempts) == 3
+    else:
+        leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert strict.rows[L]['llm_preemptible'] is True
+        assert len(attempts) == 2
+    assert len({id(tx) for tx in attempts}) == len(attempts)
 
 
 @pytest.mark.asyncio

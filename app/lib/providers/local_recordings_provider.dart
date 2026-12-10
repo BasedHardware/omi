@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:share_plus/share_plus.dart' show ShareResultStatus;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -256,6 +257,18 @@ class LocalRecordingsProvider extends ChangeNotifier {
     } catch (e) {
       Logger.error('LocalRecordings: share failed for ${r.fileName}: $e');
     }
+  }
+
+  /// Saves the audio of [recordings] as WAV files through one system share sheet (Save to Files on
+  /// iOS). Reads only: the recordings, their WALs and their custody stay as they were. Throws when
+  /// none of them has audio on this phone or a WAV cannot be built.
+  Future<ShareResultStatus> saveAudio(List<LocalRecording> recordings) async {
+    final wals = [
+      for (final r in recordings)
+        if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
+    ];
+    if (wals.isEmpty) throw StateError('No audio on this phone to save');
+    return _audio.shareWalsAsAudio(wals);
   }
 
   Future<void> seekTo(Duration position) => _audio.seekToPosition(position);

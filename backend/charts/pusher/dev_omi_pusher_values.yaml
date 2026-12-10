@@ -117,6 +117,9 @@ envFrom:
 runtimeConfigMapName: dev-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID
+    value: "omi-uc1"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -177,6 +180,8 @@ env:
     value: "on"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
   - name: PUSHER_CREATOR_FILTER_FIRST
     value: "true"
   - name: BATCH_READY_COUNT_CAP_ENABLED

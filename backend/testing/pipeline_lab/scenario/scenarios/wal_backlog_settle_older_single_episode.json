@@ -1,0 +1,133 @@
+{
+  "name": "wal_backlog_settle_older_single_episode",
+  "description": "Three chunks of an older WAL backlog should settle as one episode without absorbing the recent capture.",
+  "origins": [
+    {
+      "id": "Device",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Newer",
+      "origin": "Device",
+      "audio": [
+        2220,
+        2520
+      ],
+      "transcript_at": 2535,
+      "speech": [
+        {
+          "fill": [
+            2221,
+            2519
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "First",
+      "origin": "Device",
+      "audio": [
+        0,
+        100
+      ],
+      "arrives_at": 2695,
+      "speech": [
+        {
+          "fill": [
+            1,
+            99
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Second",
+      "origin": "Device",
+      "audio": [
+        165,
+        265
+      ],
+      "arrives_at": 2765,
+      "speech": [
+        {
+          "fill": [
+            166,
+            264
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Third",
+      "origin": "Device",
+      "audio": [
+        326,
+        426
+      ],
+      "arrives_at": 2840,
+      "speech": [
+        {
+          "fill": [
+            327,
+            425
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "conversation_of": "Third",
+      "label": "older_single_episode",
+      "recordings": [
+        "First",
+        "Second",
+        "Third"
+      ],
+      "holders": 1,
+      "on_home": true
+    },
+    {
+      "conversation_of": "Newer",
+      "label": "recent_speech_stays_separate",
+      "recordings": [
+        "Newer"
+      ],
+      "holders": 1
+    },
+    {
+      "quality": {
+        "cards_shown_on_home": 2
+      },
+      "label": "no_card_explosion"
+    }
+  ]
+}
