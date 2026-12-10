@@ -354,13 +354,66 @@ def test_plan_change_at_the_rollover_still_releases(discovery, monkeypatch):
     assert store.rows['jobs', 'held']['state'] == 'ready'
 
 
-def test_owner_without_recorded_authority_keeps_the_legacy_release(discovery, monkeypatch):
+def _changes(outcome):
+    return allowance_hold.GENERATION_CHANGES.labels(outcome=outcome)._value.get()
+
+
+def test_owner_without_recorded_authority_is_matched_by_its_prior_generation(discovery, monkeypatch):
+    # Rows acknowledged before the authority was stored: the stored November
+    # generation is today's authority at an earlier month, so it is a rollover.
     monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
     december = stamp('2026-12-01T00:00:30')
     store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
-    del store.rows['allowance_holds', key]['authority']  # Acknowledged before this change shipped.
+    del store.rows['allowance_holds', key]['authority']
+    held = _changes('rollover_held')
+    discovery.clock[0] = december
+    assert controller.tick(december) == 0
+    assert store.rows['jobs', 'held']['state'] == 'allowance_held'
+    assert store.rows['allowance_holds', key]['authority']  # Stored on this visit.
+    assert _changes('rollover_held') == held + 1
+
+
+def test_owner_without_recorded_authority_still_releases_on_a_plan_change(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
+    del store.rows['allowance_holds', key]['authority']
+    changed = _changes('authority_changed')
+    discovery.user['subscription'] = {'plan': 'unlimited_v2', 'status': 'active'}
     discovery.clock[0] = december
     assert controller.tick(december) == 1
+    assert store.rows['jobs', 'held']['state'] == 'ready'
+    assert _changes('authority_changed') == changed + 1
+
+
+def test_owner_without_recorded_authority_outside_the_lookback_keeps_the_legacy_release(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    later = stamp('2027-03-01T00:00:30')  # November is four months back.
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=later)
+    del store.rows['allowance_holds', key]['authority']
+    discovery.clock[0] = later
+    assert controller.tick(later) == 1
+
+
+def test_rollover_switch_off_counts_the_reoffer(discovery, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'off')
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
+    del store.rows['allowance_holds', key]['authority']
+    reoffered = _changes('rollover_reoffered')
+    discovery.clock[0] = december
+    assert controller.tick(december) == 1
+    assert _changes('rollover_reoffered') == reoffered + 1
+
+
+def test_prior_generations_cross_the_year_boundary():
+    user = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    january = stamp('2027-01-01T00:00:30')
+    prior = allowance_hold.prior_generations(user, january)
+    assert generation(user, stamp('2026-12-31T23:59:00')) in prior
+    assert generation(user, stamp('2026-10-15')) in prior
+    assert generation(user, stamp('2026-09-15')) not in prior
+    assert generation(user, january) not in prior
 
 
 def test_generation_digest_is_unchanged_by_the_authority_split():

@@ -12,6 +12,8 @@ import json
 import logging
 import uuid
 
+from prometheus_client import Counter
+
 from config import batch_idle_backlog
 from config.referral_campaign import GRANT_FIELD, campaign_enabled
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
@@ -28,6 +30,18 @@ CHECK_SECONDS = 300
 CLAIM_SECONDS = 120
 OWNER_BATCH_SIZE = 100
 OWNER_CHECK_CONCURRENCY = 32
+# Stored generations this many UTC months back can still be recognised as a
+# pure rollover when the owner row predates the stored authority. Held audio
+# expires at day 60, so older generations no longer guard any held stock.
+ROLLOVER_LOOKBACK_MONTHS = 3
+
+# Readback for the 2027-01-01 rollover (SCA-6157): one increment per owner
+# check that observed a changed generation, labelled by the policy decision.
+GENERATION_CHANGES = Counter(
+    'omi_batch_allowance_generation_changes_total',
+    'Allowance owner generation changes, by release decision',
+    ['outcome'],
+)
 
 
 def _authority_inputs(snapshot: dict, now: float) -> tuple[list, object]:
@@ -61,15 +75,42 @@ def _digest(value: list) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def generation(snapshot: dict, now: float) -> str:
-    """Effective authority and its reset periods, never usage counters or content."""
-    value, support_credit = _authority_inputs(snapshot, now)
+def _generation_for(value: list, support_credit, month: str) -> str:
     # The backfill day cap never parks batch units (it is enforced at sync upload),
     # so allowance holds reset with the month, as before the cap existed.
-    value.append(datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m'))
+    value = [*value, month]
     if support_credit is not None:
         value.append(support_credit)
     return _digest(value)
+
+
+def _prior_months(now: float, count: int) -> list[str]:
+    clock = datetime.fromtimestamp(now, timezone.utc)
+    year, month = clock.year, clock.month
+    labels = []
+    for _ in range(count):
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+        labels.append(f'{year:04d}-{month:02d}')
+    return labels
+
+
+def generation(snapshot: dict, now: float) -> str:
+    """Effective authority and its reset periods, never usage counters or content."""
+    value, support_credit = _authority_inputs(snapshot, now)
+    return _generation_for(value, support_credit, datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m'))
+
+
+def prior_generations(snapshot: dict, now: float) -> frozenset[str]:
+    """The generations today's authority produced in the previous few UTC months.
+
+    A stored generation in this set differs from the current one only by its
+    month, which identifies a rollover for an owner row written before the
+    controller stored ``authority`` (SCA-6157).
+    """
+    value, support_credit = _authority_inputs(snapshot, now)
+    return frozenset(
+        _generation_for(value, support_credit, month) for month in _prior_months(now, ROLLOVER_LOOKBACK_MONTHS)
+    )
 
 
 def authority(snapshot: dict, now: float) -> str:
@@ -100,14 +141,31 @@ class Entitlement(tuple):
 
     A plain 2-tuple from an injected resolver still works; it has no authority,
     so the controller cannot tell a rollover apart and keeps releasing.
+    ``prior`` holds the generations the same authority produced in earlier
+    months, for owner rows that have no stored authority.
     """
 
     authority: str | None
+    prior: frozenset
 
-    def __new__(cls, current: str, allowed: bool, authority_value: str | None = None):
+    def __new__(cls, current: str, allowed: bool, authority_value: str | None = None, prior: frozenset = frozenset()):
         made = super().__new__(cls, (current, allowed))
         made.authority = authority_value
+        made.prior = prior
         return made
+
+
+def _rollover(row: dict, current: str, period_free: str | None, prior: frozenset) -> bool:
+    """Only the usage month changed since the owner's acknowledged generation."""
+    previous = row.get('generation')
+    if previous is None or previous == current or period_free is None:
+        return False
+    stored = row.get('authority')
+    if stored is not None:
+        return stored == period_free
+    # Acknowledged before the authority was stored: the old generation is
+    # today's authority at an earlier month exactly when nothing else changed.
+    return previous in prior
 
 
 class AllowanceHolds:
@@ -204,18 +262,24 @@ class AllowanceHolds:
                 result = self.entitlement(owner['owner_id'], now, owner.get('generation'))
                 current, allowed = result
                 period_free = getattr(result, 'authority', None)
+                prior = getattr(result, 'prior', frozenset())
+                decisions: list[tuple[bool, bool, bool]] = []
 
                 def acknowledge(tx):
+                    decisions.clear()
                     row = tx.get(OWNERS, key)
                     if row.get('token') != token:
                         return None
                     changed = current != row.get('generation')
                     # Same authority, different generation: only the usage month
                     # rolled over. Acknowledge it without re-offering held audio.
-                    rollover = changed and period_free is not None and row.get('authority') == period_free
+                    rollover = _rollover(row, current, period_free, prior)
+                    hold = rollover and rollover_hold_enabled()
+                    if changed:
+                        decisions.append((row.get('generation') is None, rollover, hold))
                     row.update(
                         generation=current,
-                        draining=changed and allowed and not (rollover and rollover_hold_enabled()),
+                        draining=changed and allowed and not hold,
                         after=None,
                         cutoff=now,
                         release_revision=row['revision'],
@@ -228,6 +292,16 @@ class AllowanceHolds:
                 owner = self.store.run(acknowledge)
                 if owner is None:
                     return 0
+                if decisions:
+                    # Transactions may retry; decisions holds only the committed attempt.
+                    first, rollover, hold = decisions[-1]
+                    GENERATION_CHANGES.labels(
+                        outcome=(
+                            'first_check'
+                            if first
+                            else 'rollover_held' if hold else 'rollover_reoffered' if rollover else 'authority_changed'
+                        )
+                    ).inc()
             idle = not owner.get('draining') and now < self.idle_until and batch_idle_backlog.enabled()
             if idle:
                 page_size = min(page_size, batch_idle_backlog.RELEASE_PAGE)
@@ -323,7 +397,8 @@ def entitlement(uid: str, now: float, previous: str | None) -> Entitlement:
     period_free = authority(data, now)
     if current == previous:
         return Entitlement(current, False, period_free)
+    prior = prior_generations(data, now)
     allowance = funded_allowance(uid, lane='batch', support_credit=data.get(SUPPORT_CREDIT_FIELD))
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise RuntimeError('allowance unavailable')
-    return Entitlement(current, allowance.managed, period_free)
+    return Entitlement(current, allowance.managed, period_free, prior)

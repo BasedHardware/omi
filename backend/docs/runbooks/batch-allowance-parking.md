@@ -293,17 +293,30 @@ backend controller) makes a generation change whose period-free `authority`
 digest is unchanged, i.e. only the UTC usage month rolled over, an
 acknowledgement without a release pass. Plan, grant, paid-coverage and
 support-credit changes alter `authority` and still release. The generation
-digest itself is unchanged, so deploying this causes no re-offer wave. An
-owner acknowledged before this shipped may lack stored `authority` and can
-still release on its first changed generation if it has funded allowance.
+digest itself is unchanged, so deploying this causes no re-offer wave.
+
+An owner row acknowledged before `authority` was stored is matched by its
+generation instead: if the stored generation equals the generation today's
+authority produced in one of the previous three UTC months
+(`ROLLOVER_LOOKBACK_MONTHS`), only the month changed and the hold stands. Any
+other inputs (a plan, grant or credit change) give a different digest and
+release as before. A missing `authority` therefore no longer releases at the
+rollover, and the counts-only Firestore sweep for missing `authority` is not a
+readiness gate. Rows with no stored generation at all (an owner parked for the
+first time) are a first check and behave as before.
+
+Readback, from GMP, with no Firestore reads:
+
+- `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[6h]))`
+  in the six hours after 00:00Z on the 1st. `rollover_held` should roughly
+  equal the active owner count. `rollover_reoffered` must be 0 while the switch
+  is on. `authority_changed` counts plan, grant and credit changes, and
+  `first_check` counts newly parked owners.
+- `max(omi_batch_allowance_held_units)` does not drop at 00:00Z, and there is
+  no ready-unit surge.
 
 Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
 at 20 owners per 30 seconds, with extra time for retries and existing drains.
-Before 2027-01-01T00:00Z, Release must confirm the full sweep after the updated
-controller is serving. Use a read-only scan of active `allowance_holds` owner
-records and report the total scanned and the count with missing or empty
-`authority`. Require zero missing before marking rollover protection ready.
-If any remain, investigate the controller and recheck before rollover.
 
 Rollback sets the switch `off` on backend-integration. The next rollover then
 re-offers as before.
