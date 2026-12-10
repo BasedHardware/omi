@@ -33,10 +33,17 @@ SUBSCRIPTION = '/v1/users/me/subscription'
 PLANS = '/v1/payments/available-plans'
 
 
-@pytest.fixture
-def billing(monkeypatch):
-    monkeypatch.setenv('HTTP_GET_TIMEOUT', '2')
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '.5')
+# A loaded CI runner can spend the default 0.5s budget on request setup alone
+# (0.25s CPU measured for one of these GETs), which returns the typed 503
+# before the first Firestore RPC. The deadline case below keeps real headroom
+# so its provider DeadlineExceeded, not elapsed wall time, drives the outcome.
+DEADLINE_BUDGET_SECONDS = 8.0
+
+
+def _billing_client(monkeypatch, *, get_wall: float, budget_seconds: float):
+    """Build both billing GETs under one request budget and a matching GET wall."""
+    monkeypatch.setenv('HTTP_GET_TIMEOUT', str(get_wall))
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', str(budget_seconds))
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', 'price_month')
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', 'price_year')
     monkeypatch.setenv('NEW_BUYER_SINGLE_PLAN_ENABLED', 'true')
@@ -133,14 +140,24 @@ def billing(monkeypatch):
     app = FastAPI()
     app.include_router(users.router)
     app.include_router(payment.router)
-    app.add_middleware(TimeoutMiddleware, methods_timeout={'GET': 2})
+    app.add_middleware(TimeoutMiddleware, methods_timeout={'GET': get_wall})
     app.dependency_overrides[users.auth.get_current_user_uid_no_byok_validation] = lambda: 'fixture'
     return TestClient(app), api
 
 
+@pytest.fixture
+def billing(monkeypatch):
+    return _billing_client(monkeypatch, get_wall=2, budget_seconds=0.5)
+
+
+@pytest.fixture
+def deadline_billing(monkeypatch):
+    return _billing_client(monkeypatch, get_wall=10, budget_seconds=DEADLINE_BUDGET_SECONDS)
+
+
 @pytest.mark.parametrize('path', [SUBSCRIPTION, PLANS])
-def test_firestore_deadline_is_typed_and_retryable(billing, path):
-    client, api = billing
+def test_firestore_deadline_is_typed_and_retryable(deadline_billing, path):
+    client, api = deadline_billing
     api.batch_get_documents.side_effect = DeadlineExceeded('fixture')
     response = client.get(path)
     assert response.status_code == 503
@@ -148,7 +165,7 @@ def test_firestore_deadline_is_typed_and_retryable(billing, path):
     assert response.json() == {'detail': {'error': 'billing_read_budget_exhausted', 'retryable': True}}
     assert api.batch_get_documents.call_count == 1
     assert api.batch_get_documents.call_args.kwargs['retry'] is FIRESTORE_NO_RETRY
-    assert 0 < api.batch_get_documents.call_args.kwargs['timeout'] <= 0.5
+    assert 0 < api.batch_get_documents.call_args.kwargs['timeout'] <= DEADLINE_BUDGET_SECONDS
 
 
 def test_handler_returns_inside_wall_if_sdk_does_not_return_in_time(billing):
