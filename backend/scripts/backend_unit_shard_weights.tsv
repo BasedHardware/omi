@@ -348,7 +348,6 @@ tests/unit/test_canonical_consolidation_control_state.py	3.7
 tests/unit/test_canonical_consolidation_query.py	3.7
 tests/unit/test_canonical_extraction_subject_wiring.py	7.7
 tests/unit/test_canonical_graph_state_probe.py	2.7
-tests/unit/test_canonical_kg_promotion.py	6.7
 tests/unit/test_canonical_maintenance_ordering.py	3.7
 tests/unit/test_canonical_memory_vectors.py	3.7
 tests/unit/test_canonical_required_processing_query.py	3.7
@@ -903,7 +902,6 @@ tests/unit/test_fsr_s5_action_items.py	8.7
 tests/unit/test_fsr_s5_candidates.py	7.7
 tests/unit/test_fsr_s5_conversations.py	3.7
 tests/unit/test_fsr_s6_task_reads.py	3.7
-tests/unit/test_fsr_s6_waiting_sample.py	3.7
 tests/unit/test_fsr_scope_opener.py	11.7
 tests/unit/test_fsr_wq12_batch_privacy.py	3.7
 tests/unit/test_fsr_wq17_resolve_snapshot.py	12.7
@@ -1639,7 +1637,6 @@ tests/unit/test_record_seal_sweeper_deploy.py	2.7
 tests/unit/test_record_traces.py	12.7
 tests/unit/test_recorded_span.py	7.7
 tests/unit/test_recording_sessions.py	11.7
-tests/unit/test_recover_dev_failed_sync_backfill.py	2.7
 tests/unit/test_recovered_release_sim.py	9.7
 tests/unit/test_recovery_discard_pipeline.py	11.7
 tests/unit/test_recovery_fence_managed_leg.py	2.7
@@ -1925,8 +1922,6 @@ tests/unit/test_sync_audio_conversation_tombstone_guard.py	11.7
 tests/unit/test_sync_audio_merge_job_tombstone_guard.py	12.7
 tests/unit/test_sync_backfill_alert_policy.py	2.7
 tests/unit/test_sync_backfill_inflight_limit.py	2.7
-tests/unit/test_sync_backfill_order.py	2.7
-tests/unit/test_sync_backfill_uid_sequencer.py	5.7
 tests/unit/test_sync_bridge_audio_copy.py	7.7
 tests/unit/test_sync_bridge_lifecycle.py	8.7
 tests/unit/test_sync_bridge_receipt_contention.py	2.7
@@ -1946,9 +1941,7 @@ tests/unit/test_sync_clock_run_partition.py	3.7
 tests/unit/test_sync_cloud_tasks.py	50.7
 tests/unit/test_sync_cloud_tasks_stack_ci_wiring.py	2.7
 tests/unit/test_sync_committed_replay_tool.py	2.7
-tests/unit/test_sync_completed_status.py	16.7
 tests/unit/test_sync_cross_job_assignment.py	5.7
-tests/unit/test_sync_dead_letters.py	11.7
 tests/unit/test_sync_donor_live_dedupe.py	3.7
 tests/unit/test_sync_donor_tombstone_visibility.py	11.7
 tests/unit/test_sync_empty_recovery.py	2.7
@@ -1989,7 +1982,6 @@ tests/unit/test_sync_merge_target_selection.py	12.7
 tests/unit/test_sync_minimal_redrive.py	11.7
 tests/unit/test_sync_operation_snapshot.py	12.7
 tests/unit/test_sync_opus_decode.py	3.7
-tests/unit/test_sync_owner_prefetch.py	2.7
 tests/unit/test_sync_pcm_decode.py	2.7
 tests/unit/test_sync_pending_live_bridge.py	10.7
 tests/unit/test_sync_phase_metrics.py	5.7
@@ -2000,8 +1992,6 @@ tests/unit/test_sync_poll_limit.py	12.7
 tests/unit/test_sync_processing_hold.py	9.7
 tests/unit/test_sync_recording_lineage.py	15.7
 tests/unit/test_sync_recording_session_target.py	12.7
-tests/unit/test_sync_redrive.py	2.7
-tests/unit/test_sync_redrive_endpoint.py	12.7
 tests/unit/test_sync_repeat_failure_cap.py	10.7
 tests/unit/test_sync_reprocess_coalesce.py	7.7
 tests/unit/test_sync_retired_handle_ack.py	11.7

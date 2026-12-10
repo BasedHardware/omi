@@ -14646,6 +14646,16 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Godišnje: $monthly/mj. prve godine';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Naplata godišnje: $price za prvu godinu, zatim $yearly godišnje';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Isti plan, plaćanje jednom godišnje';
 
   @override
@@ -14657,10 +14667,23 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Prva godina';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mj., $price godišnje';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Za plaćanje danas';
 
   @override
   String get yearlySwitchRenews => 'Obnavlja se';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date po cijeni $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Uključuje kredit za ostatak ovog mjeseca.';
@@ -15620,6 +15643,12 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Narudžba je poslana. Potvrdu potražite u e-pošti.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Iskoristi unaprijed plaćeni kod';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Ovdje se mogu iskoristiti samo potpuno unaprijed plaćeni kodovi.';
 
   @override
   String get prepaidCodeEntry => 'Imate kod?';
@@ -17176,4 +17205,13 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
+
+  @override
+  String get captureCheckSttKey => 'Provjerite API ključ';
+
+  @override
+  String get captureSttAudioRefused => 'Dio audija nije prepisan';
+
+  @override
+  String get capturePhoneWarm => 'Telefon topao, pauza';
 }

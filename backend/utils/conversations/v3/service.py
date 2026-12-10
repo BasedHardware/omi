@@ -78,7 +78,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language, retitle
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1259,19 +1259,20 @@ async def _plan_projection(
                     - end_checkpoint.pre_end_words(prior, checkpoint_cut)
                 )
             )
+            retitled = bool(was_ended and retitle.unlock_stale(prior, row, before, before + new_words, now))
             rewrite = tail_rewrite or bool(
                 prior is not None
                 and was_ended
                 and (
-                    tail_only
+                    retitled
+                    or tail_only
                     or complete
                     or not custom_timing
                     and late_absorb.late_rewrite(**late_absorb.rewrite_inputs(prior, before, unseen_words), now=now)
                 )
             )
             if rewrite:
-                # The old summary no longer covers the window: without this the covered-summary guard
-                # returns the previous notes and the only automatic rewrite is spent on nothing.
+                # The old summary no longer covers the window, or the covered-summary guard spends the rewrite on it.
                 row['summary_covers_through'] = None
             outline_recovered = (
                 first_open_gating
@@ -1280,8 +1281,7 @@ async def _plan_projection(
                 and prior.get('v3_process_failure_reason') == 'outline'
                 and not window.get('_outline_failed')
             )
-            # A continuation, linked or (once its owner is gone) marked by the End receipt it keeps, and without a
-            # distinct End of its own.
+            # A continuation, linked or (owner gone) marked by the End receipt it keeps, with no End of its own.
             companion = row.get(planner.HOME_OWNER_FIELD) or planner.HOME_CUT_FIELD in row
             companion_recovered = bool(outline_recovered and companion and not row.get('manual_end'))
             if companion_recovered:

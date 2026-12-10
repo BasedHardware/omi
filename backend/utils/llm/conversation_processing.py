@@ -74,6 +74,7 @@ from utils.llm.meeting_notes_validation import (
 from config.refactor_modes import serving_for
 from config.open_loops import open_loops_enabled
 from utils.llm.notes_packet import PACKET_RULES, select_notes_packet, _local_started_at_iso
+from utils.llm.output_language import normalize_language
 from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
@@ -537,7 +538,9 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
             'role': 'user',
             'content': json.dumps(
                 {
-                    'response_language': kwargs.get('output_language_code') or kwargs['language_code'],
+                    'response_language': normalize_language(kwargs.get('output_language_code'))
+                    or normalize_language(kwargs.get('language_code'))
+                    or 'en',
                     'timezone': kwargs['tz'],
                     'started_at': kwargs['started_at'].isoformat(),
                     'task_intelligence_capture': kwargs['task_intelligence_capture'],

@@ -569,13 +569,24 @@ def test_hold_before_artifact_unit_resume_erases_segment_only_artifact(monkeypat
             held.append(True)
         return rows
 
+    real_union = batch_pipeline_purge.queries.owner_artifacts
+
+    def union_then_hold(client, namespace, key, uid, *, after=None):
+        rows = real_union(client, namespace, key, uid, after=after)
+        if namespace == 'batch_pipeline_prod' and rows and not held:
+            legal_holds.place_legal_hold(plane.uid, issuer='admin', active=True)
+            held.append(True)
+        return rows
+
     monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_documents', page_then_hold)
+    monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_artifacts', union_then_hold)
     [(job, generation)] = _reconcile(monkeypatch)
     assert _quick(job, generation) == 'held'
     assert artifact.get().exists and objects_deleted == []
     assert [row.to_dict()['segment_id'] for row in _owed(plane, job)] == [segment]
 
     monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_documents', real_page)
+    monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_artifacts', real_union)
     legal_holds.place_legal_hold(plane.uid, issuer='admin', active=False)
     [(job, generation)] = _redrive(monkeypatch, plane, job)
     assert _quick(job, generation) == 'purged'

@@ -671,6 +671,8 @@ def test_key_modes_do_not_read_dependency_metadata_per_call(enabled, monkeypatch
         ('notes-14', 6000),
         ('notes-15', 200),
         ('notes-15', 6000),
+        ('notes-16', 200),
+        ('notes-16', 6000),
     ],
 )
 def test_quality_contract_reuses_clean_old_checkpoint_without_a_paid_call(enabled, monkeypatch, version, words):

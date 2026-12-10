@@ -160,6 +160,18 @@
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_RECORD_PROTOCOL_READY",
       "why": "Adopted 2026-11-28 from the serving Cloud Run revisions when the repo became the source of truth (omi-deployer cutover, anx ev-221a40c4d35bc94497c8). The GKE batch worker has never set it; the split predates the adoption and is recorded so the cutover changes no behavior. Wire the worker or remove the Cloud Run value, then delete this entry."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR",
+      "why": "Reviewed 2026-12-09 (#27639; David Zhang): the fenced backlog heartbeat writer runs only in the serving supervisor (main.py start_serving_from_env -> serving._supervise_backlog_heartbeat), enabled on the one designated role backend-integration. The worker entrypoint runs Pump/Scheduler and never constructs HeartbeatAuthority; the import-closure inventory over-approximates execution. Keep the worker on the writer-disabled default."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_BACKLOG_RELEASE_STATE",
+      "why": "Reviewed 2026-12-09 (#27639; David Zhang): the fenced backlog heartbeat writer runs only in the serving supervisor (main.py start_serving_from_env -> serving._supervise_backlog_heartbeat), enabled on the one designated role backend-integration. The worker entrypoint runs Pump/Scheduler and never constructs HeartbeatAuthority; the import-closure inventory over-approximates execution. Keep the worker on the writer-disabled default."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_BACKLOG_RELEASE_WRITER",
+      "why": "Reviewed 2026-12-09 (#27639; David Zhang): the fenced backlog heartbeat writer runs only in the serving supervisor (main.py start_serving_from_env -> serving._supervise_backlog_heartbeat), enabled on the one designated role backend-integration. The worker entrypoint runs Pump/Scheduler and never constructs HeartbeatAuthority; the import-closure inventory over-approximates execution. Keep the worker on the writer-disabled default."
     }
   ]
 }

@@ -23,14 +23,14 @@ from typing import Any, Mapping, Optional
 from models.conversation_enums import CategoryEnum
 from utils.llm.notes_agent_policy import lookup_efficiency_enabled
 from models.structured_extraction import SALIENCE_DESCRIPTION
-from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES
+from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES, NOTE_OUTPUT_LANGUAGE_RULES
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT
 from utils.llm.shaped_agent import model_json
 
 from utils.summary_quality import NOTE_QUALITY_RULES
 
-PROMPT_VERSION = 'notes-agent-v9'
-LEGACY_PROMPT_VERSION = 'notes-agent-v9-legacy'
+PROMPT_VERSION = 'notes-agent-v10'
+LEGACY_PROMPT_VERSION = 'notes-agent-v10-legacy'
 SUBMIT = 'submit_notes'
 VIEW_SCREENSHOT = 'view_screenshot'
 OWNER_PROFILE_CHARACTERS = 1500
@@ -119,6 +119,9 @@ ACTION ITEMS
   tasks; another process reconciles them.
 - Verb-led, at most 15 words, owner_name set. Leave due_at empty unless an explicit completion date was committed.
 """
+    + "\n\n"
+    + NOTE_OUTPUT_LANGUAGE_RULES
+    + "\n\n"
     + NOTE_QUALITY_RULES
     + ACTION_ITEM_EXTRACTION_RULES
     + """

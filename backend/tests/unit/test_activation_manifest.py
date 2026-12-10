@@ -297,7 +297,8 @@ def test_v3_manifest_env_is_declared_in_the_prod_runtime_source(manifest):
         if runtime in prod['gke']:
             return set(prod['gke'][runtime].get('env', {})) | shared_config_map
         service = prod['cloud_run']['services'].get(runtime)
-        return None if service is None else set(service.get('env', {}))
+        # A Secret Manager binding reaches the container env too (the collector records it as a reference).
+        return None if service is None else set(service.get('env', {})) | set(service.get('secrets', {}))
 
     for req in manifest['env']:
         # Keys with a code default are checked too: the source must still declare them for every runtime.

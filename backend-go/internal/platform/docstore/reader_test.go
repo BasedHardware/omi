@@ -211,3 +211,30 @@ func TestReaderCountsSuccessfulEmptyAndFailedReadsOnce(t *testing.T) {
 		t.Errorf("read calls = %v, want %v", calls, want)
 	}
 }
+
+func TestReaderCountMatchesEveryFilterIncludingNestedFieldsAndIn(t *testing.T) {
+	t.Parallel()
+	var ops []string
+	reader, raw := openReader(t, docstore.WithReadCounter(func(op string) { ops = append(ops, op) }))
+	for id, trigger := range map[string]string{"a": "audio_bytes", "b": "audio_bytes", "c": "transcript_processed", "d": "audio_bytes"} {
+		seedReaderDoc(t, raw, "plugins_data/"+id, map[string]any{
+			"id": id, "external_integration": map[string]any{"triggers_on": trigger},
+		})
+	}
+	counter := docstore.NewCounter(reader)
+	got, err := counter.Count(t.Context(), "plugins_data",
+		docstore.Filter{Field: "id", Operator: "in", Value: []string{"a", "c", "d", "missing"}},
+		docstore.Filter{Field: "external_integration.triggers_on", Operator: "==", Value: "audio_bytes"})
+	if err != nil || got != 2 {
+		t.Fatalf("count: %d, %v", got, err)
+	}
+	if none, err := counter.Count(t.Context(), "plugins_data", docstore.Filter{Field: "id", Operator: "==", Value: "zz"}); err != nil || none != 0 {
+		t.Fatalf("empty count: %d, %v", none, err)
+	}
+	if _, err := counter.Count(t.Context(), "users/u/x"); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("nested collection: %v", err)
+	}
+	if !slices.Equal(ops, []string{"count", "count", "count"}) {
+		t.Fatalf("read counter: %q", ops)
+	}
+}
