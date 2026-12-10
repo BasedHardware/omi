@@ -143,7 +143,9 @@ if not isinstance(getattr(sys.modules['database._client'], '__file__', None), st
     sys.modules['database._client'].document_id_from_seed = lambda seed: 'id-' + str(abs(hash(seed)) % (10**12))
 sys.modules['dependencies'].get_uid_from_mcp_api_key = MagicMock(return_value='user-1')
 sys.modules['dependencies'].get_current_user_id = MagicMock(return_value='user-1')
-sys.modules['dependencies'].require_mcp_scope = MagicMock(side_effect=lambda scope: MagicMock(name=f"require_{scope}"))
+sys.modules['dependencies'].require_mcp_scope = MagicMock(
+    side_effect=lambda scope, **kwargs: MagicMock(name=f"require_{scope}")
+)
 sys.modules['utils.other.endpoints'].with_rate_limit = MagicMock(side_effect=lambda dependency, _policy: dependency)
 sys.modules['utils.other.endpoints'].with_rate_limit_context = MagicMock(
     side_effect=lambda dependency, _policy: dependency

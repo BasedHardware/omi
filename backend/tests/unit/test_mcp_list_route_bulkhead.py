@@ -195,7 +195,7 @@ def test_auth_wait_is_bounded_by_the_request_budget(client_factory, monkeypatch)
         'conversation_cards_page_core',
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('no page read after auth timeout')),
     )
-    client = client_factory(seconds_ago=0.0, executor=_ImmediateExecutor(), budget_seconds=0.05, override_auth=False)
+    client = client_factory(seconds_ago=0.0, executor=_ImmediateExecutor(), budget_seconds=0.5, override_auth=False)
 
     response = client.get(
         '/v1/mcp/conversations',

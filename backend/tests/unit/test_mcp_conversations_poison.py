@@ -8,6 +8,7 @@ Heavy deps are stubbed following the proven pattern in test_mcp_data_endpoints.p
 """
 
 import asyncio
+import concurrent.futures
 from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock
 import os
@@ -27,6 +28,18 @@ class _AutoMockModule(ModuleType):
         mock = MagicMock()
         setattr(self, name, mock)
         return mock
+
+
+class _ImmediateExecutor:
+    """A completed worker future for the route's blocking list-page seam."""
+
+    def submit(self, fn, *args, **kwargs):
+        future = concurrent.futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except BaseException as error:  # noqa: BLE001 - surface the read's own failure
+            future.set_exception(error)
+        return future
 
 
 def _ensure_package_path(name, path):
@@ -133,6 +146,7 @@ sys.modules['utils.other.endpoints'].check_rate_limit_inline = MagicMock()
 sys.modules['utils.apps'].update_personas_async = MagicMock()
 sys.modules['utils.executors'].db_executor = MagicMock()
 sys.modules['utils.executors'].postprocess_executor = MagicMock()
+sys.modules['utils.executors'].conversation_list_executor = _ImmediateExecutor()
 sys.modules['utils.llm.memories'].identify_category_for_memory = MagicMock(return_value='other')
 sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
 sys.modules['firebase_admin.auth'].ExpiredIdTokenError = type('ExpiredIdTokenError', (Exception,), {})
