@@ -15652,6 +15652,12 @@ class AppLocalizationsHr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Narudžba je poslana. Potvrdu potražite u e-pošti.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Iskoristi unaprijed plaćeni kod';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Ovdje se mogu iskoristiti samo potpuno unaprijed plaćeni kodovi.';
+
+  @override
   String get prepaidCodeEntry => 'Imate kôd?';
 
   @override
@@ -17221,4 +17227,13 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
+
+  @override
+  String get captureCheckSttKey => 'Provjeri API ključ';
+
+  @override
+  String get captureSttAudioRefused => 'Dio audia nije transkribiran';
+
+  @override
+  String get capturePhoneWarm => 'Telefon topao, pauza';
 }

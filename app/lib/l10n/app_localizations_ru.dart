@@ -15666,6 +15666,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Заказ оформлен. Подтверждение придёт на вашу почту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активировать предоплаченный код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Здесь можно активировать только полностью предоплаченные коды.';
+
+  @override
   String get prepaidCodeEntry => 'Есть код?';
 
   @override
@@ -17225,4 +17231,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
+
+  @override
+  String get captureCheckSttKey => 'Проверьте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Часть аудио не расшифрована';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрелся, пауза';
 }
