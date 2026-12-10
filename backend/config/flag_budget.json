@@ -1386,13 +1386,11 @@
     },
     "PENDANT_JOURNAL_ENROLL_PERCENT": {
       "owner": "Goal: Pipeline / SCA-6380",
-      "review_by": "2026-12-31",
-      "registry": "config/feature-flags.yaml"
+      "review_by": "2026-12-31"
     },
     "PENDANT_JOURNAL_SHADOW": {
       "owner": "Goal: Pipeline / SCA-6380",
-      "review_by": "2026-12-31",
-      "registry": "config/feature-flags.yaml"
+      "review_by": "2026-12-31"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
