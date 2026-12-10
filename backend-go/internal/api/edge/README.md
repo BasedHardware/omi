@@ -99,8 +99,15 @@ Trends and metrics:
 
 ## Waiting on shared code
 
+Each is a request file under [`docs/ports/edge/requests/`](../../../docs/ports/edge/requests/);
+the table at the end of `DESIGN.md` says what the unit does until each is answered.
+
 - `apix.Output` has no reason and no raw body, so a degraded 200 is counted as `ok` and the
-  PNG goes through `Output.Stream`: requests `apix-output-reason.md` and `apix-raw-body.md` under
-  [`docs/ports/edge/requests/`](../../../docs/ports/edge/requests/).
+  PNG goes through `Output.Stream`: `apix-output-reason.md`, `apix-raw-body.md`.
 - `apix.Input.Header` returns one value. Python ignores `X-App-Platform` and `X-App-Build` when
-  either is sent twice: request `apix-header-values.md`.
+  either is sent twice: `apix-header-values.md`.
+- The builder has no flag database and no metrics registry, and `docstore` cannot read
+  `trends/{id}/topics`: `apid-flag-store.md`, `apid-metrics-registry.md`,
+  `docstore-global-reads.md`.
+- `apix.Server.Mount` and `apitest.Handler` are not built, so no test here runs a request
+  through the shell, and the parity corpus is unrecorded (`docs/ports/edge/ORACLE.md`).
