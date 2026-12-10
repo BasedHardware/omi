@@ -110,9 +110,10 @@ def _ineligible(reason: str) -> NewOwnerOffer:
     return NewOwnerOffer(state=STATE_UNAVAILABLE, reason=reason)
 
 
-def _eligible_reader(reader: Reader) -> Optional[str]:
-    """None when the reader may get the offer, else the reason they may not."""
-    if not enabled() or not coupon_id() or not price_id():
+def _eligible_reader(reader: Reader, *, switch_on: bool = False) -> Optional[str]:
+    """None when the reader may get the offer, else the reason they may not. ``switch_on`` stands in for
+    ``NEW_OWNER_OFFER_ENABLED`` for a caller that decided this one reader itself (``utils.paywall_decline_offer``)."""
+    if not (switch_on or enabled()) or not coupon_id() or not price_id():
         return 'off'
     if not reader.plan_is_free:
         return 'paid'
@@ -124,7 +125,9 @@ def _eligible_reader(reader: Reader) -> Optional[str]:
     return None
 
 
-def evaluate(reader: Reader, record: Optional[dict[str, Any]], now: Optional[datetime] = None) -> NewOwnerOffer:
+def evaluate(
+    reader: Reader, record: Optional[dict[str, Any]], now: Optional[datetime] = None, *, switch_on: bool = False
+) -> NewOwnerOffer:
     """The offer as this reader sees it now, from their stored window (``record``) if any."""
     now = now or _now()
     if record:
@@ -140,15 +143,22 @@ def evaluate(reader: Reader, record: Optional[dict[str, Any]], now: Optional[dat
         if not coupon_id() or not price_id():
             return _ineligible('off')
         return NewOwnerOffer(state=STATE_OPEN, started_at=started, expires_at=expires)
-    reason = _eligible_reader(reader)
+    reason = _eligible_reader(reader, switch_on=switch_on)
     if reason:
         return _ineligible(reason)
     return NewOwnerOffer(state=STATE_AVAILABLE)
 
 
-def new_window(now: Optional[datetime] = None) -> dict[str, Any]:
+def new_window(now: Optional[datetime] = None, source: Optional[str] = None) -> dict[str, Any]:
     now = now or _now()
-    return {'started_at': now, 'expires_at': now + timedelta(days=WINDOW_DAYS), 'last_call_sent_at': None}
+    window: dict[str, Any] = {
+        'started_at': now,
+        'expires_at': now + timedelta(days=WINDOW_DAYS),
+        'last_call_sent_at': None,
+    }
+    if source:
+        window['source'] = source
+    return window
 
 
 def start(
@@ -156,20 +166,22 @@ def start(
     read_record: Callable[[], Optional[dict[str, Any]]],
     create_record: Callable[[dict[str, Any]], Optional[dict[str, Any]]],
     now: Optional[datetime] = None,
+    source: Optional[str] = None,
 ) -> NewOwnerOffer:
     """Open the window the first time the offer is shown. Idempotent: an existing window is returned as is.
 
     ``create_record`` must only create (never overwrite) and return the stored record, so two phones
-    opening the offer at once agree on one date.
+    opening the offer at once agree on one date. A ``source`` opens it for this reader while the switch
+    is off, and is stored on the window: only a caller that already decided this reader passes one.
     """
     now = now or _now()
     record = read_record()
     if record:
         return evaluate(reader, record, now)
-    offer = evaluate(reader, None, now)
+    offer = evaluate(reader, None, now, switch_on=bool(source))
     if offer.state != STATE_AVAILABLE:
         return offer
-    stored = create_record(new_window(now)) or read_record()
+    stored = create_record(new_window(now, source)) or read_record()
     return evaluate(reader, stored, now)
 
 
