@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import atexit
 import logging
-import math
 import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
