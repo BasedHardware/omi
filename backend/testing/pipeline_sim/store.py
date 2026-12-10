@@ -46,6 +46,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 
+from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
@@ -354,7 +355,7 @@ class SimStore:
                 return enqueued_at
         return None
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
         """Mirrors database.batch_pipeline_store.aged_ready."""
         rows = sorted(
             (row['overflow_due_at'], segment_id, row)
@@ -362,6 +363,7 @@ class SimStore:
             if isinstance((row := self.rows[('jobs', segment_id)]).get('overflow_due_at'), (int, float))
             and (row.get('compute_decision') or {}).get('outcome') == 'unattempted'
             and row['overflow_due_at'] <= now
+            and (after is None or (row['overflow_due_at'], segment_id) > tuple(after))
         )
         return [dict(row) for _, _, row in rows[: max(1, min(limit, AGED_READY_SCAN_LIMIT))]]
 
@@ -462,6 +464,20 @@ class SimStore:
         ):
             return False
         self.apply(('jobs', segment_id), {**job, 'available_at': float(until)})
+        return True
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Model of database/batch_pipeline_recovery.defer_privacy_blocked_overflow (overflow_due_at only)."""
+        job = self.rows.get(('jobs', segment_id))
+        if not job or not overflow_defer_due(job, now):
+            return False
+        if not self.customer.blocked(
+            job['owner_id'],
+            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job.get('privacy_generation'),
+        ):
+            return False
+        self.apply(('jobs', segment_id), {**job, **overflow_privacy_defer_update(until)})
         return True
 
     # -- Query helpers --------------------------------------------------

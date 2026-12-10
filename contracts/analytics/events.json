@@ -4891,7 +4891,8 @@
             "control",
             "outline",
             "web",
-            "trial"
+            "trial",
+            "superwall"
           ]
         },
         "source": {
@@ -5024,6 +5025,96 @@
         "trial": {
           "type": "bool",
           "wire_name": "trial"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "superwallPaywallShown",
+      "wire_name": "Superwall Paywall Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "experimentId": {
+          "type": "int",
+          "wire_name": "experiment_id"
+        },
+        "variantId": {
+          "type": "int",
+          "wire_name": "variant_id"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "superwallPaywallAction",
+      "wire_name": "Superwall Paywall Action",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "action": {
+          "type": "enum",
+          "wire_name": "action",
+          "values": [
+            "buy_yearly",
+            "buy_monthly",
+            "restore",
+            "close"
+          ]
+        },
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "purchased",
+            "cancelled",
+            "failed",
+            "pending",
+            "already_paid",
+            "none"
+          ]
+        },
+        "experimentId": {
+          "type": "int",
+          "wire_name": "experiment_id"
+        },
+        "variantId": {
+          "type": "int",
+          "wire_name": "variant_id"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "superwallPaywallFallback",
+      "wire_name": "Superwall Paywall Fallback",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "not_ready",
+            "timeout",
+            "skipped",
+            "error"
+          ]
         }
       },
       "consumers": [
@@ -7537,6 +7628,84 @@
       },
       "consumers": [
         "ios-accessory-setup"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallDeclineOfferShown",
+      "wire_name": "Paywall Decline Offer Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "long_trial",
+            "first_year_199"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-decline-offer"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallDeclineOfferAccepted",
+      "wire_name": "Paywall Decline Offer Accepted",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "long_trial",
+            "first_year_199"
+          ]
+        },
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "purchased",
+            "cancelled",
+            "failed"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-decline-offer"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallDeclineOfferDismissed",
+      "wire_name": "Paywall Decline Offer Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "long_trial",
+            "first_year_199"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-decline-offer"
       ],
       "correlation": null
     }

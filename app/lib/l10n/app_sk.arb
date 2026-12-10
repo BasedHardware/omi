@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Záložné kópie uložených konverzácií",
     "homeLockedTitle": "{count, plural, =1{1 čakajúca nahrávka} other{Čakajúce nahrávky: {count}}}",
     "homeLockedSubtitle": "Bezpečne uložené · odomknite na prečítanie",
-    "homeLockedSubtitleNoPlans": "Bezpečne uložené do obnovenia vášho limitu",
+    "homeLockedSubtitleNoPlans": "Bezpečne uložené · upgradujte pre spracovanie",
     "homeTakingLonger": "Trvá to dlhšie ako zvyčajne",
     "homeFinishingOpensWhenReady": "Otvorí sa hneď, ako bude hotová",
     "activityOnThisPhone": "V tomto telefóne",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Spracúva sa {processed}. Na {left} už tento mesiac nezostali minúty.",
     "heldProcessNoMinutes": "Na tento mesiac už nezostali žiadne minúty",
     "heldProcessNothingWaiting": "Nič nečaká na spracovanie",
-    "onTheWayCloudHeldTitle": "Čaká sa na obnovenie minút",
     "cloudHeldAudioStatus": "Bezplatne sa spracuje po obnovení minút {date}",
-    "heldProcessesFreeAfter": "Bezplatné spracovanie po {date}",
     "heldConversationBody": "Bezplatne sa spracuje po obnovení minút {date}. Spracujte nahrávku teraz pomocou minút na tento mesiac alebo prejdite na vyšší plán.",
     "onTheWayCloudHeldSubtitle": "Bezplatné spracovanie po {date} alebo prejdite na vyšší plán a spracujte to teraz",
     "onDeviceChargingOnly": "Sťahovať iba počas nabíjania",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10",
     "homeSampleConversationLine1": "Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.",
     "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
-    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho."
+    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.",
+    "heldAudioWaitingTitle": "Čaká na spracovanie",
+    "heldAudioWaitingStatus": "Čaká na spracovanie",
+    "heldAudioKeptNotice": "Uložené vo vašom telefóne. Naše servery ju uchovávajú 60 dní.",
+    "heldAudioUpgradeToProcess": "Inovujte pre okamžité spracovanie"
 }

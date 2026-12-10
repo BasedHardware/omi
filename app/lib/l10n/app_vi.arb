@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Bản sao lưu của các cuộc trò chuyện đã lưu",
     "homeLockedTitle": "{count, plural, =1{1 bản ghi âm đang chờ} other{{count} bản ghi âm đang chờ}}",
     "homeLockedSubtitle": "Được lưu an toàn · Mở khóa để đọc",
-    "homeLockedSubtitleNoPlans": "Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại",
+    "homeLockedSubtitleNoPlans": "Được lưu trữ an toàn · Nâng cấp để xử lý",
     "homeTakingLonger": "Mất lâu hơn bình thường",
     "homeFinishingOpensWhenReady": "Sẽ mở ngay khi sẵn sàng",
     "activityOnThisPhone": "Trên điện thoại này",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Đang xử lý {processed}. {left} không đủ số phút còn lại trong tháng này.",
     "heldProcessNoMinutes": "Hết số phút trong tháng này",
     "heldProcessNothingWaiting": "Không có gì đang chờ xử lý",
-    "onTheWayCloudHeldTitle": "Đang chờ gia hạn số phút",
     "cloudHeldAudioStatus": "Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào {date}",
-    "heldProcessesFreeAfter": "Được xử lý miễn phí sau {date}",
     "heldConversationBody": "Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào {date}. Dùng số phút của tháng này để xử lý ngay hoặc nâng cấp.",
     "onTheWayCloudHeldSubtitle": "Được xử lý miễn phí sau {date}, hoặc nâng cấp để xử lý ngay",
     "onDeviceChargingOnly": "Chỉ tải xuống khi đang sạc",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Gọi phòng khám nha khoa trước thứ Tư để xác nhận thứ Sáu lúc 10 giờ",
     "homeSampleConversationLine1": "Xin chào, đây là phòng khám nha khoa. Chúng tôi cần dời lịch cạo vôi răng thứ Năm của bạn.",
     "homeSampleConversationLine2": "Thứ Sáu có thể được. Để tôi xem rồi gọi lại.",
-    "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ."
+    "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.",
+    "heldAudioWaitingTitle": "Đang chờ xử lý",
+    "heldAudioWaitingStatus": "Đang chờ xử lý",
+    "heldAudioKeptNotice": "Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.",
+    "heldAudioUpgradeToProcess": "Nâng cấp để xử lý ngay"
 }

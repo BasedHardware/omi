@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Säkerhetskopior av sparade konversationer",
     "homeLockedTitle": "{count, plural, =1{1 inspelning väntar} other{{count} inspelningar väntar}}",
     "homeLockedSubtitle": "Sparas säkert · lås upp för att läsa",
-    "homeLockedSubtitleNoPlans": "Sparas säkert tills din gräns nollställs",
+    "homeLockedSubtitleNoPlans": "Förvaras säkert · uppgradera för att bearbeta",
     "homeTakingLonger": "Tar längre tid än vanligt",
     "homeFinishingOpensWhenReady": "Öppnas så snart den är klar",
     "activityOnThisPhone": "På den här telefonen",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Bearbetar {processed}. {left} fick inte plats inom månadens minuter.",
     "heldProcessNoMinutes": "Inga minuter kvar den här månaden",
     "heldProcessNothingWaiting": "Inget väntar på att bearbetas",
-    "onTheWayCloudHeldTitle": "Väntar på att dina minuter förnyas",
     "cloudHeldAudioStatus": "Bearbetas gratis när dina minuter förnyas den {date}",
-    "heldProcessesFreeAfter": "Bearbetas gratis efter {date}",
     "heldConversationBody": "Bearbetas gratis när dina minuter förnyas den {date}. Bearbeta inspelningen nu med månadens minuter eller uppgradera.",
     "onTheWayCloudHeldSubtitle": "Bearbetas gratis efter {date}, eller uppgradera för att bearbeta nu",
     "onDeviceChargingOnly": "Ladda ner endast när telefonen laddas",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Ring tandläkaren senast onsdag och bekräfta fredag kl. 10",
     "homeSampleConversationLine1": "Hej, det är från tandläkarmottagningen. Vi behöver flytta din tandrengöring på torsdag.",
     "homeSampleConversationLine2": "Fredag skulle kunna funka. Jag kollar och ringer tillbaka.",
-    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den."
+    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.",
+    "heldAudioWaitingTitle": "Väntar på bearbetning",
+    "heldAudioWaitingStatus": "Väntar på bearbetning",
+    "heldAudioKeptNotice": "Sparad på din telefon. Våra servrar behåller den i 60 dagar.",
+    "heldAudioUpgradeToProcess": "Uppgradera för att bearbeta nu"
 }

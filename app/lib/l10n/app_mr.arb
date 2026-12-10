@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "सेव्ह केलेल्या संभाषणांच्या बॅकअप प्रती",
     "homeLockedTitle": "{count, plural, =1{1 रेकॉर्डिंग प्रतीक्षेत आहे} other{{count} रेकॉर्डिंग प्रतीक्षेत आहेत}}",
     "homeLockedSubtitle": "सुरक्षित ठेवले आहे · वाचण्यासाठी अनलॉक करा",
-    "homeLockedSubtitleNoPlans": "तुमची मर्यादा रीसेट होईपर्यंत सुरक्षित ठेवले आहे",
+    "homeLockedSubtitleNoPlans": "सुरक्षित साठवले · प्रक्रियेसाठी अपग्रेड करा",
     "homeTakingLonger": "सामान्यपेक्षा जास्त वेळ लागत आहे",
     "homeFinishingOpensWhenReady": "तयार झाल्यावर लगेच उघडेल",
     "activityOnThisPhone": "या फोनवर",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "{processed} ची प्रक्रिया सुरू आहे. {left} या महिन्याच्या मिनिटांमध्ये बसले नाही.",
     "heldProcessNoMinutes": "या महिन्यासाठी मिनिटे शिल्लक नाहीत",
     "heldProcessNothingWaiting": "प्रक्रियेसाठी काहीही प्रतीक्षेत नाही",
-    "onTheWayCloudHeldTitle": "मिनिटे रीसेट होण्याची प्रतीक्षा",
     "cloudHeldAudioStatus": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल",
-    "heldProcessesFreeAfter": "{date} नंतर मोफत प्रक्रिया होईल",
     "heldConversationBody": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.",
     "onTheWayCloudHeldSubtitle": "{date} नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा",
     "onDeviceChargingOnly": "चार्जिंग सुरू असतानाच डाउनलोड करा",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "शुक्रवारी 10 वाजता निश्चित करण्यासाठी बुधवारपर्यंत डेंटल क्लिनिकला फोन करा",
     "homeSampleConversationLine1": "नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.",
     "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
-    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू."
+    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.",
+    "heldAudioWaitingTitle": "प्रक्रियेसाठी प्रतीक्षा",
+    "heldAudioWaitingStatus": "प्रक्रियेसाठी प्रतीक्षा",
+    "heldAudioKeptNotice": "आपल्या फोनवर साठवले आहे. आमचे सर्व्हर ते 60 दिवस साठवून ठेवतात.",
+    "heldAudioUpgradeToProcess": "आता प्रक्रिया करण्यासाठी अपग्रेड करा"
 }

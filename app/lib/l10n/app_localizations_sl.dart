@@ -16053,7 +16053,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeLockedSubtitle => 'Varno shranjeno · odklenite za branje';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Varno shranjeno, dokler se vaša omejitev ne obnovi';
+  String get homeLockedSubtitleNoPlans => 'Varno shranjeni · nadgradi za obdelavo';
 
   @override
   String get homeTakingLonger => 'Traja dlje kot običajno';
@@ -16457,6 +16457,18 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Čaka na obdelavo';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čaka na obdelavo';
+
+  @override
+  String get heldAudioKeptNotice => 'Shranjeno v vašem telefonu. Naši strežniki ga hranijo 60 dni.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nadgradite za takojšnjo obdelavo';
+
+  @override
   String get cloudHeldAudioBody => 'Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.';
 
   @override
@@ -16479,16 +16491,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čakanje na obnovitev minut';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Brezplačna obdelava po obnovitvi minut $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Brezplačna obdelava po $date';
   }
 
   @override

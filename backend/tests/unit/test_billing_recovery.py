@@ -193,15 +193,15 @@ def test_each_kind_has_its_own_switch_and_copy():
     assert billing_recovery.notification_copy(renewal)[0] == 'Payment declined'
 
 
-def test_trial_decline_stops_once_stripe_stops_retrying():
-    # Left past_due after the last retry, or marked unpaid: no row.
-    assert billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _invoice()) is None
-    assert (
-        billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _invoice(next_payment_attempt=None)) is None
-    )
-    assert (
-        billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(status='unpaid'), _retrying_invoice()) is None
-    )
+@pytest.mark.parametrize('status', ['past_due', 'unpaid'])
+@pytest.mark.parametrize('invoice', [_invoice(), _invoice(next_payment_attempt=None)])
+def test_trial_decline_stays_payable_after_stripe_stops_retrying(status, invoice):
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(status=status), invoice)
+
+    assert issue is not None
+    assert issue.status == status
+    assert issue.kind == 'trial_charge_declined'
+    assert issue.monthly_switch is None
 
 
 @pytest.mark.parametrize(
