@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "در Android در دسترس نیست",
     "pageNotAvailableInApp": "این صفحه در برنامه در دسترس نیست.",
     "shopOrderPlacedCheckEmail": "سفارش ثبت شد. ایمیل خود را برای تأییدیه بررسی کنید.",
+    "prepaidCodeOnlyEntry": "استفاده از کد پیش‌پرداخت",
+    "prepaidCodeOnlyDiscountError": "اینجا فقط کدهایی قابل استفاده هستند که هزینهٔ آن‌ها کامل از قبل پرداخت شده است.",
     "prepaidCodeEntry": "کد دارید؟",
     "prepaidCodeTitle": "استفاده از کد",
     "prepaidCodeFieldHint": "کد خود را وارد کنید",

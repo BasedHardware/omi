@@ -58,11 +58,6 @@ EXCEPTIONS = {
     ): 1,
     ('backend/scripts/stt/h_brainstorming.py', 'execute', 'openai.OpenAI'): 1,
     (
-        'backend/testing/finalization_replay/gateway_bridge.py',
-        'gateway_bridge.serve',
-        'llm_gateway.gateway.providers.OpenAICompatibleChatCompletionProvider',
-    ): 1,
-    (
         'backend/testing/replay_harness_llm_gateway_fake_upstream/oracle.py',
         '_run_gateway_oracle',
         'llm_gateway.gateway.providers.OpenAICompatibleChatCompletionProvider',

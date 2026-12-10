@@ -102,11 +102,6 @@ extension IntegrationAppExtension on IntegrationApp {
         return const Color(0xFFFF2D55); // omi-ux-allow: color-literal -- third-party brand colour
     }
   }
-
-  bool get isAvailable {
-    // Apple Health checks platform availability at runtime in the service.
-    return true;
-  }
 }
 
 class IntegrationsPage extends StatefulWidget {
@@ -221,9 +216,6 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   }
 
   Future<void> _connectApp(IntegrationApp app) async {
-    if (!app.isAvailable) {
-      return;
-    }
     if (_startingAuth) return;
     _startingAuth = true;
     try {
@@ -423,7 +415,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   Widget _buildAppTile(IntegrationApp app, bool isLoading) {
     final isConnected = _isAppConnected(app);
     final statusError = context.read<IntegrationProvider>().hasStatusError(app);
-    final isAvailable = app.isAvailable;
+    final isAvailable = context.read<IntegrationProvider>().isAppAvailable(app);
 
     final Widget trailing;
     if (isLoading) {
@@ -453,7 +445,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
           : _fallbackIcon(app, isAvailable),
       title: app.displayName,
       trailing: trailing,
-      onTap: isAvailable
+      onTap: (statusError || isAvailable)
           ? () {
               if (isLoading) return;
               if (statusError) {

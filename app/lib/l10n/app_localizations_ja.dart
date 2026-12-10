@@ -15393,6 +15393,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ご注文を受け付けました。確認メールをご確認ください。';
 
   @override
+  String get prepaidCodeOnlyEntry => 'プリペイドコードを利用する';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ここでは全額支払い済みのプリペイドコードのみ利用できます。';
+
+  @override
   String get prepaidCodeEntry => 'コードをお持ちですか？';
 
   @override

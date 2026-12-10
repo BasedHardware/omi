@@ -3,8 +3,9 @@ environment: prod
 compute_project: based-hardware
 data_plane_project: based-hardware
 overlay:
-  # Arm after the protected listener and executor recovery route pass readback.
-  go_queue_erase_required: false
+  # SCA-3883 / SCA-3551: Armed after 5-phase synthetic drill (erase-drill-20261209-a) + 0/0/0 cleanup + WI allow/deny.
+  # Rollback: set false and deploy the four Cloud Run deletion runtimes.
+  go_queue_erase_required: true
   # v3 kill switch on every writer: 'off' stops new v3 admission (marked rows keep draining), 'on' admits
   # by stage. Re-enabled 2026-11-18 after the v3-app admission gate (#25658) and commit hardening (#25661).
   conversations_v3: 'on'
@@ -730,6 +731,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
+          GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
+          GO_QUEUE_ERASE_AUDIENCE: &go_queue_erase_audience {value: 'https://workerd-erase.internal.omi.me', category: service_auth}
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: &go_queue_erase_recovery_schema {value: public, category: service_discovery}
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: &go_queue_erase_recovery_queue_id {value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda, category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1264,6 +1269,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1781,6 +1790,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -2242,6 +2255,10 @@ overlay:
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -2640,6 +2657,10 @@ overlay:
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
         - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+        - GO_QUEUE_ERASE_URL
+        - GO_QUEUE_ERASE_AUDIENCE
+        - GO_QUEUE_ERASE_RECOVERY_SCHEMA
+        - GO_QUEUE_ERASE_RECOVERY_QUEUE_ID
         - GO_BATCH_SESSION_EDGE_KEY
         - GO_BATCH_SESSION_UID_ALLOWLIST
         - GO_BATCH_WORKERD_URL

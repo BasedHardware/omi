@@ -15662,6 +15662,12 @@ class AppLocalizationsNl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestelling geplaatst. Je bevestiging staat in je e-mail.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Een vooruitbetaalde code inwisselen';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Hier kunnen alleen volledig vooruitbetaalde codes worden ingewisseld.';
+
+  @override
   String get prepaidCodeEntry => 'Heb je een code?';
 
   @override
