@@ -77,7 +77,7 @@ func (s *Stream) Append(dst []float32, pcm []byte) (uint64, []float32, error) {
 }
 
 func (s *Stream) sample(dst []float32, sample uint16) ([]float32, error) {
-	s.input[history+int(s.samples%window)] = float32(int16(sample)) / 32768
+	s.input[history+int(s.samples%window)] = float32(int32(sample^0x8000)-32768) / 32768
 	s.samples++
 	if s.samples%window != 0 {
 		return dst, nil
