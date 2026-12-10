@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -173,5 +174,163 @@ func TestAnAdapterMayImportAnAPIUnitButNotAnotherAdapter(t *testing.T) {
 	}
 	if len(found) != 1 {
 		t.Errorf("unexpected problems:\n%s", strings.Join(found, "\n"))
+	}
+}
+
+func TestAnAPIPortThatCanLeaveTheProcessMustTakeTheRequestsCall(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	files["internal/api/ledgers/unguarded.go"] = `package ledgers
+
+import (
+	"context"
+
+	"` + module + `/internal/platform/apix"
+)
+
+type Mailer interface {
+	Send(ctx context.Context, to string) error
+	Each(ctx context.Context, fn func(apix.Call) error) error
+	Name() string
+}
+
+type Fetch func(ctx context.Context, key string) error
+
+type Hooks struct {
+	After func(context.Context, string) error
+	Named func(ctx context.Context, call apix.Call) error
+}
+`
+	files["internal/api/ledgers/wire/own.go"] = `package wire
+
+import "context"
+
+type Call interface{ Tenant() string }
+
+type Mirror interface {
+	Copy(ctx context.Context, call Call) error
+}
+`
+	files["internal/api/ledgers/wire/renamed.go"] = `package wire
+
+import (
+	"context"
+
+	shell "` + module + `/internal/platform/apix"
+)
+
+type Sink interface {
+	Put(ctx context.Context, call shell.Call, row Entry) error
+	Drop(ctx context.Context, call *shell.Call) error
+}
+`
+	found := problems(t, files)
+	expect(t, found, "unguarded.go", "Mailer.Send", "no apix.Call")
+	expect(t, found, "unguarded.go", "Mailer.Each", "no apix.Call")
+	expect(t, found, "unguarded.go", "function type Fetch", "no apix.Call")
+	expect(t, found, "unguarded.go:18", "function-typed field or parameter", "no apix.Call")
+	expect(t, found, "wire/own.go", "Mirror.Copy", "no apix.Call")
+	expect(t, found, "wire/renamed.go", "Sink.Drop", "no apix.Call")
+	for _, problem := range found {
+		for _, fine := range []string{"Mailer.Name", "Store.", "unguarded.go:19", "Sink.Put"} {
+			if strings.Contains(problem, fine) {
+				t.Errorf("a port that follows the rule was reported: %s", problem)
+			}
+		}
+	}
+	if len(found) != 6 {
+		t.Errorf("unexpected problems:\n%s", strings.Join(found, "\n"))
+	}
+}
+
+func TestACallCannotBeStoredOrMintedOutsideTheShellAndItsTests(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	files["internal/platform/apix/apitest/apitest.go"] = "package apitest\n\nimport \"" + module +
+		"/internal/platform/apix\"\n\ntype kept struct{ call apix.Call }\n\nvar _ = kept{}\n"
+	files["internal/platform/apix/server.go"] = "package apix\n\ntype request struct{ call Call }\n\nvar _ = request{}\n"
+	files["internal/adapters/ledgerstore/keep.go"] = `package ledgerstore
+
+import (
+	shell "` + module + `/internal/platform/apix"
+	_ "` + module + `/internal/platform/apix/apitest"
+)
+
+type session struct {
+	owner shell.Call
+	queue []shell.Call
+	byID  map[string]*shell.Call
+	run   func(shell.Call) error
+	port  interface{ Do(shell.Call) }
+}
+
+var _ = shell.CallForTest
+`
+	files["internal/api/ledgers/keep.go"] = "package ledgers\n\nimport . \"" + module + "/internal/platform/apix\"\n\nvar _ Reason\n"
+	files["cmd/kitd/main.go"] = "package main\n\nimport _ \"" + module + "/internal/platform/apix/apitest\"\n\nfunc main() {}\n"
+	files["internal/adapters/ledgerstore/keep_test.go"] = "package ledgerstore\n\nimport (\n\t\"" + module + "/internal/platform/apix\"\n\t_ \"" +
+		module + "/internal/platform/apix/apitest\"\n)\n\ntype row struct{ call apix.Call }\n\nvar _ = row{}\n"
+	found := problems(t, files)
+	const keep = "internal/adapters/ledgerstore/keep.go"
+	expect(t, found, keep+":5", "apitest mints an apix.Call for tests")
+	expect(t, found, keep+":9", "must not be stored in a struct")
+	expect(t, found, keep+":10", "must not be stored in a struct")
+	expect(t, found, keep+":11", "must not be stored in a struct")
+	expect(t, found, keep+":16", "CallForTest is for tests")
+	expect(t, found, "internal/api/ledgers/keep.go", "import apix under its own name")
+	if len(found) != 6 {
+		t.Errorf("the shell, its test kit, a kit binary, a test, or a function-typed field was reported:\n%s", strings.Join(found, "\n"))
+	}
+}
+
+func TestACallStaysInsideItsRequest(t *testing.T) {
+	t.Parallel()
+	const fixture = `import "` + module + `/internal/platform/apix"
+func use(apix.Call) {}
+func escape(call apix.Call, ch chan func(), submit func(func())) func() {
+	go use(call) // reject
+	go call.Err() // reject
+	go func(){ use(call) }() // reject
+	stored := func(){ use(call) } // reject
+	ch <- func(){ use(call) } // reject
+	submit(func(){ use(call) }) // reject
+	(func(){ use(call) })()
+	defer func(){ use(call) }()
+	tenant := call.Tenant()
+	go func(){ _ = tenant }()
+	check := call.Err // reject
+	_ = check
+	stored()
+	go func(any){}(any(call)) // reject
+	go func(error){}(call.Err())
+	inner := func(call apix.Call){ use(call) }
+	inner(call)
+	return func(){ use(call) } // reject
+}
+`
+	root := write(t, map[string]string{
+		"internal/queue/queue.go":            queueStub,
+		"internal/platform/apix/apix.go":     apixStub,
+		"internal/api/ledgers/calls.go":      "package ledgers\n" + fixture,
+		"internal/adapters/ledgerstore/c.go": "package ledgerstore\n" + fixture,
+		"cmd/served/calls.go":                "package main\n" + fixture + "func main() {}\n",
+		// The shell itself is where a Call is made and held for the length of a request.
+		"internal/platform/apix/serve.go": "package apix\nfunc serve(call Call, run func(func())) { run(func(){ _ = call.Err() }) }\n",
+	})
+	found, err := checkTypes(t.Context(), root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for _, file := range []string{"internal/api/ledgers/calls.go", "internal/adapters/ledgerstore/c.go", "cmd/served/calls.go"} {
+		for i, line := range strings.Split(fixture, "\n") {
+			if strings.Contains(line, "// reject") {
+				want++
+				expect(t, found, fmt.Sprintf("%s:%d:", file[strings.LastIndex(file, "/")+1:], i+2), "outlive")
+			}
+		}
+	}
+	if len(found) != want {
+		t.Fatalf("got %d diagnostics, want %d:\n%s", len(found), want, strings.Join(found, "\n"))
 	}
 }
