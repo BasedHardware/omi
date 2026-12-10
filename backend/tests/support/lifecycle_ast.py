@@ -10,6 +10,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 
 @lru_cache(maxsize=64)
@@ -217,6 +218,48 @@ def function_node(source, qualified):
         if node is None:
             return None
     return node
+
+
+def phase_metric_gauge_names(tree):
+    """Expand literal instances using only Gauge suffixes in the real factory."""
+    source = (Path(__file__).resolve().parents[2] / 'utils/lifecycle_metrics.py').read_text()
+    factory = function_node(source, 'PhaseMetrics.__init__')
+    assert isinstance(factory, ast.FunctionDef)
+    gauge_factories = {'Gauge'} | {
+        parameter.arg
+        for parameter, default in zip(factory.args.kwonlyargs, factory.args.kw_defaults)
+        if isinstance(default, ast.Name) and default.id == 'Gauge'
+    }
+    suffixes = set()
+    for node in ast.walk(factory):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in gauge_factories
+            and node.args
+        ):
+            continue
+        name = node.args[0]
+        if (
+            isinstance(name, ast.BinOp)
+            and isinstance(name.op, ast.Add)
+            and isinstance(name.left, ast.Name)
+            and name.left.id == 'prefix'
+            and isinstance(name.right, ast.Constant)
+            and isinstance(name.right.value, str)
+        ):
+            suffixes.add(name.right.value)
+    prefixes = {
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == 'PhaseMetrics'
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    }
+    return {prefix + suffix for prefix in prefixes for suffix in suffixes}
 
 
 def value(node, bindings):

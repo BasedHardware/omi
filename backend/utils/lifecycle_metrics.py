@@ -3,6 +3,7 @@
 import logging
 import math
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from prometheus_client import Gauge, REGISTRY
@@ -28,21 +29,28 @@ class PhaseMetrics:
     configured recent cohort; it never includes historical stock.
     """
 
-    def __init__(self, prefix, labels, *, registry=REGISTRY):
-        self.age = Gauge(
+    def __init__(self, prefix, labels, *, registry=REGISTRY, gauge_factory: Callable[..., Gauge] = Gauge):
+        self.age = gauge_factory(
             prefix + '_new_oldest_age_seconds', 'Oldest recent-cohort state entry age', labels, registry=registry
         )
-        self.count = Gauge(
+        self.count = gauge_factory(
             prefix + '_count', 'Bounded stock count; lower bound when truncated', labels, registry=registry
         )
-        self.truncated = Gauge(
+        self.truncated = gauge_factory(
             prefix + '_scan_truncated', 'Bound reached or a lifecycle clock is unknown', labels, registry=registry
         )
-        self.observed = Gauge(
+        self.observed = gauge_factory(
             prefix + '_observed_at_seconds', 'Last successful lifecycle observation', registry=registry
         )
         self._lock = threading.Lock()
         self._due = 0.0
+
+    def reset(self):
+        with self._lock:
+            for gauge in (self.age, self.count, self.truncated):
+                gauge.clear()
+            self.observed.set(0)
+            self._due = 0.0
 
     def refresh(self, now, sample):
         if not self._lock.acquire(blocking=False):
