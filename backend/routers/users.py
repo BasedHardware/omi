@@ -52,6 +52,7 @@ from database.redis_db import (
     cache_user_geolocation,
     get_cached_user_geolocation,
     set_user_webhook_db,
+    set_user_webhook_url_only_db,
     get_user_webhook_db,
     disable_user_webhook_db,
     enable_user_webhook_db,
@@ -590,7 +591,10 @@ def _write_user_webhook(wtype, data, uid, *, enable_on_save):
             # validator raises it for a malformed URL (e.g. an invalid IPv6 literal) — both are a
             # bad configuration, so answer 400 rather than letting it escape as a 500.
             raise HTTPException(status_code=400, detail='Webhook URL must be a valid public http(s) address')
-    set_user_webhook_db(uid, wtype, url)
+    if enable_on_save:
+        set_user_webhook_db(uid, wtype, url)
+    else:
+        set_user_webhook_url_only_db(uid, wtype, url)
     if not webhook_url_from_setting(wtype, url):
         disable_user_webhook_db(uid, wtype)
     elif enable_on_save:
