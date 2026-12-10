@@ -17203,6 +17203,9 @@ class AppLocalizationsId extends AppLocalizations {
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'Periksa kunci API';
 
   @override

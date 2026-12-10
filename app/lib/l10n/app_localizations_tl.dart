@@ -17327,6 +17327,9 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'Suriin ang API key';
 
   @override

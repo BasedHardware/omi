@@ -17182,6 +17182,9 @@ class AppLocalizationsVi extends AppLocalizations {
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'Kiểm tra khóa API';
 
   @override

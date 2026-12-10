@@ -12649,6 +12649,7 @@
     "homeSampleConversationLine1": "Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.",
     "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
     "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "Проверите API кључ",
     "captureSttAudioRefused": "Део звука није преписан",
     "capturePhoneWarm": "Телефон се загрејао, пауза",

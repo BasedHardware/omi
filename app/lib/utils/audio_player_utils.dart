@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -217,6 +218,76 @@ class AudioPlayerUtils extends ChangeNotifier {
       Logger.debug('Audio file shared successfully');
     }
     return result.status;
+  }
+
+  /// The phone's one audio export (Save All): one WAV per WAL and per entry of [files] (audio with
+  /// no WAL, such as owner_unknown files), in one share sheet. Unlike [shareWalsAsAudio], an item
+  /// that cannot be decoded is skipped and counted, so one bad file never stops the rest. Reads
+  /// only. Throws when nothing could be built.
+  Future<({ShareResultStatus status, int saved, int skipped})> shareLocalAudio(
+    List<Wal> wals,
+    List<OrphanAudioExportFile> files, {
+    void Function(int skipped)? onPartial,
+  }) async {
+    final shareDir = Directory('${(await getTemporaryDirectory()).path}/omi-shared-audio');
+    // The previous share's files: its share sheet has closed by the time another share starts.
+    if (await shareDir.exists()) await shareDir.delete(recursive: true);
+    await shareDir.create(recursive: true);
+
+    final built = <XFile>[];
+    var skipped = 0;
+    for (final wal in wals) {
+      try {
+        final path = canPlayOrShare(wal) ? await _getOrCreateAudioFile(wal, forSharing: true, tempDir: shareDir) : null;
+        if (path == null) {
+          skipped++;
+        } else {
+          built.add(XFile(path, mimeType: 'audio/wav'));
+        }
+      } catch (e) {
+        skipped++;
+        Logger.error('Audio export: skipped a recording: $e');
+      }
+    }
+    for (final file in files) {
+      try {
+        final isOpus = file.info.codec.isOpusSupported();
+        final result = await compute(
+          decodeWalWorkItemInIsolate,
+          WalWavWorkItem.decode(
+            walId: 'orphan_${built.length}_$skipped',
+            inputPath: file.path,
+            memoryFrames: const [],
+            tempDirectory: shareDir.path,
+            isOpus: isOpus,
+            sampleRate: file.info.sampleRate,
+            channels: 1,
+            bitsPerSample: isOpus ? 16 : (file.info.codec == BleAudioCodec.pcm16 ? 16 : 8),
+            opusFrameDecoder: debugOpusFrameDecoder,
+          ),
+          debugLabel: 'decodeOrphanAudio',
+        );
+        _lastWorkerIsolateName = result.isolateName;
+        if (result.path == null) {
+          skipped++;
+        } else {
+          built.add(XFile(result.path!, mimeType: 'audio/wav'));
+        }
+      } catch (e) {
+        skipped++;
+        Logger.error('Audio export: skipped a file: $e');
+      }
+    }
+    if (built.isEmpty) throw Exception('No audio on this phone could be saved');
+    // A partial export says so before the share sheet opens, so a skipped file never reads as saved.
+    if (skipped > 0) onPartial?.call(skipped);
+
+    final result = await SharePlus.instance.share(ShareParams(
+      files: built,
+      text: built.length == 1 ? 'Omi Audio Recording' : 'Omi Audio Recordings (${built.length})',
+      sharePositionOrigin: shareSheetOrigin(),
+    ));
+    return (status: result.status, saved: built.length, skipped: skipped);
   }
 
   /// One WAV for a whole recording, oldest file first: a recording can be hundreds of short files,
