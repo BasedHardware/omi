@@ -146,7 +146,6 @@ sys.modules['utils.other.endpoints'].check_rate_limit_inline = MagicMock()
 sys.modules['utils.apps'].update_personas_async = MagicMock()
 sys.modules['utils.executors'].db_executor = MagicMock()
 sys.modules['utils.executors'].postprocess_executor = MagicMock()
-sys.modules['utils.executors'].conversation_list_executor = _ImmediateExecutor()
 sys.modules['utils.llm.memories'].identify_category_for_memory = MagicMock(return_value='other')
 sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
 sys.modules['firebase_admin.auth'].ExpiredIdTokenError = type('ExpiredIdTokenError', (Exception,), {})
@@ -196,7 +195,7 @@ class TestGetConversationsPoisonPage:
             _conversation('conv-good', category='technology'),
             _conversation('conv-poison', category='not_a_real_category'),
         ]
-        with _card_page(conversations):
+        with _card_page(conversations), patch.object(rest, 'conversation_list_executor', _ImmediateExecutor()):
             result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         # Without the per-record guard, response_model coercion would 500 the page.
         assert len(result) == 1
@@ -208,7 +207,7 @@ class TestGetConversationsPoisonPage:
             _conversation('conv-1', category='technology'),
             _conversation('conv-2', category='work'),
         ]
-        with _card_page(conversations):
+        with _card_page(conversations), patch.object(rest, 'conversation_list_executor', _ImmediateExecutor()):
             result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         assert [c.id for c in result] == ['conv-1', 'conv-2']
 
@@ -224,7 +223,7 @@ class TestV3RowWithoutCategory:
     """A v3 row written before its summary must not be dropped or 404'd on the MCP read paths."""
 
     def test_list_keeps_the_row(self):
-        with _card_page([_v3_row()]):
+        with _card_page([_v3_row()]), patch.object(rest, 'conversation_list_executor', _ImmediateExecutor()):
             result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         assert [c.id for c in result] == ['conv-v3']
         assert result[0].structured.category.value == 'other'
