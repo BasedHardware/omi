@@ -4276,7 +4276,7 @@ def get_in_progress_conversation(uid: str):
 
 @transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
-@with_photos(get_conversation_photos)
+# No @with_photos: the only caller (listen process_pending) uses row ids, so a photos query per row was waste.
 def get_processing_conversations(uid: str):
     user_ref = db.collection('users').document(uid)
     conversations_ref = user_ref.collection(conversations_collection).where(
@@ -6367,7 +6367,7 @@ def get_closest_conversation_to_timestamps(
 
 @transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
-@with_photos(get_conversation_photos)
+# No @with_photos: the only caller (listen send_last_conversation) sends the id, so a photos query was waste.
 def get_last_completed_conversation(uid: str) -> Optional[dict]:
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
     query = (
