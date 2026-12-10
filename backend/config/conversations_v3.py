@@ -250,6 +250,22 @@ def quality_guards_enabled() -> bool:
     return default_on(QUALITY_GUARDS_ENV)
 
 
+# SCA-6050, both read per call. The instant_live_text follow-up of a refused write-driven wake reads the owner's
+# listen presence and counts it (omi_conversations_v3_late_follow_up_presence_total). Measurement is a kill
+# switch (on unless off). Suppression is opt-in (off unless on): on, no follow-up is enqueued while every live
+# listen session of the owner reports its transcript hidden; it needs the measurement on.
+LATE_FOLLOW_UP_PRESENCE_READ_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_READ'
+LATE_FOLLOW_UP_PRESENCE_SKIP_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_SKIP'
+
+
+def late_follow_up_presence_read_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_PRESENCE_READ_ENV)
+
+
+def late_follow_up_presence_skip_enabled() -> bool:
+    return default_off(LATE_FOLLOW_UP_PRESENCE_SKIP_ENV)
+
+
 def daily_synthesis_enabled() -> bool:
     """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
     return default_on(DAILY_SYNTHESIS_ENV)
