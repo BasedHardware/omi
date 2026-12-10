@@ -48,8 +48,13 @@ def now(monkeypatch):
 @pytest.fixture(scope='module', autouse=True)
 def warm_model_sdk():
     """Build the model SDK's lazy request path once, outside any permit scope and any worker wait."""
-    reply = summarize(openai_client(model_handler(['warm']), max_retries=0))  # one prior call: answers 200
-    assert reply.choices[0].message.content == 'summary'
+
+    def call():  # one prior call in the handler's count, so the mock answers 200
+        return summarize(openai_client(model_handler(['warm']), max_retries=0)).choices[0].message.content
+
+    assert call() == 'summary'
+    with concurrent.futures.ThreadPoolExecutor(1) as warm_pool:  # and once on a worker thread
+        assert warm_pool.submit(call).result(WAIT) == 'summary'
 
 
 @pytest.fixture
@@ -64,6 +69,14 @@ def summary_permit(w):
     permit = cert.authorize_precall(w.db, UID, ('source',), 'summary_precall')
     assert permit.source == 'certificate' and permit.enforce
     return permit
+
+
+def settled_inflight() -> int:
+    """External holds after done callbacks ran: a Future wakes its waiters before it runs its callbacks."""
+    deadline = time.monotonic() + WAIT
+    while cert.inflight('external') and time.monotonic() < deadline:
+        time.sleep(0.005)
+    return cert.inflight('external')
 
 
 def stall_past_deadline(future):
@@ -87,7 +100,7 @@ def test_a_deadline_exceeded_caller_leaves_the_external_hold_until_the_worker_en
     assert cert.inflight('external') == 1, 'the scope ended but the model request has not'
     release.set()
     assert future.result(timeout=WAIT) == 'late summary'
-    assert cert.inflight('external') == 0, 'the worker ended: nothing left to drain'
+    assert settled_inflight() == 0, 'the worker ended: nothing left to drain'
 
 
 def test_the_deadline_helpers_track_an_abandoned_call(w):
@@ -109,17 +122,14 @@ def test_the_deadline_helpers_track_an_abandoned_call(w):
     assert started.wait(WAIT)
     assert cert.inflight('external') == 1
     release.set()
-    deadline = time.monotonic() + WAIT
-    while cert.inflight('external') and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def test_work_submitted_outside_a_scope_is_not_bound(w, pool):
     future = executors.submit_with_context(pool, cert._WORKER.get)
     assert future.result(timeout=WAIT) is None
     cert.track_current(future)  # no scope: nothing to keep
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def test_track_current_keeps_the_running_permit(w, pool):
@@ -131,7 +141,7 @@ def test_track_current_keeps_the_running_permit(w, pool):
     assert cert.inflight('external') == 1
     release.set()
     future.result(timeout=WAIT)
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def test_a_permit_tracked_after_its_future_finished_releases_at_once(w):
@@ -141,7 +151,7 @@ def test_a_permit_tracked_after_its_future_finished_releases_at_once(w):
     with permit:
         permit.track(done)
         assert cert.inflight('external') == 1
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def test_executors_reach_the_certificate_module_without_importing_it(monkeypatch):
@@ -188,7 +198,7 @@ def test_a_tracked_worker_inside_the_window_sends_under_its_counted_hold(w, pool
     permit, future, calls = run_after_close(w, pool, now, advance=1.0)
     assert isinstance(future.exception(timeout=WAIT), openai.InternalServerError), 'sent: the mock answers 500'
     assert len(calls) == 1 and token_reads(w) == 0, 'a fresh, counted permit sends without reading'
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def test_a_tracked_worker_past_the_window_rechecks_and_stays_counted(w, pool, now):
@@ -198,7 +208,7 @@ def test_a_tracked_worker_past_the_window_rechecks_and_stays_counted(w, pool, no
     assert len(calls) == 1 and permit.rechecks == 1
     assert count(cert.PRECALL_DISPATCH, 'summary_precall', 'rechecked') == rechecked + 1
     assert token_reads(w) == 1 and not w.walked(), 'a certificate recheck: one token read'
-    assert cert.inflight('external') == 0, 'the renewed hold ended with the worker'
+    assert settled_inflight() == 0, 'the renewed hold ended with the worker'
 
 
 def test_a_tracked_worker_past_the_window_is_refused_after_a_revocation(w, pool, now):
@@ -209,7 +219,7 @@ def test_a_tracked_worker_past_the_window_is_refused_after_a_revocation(w, pool,
     assert calls == [], 'nothing reached the model'
     assert isinstance(permit.denied, privacy.BatchPrivacyBlocked)
     assert count(cert.PRECALL_DISPATCH, 'summary_precall', 'refused') == refused + 1
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def test_the_retry_submitter_also_rechecks_after_close(w, pool, now):
@@ -219,7 +229,7 @@ def test_the_retry_submitter_also_rechecks_after_close(w, pool, now):
     error = future.exception(timeout=WAIT)
     assert error is not None and not isinstance(error, openai.InternalServerError), 'refused before sending'
     assert calls == [] and isinstance(permit.denied, privacy.BatchPrivacyBlocked)
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 def untracked_late_call(w, permit, now, *, revoked):
@@ -236,7 +246,7 @@ def untracked_late_call(w, permit, now, *, revoked):
     with permit:
         thread = threading.Thread(target=contextvars.copy_context().run, args=(run,))
         thread.start()
-    assert cert.inflight('external') == 0, 'nothing tracked this thread'
+    assert settled_inflight() == 0, 'nothing tracked this thread'
     now[0] += 1.0  # still inside the 5 s window
     if revoked:
         revoke(w)
@@ -254,7 +264,7 @@ def test_an_untracked_dispatch_after_close_walks_live_inside_the_window(w, now):
     assert len(calls) == 1 and isinstance(outcome.get('error'), openai.InternalServerError)  # sent; mock 500
     assert w.walked(), 'cached authority nobody counts is never used: it walked live'
     assert permit.source == 'live' and count(cert.FALLBACKS, 'summary_precall', 'scope_ended') == fallbacks + 1
-    assert cert.inflight('external') == 0, 'a live walk holds nothing'
+    assert settled_inflight() == 0, 'a live walk holds nothing'
 
 
 def test_an_untracked_dispatch_after_close_is_refused_when_the_live_walk_refuses(w, now):
@@ -262,7 +272,7 @@ def test_an_untracked_dispatch_after_close_is_refused_when_the_live_walk_refuses
     calls, outcome = untracked_late_call(w, permit, now, revoked=True)
     assert calls == [] and 'error' in outcome, 'the late request was never sent'
     assert isinstance(permit.denied, privacy.BatchPrivacyBlocked)
-    assert cert.inflight('external') == 0
+    assert settled_inflight() == 0
 
 
 # --- shadow stays observe-only ---------------------------------------------------------------------------
@@ -276,7 +286,7 @@ def test_shadow_after_close_records_the_dispatch_and_never_reads_or_blocks(w, po
     with permit:
         future = executors.submit_with_context(pool, late_model_call(calls, started, release))
         assert started.wait(WAIT)
-    assert cert.inflight('external') == 0, 'shadow holds nothing'
+    assert settled_inflight() == 0, 'shadow holds nothing'
     now[0] += cert.PRECALL_MARGIN_SECONDS + 1
     revoke(w)
     w.reads.clear()
