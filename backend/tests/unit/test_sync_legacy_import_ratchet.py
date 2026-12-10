@@ -14,7 +14,8 @@ Scope (exact):
   bridge, stage, lineage, ...), enrichment (``reprocess``, custody, scan) and the
   cap-hold family are class (b) and deliberately absent.
 - Importers: every ``*.py`` under ``backend/`` except ``tests/``,
-  ``routers/sync.py`` (deleted with the modules) and the retiring modules
+  ``routers/sync.py`` (the retiring modules' main caller; the route itself
+  survives the retirement) and the retiring modules
   themselves. Surviving modules inside ``utils/sync/`` (the cap-hold core,
   assignment, ledger, ...) ARE scanned: they outlive the retirement, so their
   legacy edges are exactly the ones the C10/C11 deletion PRs must cut.
@@ -72,16 +73,6 @@ UNREVIEWED = 'UNREVIEWED: justify this new dependant on retiring legacy sync cod
 # projects/backend-target-architecture/plan-c-legacy-consolidation.md, section 2.
 RETIRING_MODULES: dict[str, str] = {
     'utils.sync.pipeline': 'C11',
-    'utils.sync.uid_sequencer': 'C10',
-    'database.sync_backfill_sequencer': 'C10',
-    'utils.sync.owner_prefetch': 'C10',
-    'utils.sync.staged_prefetch': 'C10',
-    'utils.sync.backfill_cutover': 'C10',
-    'utils.sync.backfill_order': 'C10',
-    'database.sync_redrive': 'C10',
-    'database.sync_dead_letters': 'C10',
-    'utils.sync.redrive_policy': 'C10',
-    'utils.sync.completed_status': 'C10',
     'utils.sync.wal_audio_coverage': 'C11',
     'utils.sync.wal_audio_coverage_metrics': 'C11',
     'utils.sync.safety_wal_coverage': 'C11',
@@ -98,16 +89,6 @@ RETIRING_LINE_CEILINGS: dict[str, int] = {
     # +9, then +6: SCA-3508 (c') summary pre-call and its dispatch refusal mirrored into the
     # frozen copy (test_enrichment_callback_parity).
     'utils.sync.pipeline': 4087,
-    'utils.sync.uid_sequencer': 776,
-    'database.sync_backfill_sequencer': 988,
-    'utils.sync.owner_prefetch': 60,
-    'utils.sync.staged_prefetch': 90,
-    'utils.sync.backfill_cutover': 79,
-    'utils.sync.backfill_order': 54,
-    'database.sync_redrive': 131,
-    'database.sync_dead_letters': 207,
-    'utils.sync.redrive_policy': 20,
-    'utils.sync.completed_status': 164,
     'utils.sync.wal_audio_coverage': 586,
     'utils.sync.wal_audio_coverage_metrics': 37,
     'utils.sync.safety_wal_coverage': 373,
@@ -458,34 +439,34 @@ def test_baseline_only_shrinks_stale_edges_are_removed(edges):
         ('import utils.sync.pipeline', 'utils/x.py', {'utils.sync.pipeline'}),
         ('import utils.sync.pipeline as legacy', 'utils/x.py', {'utils.sync.pipeline'}),
         ('from utils.sync import pipeline, reprocess', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('from utils.sync.uid_sequencer import sweep', 'utils/x.py', {'utils.sync.uid_sequencer'}),
-        ('def f():\n    from database import sync_redrive\n', 'services/x.py', {'database.sync_redrive'}),
-        ('from .sync_dead_letters import x', 'database/other.py', {'database.sync_dead_letters'}),
-        ('from . import sync_dead_letters', 'database/other.py', {'database.sync_dead_letters'}),
+        ('from utils.sync.empty_recovery import inspect_strict', 'utils/x.py', {'utils.sync.empty_recovery'}),
+        ('def f():\n    from database import sync_empty_recovery\n', 'services/x.py', {'database.sync_empty_recovery'}),
+        ('from .sync_empty_recovery import x', 'database/other.py', {'database.sync_empty_recovery'}),
+        ('from . import sync_empty_recovery', 'database/other.py', {'database.sync_empty_recovery'}),
         (
-            'import importlib\nimportlib.import_module("utils.sync.completed_status")',
+            'import importlib\nimportlib.import_module("utils.sync.empty_recovery")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.empty_recovery'},
         ),
         (
-            'import importlib\nimportlib.import_module(name="utils.sync.completed_status")',
+            'import importlib\nimportlib.import_module(name="utils.sync.empty_recovery")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.empty_recovery'},
         ),
         (
-            'from importlib import import_module as load\nload("utils.sync.completed_status")',
+            'from importlib import import_module as load\nload("utils.sync.empty_recovery")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.empty_recovery'},
         ),
         (
-            'from importlib import import_module as load\nload(name="utils.sync.completed_status")',
+            'from importlib import import_module as load\nload(name="utils.sync.empty_recovery")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.empty_recovery'},
         ),
         (
-            'import importlib as imp\nimp.import_module("utils.sync.completed_status")',
+            'import importlib as imp\nimp.import_module("utils.sync.empty_recovery")',
             'utils/x.py',
-            {'utils.sync.completed_status'},
+            {'utils.sync.empty_recovery'},
         ),
         # Relative targets resolve against the literal package argument.
         (
@@ -506,10 +487,10 @@ def test_baseline_only_shrinks_stale_edges_are_removed(edges):
         # Relative name without a literal package cannot be resolved.
         ('import importlib\nimportlib.import_module(".pipeline")', 'utils/x.py', set()),
         # Unproven bindings are not importlib.import_module.
-        ('from importlib import load  # not import_module\nload("utils.sync.completed_status")', 'utils/x.py', set()),
-        ('import load\nload("utils.sync.completed_status")', 'utils/x.py', set()),
-        ('obj.import_module("utils.sync.completed_status")', 'utils/x.py', set()),
-        ('def import_module(n):\n    return None\nimport_module("utils.sync.completed_status")', 'utils/x.py', set()),
+        ('from importlib import load  # not import_module\nload("utils.sync.empty_recovery")', 'utils/x.py', set()),
+        ('import load\nload("utils.sync.empty_recovery")', 'utils/x.py', set()),
+        ('obj.import_module("utils.sync.empty_recovery")', 'utils/x.py', set()),
+        ('def import_module(n):\n    return None\nimport_module("utils.sync.empty_recovery")', 'utils/x.py', set()),
         ('importlib.import_module(name=name_variable)', 'utils/x.py', set()),
         ('from utils.sync import reprocess, assignment', 'utils/x.py', set()),
         ('from utils.sync.pipeline_v2 import x', 'utils/x.py', set()),
@@ -531,7 +512,7 @@ def test_import_detection(source, importer, expected):
         ('utils/sync/recording_lineage.py', True),
         ('utils/sync/reprocess.py', True),  # class (b) survivor: scanned, zero edges today
         ('routers/sync.py', False),
-        ('database/sync_redrive.py', False),
+        ('database/sync_empty_recovery.py', False),
         ('tests/unit/test_x.py', False),
         ('.openapi-venv/lib/python3.11/site-packages/aenum/_py2.py', False),
         ('venv/lib/x.py', False),

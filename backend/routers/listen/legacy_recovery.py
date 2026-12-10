@@ -28,6 +28,8 @@ def _finishing(socket: Any) -> bool:
 async def failover_stt_socket(self: Any) -> bool:
     """Serialize monitor/send-path failover so only one replacement is adopted."""
     async with self._stt_failover_lock:
+        if owner.redial_suppressed(self):
+            return True
         if self._stt_recovery_exhausted:
             return False
         # Soniox drain_and_close() sets this before its final flush.  Treat a
@@ -193,7 +195,10 @@ async def flush_stt_buffer(self: Any, buffer: bytearray, *, force: bool = False)
     # and it must reach the replacement socket now — the next client chunk
     # may be a VAD-gated silence away. `_failover_stt_socket` enforces
     # MAX_STT_FAILOVERS, so the bound here is a backstop, not the limit.
+    background_stt = getattr(self, 'background_stt', None)
     for _ in range(MAX_STT_FAILOVERS + 2):
+        if background_stt is not None and background_stt.handle_paused_flush(buffer):
+            return
         socket_dead = self.stt_socket is not None and owner.live_stt_socket_is_dead(self.stt_socket)
         decision = owner.decide_stt_buffer_flush(
             buffer_len=len(buffer),
@@ -241,4 +246,6 @@ async def flush_stt_buffer(self: Any, buffer: bytearray, *, force: bool = False)
             self._stt_buffer_start_sample = None
             return
         if self.host.state.stt_terminal_failure:
+            return
+        if background_stt is not None and background_stt.handle_paused_flush(buffer):
             return

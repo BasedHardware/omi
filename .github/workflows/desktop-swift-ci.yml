@@ -197,6 +197,17 @@ jobs:
           fi
           echo "swift_test_effective_lane=$SWIFT_TEST_EFFECTIVE_LANE" >> "$GITHUB_OUTPUT"
 
+      # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
+      # stops here, before a scarce macOS runner is claimed; the Desktop Swift
+      # aggregate fails whenever this changes job fails. Kill switch: repository
+      # variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          DIFF_BASE: ${{ steps.changed.outputs.diff_base }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
+
   # Hosted macOS capacity is deliberately scarce. Run static contracts and the
   # optional full suite as steps in one selected job, rather than claiming two
   # runners in parallel. The stable Ubuntu aggregate below remains the exact
@@ -643,6 +654,15 @@ jobs:
           COMPILE_REQUIRED: ${{ needs.changes.outputs.should_test_compile }}
           RELEASE_REQUIRED: ${{ needs.changes.outputs.should_release_compile }}
         run: |
+          # A gate failure must name the lane it gated on. Without this the log
+          # said only "Process completed with exit code 1", so the failing step
+          # looked like this step and the actual cause (a checkout stall in the
+          # macOS lane) had to be dug out of the other job's attempt log.
+          gate_fail() {
+            echo "FAIL: $1 ended '$2', expected '$3'; the failing step is in that job's log, not this one" >&2
+            echo "::error title=Desktop Swift gate::$1 ended '$2', expected '$3'" >&2
+            exit 1
+          }
           if [ "$CHANGES_RESULT" != success ]; then
             echo "Detect Desktop Swift Changes did not complete: $CHANGES_RESULT" >&2
             exit 1
@@ -674,17 +694,17 @@ jobs:
             exit 0
           fi
           if [ "$STATIC_REQUIRED" = true ] || [ "$TESTS_REQUIRED" = true ] || [ "$COMPILE_REQUIRED" = true ]; then
-            test "$VERIFY_RESULT" = success
+            test "$VERIFY_RESULT" = success || gate_fail "Desktop Swift Static & Test Contracts" "$VERIFY_RESULT" success
           else
-            test "$VERIFY_RESULT" = skipped
+            test "$VERIFY_RESULT" = skipped || gate_fail "Desktop Swift Static & Test Contracts" "$VERIFY_RESULT" skipped
           fi
 
           # Require the release lane only when the selector chose it. Main and
           # scheduled health still select it for every relevant SHA.
           if [ "$RELEASE_REQUIRED" = true ]; then
-            test "$RELEASE_RESULT" = success
+            test "$RELEASE_RESULT" = success || gate_fail "Desktop Swift Release Compile" "$RELEASE_RESULT" success
           else
-            test "$RELEASE_RESULT" = skipped
+            test "$RELEASE_RESULT" = skipped || gate_fail "Desktop Swift Release Compile" "$RELEASE_RESULT" skipped
           fi
 
   desktop-swift-release-compile:
@@ -713,10 +733,45 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # The verify job survives a transient checkout failure because the
+        # aggregate check ("Desktop Swift Build & Tests") gates on this lane
+        # too: run 47612773600 died here at "Could not resolve host:
+        # github.com", then "RPC failed; curl 28", then "early EOF", and the
+        # required check stayed red on that SHA with no work re-run. A failed
+        # fetch is transient, so keep the job alive and retry it below.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
+
+      - name: Recover checkout from a corrupt object pack
+        # Same recovery pair as the verify job: re-run the depth-1 fetch and
+        # checkout up to three times, and fail the job when the tree still does
+        # not match HEAD. Kept separate from the verify copy because this lane
+        # fetches one commit, not a blob-less full history.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            if git -c protocol.version=2 fetch --no-tags --depth 1 --no-recurse-submodules origin "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''

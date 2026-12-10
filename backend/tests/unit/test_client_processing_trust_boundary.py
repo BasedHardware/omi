@@ -633,6 +633,8 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'uses_custom_stt',
         # Server-only route arbitration metadata; Conversation marks it excluded from dumps.
         'record_lane_owner',
+        # Server-owned billing and first-open receipt, excluded from wire schemas and model dumps.
+        'idle_backlog',
         # Server-only finalization ownership. Both fields are excluded from dumps and wire schemas.
         'finalization_engine',
         'finalization_owner_epoch',
@@ -2434,3 +2436,11 @@ def test_llm_checkpoints_are_server_only_and_survive_projection_invalidation(ren
 def test_note_quality_metadata_is_excluded_from_client_and_integration_dumps():
     assert Conversation.model_fields['title_content_units'].exclude is True
     assert Conversation.model_fields['notes_quality_filter_input_hash'].exclude is True
+
+
+def test_idle_billing_receipt_is_server_only(render_mod):
+    conv = _make_conversation(is_locked=False)
+    conv.idle_backlog = {'mode': 'full'}
+    assert 'idle_backlog' not in conv.model_dump()
+    assert 'idle_backlog' not in type(conv).model_json_schema()['properties']
+    assert 'idle_backlog' not in render_mod.redact_conversation_for_integration({'idle_backlog': conv.idle_backlog})

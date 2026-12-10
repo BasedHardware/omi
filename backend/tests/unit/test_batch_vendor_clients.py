@@ -12,7 +12,7 @@ from utils.batch_pipeline import provider_stt
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.observability.reasons import VendorAttemptOutcome
 from utils.stt import batch_language as lid
-from utils.stt import language_gate, soniox_batch
+from utils.stt import language_gate, soniox_batch, vendor_guard
 from utils.stt import modulate_batch, pre_recorded
 
 
@@ -72,24 +72,56 @@ def test_velma_batch_async_posts_once_and_parses_like_the_sync_client():
     [
         (402, 'payment required', 'credit_refusal'),
         (429, 'Insufficient credits', 'credit_refusal'),
-        (401, 'unauthorized', 'credit_refusal'),
+        (401, 'unauthorized', 'error'),
+        (403, 'forbidden', 'error'),
         (429, 'concurrent request limit reached', 'rate_limited'),
         (500, 'internal', 'error_5xx'),
         (504, 'timeout', 'error_5xx'),
         (413, 'too large', 'error'),
     ],
 )
-def test_velma_batch_async_types_every_refusal_without_retry(status, body, kind):
+def test_velma_batch_async_types_every_refusal_without_retry(status, body, kind, caplog):
     calls = []
 
     def handler(request):
         calls.append(1)
         return httpx.Response(status, text=body)
 
-    with pytest.raises(modulate_batch.ModulateBatchError) as raised:
-        modulate(handler)
-    assert raised.value.kind == kind and raised.value.posted and len(calls) == 1
+    with caplog.at_level('WARNING', logger='utils.stt.modulate_batch'):
+        with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+            modulate(handler)
+    assert raised.value.kind == kind and raised.value.posted and raised.value.status_code == status and len(calls) == 1
     assert 'synthetic' not in str(raised.value) and str(raised.value) == 'modulate_batch_failed'
+    assert f'event=modulate_batch_failure kind={kind} http_status={status}' in caplog.text
+    assert body not in caplog.text
+
+
+def test_velma_batch_async_403_opens_local_breaker_without_credit_refusal(monkeypatch):
+    monkeypatch.setenv('STT_PRERECORDED_VENDOR_FAIL_FAST', 'true')
+    vendor_guard.reset_vendor_guard_for_tests()
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(403, text='waf blocked')
+
+    try:
+        for _ in range(vendor_guard.BREAKER_FAILURE_THRESHOLD):
+            with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+                modulate(handler)
+            assert raised.value.kind == 'error' and raised.value.posted and raised.value.status_code == 403
+
+        assert len(calls) == vendor_guard.BREAKER_FAILURE_THRESHOLD
+        assert not vendor_guard.breaker_budget_exhausted(vendor_guard.ENDPOINT_STT)
+
+        # Once the process-local breaker opens on 403s, follow-up calls fast-fail as breaker_open
+        # without another HTTP POST and without reporting credit_refusal to the fleet health store.
+        with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+            modulate(handler)
+        assert raised.value.kind == 'breaker_open' and not raised.value.posted
+        assert len(calls) == vendor_guard.BREAKER_FAILURE_THRESHOLD
+    finally:
+        vendor_guard.reset_vendor_guard_for_tests()
 
 
 @pytest.mark.parametrize(

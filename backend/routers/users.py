@@ -20,7 +20,7 @@ import pytz
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Aborted, NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -128,6 +128,7 @@ from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapsho
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_by_id
 from database.fsr_read_cache import fresh_cache_reads
+from utils.served_cancel_flag import with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
     resolve_transcription_allowance,
@@ -196,6 +197,7 @@ from utils.other import endpoints as auth
 from utils.other import recap_window
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
+from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
     delete_all_conversation_recordings,
     get_speech_sample_signed_urls,
@@ -853,6 +855,12 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
         delete_person(uid, person_id)
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         raise account_gate_busy_http_exception() from error
+    except Aborted as error:
+        raise account_gate_busy_http_exception() from error
+    except ValueError as error:
+        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
+            raise account_gate_busy_http_exception() from error
+        raise
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -1396,7 +1404,7 @@ def _byok_unlimited_subscription(
     )
 
 
-def _apply_local_currency_offer(
+async def _apply_local_currency_offer(
     response: UserSubscriptionResponse, uid: str, platform: Optional[str], region: Optional[str]
 ) -> None:
     """A buyer with no paid plan sees price strings in their currency (utils.local_currency)."""
@@ -1404,7 +1412,7 @@ def _apply_local_currency_offer(
         return
     prices = [price for plan in response.available_plans for price in plan.prices]
     try:
-        offer = local_currency.new_buyer_offer(
+        offer = await local_currency.billing_buyer_offer(
             platform, region, lambda: users_db.get_stripe_customer_id(uid), [price.id for price in prices]
         )
     except Exception as e:  # noqa: BLE001 - the strings stay as today
@@ -1418,7 +1426,7 @@ def _apply_local_currency_offer(
 
 
 @router.get('/v1/users/me/subscription', tags=['v1'], response_model=UserSubscriptionResponse)
-def get_user_subscription_endpoint(
+async def get_user_subscription_endpoint(
     request: Request,
     # Keep reachable even when BYOK fingerprints drift — broken-BYOK users
     # must still see their plan so they can recover.
@@ -1428,13 +1436,54 @@ def get_user_subscription_endpoint(
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
 ):
     """Gets the user's subscription plan and usage, plus the one transcription-allowance answer."""
+    budget = billing_read_budget(request, 'user_subscription')
+    response, already_read = await run_billing_read(
+        budget, lambda: _get_user_subscription(request, uid, x_app_platform, x_app_version, x_app_build)
+    )
+    response.cloud_screen_vectors = await run_billing_read(
+        budget,
+        lambda: _subscription_screen_vectors(uid, already_read),
+        on_exhaustion=lambda: None,
+        fallback_mode='unknown',
+    )
+    if response.subscription.plan != PlanType.basic or not response.available_plans:
+        return response
+
+    async def localized():
+        result = response.model_copy(deep=True)
+        await _apply_local_currency_offer(
+            result, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER)
+        )
+        return result
+
+    return await run_billing_read(budget, localized, on_exhaustion=lambda: response)
+
+
+async def _get_user_subscription(
+    request: Request,
+    uid: str,
+    x_app_platform: Optional[str] = None,
+    x_app_version: Optional[str] = None,
+    x_app_build: Optional[str] = None,
+) -> tuple[UserSubscriptionResponse, dict[str, Any]]:
     already_read: dict[str, Any] = {}
     # Both released mobile and desktop clients use this route to unlock after checkout.
     # They send no payment-refresh marker, so every entitlement refresh must be fresh.
     with fresh_cache_reads(uid, 'subscription_cache'):
-        response = _user_subscription_response(
+        response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
+    await read_billing_db(_attach_subscription_allowance, response, uid, x_app_platform, x_app_build, already_read)
+    return response, already_read
+
+
+def _attach_subscription_allowance(
+    response: UserSubscriptionResponse,
+    uid: str,
+    x_app_platform: Optional[str],
+    x_app_build: Optional[str],
+    already_read: dict[str, Any],
+) -> None:
     if funded_processing_enabled(uid):
         from utils import funded_processing
 
@@ -1460,27 +1509,6 @@ def get_user_subscription_endpoint(
         )
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
-    _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
-    # Resolve from the real subscription, never the synthetic BYOK response plan.
-    try:
-        if 'subscription' not in already_read:
-            already_read['subscription'] = users_db.get_user_valid_subscription(uid, provision=False)
-        if already_read.get('screen_vector_authority_unavailable'):
-            raise screen_vector_entitlements.ScreenVectorAuthorityUnavailable('Billed identity unavailable')
-        response.cloud_screen_vectors = screen_vector_entitlements.resolve_subscription(
-            uid, already_read.get('subscription'), already_fresh=already_read.get('screen_vector_identity_fresh', False)
-        )['capabilities']['cloud_screen_vectors']
-    except Exception:
-        # This additive display field must not break the existing recovery endpoint.
-        # Unknown authority grants neither a capability nor a false Free-plan denial.
-        record_fallback(
-            component='firestore_read',
-            from_mode='subscription_capability',
-            to_mode='unknown',
-            reason='unavailable',
-            outcome='degraded',
-            log=logger,
-        )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
     # 0 == unlimited sentinel. Known totals (including exhaustion) still win.
@@ -1505,7 +1533,38 @@ def get_user_subscription_endpoint(
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
     free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
-    return response
+
+
+async def _subscription_screen_vectors(uid: str, already_read: dict[str, Any]) -> Optional[bool]:
+    # Resolve from the real subscription, never the synthetic BYOK response plan.
+    try:
+        if 'subscription' not in already_read:
+            already_read['subscription'] = await read_billing_db(
+                users_db.get_user_valid_subscription, uid, provision=False
+            )
+        if already_read.get('screen_vector_authority_unavailable'):
+            raise screen_vector_entitlements.ScreenVectorAuthorityUnavailable('Billed identity unavailable')
+        subscription = already_read.get('subscription')
+        already_fresh = already_read.get('screen_vector_identity_fresh', False)
+        resolve = screen_vector_entitlements.resolve_subscription
+        snapshot = (
+            await read_billing_stripe(resolve, uid, subscription, already_fresh=already_fresh)
+            if not already_fresh and screen_vector_entitlements.needs_billed_identity(subscription)
+            else resolve(uid, subscription, already_fresh=already_fresh)
+        )
+        return snapshot['capabilities']['cloud_screen_vectors']
+    except Exception:
+        # This additive display field must not break the existing recovery endpoint.
+        # Unknown authority grants neither a capability nor a false Free-plan denial.
+        record_fallback(
+            component='firestore_read',
+            from_mode='subscription_capability',
+            to_mode='unknown',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
 
 
 def _apply_prepaid_code_switch(response: UserSubscriptionResponse, uid: str, *, uses_play: bool = False) -> None:
@@ -1565,7 +1624,19 @@ def _with_stripe_trial_dates(subscription: Subscription, snapshot: dict[str, Any
     return subscription.model_copy(update={'trial_start': start, 'trial_end': end})
 
 
-def _user_subscription_response(
+async def _subscription_price(price_id: str) -> dict[str, Any]:
+    key = f'stripe_price:{price_id}'
+    price_data = await read_billing_db(get_generic_cache, key)
+    if not price_data:
+        price = await read_billing_stripe(
+            stripe_read, stripe_utils.stripe.Price.retrieve, 'prices', 'retrieve', price_id
+        )
+        price_data = price.to_dict_recursive()
+        await read_billing_db(set_generic_cache, key, price_data, ttl=3600 * 24)
+    return price_data
+
+
+async def _user_subscription_response(
     uid: str,
     x_app_platform: Optional[str],
     x_app_version: Optional[str],
@@ -1579,7 +1650,7 @@ def _user_subscription_response(
     # these users aren't surprised by a disabled phone-call feature.
     unlimited_phone_quota = PhoneCallQuota(has_access=True, is_paid=True)
 
-    byok_active = users_db.is_byok_active(uid)
+    byok_active = await read_billing_db(users_db.is_byok_active, uid)
     already_read['byok_active'] = byok_active
     if byok_active and request_has_llm_byok_key():
         # Preserve synthetic Neo feature access; the outer resolver supplies the STT budget.
@@ -1596,7 +1667,7 @@ def _user_subscription_response(
                 show_subscription_ui=False,
                 phone_call_quota=unlimited_phone_quota,
             )
-        usage = _read_usage_with_period(uid, already_read)
+        usage = await read_billing_db(_read_usage_with_period, uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
             subscription=_byok_unlimited_subscription(
@@ -1640,12 +1711,12 @@ def _user_subscription_response(
         )
     # First, reconcile any "basic but actually unlimited" inconsistencies against Stripe once.
     is_mobile = x_app_platform in ('ios', 'android')
-    raw_subscription = get_user_subscription(uid)
+    raw_subscription = await read_billing_db(get_user_subscription, uid)
     stripe_snapshot = {} if is_mobile else None
-    reconcile_basic_plan_with_stripe(uid, raw_subscription, stripe_snapshot=stripe_snapshot)
+    await reconcile_basic_plan_with_stripe(uid, raw_subscription, stripe_snapshot=stripe_snapshot)
 
     # Then re-evaluate using our normal "valid subscription" semantics.
-    subscription = get_user_valid_subscription(uid)
+    subscription = await read_billing_db(get_user_valid_subscription, uid)
     # A copy: this object is remapped below for legacy clients (operator -> unlimited,
     # wire_plan_for_client), and the allowance must be resolved for the plan that is
     # actually subscribed, not the one the client is shown.
@@ -1658,9 +1729,15 @@ def _user_subscription_response(
     # real identity for capability and allowance before either client plan remap.
     billed_snapshot = {} if is_mobile else None
     try:
-        refreshed = screen_vector_entitlements.refresh_subscription(
-            uid, already_read['subscription'], force_refresh=True, stripe_snapshot=billed_snapshot
-        )
+        refreshed = already_read['subscription']
+        if screen_vector_entitlements.needs_billed_identity(refreshed, force_refresh=True):
+            refreshed = await read_billing_stripe(
+                screen_vector_entitlements.refresh_subscription,
+                uid,
+                refreshed,
+                force_refresh=True,
+                stripe_snapshot=billed_snapshot,
+            )
         already_read['subscription'] = refreshed
         already_read['screen_vector_identity_fresh'] = True
         if refreshed is not None:
@@ -1684,7 +1761,7 @@ def _user_subscription_response(
         subscription.plan = PlanType.unlimited
 
     # Get current usage, with the UTC month that read belongs to
-    usage = _read_usage_with_period(uid, already_read)
+    usage = await read_billing_db(_read_usage_with_period, uid, already_read)
 
     # Calculate usage metrics
     transcription_seconds_used = usage.get('transcription_seconds', 0)
@@ -1725,11 +1802,7 @@ def _user_subscription_response(
 
         if monthly_price_id:
             try:
-                price_data = get_generic_cache(f'stripe_price:{monthly_price_id}')
-                if not price_data:
-                    price = stripe_utils.stripe.Price.retrieve(monthly_price_id)
-                    price_data = price.to_dict_recursive()
-                    set_generic_cache(f'stripe_price:{monthly_price_id}', price_data, ttl=3600 * 24)
+                price_data = await _subscription_price(monthly_price_id)
 
                 plan_prices.append(
                     PricingOption(
@@ -1747,11 +1820,7 @@ def _user_subscription_response(
 
         if annual_price_id:
             try:
-                price_data = get_generic_cache(f'stripe_price:{annual_price_id}')
-                if not price_data:
-                    price = stripe_utils.stripe.Price.retrieve(annual_price_id)
-                    price_data = price.to_dict_recursive()
-                    set_generic_cache(f'stripe_price:{annual_price_id}', price_data, ttl=3600 * 24)
+                price_data = await _subscription_price(annual_price_id)
 
                 plan_prices.append(
                     PricingOption(
@@ -1786,15 +1855,16 @@ def _user_subscription_response(
                 )
             )
 
-    show_subscription_ui = not should_hide_subscription_ui(uid, x_app_platform, x_app_version)
+    show_subscription_ui = not await read_billing_db(should_hide_subscription_ui, uid, x_app_platform, x_app_version)
     # Read from the true plan, before the client remap below.
-    trial_eligible = subscription.plan == PlanType.basic and _never_subscribed(uid)
+    trial_eligible = subscription.plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
 
     # Phone-call feature access + monthly free-tier usage snapshot.
-    phone_call_quota = PhoneCallQuota(**get_phone_call_quota_snapshot(uid).to_client_dict())
+    phone_quota_snapshot = await read_billing_db(get_phone_call_quota_snapshot, uid)
+    phone_call_quota = PhoneCallQuota(**phone_quota_snapshot.to_client_dict())
 
     # Chat quota — reuse the shared snapshot helper
-    chat_snapshot = get_chat_quota_snapshot(uid, platform=x_app_platform)
+    chat_snapshot = await read_billing_db(get_chat_quota_snapshot, uid, platform=x_app_platform)
     chat_percent = 0.0
     if chat_snapshot['limit'] is not None and chat_snapshot['limit'] > 0:
         chat_percent = min(100.0, round(100.0 * chat_snapshot['used'] / chat_snapshot['limit'], 2))
@@ -1802,6 +1872,7 @@ def _user_subscription_response(
     # Grandfather is read from the true plan before the label is remapped for
     # clients whose enum predates `plus`/`unlimited_v2` (see wire_plan_for_client).
     desktop_grandfather_until = neo_grandfather_until(subscription)
+    subscription = with_served_cancel_flag(subscription)
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 
     return UserSubscriptionResponse(
@@ -1823,8 +1894,10 @@ def _user_subscription_response(
         phone_call_quota=phone_call_quota,
         desktop_grandfather_until=desktop_grandfather_until,
         payment_issue=(
-            billing_recovery.payment_issue_for(uid, subscription, stripe_snapshot)
-            if is_mobile and show_subscription_ui
+            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, stripe_snapshot)
+            if is_mobile
+            and show_subscription_ui
+            and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
             else None
         ),
     )
@@ -1975,13 +2048,13 @@ def update_daily_summary_settings(data: DailySummarySettingsUpdate, uid: str = D
     Note: Hour is stored as local time. The system determines when to send
     based on the user's timezone and will send the summary at the correct local time
     """
+    if data.hour is not None and not (0 <= data.hour <= 23):
+        raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
+
     if data.enabled is not None:
         notification_db.set_daily_summary_enabled(uid, data.enabled)
 
     if data.hour is not None:
-        if not (0 <= data.hour <= 23):
-            raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
-
         try:
             notification_db.set_daily_summary_hour_local(uid, data.hour)
         except ValueError as e:

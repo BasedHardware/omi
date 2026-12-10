@@ -59,6 +59,7 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 - Methods: initialize, makeCall, endCall, toggleMute, toggleSpeaker
 
 On-device speech deadlines and cleanup: [contract](../.github/agent-docs/on-device-speech.md).
+Android recording-transfer keep-alive (`com.friend.ios/sync_transfer`): [contract](../.github/agent-docs/android-sync-transfer.md).
 
 ### MethodChannel (On-device tool surface)
 - `com.omi.device_tools` (`lib/services/device_tools/device_tool_surface.dart`, iOS `DeviceToolsService.swift`): `search_contacts`, `propose_message`, `request_permission`. iOS verb is **propose** — the compose sheet is the approval; cancelled ≠ delivered. Rides `device_tools` on `POST /v2/messages` + `tool:` SSE frames, never surfaced to chat UI. Contract: `desktop/macos/docs/device-tool-surface.md`.

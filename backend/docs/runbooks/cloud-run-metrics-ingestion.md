@@ -192,7 +192,7 @@ application secrets before any revision, binding, or traffic mutation. A missing
 required secret stops the action; it is never auto-created. This catches the
 late-discovered prerequisite class behind the #22089 failure without new IAM.
 
-Backend and all three sync collectors use `--config-env`: the helper puts the
+Backend, all three sync collectors, and `desktop-backend` (dev and prod) use `--config-env`: the helper puts the
 literal RunMonitoring YAML in `OMI_GMP_RUN_MONITORING_CONFIG` on the collector only.
 The digest-pinned image includes `/bin/sh` and `/run-gmp-entrypoint`. Its entrypoint
 reads `/etc/rungmp/config.yaml`, not an OTel `--config=env:...` argument. A shell
@@ -204,7 +204,7 @@ Other application secret bindings and old serving revisions remain unchanged.
 
 Concurrent deployments cannot overwrite one another's configuration because the
 YAML belongs to each immutable Cloud Run revision. The backend keeps its broad
-30s config; sync receives the filtered 60s config. Desktop and job callers retain
+30s config; sync receives the filtered 60s config. Only Cloud Run Job callers retain
 the existing-secret path: the helper requires that secret to exist and pins the
 numeric resource returned by `versions add`, never a shared label or `latest`
 lookup. They do not create secrets either. No collector config is sensitive;
@@ -351,7 +351,7 @@ After merge, platform deployment is still required; repository changes alone do 
 gh workflow run gcp_cloud_run_metrics_egress.yml --ref main -f environment=development
 ```
 
-2. Run the normal backend and desktop-backend deployment workflows in dev. They require the existing `cloud-run-gmp-config` and add immutable versions from the checked-in non-sensitive config, pin that numeric secret version into a two-container no-traffic candidate, and run the existing acceptance gates before promotion.
+2. Run the normal backend and desktop-backend deployment workflows in dev. They deliver the checked-in non-sensitive collector config via revision-local `OMI_GMP_RUN_MONITORING_CONFIG` (`--config-env`) into a two-container no-traffic candidate without adding Secret Manager versions, and run the existing acceptance gates before promotion.
 3. Confirm each Cloud Run revision has two containers without displaying environment values:
 
 ```bash

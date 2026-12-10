@@ -7,14 +7,14 @@ from typing import Any
 
 from google.cloud.firestore_v1 import transactional
 
+from config.batch_pipeline_language import PROFILE_FIELD as FIELD
 from database._client import get_data_plane_firestore_client
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 
-FIELD = 'live_stt_language_sessions'
 MAX_SESSIONS = 20
 MAX_CODES = 16
 MAX_COUNT = 10000
-_CACHE = CachePolicy(namespace='live_stt_language_sessions', version=1, ttl_seconds=120)
+_CACHE = CachePolicy(namespace='live_stt_language_sessions', version=2, ttl_seconds=120)
 
 
 def _clean_counts(value: Any) -> dict[str, int]:

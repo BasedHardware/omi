@@ -2,6 +2,7 @@
 
 import math
 import os
+import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
@@ -211,6 +212,21 @@ def capture_compatible(host, capture: Mapping) -> bool:
     )
 
 
+# App builds whose first-run voice step only finishes once live words arrive (app #26852 gate,
+# 1.0.603 on; fixed by app #27555 in iOS 1.0.606 and Android 1.0.607). Batch-only sends those builds
+# no live words, so first-run sessions on them stay live until they update. Remove with the builds.
+FIRST_RUN_LIVE_WORDS_BUILDS = {'ios': ((1, 0, 603), (1, 0, 605)), 'android': ((1, 0, 603), (1, 0, 606))}
+
+
+def first_run_live_words_build(platform: str | None, app_version: str | None) -> bool:
+    bounds = FIRST_RUN_LIVE_WORDS_BUILDS.get((platform or '').strip().lower())
+    match = re.match(r'^\s*(\d+)\.(\d+)\.(\d+)', app_version or '')
+    if bounds is None or match is None:
+        return False
+    version = tuple(int(part) for part in match.groups())
+    return bounds[0] <= version <= bounds[1]
+
+
 def suppress_live(host) -> bool:
     from utils.metrics import OMI_LISTEN_SERVER_BATCH_SUPPRESSION_TOTAL
     from utils.observability.reasons import ReasonFamily, ServerBatchSuppressionReason, reason_label
@@ -267,6 +283,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
         return 'phone_call'
     if host.request.onboarding_mode:
         return 'onboarding'
+    if getattr(host, 'first_run_live_words', False) is True:
+        return 'first_run_voice'
     if (
         not audio_outbox_enabled()
         or not getattr(host, 'pusher_enabled', False)

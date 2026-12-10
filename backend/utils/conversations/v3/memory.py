@@ -4,7 +4,7 @@ A summary pass normally extracts the conversation's memories itself, inside ``pr
 For an account whose stages are split (utils/conversations/v3/handoff.py) the pass leaves that step out
 and its settle arms ``v3_memory_pending`` on the row, with the hash of the content it read. This module
 serves that marker the way ``created.py`` serves the created delivery: ``deliver`` looks at what the
-owner owes after summaries settle and either enqueues one task per conversation to the memory queue or,
+owner owes after summaries settle and either enqueues a task to drain the owner's work on the memory queue or,
 when the hand-off says so, extracts now. ``extract`` is the stage itself.
 
 What keeps it correct without holding the conversation's summary lease (a summary rewrite never waits
@@ -31,6 +31,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import conversations_v3_processing as writers
 from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
+from database.conversation_revisions import firestore_revision_datetime
 from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils import funded_processing
@@ -57,18 +58,17 @@ def _extract(uid, cid, row):
 async def extract(uid, cid):
     """The memory stage: extract one conversation's memories if it owes them.
 
-    Returns ``busy`` when the owner is extracting another conversation or another worker has this one
-    claimed (nothing was done; the caller retries), else ``done``. A failed extraction releases its
-    claim and raises.
+    Returns ``lock`` or ``claim`` when busy, or ``done`` when handled. A failed extraction releases
+    its claim and raises.
     """
     pass_budget.admit_expensive_work(30)
     lock = uuid4().hex
     if not await run_blocking(db_executor, writers.acquire_memory_lock, uid, lock):
-        return 'busy'
+        return 'lock'
     try:
         claim = await run_blocking(db_executor, writers.claim_memory, uid, cid)
         if claim is writers.CLAIMED:
-            return 'busy'
+            return 'claim'
         if claim is None:
             return 'done'
         attempt, content_hash, row = claim
@@ -104,47 +104,59 @@ async def extract(uid, cid):
         await run_blocking(db_executor, writers.release_memory_lock, uid, lock)
 
 
-async def deliver(uid, lane=handoff.BACKGROUND):
-    """Start every owed memory extraction for one owner; returns how many were started.
-
-    Where each starts is the hand-off's decision: a task on the memory queue, or now in this task (the
-    account's stages are no longer split, or the queue refused the task). An extraction that neither got
-    its task nor finished here is tried again later by a task of its own on the builder queue, so it does
-    not depend on the owner's next wake or on the rollout switch.
-    """
-    pass_budget.checkpoint()
-    owed = await run_blocking(db_executor, writers.pending_memory, uid)
+async def _deliver_inline(uid, owed):
     started = 0
-    for cid, content_hash, attempts in owed:
+    retry_scheduled = False
+    for cid, _, _ in owed:
         pass_budget.checkpoint()
         try:
-            outcome = await handoff.hand_off(
-                uid,
-                lane,
-                handoff.MEMORY,
-                enqueue=partial(triggers.enqueue_memory, uid, cid, content_hash, attempts),
-                run=partial(extract, uid, cid),
-            )
+            outcome = await extract(uid, cid)
         except pass_budget.PassBudgetSpent:
             raise
         except Exception:
-            # extract() logged it and released the claim; the marker stays owed.
+            # The claim was released and the marker stays owed.
             outcome = 'failed'
-        if outcome in ('busy', 'failed'):
-            # A retry that cannot be scheduled fails the current task: Cloud Tasks retries it instead of
-            # the obligation waiting for a wake nobody owes.
-            retry_at = datetime.now(timezone.utc) + RETRY
-            await run_blocking(
-                db_executor, partial(triggers.enqueue_memory, uid, cid, content_hash, attempts, retry_at=retry_at)
-            )
-            continue
-        started += 1
+        if outcome in ('lock', 'claim', 'failed'):
+            # A failure to arm the builder retry propagates to the current Cloud Task.
+            if not retry_scheduled:
+                retry_at = datetime.now(timezone.utc) + RETRY
+                await run_blocking(db_executor, partial(triggers.enqueue_memory, uid, retry_at=retry_at))
+                retry_scheduled = True
+        else:
+            started += 1
     return started
 
 
-async def run_task(uid, cid):
-    """A task on the memory queue: ``extract`` for one conversation."""
-    return await extract(uid, cid)
+async def deliver(uid, lane=handoff.BACKGROUND):
+    """Start the owner's owed work through the stage handoff or its inline fallback."""
+    pass_budget.checkpoint()
+    owed = await run_blocking(db_executor, writers.pending_memory, uid)
+    if not owed:
+        return 0
+    outcome = await handoff.hand_off(
+        uid,
+        lane,
+        handoff.MEMORY,
+        enqueue=partial(triggers.enqueue_memory, uid),
+        run=partial(_deliver_inline, uid, owed),
+    )
+    return len(owed) if outcome == handoff.ENQUEUE else outcome
+
+
+async def run_task(uid, cid=None):
+    """Drain one owner, or handle a conversation task from an older revision."""
+    if cid is not None:
+        return await extract(uid, cid)
+    with pass_budget.limit():
+        while True:
+            pass_budget.checkpoint()
+            owed = await run_blocking(db_executor, partial(writers.pending_memory, uid, include_claimed=True))
+            if not owed:
+                return 'done'
+            for cid, _, _ in owed:
+                outcome = await extract(uid, cid)
+                if outcome in ('lock', 'claim'):
+                    return outcome
 
 
 async def redrive_pending(client, now):
@@ -158,8 +170,6 @@ async def redrive_pending(client, now):
             (
                 'v3_process_pending',
                 'v3_memory_claim_until',
-                'v3_memory_hash',
-                'v3_memory_attempts',
                 ENGINE_FIELD,
                 EPOCH_FIELD,
             )
@@ -169,12 +179,19 @@ async def redrive_pending(client, now):
     )
     page = query
     scanned = 0
+    dispatched = set()
     while True:
-        rows = await run_blocking(db_executor, lambda: list(page.stream()))
+        rows = await run_blocking(
+            db_executor,
+            lambda: [
+                (snapshot, firestore_revision_datetime(getattr(snapshot, 'update_time', None)))
+                for snapshot in page.stream()
+            ],
+        )
         scanned += len(rows)
-        for snapshot in rows:
+        for snapshot, updated_at in rows:
             # A fresh marker or recent attempt belongs to the normal task and its retries.
-            if snapshot.update_time > stale_before:
+            if updated_at is not None and updated_at > stale_before:
                 continue
             row = snapshot.to_dict() or {}
             claim_until = row.get('v3_memory_claim_until')
@@ -196,21 +213,19 @@ async def redrive_pending(client, now):
                         metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
                         logger.info('event=v3_memory_redrive outcome=fenced')
                     continue
-                if row.get('v3_process_pending'):
+                if uid in dispatched or row.get('v3_process_pending'):
                     continue
                 await run_blocking(
                     db_executor,
                     triggers.enqueue_memory,
                     uid,
-                    cid,
-                    row.get('v3_memory_hash'),
-                    row.get('v3_memory_attempts', 0),
                     redrive=True,
                 )
+                dispatched.add(uid)
             except Exception as error:
                 metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redrive_failed').inc())
                 logger.warning('event=v3_memory_redrive outcome=failed exception_type=%s', type(error).__name__)
         if len(rows) < page_size:
             logger.info('event=v3_memory_redrive rows_scanned=%d', scanned)
             return
-        page = query.start_after(rows[-1])
+        page = query.start_after(rows[-1][0])

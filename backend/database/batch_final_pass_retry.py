@@ -29,7 +29,7 @@ def terminal_plan(old, counts, token):
     from utils.observability.reasons import BatchFinalPassOutcome, ReasonFamily, reason_label
 
     row, counts = dict(old), dict(counts)
-    for field in ('terminal_pending', 'repair_after', 'due_at'):
+    for field in ('terminal_pending', 'repair_after', 'due_at', 'retry_after_until'):
         row.pop(field, None)
     if old['outcome'] != 'skipped_ineligible':
         outcome = (
@@ -46,6 +46,10 @@ def claim_plan(old, token, *, now, direct=False):
         return old, ('stale', None)
     if old['outcome']:
         return old, ('terminal', old) if old.get('terminal_pending') else ('stale', None)
+    if direct and old.get('retry_after_until', 0) > now:
+        # A new synchronous delivery must honor the diarizer's Retry-After even
+        # though direct claims may otherwise bypass the ordinary queue backoff.
+        return old, ('early', old)
     if not direct and old['due_at'] > now:
         row = {**old, 'token': uuid.uuid4().hex}
         return row, ('early', row)
@@ -68,6 +72,7 @@ def claim_plan(old, token, *, now, direct=False):
         'lease_until': now + (DIRECT_LEASE_SECONDS if direct else LEASE_SECONDS),
         'repair_after': now + (DIRECT_LEASE_SECONDS if direct else LEASE_SECONDS),
     }
+    row.pop('retry_after_until', None)
     return row, ('claimed', row)
 
 
@@ -154,7 +159,7 @@ class FinalPassRetries:
             record_queue_rows('speaker_final_pass', 'noop')
         return state, row
 
-    def settle(self, key, claim, outcome, *, now):
+    def settle(self, key, claim, outcome, *, now, retry_after_seconds=None):
         def finish(old):
             if not old or old['outcome'] or old['lease'] != claim['lease'] or old['token'] != claim['token']:
                 return old, None
@@ -165,13 +170,20 @@ class FinalPassRetries:
                 retry = False
             row = {**old, 'lease': None, 'lease_until': 0}
             if retry:
-                due = now + backoff(old['attempts'])
+                delay = backoff(old['attempts'])
+                if retry_after_seconds is not None:
+                    delay = max(delay, retry_after_seconds)
+                due = now + delay
                 row.update(token=uuid.uuid4().hex, due_at=due, repair_after=due + REPAIR_SECONDS)
+                if retry_after_seconds is not None:
+                    row['retry_after_until'] = now + retry_after_seconds
+                else:
+                    row.pop('retry_after_until', None)
             else:
                 # Keep a content-free reporting obligation until a fenced
                 # reporter takes it. A lost settlement reply must not strand it.
                 row.update(outcome=terminal, terminal_pending=True, repair_after=now + REPAIR_SECONDS)
-                for field in ('due_at', 'uid', 'conversation_id', 'dispatch'):
+                for field in ('due_at', 'retry_after_until', 'uid', 'conversation_id', 'dispatch'):
                     row.pop(field, None)
             return row, row
 

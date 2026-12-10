@@ -9,7 +9,8 @@ no model, memory, task, app, folder, webhook or notification work. Only
 
 from __future__ import annotations
 
-from typing import Any
+import logging
+from typing import Any, NamedTuple
 
 from config import historical_tier
 from models.conversation import Conversation
@@ -50,3 +51,73 @@ def payload(uid: str, conversation: Conversation) -> dict[str, Any]:
     if not present(conversation.structured):
         write['summary_blocked_reason'] = BLOCKED_REASON
     return write
+
+
+# Explicit grants keep manual actions and newly introduced triggers on the funded path.
+_FULL_IDLE_TRIGGERS = frozenset(
+    {
+        ProcessingTrigger.CAPTURE_END,
+        ProcessingTrigger.CLIENT_FINALIZE,
+        ProcessingTrigger.SYNC_UPDATE,
+        ProcessingTrigger.FIRST_OPEN,
+        ProcessingTrigger.SMART_MERGE,
+        ProcessingTrigger.CAPTURE_GROUP,
+        ProcessingTrigger.SCREEN_EVIDENCE,
+        ProcessingTrigger.SERVER_RECOVERY,
+    }
+)
+
+
+class IdlePolicy(NamedTuple):
+    mode: str = ''
+    automatic: bool = False
+    opened: bool = False
+    claim_title: bool = False
+    exempt: bool = False
+
+
+def idle_policy(uid, conversation, trigger, first_open_at):
+    if not isinstance(conversation, Conversation) or not conversation.idle_backlog:
+        return IdlePolicy()
+    from database.conversation_idle_policy import idle_processing_policy
+    from config.policy.kill_switches import kill_switch
+
+    automatic = trigger not in {ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE, ProcessingTrigger.FIRST_OPEN}
+    marker, claim = idle_processing_policy(uid, conversation.id, claim_title=automatic)
+    if not marker:
+        return IdlePolicy()
+    mode = marker.get('mode')
+    opened_at = marker.get('opened_at')
+    first_exempt = (
+        mode == 'title_emoji_full_on_open'
+        and trigger is ProcessingTrigger.FIRST_OPEN
+        and first_open_at is not None
+        and opened_at == first_open_at
+        and kill_switch('BATCH_IDLE_BACKLOG_OPEN_EXEMPT', log=False)
+    )
+    if first_exempt:
+        from utils.batch_pipeline.idle_metrics import FIRST_OPEN
+
+        FIRST_OPEN.inc()
+    from utils.generated_compute import authorize_idle_dispatch
+
+    exempt = first_exempt or (mode == 'full' and trigger in _FULL_IDLE_TRIGGERS)
+    authorize_idle_dispatch(uid, conversation.id, full=exempt, title=claim)
+    return IdlePolicy(mode, automatic and mode != 'full', opened_at is not None, claim, exempt)
+
+
+def apply_idle_minimum(uid, conversation, write, policy):
+    if policy.claim_title:
+        from utils.sync.minimal_redrive import generate_title
+        from models.conversation_emoji import fallback_emoji
+
+        try:
+            title, _ = generate_title(uid, conversation.get_transcript(False))
+            conversation.structured.title = title
+            conversation.structured.title_provenance = None
+            conversation.structured.emoji = fallback_emoji('', conversation.structured.category)
+            write['structured'] = conversation.structured.model_dump()
+        except Exception as error:
+            logging.getLogger(__name__).warning('event=idle_backlog_title error=%s', type(error).__name__)
+    conversation.deferred = policy.mode == 'title_emoji_full_on_open'
+    write.update(deferred=conversation.deferred, summary_blocked_reason='idle_backlog', _idle_automatic=True)

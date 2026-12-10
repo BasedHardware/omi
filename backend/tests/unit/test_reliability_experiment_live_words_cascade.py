@@ -38,7 +38,7 @@ from models.conversation import ProcessConversationRequest
 from routers.listen import live_words as stream
 from tests.unit.test_conversations_v3_review import AT  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
-from utils.conversations.v3 import live_tail, manual_cuts, planner
+from utils.conversations.v3 import late_absorb, live_tail, manual_cuts
 
 BOTH = 'live_words_cascade,vendor_recognizer_on_opened_app,end_open_conversation'
 START = datetime(2026, 11, 26, 21, 0, 0, tzinfo=timezone.utc)
@@ -493,7 +493,7 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
 
 def rewrite(prior, new_words, *, stored=400):
     unseen, credit = live_tail.rewrite_words(prior, {}, new_words, 'owner')
-    fires = planner.late_rewrite(
+    fires = late_absorb.late_rewrite(
         previous_words=stored, new_words=unseen, ended_at=END, now=END + timedelta(minutes=2), rewrites=0
     )
     return fires, credit
@@ -533,7 +533,7 @@ def test_only_speech_from_the_tails_own_stretch_is_taken_to_be_the_tails(on):
     # 110 words of earlier audio land late (10-20 s into the conversation): none of it was in the tail.
     backlog = row((0, 30, words(400)), (10, 20, words(110)))
     assert live_tail.rewrite_words(prior, backlog, 110, 'owner') == (110, 25)
-    assert planner.late_rewrite(previous_words=400, new_words=110, ended_at=END, now=END, rewrites=0) is True
+    assert late_absorb.late_rewrite(previous_words=400, new_words=110, ended_at=END, now=END, rewrites=0) is True
     # The tail's own speech lands (from 50 s on): the notes have read it.
     same = row((0, 30, words(400)), (50, 58, words(24)))
     assert live_tail.rewrite_words(prior, same, 24, 'owner') == (0, 1)

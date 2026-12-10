@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from google.cloud import firestore_v1 as firestore
 
-from config.go_batch import workerd_endpoint, workerd_url
+from config.go_batch import production_session_cohort, step0_session_cohort_contains, workerd_endpoint, workerd_url
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
@@ -18,6 +18,7 @@ from database.batch_account_authority_schema import (
 
 logger = logging.getLogger(__name__)
 PATH = '/internal/batch/privacy'
+GO_BATCH_CUSTODY = 'go_batch_custody'
 
 
 def _target() -> tuple[str, str] | None:
@@ -62,6 +63,27 @@ def authority_fields(family: str, previous: dict, patch: dict | None, merge: boo
 def legacy_projection_enabled() -> bool:
     """Keep the refresh source current even when HTTP delivery is disabled."""
     return bool(workerd_url())
+
+
+def _step0_privacy_scope(uid: str) -> bool:
+    return not production_session_cohort() or step0_session_cohort_contains(uid)
+
+
+def _privacy_reference(client, uid):
+    return client.collection(PRIVACY_COLLECTION).document(hashlib.sha256(uid.encode()).hexdigest())
+
+
+def in_privacy_scope(uid: str, *, client=None, transaction=None) -> bool:
+    if _step0_privacy_scope(uid):
+        return True
+    if not legacy_projection_enabled():
+        return False
+    if client is None:
+        from database._client import get_data_plane_firestore_client
+
+        client = get_data_plane_firestore_client()
+    row = _privacy_reference(client, uid).get(transaction=transaction, timeout=2, retry=None).to_dict() or {}
+    return row.get(GO_BATCH_CUSTODY) is True
 
 
 def project_legacy_authority(transaction, client, reference, before, patch, merge) -> None:
@@ -128,8 +150,9 @@ def push_owner_privacy(client, uid: str) -> None:
         target = _target()
         if target is None:
             return
-        key = hashlib.sha256(uid.encode()).hexdigest()
-        row = client.collection(PRIVACY_COLLECTION).document(key).get(timeout=2, retry=None).to_dict() or {}
+        row = _privacy_reference(client, uid).get(timeout=2, retry=None).to_dict() or {}
+        if not _step0_privacy_scope(uid) and row.get(GO_BATCH_CUSTODY) is not True:
+            return
         revision = row.get('go_revision')
         if revision is None:
             return
@@ -155,7 +178,10 @@ def push_owner_privacy(client, uid: str) -> None:
 
 
 def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
+    # A durable notice for recorded Go custody still requires delivery after cohort handback.
     try:
+        if not required and not in_privacy_scope(uid):
+            return True
         target = _target()
         if target is not None:
             url, audience = target

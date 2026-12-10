@@ -191,7 +191,7 @@ def record_privacy_stop(stop: str) -> None:
 # Per tick: eight count aggregations (one read per 1,000 index entries, minimum one each) and three head reads.
 VENDOR_HELD_REFRESH_SECONDS = 300.0
 
-LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep'}
+LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep', Priority.BACKLOG: 'backlog'}
 AGE_TARGETS = {Priority.FRESH: 30, Priority.RECENT: 300, Priority.DEEP: 3600}
 PARK_REASONS = frozenset({'privacy', 'pool_duration'})
 
@@ -220,6 +220,21 @@ class _FreshQueueGauge(Gauge):
     def collect(self):
         if self._fresh is None or self._fresh():
             yield from super().collect()
+
+
+class _HeldAgeGauge(Gauge):
+    """Timeliness and idle promotion run under separate leader leases."""
+
+    def __init__(self, *args, visible=None, **kwargs):
+        self._visible = visible
+        super().__init__(*args, **kwargs)
+
+    def collect(self):
+        for metric in super().collect():
+            if self._visible:
+                metric.samples = [s for s in metric.samples if self._visible(s.labels.get('leg'))]
+            if metric.samples:
+                yield metric
 
 
 class QueueMetrics:
@@ -341,12 +356,15 @@ class QueueMetrics:
             registry=registry,
             fresh=self._timeliness_sample_visible,
         )
-        self.held_age = _FreshQueueGauge(
+        self.idle_age_expires = 0.0
+        self.held_age = _HeldAgeGauge(
             'omi_batch_held_oldest_age_seconds',
             'Oldest held row age without an epoch or rolling cohort cutoff; alert-only',
             ['leg'],
             registry=registry,
-            fresh=self._timeliness_sample_visible,
+            visible=lambda leg: (
+                time.monotonic() < self.idle_age_expires if leg == 'idle_backlog' else self._timeliness_sample_visible()
+            ),
         )
         self.staged_input_clock_invalid = Counter(
             'omi_batch_staged_input_clock_invalid_total',
@@ -505,6 +523,12 @@ class QueueMetrics:
             buckets=(1, 10, 30, 60, 300, 3600, 43200, 86400, 604800, 1209600, 2592000, 5184000),
             registry=registry,
         )
+        self.leased_by_priority = Counter(
+            'omi_batch_pipeline_leased_total',
+            'Leases by actual service priority, including idle and promoted work',
+            ['priority'],
+            registry=registry,
+        )
         self.scheduler_leases = Counter(
             'omi_batch_pipeline_scheduler_leases_total',
             'Lease opportunities by service; recent/deep are explicit residual service, not compute authorization',
@@ -595,7 +619,7 @@ class QueueMetrics:
         )
 
     def record_service(self, service: str, *, age: float | None = None) -> None:
-        if service not in ('fresh', 'protected', 'recent', 'deep'):
+        if service not in ('fresh', 'protected', 'recent', 'deep', 'backlog'):
             raise ValueError('static scheduler service required')
         self.scheduler_leases.labels(service).inc()
         if age is not None:
@@ -726,7 +750,7 @@ class QueueMetrics:
         sampler = getattr(store, 'ready_for_capacity', None)
         if self.capacity_sampling and callable(sampler):
             try:
-                for priority in Priority:
+                for priority in (Priority.FRESH, Priority.RECENT, Priority.DEEP):
                     count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=cap)
                     if type(count) is not int or count < 0:
                         raise ValueError('nonnegative integer capacity count required')
@@ -978,6 +1002,7 @@ class QueueMetrics:
         self.events.labels(event).inc()
         if event == 'leased' and wait_seconds is not None:
             queue_class = priority if priority in _OWNER_WAIT_PRIORITIES else 'unknown'
+            self.leased_by_priority.labels(queue_class).inc()
             self.owner_wait.labels('true' if relet else 'false', queue_class).observe(max(0.0, wait_seconds))
         if event == 'admission_policy_deferred' and reason:
             self.admission_hold_reasons.labels(

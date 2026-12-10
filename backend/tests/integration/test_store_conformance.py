@@ -330,6 +330,7 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
             ('control', 'idle', control(p1_service=0.0, p1_active=False)),
             ('control', 'later', control(p1_service=1.0, p1_batch_available_at=50.0)),
             ('control', 'neg', control(p1_service=-1.0)),
+            ('control', 'backlog', {'p3_active': True, 'p3_service': 2.0, 'p3_batch_available_at': 1.0}),
         ],
     )
     assert h.store.control_candidate(1, 'batch', 10.0) == 'low'
@@ -343,8 +344,9 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
     choices = h.store.control_candidates(1, 'batch', 60.0, worker_id='worker')
     assert set(choices[:2]) == {'low', 'later'} and choices[-1] == 'high'
     assert h.store.control_candidate(1, 'batch', 60.0, worker_id='worker', exclude=choices[:2]) == 'high'
+    assert h.store.control_candidate(Priority.BACKLOG, 'batch', 1.0) == 'backlog'
     with pytest.raises(ValueError):
-        h.store.control_candidate(3, 'batch', 1.0)
+        h.store.control_candidate(4, 'batch', 1.0)
     with pytest.raises(ValueError):
         h.store.control_candidate(1, 'gpu', 1.0)
 
@@ -481,13 +483,14 @@ def test_service_frontier_is_the_maximum_virtual_time_or_zero(h):
         [
             ('control', 'a', {'p1_service': 2.5}),
             ('control', 'b', {'p1_service': 7.5}),
-            ('control', 'c', {'p2_service': 99.0}),
+            ('control', 'c', {'p2_service': 99.0, 'p3_service': 3.5}),
         ],
     )
     assert h.store.run(lambda tx: tx.service_frontier(1)) == 7.5
     assert h.store.run(lambda tx: tx.service_frontier(2)) == 99.0
+    assert h.store.run(lambda tx: tx.service_frontier(Priority.BACKLOG)) == 3.5
     with pytest.raises(ValueError):
-        h.store.run(lambda tx: tx.service_frontier(3))
+        h.store.run(lambda tx: tx.service_frontier(4))
 
 
 # -- privacy fence ---------------------------------------------------------------------------------------

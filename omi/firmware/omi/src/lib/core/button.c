@@ -13,6 +13,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "battery.h"
 #include "dock_wake.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
@@ -476,9 +477,21 @@ FSM_STATE_T get_current_button_state()
     return current_button_state;
 }
 
-void turnoff_all()
+/* A BLE power-off thread can race the battery/button workqueue. Only one
+ * caller tears down services. A critical request wins IMU rail ownership. */
+static atomic_t shutting_down;
+static atomic_t critical_shutdown;
+
+static void shutdown_device(bool critical)
 {
     int rc;
+
+    if (critical) {
+        atomic_set(&critical_shutdown, 1);
+    }
+    if (!atomic_cas(&shutting_down, 0, 1)) {
+        return;
+    }
 
     // Immediate feedback: LED off and haptic
     led_off();
@@ -486,13 +499,16 @@ void turnoff_all()
     is_off = true;
 
 #ifdef CONFIG_OMI_ENABLE_HAPTIC
-    play_haptic_milli(100);
-    k_msleep(300);
+    if (!critical) {
+        play_haptic_milli(100);
+        k_msleep(300);
+    }
     haptic_off();
 #endif
 
-    // Delays for stability
-    k_msleep(1000);
+    if (!critical) {
+        k_msleep(1000);
+    }
 
     // Always turn off microphone
     mic_off();
@@ -539,6 +555,7 @@ void turnoff_all()
     rc = gpio_pin_configure_dt(&usr_btn, GPIO_INPUT);
     if (rc < 0) {
         LOG_ERR("Could not configure usr_btn GPIO (%d)", rc);
+        atomic_clear(&shutting_down);
         return;
     }
 
@@ -560,8 +577,10 @@ void turnoff_all()
     }
 
     /* Persist an IMU timestamp base so we can estimate time across system_off. */
-    lsm6dsl_time_prepare_for_system_off();
-    k_msleep(1000);
+    if (!atomic_get(&critical_shutdown)) {
+        lsm6dsl_time_prepare_for_system_off();
+        k_msleep(1000);
+    }
 
     /* Arm the wake as the very last step. A level interrupt keeps firing while
      * its level holds; armed before the sleep above (3.0.23), a press in that
@@ -575,7 +594,24 @@ void turnoff_all()
     }
     LOG_INF("Entering system off; press usr_btn to restart");
     (void) gpio_remove_callback(usr_btn.port, &button_cb_data);
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    battery_prepare_system_off();
+#endif
+    if (atomic_get(&critical_shutdown)) {
+        lsm6dsl_power_off();
+    }
     (void) dock_wake_enter_system_off(still_held);
+    atomic_clear(&shutting_down);
+}
+
+void turnoff_all(void)
+{
+    shutdown_device(false);
+}
+
+void turnoff_critical(void)
+{
+    shutdown_device(true);
 }
 
 void force_button_state(FSM_STATE_T state)

@@ -19,6 +19,7 @@ from database.batch_pipeline_privacy import (
 )
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
+from utils.enrichment import age_gate
 from utils.enrichment.row_cas import ResultT, Row
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.sync import processing_hold
@@ -49,13 +50,10 @@ def mutate_with_privacy_fence(
     client: Any = None,
     committed_version: list[tuple[DocumentReference, datetime]] | None = None,
     lease_owner: str | None = None,
-    live_user_out: list[firestore.DocumentSnapshot] | None = None,
-    live_generation_out: list[int] | None = None,
-    observed_version: list[datetime] | None = None,
     scanned: firestore.DocumentSnapshot | None = None,
 ) -> ResultT | GateResultT:
     """Apply the row update in the same transaction that authorizes it."""
-    from utils.enrichment import age_gate, outbox
+    from utils.enrichment import outbox
 
     if client is None:
         client = outbox.get_firestore_client()
@@ -63,15 +61,7 @@ def mutate_with_privacy_fence(
 
     @track_queue_transaction(firestore.transactional)
     def discard(transaction, snapshot):
-        if live_user_out is not None:
-            live_user_out.clear()
-        if live_generation_out is not None:
-            live_generation_out.clear()
         observed = snapshot if snapshot is not None else ref.get(transaction=transaction)
-        if observed_version is not None:
-            observed_version.clear()
-            if observed.update_time is not None:
-                observed_version.append(observed.update_time)
         row = observed.to_dict()
         write_fence = {'option': firestore.LastUpdateOption(snapshot.update_time)} if snapshot is not None else {}
         # A superseded push has no authority over the current obligation.
@@ -86,16 +76,13 @@ def mutate_with_privacy_fence(
         source = None
         if not row.get('dormant') or outbox.ownership_parked(row):
             try:
-                generation = assert_batch_write_allowed(
+                assert_batch_write_allowed(
                     client,
                     transaction,
                     row['uid'],
                     conversation_ids=[row['conversation_id']],
                     live_conversations_out=live_sources,
-                    live_user_out=live_user_out,
                 )
-                if live_generation_out is not None:
-                    live_generation_out.append(generation)
                 source = live_sources.get(row['conversation_id'])
             except BatchPrivacyBlocked as error:
                 # Invalid topology is not evidence of user deletion. The real
@@ -219,7 +206,11 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
         target = client.collection(reprocess.COLLECTION).document(target_id)
         previous = target.get(transaction=transaction).to_dict() or {}
         ownership_parked = reprocess.ownership_parked(previous)
-        dormant_receipt = previous.get('dormant') and not ownership_parked
+        age_parked = age_gate.parked(previous)
+        if age_parked and (previous.get('lease_until') or 0) > now:
+            # An older worker may still settle an incorrectly runnable parked row.
+            raise reprocess.FirstSummaryCallbackPending('canonical age parking is waiting for a lease')
+        dormant_receipt = previous.get('dormant') and not (ownership_parked or age_parked)
         if (
             previous
             and not dormant_receipt
@@ -227,7 +218,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
         ):
             raise reprocess.FirstSummaryCallbackPending('canonical custody binding changed')
         pending = dict(previous)
-        if ownership_parked:
+        if ownership_parked and not age_parked:
             pending.update(finalization_owner_parked=False, deferred_reason=None)
         if dormant_receipt:
             pending.pop('merge_hold', None)
@@ -265,18 +256,25 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
                 float('inf') if prior_deadline is None else prior_deadline, donor['summary_deadline_at']
             )
             pending['due_at'] = min(pending['due_at'], pending['summary_deadline_at'])
-        # A canonical empty-output budget remains terminal. Redirects cannot
-        # reset it, nor can they grant another paid processing epoch.
-        if previous.get('summary_blocked_reason') in EMPTY_BLOCKED_REASONS:
+        # Redirects retain the canonical age hold and cannot reset an
+        # exhausted empty-output budget or grant another paid epoch.
+        if age_parked or previous.get('summary_blocked_reason') in EMPTY_BLOCKED_REASONS:
             pending.update(dormant=True, due_at=None)
         else:
             pending.update(dormant=False, summary_seen=bool(previous.get('summary_seen')))
         if not reprocess.valid_dispatch_binding(pending.get('dispatch')):
             pending['dispatch'] = donor.get('dispatch')
-        if (
+        if age_parked:
+            if age_gate.needs_park_repair(previous):
+                pending = age_gate.park_row(pending, now=now)
+        elif (
             not previous
             or previous.get('dormant')
-            or (previous.get('lease_until', 0) <= now and previous.get('task_due_at', float('inf')) > pending['due_at'])
+            or (
+                not pending['dormant']
+                and previous.get('lease_until', 0) <= now
+                and previous.get('task_due_at', float('inf')) > pending['due_at']
+            )
         ):
             pending.update(task_token=uuid.uuid4().hex, task_due_at=pending['due_at'], lease_until=0, owner=None)
             pending.pop('wake_generation', None)

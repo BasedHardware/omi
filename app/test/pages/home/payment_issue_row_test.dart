@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -42,6 +43,7 @@ UserSubscriptionResponse _response({
     );
 
 const _pastDue = PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2);
+const _trialDeclined = PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2, kind: 'trial_charge_declined');
 const _yearlyPastDue = PaymentIssue(
   status: 'past_due',
   plan: PlanType.unlimitedV2,
@@ -180,14 +182,16 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await _pump(tester, _response(issue: _pastDue), portalUrl: 'https://billing.stripe.com/test', textScale: 3.2);
+    await _pump(tester, _response(issue: _pastDue),
+        portalUrl: 'https://billing.stripe.com/test', textScale: 3.2, inHomeList: true);
 
     expect(tester.takeException(), isNull);
-    final rect = tester.getRect(row);
-    expect(rect.right, lessThanOrEqualTo(402));
-    expect(rect.bottom, lessThanOrEqualTo(874));
+    for (final text in ['Your card was declined', 'Update it to get Omi Pro back']) {
+      expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse, reason: text);
+    }
+    expect(tester.getRect(row).right, lessThanOrEqualTo(402));
 
-    await tester.tap(row);
+    await tester.tap(find.text('Your card was declined'));
     await tester.pumpAndSettle();
     expect(find.text('portal https://billing.stripe.com/test'), findsOneWidget);
   });
@@ -350,7 +354,8 @@ void main() {
   testWidgets('the row survives a subscription round-trip through toJson', (tester) async {
     final json = _response(issue: _pastDue).toJson();
 
-    expect(json['payment_issue'], {'plan': 'unlimited_v2', 'status': 'past_due', 'monthly_switch': null});
+    expect(json['payment_issue'],
+        {'kind': 'renewal_declined', 'plan': 'unlimited_v2', 'status': 'past_due', 'monthly_switch': null});
     expect(UserSubscriptionResponse.fromJson(json).paymentIssue, _pastDue);
     expect(UserSubscriptionResponse.fromJson(_response(issue: _yearlyPastDue).toJson()).paymentIssue, _yearlyPastDue);
   });
@@ -365,6 +370,125 @@ void main() {
     await _pump(tester, UserSubscriptionResponse.fromJson(json));
     expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
     expect(find.text('Update it to get Omi Pro back'), findsOneWidget);
+  });
+
+  group('declined first charge after a free trial', () {
+    const trialLine = 'Your Omi plan did not start. Update your card to turn it on.';
+
+    testWidgets('has its own line, no price, and Update opens the billing portal', (tester) async {
+      tester.view.physicalSize = const Size(402, 300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final usage =
+          await _pump(tester, _response(issue: _trialDeclined), portalUrl: 'https://billing.stripe.com/p/session/t');
+
+      expect(find.text('Your card was declined'), findsOneWidget);
+      expect(find.text(trialLine), findsOneWidget);
+      expect(find.text('Update it to get Omi Pro back'), findsNothing);
+      expect(find.textContaining(r'$'), findsNothing);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+      await writeSurfaceRender(tester, 'home-row-payment-trial');
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(usage.portalOpens, 1);
+      expect(find.text('portal https://billing.stripe.com/p/session/t'), findsOneWidget);
+
+      // Paid in the portal: the next read has no payment issue and the plan is on.
+      usage.backend.current = _response(plan: PlanType.unlimitedV2);
+      await tester.tap(find.text('Back to Omi'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('payment_issue_row')), findsNothing);
+    });
+
+    testWidgets('never offers Switch to Monthly, even if a server sent an offer', (tester) async {
+      const withOffer = PaymentIssue(
+        status: 'past_due',
+        plan: PlanType.unlimitedV2,
+        kind: 'trial_charge_declined',
+        monthlySwitch: MonthlySwitchOffer(
+          priceId: 'price_1TuIa81F8wnoWYvw0iX0j5M8',
+          amount: 2999,
+          currency: 'usd',
+          yearlyAmount: 26991,
+        ),
+      );
+      final usage = await _pump(tester, _response(issue: withOffer), portalUrl: 'https://billing.stripe.com/x');
+
+      expect(find.text(trialLine), findsOneWidget);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
+      expect(usage.portalOpens, 1);
+      expect(await events(tester), isNot(contains('Subscription Payment Issue Monthly Shown')));
+    });
+
+    testWidgets('events carry trial_charge_declined; a renewal does not', (tester) async {
+      await _pump(tester, _response(issue: _trialDeclined), portalUrl: 'https://billing.stripe.com/x');
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish loading portal'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+
+      expect(
+        analytics.events.map((e) => (e.$1, e.$2['trial_charge_declined'])).toList(),
+        [
+          ('Subscription Payment Issue Shown', 1),
+          ('Subscription Payment Issue Update Tapped', 1),
+          ('Subscription Payment Issue Portal Opened', 1),
+        ],
+      );
+    });
+
+    testWidgets('a renewal Shown event has no trial_charge_declined', (tester) async {
+      await _pump(tester, _response(issue: _pastDue));
+      await tester.pump();
+      await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+
+      final shown = analytics.events.firstWhere((e) => e.$1 == 'Subscription Payment Issue Shown');
+      expect(shown.$2.containsKey('trial_charge_declined'), isFalse);
+    });
+
+    testWidgets('largest text keeps the line readable and the row reachable on iPhone', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await _pump(tester, _response(issue: _trialDeclined), textScale: 3.2, inHomeList: true);
+
+      expect(tester.takeException(), isNull);
+      // The row may be taller than the screen at this size (Home scrolls); it never runs off the side.
+      expect(tester.getRect(row).right, lessThanOrEqualTo(402));
+      // Every word reads: no "Your car..." or "Your Omi plan did n..." cut.
+      for (final text in ['Your card was declined', trialLine]) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse, reason: text);
+      }
+      await writeSurfaceRender(tester, 'home-row-payment-trial-largest-text');
+    });
+
+    testWidgets('a Play build shows the same neutral line and opens nothing', (tester) async {
+      final usage = await _pump(tester, _response(issue: _trialDeclined, play: playConfig),
+          portalUrl: 'https://billing.stripe.com/test', inHomeList: true);
+
+      expect(find.text('Your Omi Pro plan is paused.'), findsOneWidget);
+      expect(find.text(trialLine), findsNothing);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(usage.portalOpens, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('the kind survives a round-trip; a missing or unknown kind reads as a renewal', (tester) async {
+      final json = _response(issue: _trialDeclined).toJson();
+      expect((json['payment_issue'] as Map)['kind'], 'trial_charge_declined');
+      expect(UserSubscriptionResponse.fromJson(json).paymentIssue, _trialDeclined);
+
+      (json['payment_issue'] as Map<String, dynamic>).remove('kind');
+      expect(UserSubscriptionResponse.fromJson(json).paymentIssue?.isTrialChargeDeclined, isFalse);
+      (json['payment_issue'] as Map<String, dynamic>)['kind'] = 'something_new';
+      await _pump(tester, UserSubscriptionResponse.fromJson(json));
+      expect(find.text('Update it to get Omi Pro back'), findsOneWidget);
+    });
   });
 
   group('declined yearly renewal', () {

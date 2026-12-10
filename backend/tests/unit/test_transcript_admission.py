@@ -163,3 +163,57 @@ def test_repetition_does_not_cross_distinct_speech_or_time_reset(monkeypatch):
     assert state.count == 0
     assert admit_segments('', [dict(raw('这是合成的句子。'), start=0, end=5)], origin='live', state=state)
     assert state.count == 1
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'Takk for at du så på!',
+        'Thanks for watching.',
+        'ご視聴ありがとうございました',
+        'Subtitles by Team',
+        'Captions by Amara',
+        'Norsk teksting av Ola',
+    ],
+)
+def test_batch_credit_requires_independent_strict_speech(monkeypatch, text):
+    seg = raw(text)
+    kwargs = dict(origin='sync', projected=True)
+    outside = [{'start': 8, 'end': 10}]
+    monkeypatch.setenv(FLAG, 'off')
+    assert filter_admission('u', [seg], strict_spans=outside, **kwargs)[0] == []
+    for spans in ([], [{'start': 1, 'end': 3}]):
+        assert filter_admission('u', [seg], strict_spans=spans, **kwargs)[0] == [seg]
+    monkeypatch.setenv(FLAG, 'shadow')
+    assert filter_admission('u', [seg], strict_spans=outside, **kwargs)[0] == [seg]
+
+
+def test_recovered_credit_projection_preserves_vendor_receipt_and_capture_clock(monkeypatch):
+    from copy import deepcopy
+    from utils.batch_pipeline.contracts import WorkItem, Priority, ProjectionBinding
+    from utils.batch_pipeline.projection import build_incoming
+
+    monkeypatch.setenv(FLAG, 'off')
+    item = WorkItem('seg', 'u', 1000, 'synthetic', 10, Priority.DEEP)
+    binding = ProjectionBinding('u', 'job', 'content', ('seg',))
+    payload = dict(
+        audio_seconds=10,
+        speech_seconds=2,
+        speech_spans=[dict(start=8, end=10)],
+        words=[dict(word='Thanks for watching', timestamp=[1, 3], speaker=None)],
+        language='en',
+        diarization={'turns': []},
+        recovery_version=1,
+        words_provider='legacy_sync',
+    )
+    from utils.batch_pipeline.projection_parts import split_result
+
+    original = deepcopy(payload)
+    row = build_incoming(item, binding, payload)
+    assert row['transcript_segments'] == [] and row['finished_at'].timestamp() == 1003
+    ((part, local),) = split_result(item, payload)
+    split_row = build_incoming(part, binding, local)
+    assert split_row['transcript_segments'] == [] and split_row['finished_at'] == row['finished_at']
+    assert payload == original
+    payload['speech_spans_source'] = 'worker_vad_word_clocks'
+    assert build_incoming(item, binding, payload)['transcript_segments'][0]['text'].strip() == 'Thanks for watching'

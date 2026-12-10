@@ -44,6 +44,7 @@ class ServerBatchSuppressionReason(StrEnum):
     MULTI_CHANNEL = 'multi_channel'
     PHONE_CALL = 'phone_call'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PUSHER_UNAVAILABLE = 'pusher_unavailable'
     CAPTURE_NOT_OWNED = 'capture_not_owned'
     PLATFORM_UNSELECTED = 'platform_unselected'
@@ -1220,6 +1221,22 @@ def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
     if staged in _CHAT_STAGED_FAILURE_REASONS:
         return _CHAT_STAGED_FAILURE_REASONS[staged]
     return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
+
+
+class BackgroundSttResumeReason(StrEnum):
+    """``omi_listen_background_stt_resumes_total{reason}``: why a paused Listen vendor socket reopened (SCA-3656)."""
+
+    UNKNOWN = 'unknown'
+    FOREGROUND = 'foreground'
+    FALLBACK = 'fallback'
+
+
+class BackgroundSttResumeOutcome(StrEnum):
+    """``omi_listen_background_stt_resumes_total{outcome}``: result of reopening a paused Listen vendor socket."""
+
+    UNKNOWN = 'unknown'
+    OPENED = 'opened'
+    UNAVAILABLE = 'unavailable'
 
 
 def exception_class_name(value: object) -> str | None:

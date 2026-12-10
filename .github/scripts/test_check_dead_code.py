@@ -110,10 +110,17 @@ def seed_allowlist(root: Path) -> None:
     }
     path = root / ".github/scripts/dead_code"
     path.mkdir(parents=True, exist_ok=True)
-    (path / "flutter.allowlist.json").write_text(json.dumps(allowlist), encoding="utf-8")
-    (path / "backend.allowlist.json").write_text(json.dumps(allowlist), encoding="utf-8")
-    (path / "agent.allowlist.json").write_text(json.dumps(allowlist), encoding="utf-8")
-    (path / "windows.allowlist.json").write_text(json.dumps(allowlist), encoding="utf-8")
+    # Each area's allowlist names only its own files: a foreign entry is never dead in that
+    # area, so the checker would reject it as stale.
+    area_prefixes = {
+        "flutter": "app/lib/",
+        "backend": "backend/",
+        "agent": "desktop/macos/agent/",
+        "windows": "desktop/windows/",
+    }
+    for area, prefix in area_prefixes.items():
+        entries = [entry for entry in allowlist["entries"] if entry["path"].startswith(prefix)]
+        (path / f"{area}.allowlist.json").write_text(json.dumps({"entries": entries}), encoding="utf-8")
 
 
 DEAD_BY_AREA = {
@@ -253,7 +260,7 @@ class DeadCodeRatchetTests(unittest.TestCase):
         )
         self.assertNotIn("backend/utils/dead_module.py", floor["unreachable"])
 
-    def test_stale_allowlist_entry_warns_without_failing(self) -> None:
+    def _seed_floor_and_allowlist(self) -> None:
         seed_allowlist(self.root)
         for area, dead in DEAD_BY_AREA.items():
             baseline = {
@@ -263,11 +270,26 @@ class DeadCodeRatchetTests(unittest.TestCase):
             (self.root / ".github/scripts/dead_code" / f"{area}.baseline.json").write_text(
                 json.dumps(baseline), encoding="utf-8"
             )
-        # contract_interface.dart is allowlisted but not dead -> note only.
+
+    def test_allowlist_entry_for_deleted_file_fails(self) -> None:
+        self._seed_floor_and_allowlist()
+        self.assertEqual(run_checker(self.root).returncode, 0)
         (self.root / "app/lib/widgets/contract_interface.dart").unlink()
         result = run_checker(self.root)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("no longer dead", result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("app/lib/widgets/contract_interface.dart", result.stdout + result.stderr)
+        self.assertIn("stale allowlist entry", result.stdout + result.stderr)
+
+    def test_allowlist_entry_for_reachable_file_fails(self) -> None:
+        self._seed_floor_and_allowlist()
+        write(
+            self.root,
+            "app/lib/main.dart",
+            "import 'package:omi/widgets/live.dart';\nimport 'package:omi/widgets/contract_interface.dart';\nvoid main() {}\n",
+        )
+        result = run_checker(self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("stale allowlist entry", result.stdout + result.stderr)
 
     def test_gitignored_files_are_not_reported_dead(self) -> None:
         """A file git ignores is not in the tree CI checks out (#12476 shape)."""

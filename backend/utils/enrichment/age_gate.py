@@ -12,6 +12,7 @@ from config.summary_guarantee import first_week_open
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
+LIVE_CUSTODY_DEFERRALS = ('pending_live_bridge', 'open_live_target')
 
 
 def max_age_seconds() -> float:
@@ -50,14 +51,23 @@ def expired(row, created_at=None, *, now: float) -> bool:
     if seconds == 0:
         return False
     cutoff = now - seconds
+    # The live owner may keep deferring even if a projection refreshed the
+    # conversation's age. Bound the custody episode independently.
+    deferred_since = None
+    if row.get('deferred_reason') in LIVE_CUSTODY_DEFERRALS:
+        deferred_since = timestamp(row.get('deferred_since'))
     return any(
         value is not None and value < cutoff
-        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at))
+        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at), deferred_since)
     )
 
 
 def parked(row) -> bool:
     return bool(row.get('age_gate_parked') or row.get('deferred_reason') == REASON)
+
+
+def needs_park_repair(row) -> bool:
+    return row.get('dormant') is not True or row.get('due_at') is not None
 
 
 def park_row(row, *, now: float):
@@ -86,13 +96,23 @@ def conversation_created_at(row, client, *, transaction=None):
         .document(row['uid'])
         .collection('conversations')
         .document(row['conversation_id'])
-        .get(field_paths=['created_at'], transaction=transaction)
+        .get(field_paths=['created_at', 'idle_backlog'], transaction=transaction)
     )
-    return (snapshot.to_dict() or {}).get('created_at') if snapshot.exists else None
+    data = snapshot.to_dict() or {} if snapshot.exists else {}
+    marker = data.get('idle_backlog') or {}
+    if (
+        marker.get('conversation_id') == row['conversation_id']
+        and marker.get('mode') in {'title_emoji', 'title_emoji_full_on_open', 'full'}
+        and (marker.get('opened_at') or marker.get('projected_at'))
+    ):
+        return marker.get('opened_at') or marker['projected_at']
+    return data.get('created_at')
 
 
 def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
     """Return a parking update for the caller's current, unleased row."""
+    if parked(row):
+        return park_row(row, now=now) if needs_park_repair(row) else None
     seconds = max_age_seconds()
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
@@ -130,11 +150,13 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
     def update(old):
         if old is None:
             return old, False
+        owns_wake = token is None or old.get('task_token') == token
+        unleased = (old.get('lease_until') or 0) <= current
         if parked(old):
+            if needs_park_repair(old) and owns_wake and unleased:
+                return park_row(old, now=current), True
             return old, True
-        if old.get('dormant') or (token is not None and old.get('task_token') != token):
-            return old, False
-        if old.get('lease_until', 0) > current:
+        if old.get('dormant') or not owns_wake or not unleased:
             return old, False
         updated = expiration_patch(old, client, now=current)
         return (updated, True) if updated else (old, False)

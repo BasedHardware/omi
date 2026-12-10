@@ -33,9 +33,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) == 1 && args[0] == "preflight" {
+		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate]")
+		return errors.New("usage: workerd [migrate|preflight]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
@@ -79,7 +82,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, newFinalizationFirestoreAccounting(registry))
 	if err != nil {
 		endStartup()
 		store.Close()
@@ -100,6 +103,13 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		}
 		defer sessionLog.close()
 		cfg.sessionHandler = sessionLog.handler
+	}
+
+	intake, err := openIntakeServer(cfg.intake, cfg.sessionHandler)
+	if err != nil {
+		endStartup()
+		store.Close()
+		return err
 	}
 
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
@@ -132,7 +142,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
-	}, eraseServer)
+	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 
 // workerParent stays live when the signal context is cancelled. Drain cancels

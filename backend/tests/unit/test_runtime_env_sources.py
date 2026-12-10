@@ -17,6 +17,16 @@ def test_checked_in_manifest_matches_sources():
     assert COMPOSER['compose_manifest']() == manifest
 
 
+@pytest.mark.parametrize('name', ['dev', 'prod'])
+def test_live_stt_background_pause_ships_dark_on_listen(name):
+    key = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'
+    environment = COMPOSER['compose_manifest']()['environments'][name]
+    assert environment['gke']['backend-listen']['env'][key] == {'value': '0', 'category': 'rollout'}
+    chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
+    values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
+    assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': '0'}]
+
+
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
     config = {
         'cloud_run': {
@@ -180,3 +190,24 @@ def test_v3_desktop_env_is_created_when_missing():
     COMPOSER['_apply_conversations_v3_stage'](env)
     assert env['desktop_backend']['env']['CONVERSATIONS_V3_STAGE']['value'] == 'beta'
     assert env['desktop_backend']['env']['CONVERSATIONS_V3']['value'] == 'off'
+
+
+def test_batch_step0_bindings_are_prod_only():
+    environments = COMPOSER['compose_manifest']()['environments']
+    staging = COMPOSER['compose_staging'](inputs={'STAGING_REDIS_HOST': '10.0.0.7'})
+    for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        prod = environments['prod']['cloud_run']['services'][name]
+        assert prod['secrets']['GO_BATCH_SESSION_EDGE_KEY'] == {'secret': 'go-batch-session-edge-key', 'version': '1'}
+        assert prod['secrets']['GO_BATCH_SESSION_UID_ALLOWLIST'] == {
+            'secret': 'go-batch-session-uid-allowlist',
+            'version': '1',
+        }
+        local = environments['dev']['cloud_run']['services'][name]
+        staged = staging['cloud_run']['services'][name]
+        for key in ('GO_BATCH_WORKERD_URL', 'GO_BATCH_WORKERD_AUDIENCE'):
+            assert prod['env'][key]['value'] == 'https://workerd-intake.internal.omi.me'
+            assert key not in local['env']
+            assert staged['env'][key]['value'] == ''
+        for key in ('GO_BATCH_SESSION_EDGE_KEY', 'GO_BATCH_SESSION_UID_ALLOWLIST'):
+            assert key not in staged['secrets']
+            assert key not in local['secrets']

@@ -776,6 +776,27 @@ def test_more_filler_does_not_invalidate_a_final_model_discard():
     assert is_relevance_discarded(expanded)
 
 
+def test_idle_contributors_keep_stored_mode_until_ordinary_speech_joins():
+    store = StrictFirestore()
+    marker = dict(mode='title_emoji_full_on_open', period='2026-11', opened_at=None)
+    first = dict(chunk('original', 1000), _batch_idle_marker=marker)
+    result, created, survivors = intake(store, first)
+    assert created and survivors
+    stored = dict(marker, conversation_id=result['id'])
+    assert conversations(store)[0]['idle_backlog'] == stored
+    later = dict(
+        chunk('next', 1030, text='Second idle piece of speech.'), _batch_idle_marker={**marker, 'mode': 'full'}
+    )
+    _, _, survivors = intake(store, later)
+    assert survivors and conversations(store)[0]['idle_backlog'] == stored
+    assert conversations(store)[0]['deferred'] is True
+    _, _, survivors = intake(store, chunk('ordinary', 1060, text='Ordinarily funded speech joined later.'))
+    assert survivors and len(conversations(store)) == 1
+    row = conversations(store)[0]
+    assert not row.get('idle_backlog') and row['deferred'] is False
+    assert len(row['transcript_segments']) == 3
+
+
 def _mark_processed(store, conversation_id):
     store.rows[('users', 'u', 'conversations', conversation_id)]['summary_completed_at'] = 1.0
 

@@ -655,6 +655,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
+            secret: go-batch-session-edge-key
+            version: '1'
+          # Private Step 0 cohort. Provision version 1 with the single approved UID before merge.
+          GO_BATCH_SESSION_UID_ALLOWLIST: &batch_session_uid_allowlist
+            secret: go-batch-session-uid-allowlist
+            version: '1'
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: &workerd_erase_recovery_v2
             secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
             version: '2'
@@ -713,10 +720,18 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
+          GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          # SCA-7232/SCA-7236: keep the exact-original WAL handoff dark on backend too (SCA-5807 keeps both
+          # switches off in prod; backend-sync pins them). /v2/capture-receipts/upload is served here, and
+          # the code default (on) refused every handoff and answered 503 before the coverage check.
+          # Rollback: delete these two lines.
+          RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -1161,9 +1176,6 @@ overlay:
           DEMAND_PROCESSING_TOOL_ENABLED:
             value: 'false'
             category: rollout
-          SYNC_DURABLE_STATUS_RECONCILIATION:
-            value: 'true'
-            category: rollout
           SYNC_TASKS_OIDC_AUDIENCE:
             env_var: SYNC_TASKS_HANDLER_URL
             default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
@@ -1171,6 +1183,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '86400'
             category: rollout
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync:
         flags:
@@ -1210,6 +1226,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
+          GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
@@ -1231,6 +1249,8 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          GO_BATCH_WORKERD_URL: *batch_workerd_url
+          GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1410,9 +1430,6 @@ overlay:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
             value: omi-audio-derived-uc1
-          SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM:
-            value: 'false'
-            category: rollout
           HOSTED_LID_API_URL: {value: '', category: service_discovery}  # held empty until prod-omi-parakeet-lid passes acceptance (cpu-language-id.md step 4)
           HOSTED_PARAKEET_API_URL:
             value: http://parakeet.omi.me
@@ -1642,12 +1659,6 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
-          SYNC_BACKFILL_ORDER:
-            value: 'newest'
-            category: rollout
-          SYNC_BACKFILL_ORDER_PERCENT:
-            value: '100'
-            category: rollout
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'true'
             category: rollout
@@ -1662,23 +1673,14 @@ overlay:
           SYNC_BACKFILL_TASKS_QUEUE:
             value: 'sync-backfill-fresh'
             category: reliability
-          SYNC_BACKFILL_UID_SEQUENCER:
-            value: 'on'
-            category: rollout
           SYNC_BACKFILL_USER_DAILY_HOURS:
             value: '4'
-            category: rollout
-          SYNC_DURABLE_REDRIVE_GUARD:
-            value: 'true'
             category: rollout
           SYNC_JOB_COMPLETED_TTL_SECONDS:
             value: '21600'
             category: rollout
           SYNC_JOB_METRIC_ONCE_TTL_SECONDS:
             value: '3600'
-            category: rollout
-          SYNC_LEGACY_COMPLETION_CONVERGENCE:
-            value: 'true'
             category: rollout
           # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
           SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
@@ -1698,9 +1700,15 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '7200'
             category: rollout
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
+          GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
@@ -1753,6 +1761,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          GO_BATCH_WORKERD_URL: *batch_workerd_url
+          GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -1917,9 +1927,6 @@ overlay:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
             value: omi-audio-derived-uc1
-          SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM:
-            value: 'false'
-            category: rollout
           HOSTED_LID_API_URL: {value: '', category: service_discovery}  # held empty until prod-omi-parakeet-lid passes acceptance (cpu-language-id.md step 4)
           HOSTED_PARAKEET_API_URL:
             value: http://parakeet.omi.me
@@ -2120,12 +2127,6 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
-          SYNC_BACKFILL_ORDER:
-            value: 'newest'
-            category: rollout
-          SYNC_BACKFILL_ORDER_PERCENT:
-            value: '0'
-            category: rollout
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'true'
             category: rollout
@@ -2140,23 +2141,14 @@ overlay:
           SYNC_BACKFILL_TASKS_QUEUE:
             value: 'sync-backfill-fresh'
             category: reliability
-          SYNC_BACKFILL_UID_SEQUENCER:
-            value: 'on'
-            category: rollout
           SYNC_BACKFILL_USER_DAILY_HOURS:
             value: '4'
-            category: rollout
-          SYNC_DURABLE_REDRIVE_GUARD:
-            value: 'true'
             category: rollout
           SYNC_JOB_COMPLETED_TTL_SECONDS:
             value: '21600'
             category: rollout
           SYNC_JOB_METRIC_ONCE_TTL_SECONDS:
             value: '3600'
-            category: rollout
-          SYNC_LEGACY_COMPLETION_CONVERGENCE:
-            value: 'true'
             category: rollout
           # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
           SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
@@ -2176,10 +2168,16 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '7200'
             category: rollout
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
+          GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
@@ -2216,6 +2214,11 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
+          RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          GO_BATCH_WORKERD_URL: *batch_workerd_url
+          GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -2585,6 +2588,10 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       # SCA-3120: dedicated projection pump, prod only (never dev, auto-dev or staging).
       # Deployed only by gcp_backend.yml cloud_run_service=backend-projection-pump through
@@ -2600,6 +2607,10 @@ overlay:
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
         - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+        - GO_BATCH_SESSION_EDGE_KEY
+        - GO_BATCH_SESSION_UID_ALLOWLIST
+        - GO_BATCH_WORKERD_URL
+        - GO_BATCH_WORKERD_AUDIENCE
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
@@ -2690,6 +2701,16 @@ overlay:
             value: '13151'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
+          # One push to a paying owner whose Omi recorded nothing for 24 hours, at most 300 a UTC day.
+          # On since 2026-12-08 (Nik). Rollback: 'off' stops the pass before any read.
+          SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+          # "Your summary is ready" for a new owner's first three conversations, at most 1000 a
+          # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
+          # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
+          SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+          # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
+          # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com

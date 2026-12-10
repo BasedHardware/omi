@@ -45,6 +45,40 @@ void main() {
     expect(connects, 0);
   });
 
+  test('a sheet iOS refused (550) even after its retry ends on pickerUnavailable; Try again picks again', () async {
+    final picks = <AccessoryPick>[
+      AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'appState': 'active',
+        'retry': 'failed',
+      }),
+      _picked('ID-1'),
+    ];
+    final reported = <AccessoryPick>[];
+    final connected = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => picks.removeAt(0),
+      connect: (device) async {
+        connected.add(device.id);
+        return true;
+      },
+      onPick: reported.add,
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(flow.failure, AccessoryPairingFailure.pickerUnavailable);
+    expect(flow.canRetrySame, isFalse, reason: 'nothing was picked, so Try again opens the picker');
+    expect(connected, isEmpty);
+    expect(reported.single.analyticsProperties['error'], 'ASErrorDomain:550');
+    expect(reported.single.analyticsProperties['picker_retry'], 'failed');
+
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.connected);
+    expect(connected, ['ID-1']);
+  });
+
   test('every failure ends on a retryable failed phase with its reason', () async {
     for (final (pick, failure) in [
       (const AccessoryPick(AccessoryPickOutcome.unavailable), AccessoryPairingFailure.pickerUnavailable),

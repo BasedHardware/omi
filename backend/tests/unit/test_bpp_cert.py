@@ -6,6 +6,7 @@ no mint or reuse with a missing, malformed, frozen or unreadable epoch,
 attempt-local acceptance with the commit budget, and pre-call rechecks.
 """
 
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import inspect
 import json
@@ -17,6 +18,10 @@ import pytest
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
 from database import batch_privacy_owner_cache as storage
+from database.batch_pipeline_quarantine_recovery import RecoveryStore
+from database.batch_pipeline_store import FirestoreStore
+from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.sync.capture import chunk_identity
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
 UID = 'cert-test-owner'
@@ -102,6 +107,36 @@ def w(monkeypatch):
 
 def count(counter, *labels):
     return counter.labels(*labels)._value.get()
+
+
+def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account(w, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=w.db)
+    binding = ProjectionBinding(UID, 'bp_upload', 'content', ('unit',), privacy_generation=7)
+    cid = chunk_identity(UID, binding.source, binding.client_device_id, binding.is_locked, 1)
+    w.db.rows['batch_pipeline_dev_jobs', 'unit'] = {
+        'owner_id': UID,
+        'capture_at': 1,
+        'privacy_generation': 7,
+        'projection_binding': asdict(binding),
+    }
+    w.db.rows['users', UID, 'sync_content_ledger_dev', 'content'] = {
+        'dispatch_protocol': 'batch_v1',
+        'status': 'processing',
+        'job_id': binding.job_id,
+        'batch_pipeline': {'protocol_version': 1, 'namespace': store.namespace, 'segment_ids': ['unit']},
+    }
+    assert w.check((cid,)) == 7
+    w.now[0] += timedelta(seconds=60)  # Too old for intake, still inside the post-intake commit budget.
+    w.reads.clear()
+    protocol = RecoveryStore(store)
+    _, checked = protocol._run(lambda tx: protocol.checked(tx, 'unit'))
+    assert checked == binding
+    assert TOKEN in w.reads and DELETION_MARKER in w.reads and USER not in w.reads
+
+    w.db.rows[DELETION_MARKER] = {'wipe_status': 'completed'}
+    with pytest.raises(privacy.BatchPrivacyBlocked, match='account_deleted'):
+        protocol._run(lambda tx: protocol.checked(tx, 'unit'))
 
 
 # --- mode parsing and rollout cohort ----------------------------------------------------------

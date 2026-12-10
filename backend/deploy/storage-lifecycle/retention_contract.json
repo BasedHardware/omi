@@ -24,6 +24,15 @@
       "days": 0.03,
       "code": {"path": "backend/utils/batch_pipeline/upload_policy.py", "pattern": "^UPLOAD_PENDING_SECONDS = 30 \\* 60$"}
     },
+    "allowance_held": {
+      "days": 53,
+      "server_expiry_days": 60,
+      "terminal_day": 59,
+      "decided_by": "David Zhang",
+      "ruling": "event:ev-b0911b15627430e5ea3f",
+      "note": "David Zhang 2026-12-08 (anx event:ev-b0911b15627430e5ea3f, SCA-6157 comment 01a2571b-6843-7416-bbdf-ac6c5b921941): unclaimed free-tier allowance_held audio still parked after a usage-month rollover expires on the server at day 60. days is batch_staging_delete_age_days (60) minus margin_days (7), so a verified floor equals the day-60 GCS Delete and does not forbid it. The job enters dead/input_expiring at day 59 before that Delete. The phone retains the local copy (#26970). Idle drain of closed-month held audio is #27016. Mobile UI copy is SCA-7497.",
+      "code": {"path": "backend/config/batch_pipeline_retention.py", "pattern": "^LIFECYCLE_DAYS = 60$"}
+    },
     "batch_finalization_alarm": {
       "days": 0.0833,
       "finalization_target_seconds": 1800,
@@ -81,14 +90,16 @@
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware",
+      "note": "Unclaimed free-tier allowance_held audio is the allowance_held hold: 60-day server expiry (day-59 dead/input_expiring, then the day-60 GCS Delete) under David Zhang event:ev-b0911b15627430e5ea3f.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
-                "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],
+                "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm", "allowance_held"],
       "ceiling": {"soft_delete_seconds_max": 0, "max_age_days": {"": 60}, "source": ["voice_evidence"]}
     },
     "based-hardware-dev-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware-dev",
+      "note": "Dev ceiling is 30 days. The production allowance_held hold is not applied here.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],

@@ -595,6 +595,23 @@ def test_allowed_decision_ends_the_parked_hold_for_the_age_proxy(monkeypatch):
     )
 
 
+@pytest.mark.parametrize('fresh', [True, False])
+@pytest.mark.parametrize('intake_missing', [False, True])
+def test_idle_marker_allows_after_lease_check_without_spend(monkeypatch, fresh, intake_missing):
+    store, _, lease, reserve = setup(monkeypatch, fresh=fresh)
+    if intake_missing:
+        _drop_intake(store)
+        store.rows['jobs', 'segment']['duration_seconds'] = 0
+    funding = Mock(side_effect=AssertionError('idle work cannot reserve funding'))
+    monkeypatch.setattr(admission, 'batch_admission', funding)
+    store.rows['jobs', 'segment']['idle_backlog'] = {'period': '2026-10', 'releases': 1}
+    assert authorize(store, tokens(lease), now=1)['allowed'] == ['segment']
+    assert store.rows['jobs', 'segment']['compute_decision']['reason'] == 'idle_backlog'
+    funding.assert_not_called()
+    reserve.assert_not_called()
+    assert not authorize(store, [dict(segment_id='segment', token='stale')], now=1)['allowed']
+
+
 # --- A unit whose shared capture_span intake is gone (SCA: admission ValueError loop) ---
 
 

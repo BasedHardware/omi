@@ -100,13 +100,20 @@ def split_result(item, payload):
             for turn in payload['diarization']['turns']
             if turn['start'] < end and turn['end'] > start
         ]
+        # The part's words and speech proof must share the same local clock.
+        local_spans = [
+            {'start': max(start, span['start']) - start, 'end': min(end, span['end']) - start}
+            for span in spans
+            if span['start'] < end and span['end'] > start
+        ]
         parts.append(
             (
                 part,
                 {
                     **payload,
                     'audio_seconds': end - start,
-                    'speech_seconds': sum(max(0, min(end, span['end']) - max(start, span['start'])) for span in spans),
+                    'speech_seconds': sum(span['end'] - span['start'] for span in local_spans),
+                    **({'speech_spans': local_spans} if 'speech_spans' in payload else {}),
                     'words': [
                         {**word, 'timestamp': [value - start for value in word['timestamp']]} for word in selected
                     ],

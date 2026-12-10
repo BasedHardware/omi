@@ -29,9 +29,10 @@ def _pcm_chunks(pcm, deadline):
 
 
 class HttpDiarizer:
-    def __init__(self, backend: str, *, reserve_attempt=None):
+    def __init__(self, backend: str, *, reserve_attempt=None, defer_admission_429=False):
         self.backend = backend
         self.reserve_attempt = reserve_attempt
+        self.defer_admission_429 = defer_admission_429
 
     def diarize(self, pcm, *, deadline, segments=None, vectors=None, resolution=None):
         variable = 'HOSTED_DIARIZATION_API_URL' if self.backend == 'pyannote' else 'HOSTED_NEMOTRON_DIARIZATION_API_URL'
@@ -63,7 +64,11 @@ class HttpDiarizer:
                 # Inference is stateless and idempotent; one retry covers a batch
                 # pod disappearing mid-request (node preemption, HPA scale-down).
                 transient = retryable_http_error(error)
-                if not transient or attempts_left == 1:
+                # Admission 429s carry Retry-After and feed the durable speaker
+                # retry outbox. Repeating immediately only adds load to the same
+                # saturated interval.
+                admission_full = isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429
+                if not transient or (admission_full and self.defer_admission_429) or attempts_left == 1:
                     raise
                 attempts_left -= 1
                 continue

@@ -63,7 +63,7 @@ PROFILE_MIN_UNSUPPORTED_SEGMENTS = 10
 PROFILE_MIN_UNSUPPORTED_SHARE = 0.2
 # Sessions out of the rolling projection (database/live_language_profile.py keeps the last 20).
 PROFILE_MIN_SESSIONS = 2
-PROFILE_FIELD = 'live_stt_language_sessions'
+PROFILE_FIELD = 'live_stt_language_sessions_v2'
 # The admission reason for this rule: intake samples it like unknown_multilingual_conversation, and the record
 # lane gives it to legacy multilingual STT like any exclusion. Distinct so logs and readbacks can attribute it.
 MULTILINGUAL_PROFILE = 'multilingual_profile'

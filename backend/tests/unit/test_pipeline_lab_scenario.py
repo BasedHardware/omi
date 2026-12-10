@@ -74,7 +74,13 @@ def test_committed_scenarios_are_valid_and_named_after_their_file():
 
 # Committed scenarios that reproduce an open product bug, and the checks it fails. Its fix PR deletes the
 # scenario's expected_failure and its row here.
-KNOWN_BUGS: dict[str, list[str]] = {}
+KNOWN_BUGS: dict[str, tuple[list[str], bool]] = {
+    'bystander_and_media_r20261026_02_no_leak': (
+        ['bystander_hidden', 'no_visible_passive_cards', 'no_passive_actions'],
+        False,
+    ),
+    'hollow_desktop_envelope_and_repeat_loop': (['no_hollow_home_card', 'no_repeat_loop_on_home'], False),
+}
 
 
 def test_incident_scenarios_are_plain_passes_since_the_finish_fix():
@@ -82,7 +88,8 @@ def test_incident_scenarios_are_plain_passes_since_the_finish_fix():
     for path in COMMITTED:
         failure = load_scenario(path).expected_failure
         if path.stem in KNOWN_BUGS:
-            assert failure and failure['checks'] == KNOWN_BUGS[path.stem] and failure['strict'] is True, path.name
+            checks, strict = KNOWN_BUGS[path.stem]
+            assert failure and failure['checks'] == checks and failure['strict'] is strict, path.name
         else:
             assert failure is None, path.name
 

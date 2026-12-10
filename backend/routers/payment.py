@@ -12,8 +12,11 @@ from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from utils import new_owner_offer, play_stripe_guard
+from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
+from utils import late_subscription_event
+import functools
 import os
 from datetime import datetime, timezone
 
@@ -28,6 +31,7 @@ from urllib.parse import urljoin
 
 from database import (
     apps as apps_db,
+    notifications as notification_db,
     users as users_db,
     conversations as conversations_db,
     memories as memories_db,
@@ -36,6 +40,7 @@ from database import (
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
 from database.redis_db import claim_trial_ending_notification
+from database import trial_decline_deferred_push as trial_decline_store
 from config.plan_catalog import _paid_period_still_open, plan_uses_overage
 from utils.subscription_state_machine import (
     project_subscription,
@@ -51,7 +56,7 @@ from utils.billing_currency import (
     subscription_currency,
 )
 from utils.storefront_copy import format_money
-from utils.billing_flags import payment_recovery_notification_enabled, webhook_ledger_enabled
+from utils.billing_flags import payment_recovery_notification_enabled, trial_decline_push_mode, webhook_ledger_enabled
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
@@ -63,6 +68,7 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils import billing_recovery
+from utils import payment_recovery_push
 from utils import local_currency
 from utils import trial_reminder
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
@@ -595,7 +601,8 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
 
 
 @router.get('/v1/payments/available-plans', response_model=AvailablePlansResponse)
-def get_available_plans_endpoint(
+async def get_available_plans_endpoint(
+    request: Request,
     # Payment / plan surfaces must stay reachable even if BYOK fingerprints
     # drift (e.g. user rotated a key locally without re-activating). Otherwise
     # a broken-BYOK user can't see or change their plan to recover.
@@ -606,9 +613,23 @@ def get_available_plans_endpoint(
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
     """Get available subscription plans with their price IDs and billing intervals."""
+    budget = billing_read_budget(request, 'available_plans')
+    response, localize = await run_billing_read(
+        budget, lambda: _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
+    )
+    if not localize:
+        return response
+    return await run_billing_read(
+        budget,
+        lambda: _localize_available_plans(response, uid, x_app_platform, x_storefront_region),
+        on_exhaustion=lambda: response,
+    )
+
+
+async def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency):
     try:
         # Get user's current subscription to determine which plan is active
-        current_subscription = users_db.get_user_subscription(uid)
+        current_subscription = await read_billing_db(users_db.get_user_subscription, uid)
         current_price_id = None
         scheduled_price_id = None
         billing_currency = None
@@ -627,7 +648,15 @@ def get_available_plans_endpoint(
             )
         ):
             try:
-                stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id).to_dict()
+                stripe_sub = (
+                    await read_billing_stripe(
+                        stripe_read,
+                        stripe.Subscription.retrieve,
+                        'subscriptions',
+                        'retrieve',
+                        current_subscription.stripe_subscription_id,
+                    )
+                ).to_dict()
                 billing_currency = subscription_currency(stripe_sub)
                 if stripe_sub and stripe_sub['items']['data']:
                     current_price_id = stripe_sub['items']['data'][0]['price']['id']
@@ -641,7 +670,14 @@ def get_available_plans_endpoint(
                     if customer_id:
                         try:
                             # Get all subscription schedules for this customer
-                            schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=2)
+                            schedules = await read_billing_stripe(
+                                stripe_read,
+                                stripe.SubscriptionSchedule.list,
+                                'subscription_schedules',
+                                'list',
+                                customer=customer_id,
+                                limit=2,
+                            )
 
                             for schedule in schedules.data:
                                 # Check if this is an active schedule (not completed or canceled)
@@ -694,7 +730,7 @@ def get_available_plans_endpoint(
         # Architect record keeps its stored plan after the paid period ends,
         # and the mobile manage-only fast path would otherwise leave that user
         # with only their expired desktop SKU instead of the Omi Pro offer.
-        valid_subscription = users_db.get_user_valid_subscription(uid)
+        valid_subscription = await read_billing_db(users_db.get_user_valid_subscription, uid)
         current_plan = valid_subscription.plan if valid_subscription else PlanType.basic
         if not new_plans_enabled and current_plan == PlanType.operator:  # old clients: remapped Unlimited price
             current_plan = PlanType.unlimited
@@ -708,7 +744,11 @@ def get_available_plans_endpoint(
             if monthly_price_id:
                 try:
                     monthly_price = price_for_currency(
-                        stripe.Price.retrieve(monthly_price_id), billing_currency, allow_options=billed_in_option
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', monthly_price_id
+                        ),
+                        billing_currency,
+                        allow_options=billed_in_option,
                     )
                     pricing_options.append(
                         PricingOption(
@@ -734,7 +774,11 @@ def get_available_plans_endpoint(
             if annual_price_id:
                 try:
                     annual_price = price_for_currency(
-                        stripe.Price.retrieve(annual_price_id), billing_currency, allow_options=billed_in_option
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', annual_price_id
+                        ),
+                        billing_currency,
+                        allow_options=billed_in_option,
                     )
                     pricing_options.append(
                         PricingOption(
@@ -758,33 +802,35 @@ def get_available_plans_endpoint(
                         f"(price_id={annual_price_id}): {sanitize(str(e))}"
                     )
 
-        if billing_currency is None and current_plan == PlanType.basic and pricing_options:
-            try:
-                offer = local_currency.new_buyer_offer(
-                    x_app_platform,
-                    x_storefront_region,
-                    lambda: users_db.get_stripe_customer_id(uid),
-                    [option.id for option in pricing_options],
-                )
-            except Exception as e:  # noqa: BLE001 - today's catalog
-                logger.warning(f"Local currency offer unavailable: {type(e).__name__}")
-                offer = local_currency.BuyerOffer()
-            if offer.currency and offer.amounts:
-                return AvailablePlansResponse(plans=_localized_pricing_options(pricing_options, offer))
-
         if not pricing_options:
             raise HTTPException(
                 status_code=409 if billing_currency else 500,
                 detail="No plans are available in your billing currency. Please contact support.",
             )
 
-        return AvailablePlansResponse(plans=pricing_options)
+        return (
+            AvailablePlansResponse(plans=pricing_options),
+            billing_currency is None and current_plan == PlanType.basic,
+        )
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error fetching available plans: {sanitize(str(e))}")
         raise HTTPException(status_code=500, detail="Failed to fetch available plans")
+
+
+async def _localize_available_plans(response, uid, platform, region):
+    try:
+        offer = await local_currency.billing_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [option.id for option in response.plans]
+        )
+    except Exception as exc:  # noqa: BLE001 - today's catalog
+        logger.warning('Local currency offer unavailable: %s', type(exc).__name__)
+        return response
+    if offer.currency and offer.amounts:
+        return AvailablePlansResponse(plans=_localized_pricing_options(response.plans, offer))
+    return response
 
 
 def _localized_pricing_options(options: List[PricingOption], offer: local_currency.BuyerOffer) -> List[PricingOption]:
@@ -1459,10 +1505,21 @@ async def _schedule_payment_recovery_notification(
     previous_attributes: Mapping | None,
     persisted_subscription: Subscription,
     billing_owner_confirmed: bool,
+    event_created: Optional[int] = None,
 ) -> None:
-    """Claim and schedule only after persistence; pre-claim failures remain webhook-retryable."""
+    """Claim and schedule only after persistence.
+
+    One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
+    declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
+    kind, dispatcher and tap target. Neither reads the app's notification setting. Only the trial push
+    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown or unreadable counts as quiet). A quiet
+    skip leaves a pending marker that the notifications job sends at 10:00 local
+    (utils/other/trial_decline_deferred_push.py), under the same per-invoice claim.
+    """
+    renewal_enabled = payment_recovery_notification_enabled()
+    trial_mode = trial_decline_push_mode()
     if (
-        not payment_recovery_notification_enabled()
+        (not renewal_enabled and trial_mode == 'off')
         or not billing_owner_confirmed
         or persisted_subscription.stripe_subscription_id != subscription_obj.get('id')
         or not billing_recovery.payment_recovery_transition(subscription_obj, previous_attributes)
@@ -1478,25 +1535,107 @@ async def _schedule_payment_recovery_notification(
         invoice_id = latest_invoice if isinstance(latest_invoice, str) else None
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise ValueError('Payment recovery notification requires a current invoice id')
-    if not billing_recovery.payment_recovery_notification_eligible(uid, subscription_obj, previous_attributes, invoice):
+    issue = billing_recovery.payment_recovery_notification_issue(uid, subscription_obj, previous_attributes, invoice)
+    if issue is None or not billing_recovery.push_switched_on(issue, renewal_enabled, trial_mode):
         return
+    if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
+        try:
+            time_zone = await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
+        except Exception:
+            record_fallback(
+                component='webhook',
+                from_mode='trial_decline_time_zone',
+                to_mode='quiet_hours',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            time_zone = None
+        hour = payment_recovery_push.local_hour(time_zone)
+        quiet = payment_recovery_push.in_quiet_hours(hour)
+        if trial_mode == 'dry_run' or quiet:
+            # Claims nothing. No later webhook re-triggers this invoice; a quiet skip is left to the
+            # notifications job as a pending marker (uid, invoice id, event time and this mode only).
+            if quiet:
+                created = event_created if isinstance(event_created, int) else int(time.time())
+                await run_blocking(
+                    db_executor, trial_decline_store.add_pending, uid, invoice_id.strip(), created, trial_mode
+                )
+            logger.info(
+                'trial decline push skipped mode=%s quiet=%s uid=%s invoice=%s local_hour=%s',
+                trial_mode,
+                quiet,
+                uid,
+                invoice_id.strip(),
+                hour,
+            )
+            return
+    title, body = billing_recovery.notification_copy(issue)
     claimed = await run_blocking(db_executor, claim_payment_recovery_notification, uid, invoice_id.strip())
     if not claimed:
         return
 
     intent = NotificationIntent(
         user_id=uid,
-        title=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_TITLE,
-        body=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_BODY,
-        source='stripe_subscription_recovery',
+        title=title,
+        body=body,
+        source=payment_recovery_push.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
         kind=NotificationKind.PAYMENT_RECOVERY,
-        data={'type': 'payment_issue', 'navigate_to': '/conversations'},
+        data=dict(payment_recovery_push.PAYMENT_RECOVERY_NOTIFICATION_DATA),
     )
     if background_tasks is not None:
         background_tasks.add_task(dispatch_notification, intent)
     else:
         # Direct Python callers have no FastAPI response task container.
         await dispatch_notification_async(intent)
+
+
+async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping, event_created: object) -> None:
+    """Keep the owner's newest Stripe state for the deferred trial decline push.
+
+    The stored subscription cannot tell past_due from cancelled and keeps no invoice id, so the job
+    that sends a deferred push checks this instead of Stripe: status, a scheduled cancel, whether a
+    retry is scheduled (only when the event carries the invoice), and the latest invoice id.
+    Live Stripe subscription events carry latest_invoice as an id, so in production the retry
+    field stays empty; the end of retries reaches the pass as the cancel event Stripe sends.
+
+    Off records only while markers written before the switch went off are still waiting (one
+    EXISTS per event, nothing once the set has expired), so a cancel or a payment in the off
+    window is not missed when the switch comes back. An off-mode Redis error is logged, not raised.
+    """
+    if not isinstance(event_created, int):
+        return
+    latest_invoice = subscription_obj.get('latest_invoice')
+    retry_scheduled = None
+    if isinstance(latest_invoice, Mapping):
+        if 'next_payment_attempt' in latest_invoice:
+            retry_scheduled = bool(latest_invoice.get('next_payment_attempt'))
+        latest_invoice = latest_invoice.get('id')
+    state = (
+        uid,
+        event_created,
+        str(subscription_obj.get('status') or ''),
+        bool(subscription_obj.get('cancel_at_period_end') or subscription_obj.get('cancel_at')),
+        retry_scheduled,
+        latest_invoice.strip() if isinstance(latest_invoice, str) else '',
+    )
+    if trial_decline_push_mode() != 'off':
+        await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
+        return
+    try:
+        if await run_blocking(db_executor, trial_decline_store.pending_exists):
+            await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
+    except Exception as error:
+        logger.warning('trial decline owner state skipped mode=off error_type=%s', type(error).__name__)
+        # The state may now be stale: a cancel or payment in the off window was not recorded.
+        record_fallback(
+            component='webhook',
+            from_mode='trial_decline_owner_state',
+            to_mode='skip_state_write',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
 
 
 async def _schedule_trial_ending_notification(
@@ -1516,10 +1655,19 @@ async def _schedule_trial_ending_notification(
         return
     items = (subscription_obj.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
-    if subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get('currency'):
-        # A local-currency trial: the charged amount is the Price's currency option (a Stripe read).
+    local_currency_trial = subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get(
+        'currency'
+    )
+    discount = subscription_obj.get('discount') or {}
+    coupon_by_id = isinstance(discount, Mapping) and isinstance(discount.get('coupon'), str)
+    if local_currency_trial or coupon_by_id:
+        # The charged amount needs a Stripe read: the Price's currency option, or a coupon sent as an id.
         body = await run_blocking(
-            stripe_executor, trial_reminder.trial_ending_reminder_body, uid, subscription_obj, int(time.time())
+            stripe_executor,
+            functools.partial(trial_reminder.trial_ending_reminder_body, retrieve_coupon=stripe.Coupon.retrieve),
+            uid,
+            subscription_obj,
+            int(time.time()),
         )
     else:
         body = trial_reminder.trial_ending_reminder_body(uid, subscription_obj, int(time.time()))
@@ -1943,6 +2091,18 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             new_subscription = _build_subscription_from_stripe_object(
                 subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
             )
+            stale_guard = late_subscription_event.guard_enabled()
+            if (
+                new_subscription
+                and stale_guard
+                and is_paid_plan(new_subscription.plan)
+                and await run_blocking(stripe_executor, late_subscription_event.paid_snapshot_is_late, subscription_obj)
+            ):
+                logger.info(
+                    f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
+                    "Stripe no longer reports the subscription as active."
+                )
+                return {"status": "success", "message": "Late subscription event ignored."}
             if new_subscription:
                 if (
                     is_paid_plan(new_subscription.plan)
@@ -2032,13 +2192,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         active_paid,
                         billing_owner_confirmed,
                         grace_paid=grace_candidate,
+                        adopt_live_same_subscription=stale_guard,
                     ),
                 )
                 if decision.next_state is None:
                     raise ValueError('Subscription transition requires a projected state')
                 new_subscription = decision.next_state
                 adopted_active_paid = decision.adopted_active_paid
-                if adopted_active_paid:
+                if adopted_active_paid and new_subscription.stripe_subscription_id == subscription_obj.get('id'):
+                    logger.info(
+                        f"Ignoring late downgrade from {event['type']} (sub {subscription_obj.get('id')}) for user "
+                        f"{uid}: Stripe lists the subscription as active paid; keeping the live state."
+                    )
+                elif adopted_active_paid:
                     logger.info(
                         f"Early-cancel paid-through grace for user {uid}: adopted replacement paid sub "
                         f"{new_subscription.stripe_subscription_id} over canceled event sub "
@@ -2084,14 +2250,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid,
                             event_subscription_id,
                         )
-                    await _schedule_payment_recovery_notification(
-                        background_tasks,
-                        uid,
-                        subscription_obj,
-                        event.get('data', {}).get('previous_attributes'),
-                        new_subscription,
-                        billing_owner_confirmed,
-                    )
+                    await _record_trial_decline_owner_state(uid, subscription_obj, event.get('created'))
+                    # An adopted live state means this event is late or belongs to a replaced
+                    # subscription: never send a declined-payment push for it.
+                    if not adopted_active_paid:
+                        await _schedule_payment_recovery_notification(
+                            background_tasks,
+                            uid,
+                            subscription_obj,
+                            event.get('data', {}).get('previous_attributes'),
+                            new_subscription,
+                            billing_owner_confirmed,
+                            event.get('created'),
+                        )
                     # Emit after the durable write; replacement adoption is
                     # reconciliation, not an incoming-event start or churn.
                     if 'billing_telemetry' in decision.effects:

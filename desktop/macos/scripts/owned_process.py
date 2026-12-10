@@ -44,9 +44,17 @@ EXIT_STARTUP = 125
 EXIT_PARENT_DIED = 129
 EXIT_REFUSED = 2
 _PS_CAP_SECONDS = 2.0
+# Verification reads are observations, not waits. They get a bounded budget of
+# their own after the shutdown deadline, so one stalled ps cannot turn a cleanup
+# that is already proven into a reported failure. A single `ps -axww -E` read was
+# measured stalling 2.7s once in ~800 reads here, so one proof attempt must be
+# allowed to outlast that stall; a retry still fits inside the phase budget.
+_PROOF_ATTEMPT_SECONDS = 3.5
+_PROOF_READ_SECONDS = 5.0
+_PS_ATTEMPTS = 2
 
 _STOP = {"requested": False, "signal": signal.SIGTERM}
-_DEADLINE = {"at": None}
+_DEADLINE = {"at": None, "proof_until": None}
 
 
 def _install_handlers() -> None:
@@ -72,27 +80,62 @@ def _arm_parent_death_signal() -> None:
 
 
 def _ps_timeout() -> float | None:
+    """Timeout for one ps read. None means the read must not start.
+
+    Waiting for an owned process to die is bounded by the shutdown deadline.
+    Reading the table is not a wait, so the final verification runs on its own
+    bounded read budget: macOS `ps` occasionally stalls for seconds when it
+    meets a process in a transient state, and that stall must not be reported as
+    a surviving process. The proof window, not the leftover wait time, is what
+    bounds a verification attempt.
+    """
+    now = time.monotonic()
     if _DEADLINE["at"] is None:
         return _PS_CAP_SECONDS
-    remaining = _DEADLINE["at"] - time.monotonic()
+    proof_until = _DEADLINE["proof_until"]
+    if proof_until is not None:
+        remaining = proof_until - now
+        if remaining <= 0:
+            return None
+        return min(_PROOF_ATTEMPT_SECONDS, remaining)
+    remaining = _DEADLINE["at"] - now
     if remaining <= 0:
         return None
     return min(_PS_CAP_SECONDS, remaining)
 
 
 def _ps(args: list[str], *, missing_ok: bool) -> bytes | None:
-    """Run ps. None means the table could not be read; b'' means no rows."""
-    timeout = _ps_timeout()
-    if timeout is None:
-        return None
-    try:
-        return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return None
-    except subprocess.CalledProcessError:
+    """Run ps. None means the table could not be read; b'' means no rows.
+
+    A timed-out read is retried inside the remaining read budget. `ps -E` also
+    exits nonzero after printing the rows it could read when another user's
+    environment is unreadable, so a nonzero environment read keeps those rows
+    instead of discarding a table that is present. Reads that do not ask for the
+    environment stay strict: a nonzero exit means the table is unreadable.
+    """
+    for _ in range(_PS_ATTEMPTS):
+        timeout = _ps_timeout()
+        if timeout is None:
+            return None
+        try:
+            completed = subprocess.run(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return None
+        if completed.stdout:
+            if completed.returncode == 0 or "-E" in args:
+                return completed.stdout
+            return b"" if missing_ok else None
+        if completed.returncode == 0:
+            return b""
         return b"" if missing_ok else None
-    except OSError:
-        return None
+    return None
 
 
 def _linux_stat(pid: int) -> list[str] | None:
@@ -450,6 +493,10 @@ def reap(receipt: dict, first_signal: int, shutdown_deadline: float) -> bool:
                 time.sleep(0.05)
             if any(_pid_alive(pid) for pid in targets):
                 return False
+        # Everything found at discovery is proven dead. The final scans only
+        # look for a child that appeared during shutdown, so they keep their own
+        # bounded read budget instead of racing the wait deadline.
+        _DEADLINE["proof_until"] = deadline_at + _PROOF_READ_SECONDS
         confirmed = owned_pids(receipt)
         if confirmed is None:
             return False
@@ -461,6 +508,7 @@ def reap(receipt: dict, first_signal: int, shutdown_deadline: float) -> bool:
         return leftover is not None and not leftover
     finally:
         _DEADLINE["at"] = None
+        _DEADLINE["proof_until"] = None
 
 
 def _leader_argv(token: str, command: list[str]) -> list[str]:
