@@ -71,7 +71,7 @@ class ArtifactStore:
         namespace: str,
         authorize: Callable[[WorkItem], ProtectionContext],
         key_for_owner: Callable[[str], bytes],
-        register_artifact: Callable[..., None],
+        register_artifact: Callable[..., float | None],
         shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
     ) -> None:
@@ -158,7 +158,7 @@ class ArtifactStore:
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
         registered_at = time.monotonic()
-        leaf_timings.call(
+        receipt_started_at = leaf_timings.call(
             'artifact_register',
             self.register_artifact,
             item,
@@ -171,13 +171,15 @@ class ArtifactStore:
         self._unchanged(item, context)
         if kind == 'voice_evidence':
             self.verify_voice_retention()
-        if time.monotonic() - registered_at > 30:
+        sealed = self._seal(item, kind, context, body)
+        # The successful receipt write starts the deletion window. Time spent
+        # before that write (including transaction retries) consumes no margin.
+        if time.monotonic() - (receipt_started_at if receipt_started_at is not None else registered_at) > 30:
             raise TimeoutError('artifact registration too old to begin upload')
         blob = self.bucket.blob(name)
         blob.chunk_size = UPLOAD_CHUNK_BYTES
         # Omitting size forces the SDK's resumable path even for short captures.
         # SDK retries reuse this stream/session and the one registered name.
-        sealed = self._seal(item, kind, context, body)
         leaf_timings.call(
             'upload',
             blob.upload_from_file,

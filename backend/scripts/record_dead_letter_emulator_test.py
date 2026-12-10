@@ -26,10 +26,10 @@ pytest_plugins = ['tests.conftest']
 import pytest
 from psycopg.errors import InvalidTextRepresentation
 
-from config.batch_pipeline import RECORD_DEAD_LETTER_SECONDS
+from config.record_drain import RECORD_ADMISSION_RETRY_SECONDS
 from config.record_audio import BARRIER_NOT_CLOSED
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_record_dead_letter import requeue_record
+from database.batch_pipeline_record_dead_letter import RECORD_ADMISSION_AGED, requeue_record
 from testing.store_fixtures import store_backend  # noqa: F401
 from utils.batch_pipeline import live
 
@@ -76,7 +76,7 @@ def write(h, **fields):
         'conversation_id': CAPTURE,
         'state': 'record_pending',
         'available_at': T0 - 1,
-        'enqueued_at': T0 - 3 * 86400,
+        'enqueued_at': T0,
         'merge_pending': False,
         'audio_uri': 'gs://synthetic-retained/record#17',
         'record_snapshot': {
@@ -97,15 +97,20 @@ def retry_fields(claimed_at, delay):
 
 
 @pytest.mark.asyncio
-async def test_pl487_first_refusal_grants_a_full_window_and_restarts_do_not_renew_it(h):
+async def test_pl487_retry_deadline_survives_restart(h):
     before = write(h)
     metrics = Mock()
     await live.drain_recordings(h.store, metrics=metrics)
     first = read(h)
-    deadline = T0 + RECORD_DEAD_LETTER_SECONDS
+    deadline = T0 + RECORD_ADMISSION_RETRY_SECONDS
     assert first['record_dead_letter_deadline_at'] == deadline
-    assert first['state'] == 'record_pending' and first['available_at'] == T0 + 3600
-    assert first == {**before, **retry_fields(T0, 3600), 'record_dead_letter_deadline_at': deadline}
+    assert first['state'] == 'record_pending' and first['available_at'] == T0 + 60
+    assert first == {
+        **before,
+        **retry_fields(T0, 60),
+        'record_dead_letter_deadline_at': deadline,
+        'record_admission_deadline_at': deadline,
+    }
     # The production function has no persistent in-process coordinator. Advance
     # only its clock, then call anew to model a fresh worker reading durable debt.
     h.clock[0] = first['available_at']
@@ -114,26 +119,26 @@ async def test_pl487_first_refusal_grants_a_full_window_and_restarts_do_not_rene
     assert again['record_dead_letter_deadline_at'] == deadline
     assert again['state'] == 'record_pending'
     metrics.record_dead_letter.inc.assert_not_called()
-    assert again == {**first, **retry_fields(h.clock[0], 3600)}
+    assert again == {**first, **retry_fields(h.clock[0], 60)}
 
 
 @pytest.mark.asyncio
 async def test_pl487_deadline_boundary_requeues_once_without_releasing_custody(h):
     deadline = T0 + 3600
-    before = write(h, record_dead_letter_deadline_at=deadline)
+    write(h, record_admission_deadline_at=deadline)
     metrics = Mock()
     await live.drain_recordings(h.store, metrics=metrics)
-    assert read(h)['state'] == 'record_pending', 'not expired before the exact deadline'
+    before = read(h)
+    assert before['state'] == 'record_pending', 'not expired before the exact deadline'
     h.clock[0] = deadline
     await live.drain_recordings(h.store, metrics=metrics)
     dead = read(h)
-    assert dead['state'] == 'dead' and dead['dead_letter_reason'] == 'record_barrier_aged'
+    assert dead['state'] == 'dead' and dead['dead_letter_reason'] == RECORD_ADMISSION_AGED
     assert dead['record_dead_letter_at'] == deadline and dead['merge_pending'] is False
     assert dead == {
         **before,
-        **retry_fields(deadline, 3600),
         'state': 'dead',
-        'dead_letter_reason': 'record_barrier_aged',
+        'dead_letter_reason': RECORD_ADMISSION_AGED,
         'record_dead_letter_at': deadline,
         'merge_pending': False,
     }
@@ -150,6 +155,7 @@ async def test_pl487_deadline_boundary_requeues_once_without_releasing_custody(h
         'dead_letter_reason': None,
         'record_dead_letter_at': None,
         'record_dead_letter_deadline_at': None,
+        'record_admission_deadline_at': deadline + 1 + RECORD_ADMISSION_RETRY_SECONDS,
     }
     assert not requeue_record(h.store, SEGMENT, deadline + 2)
     assert read(h) == queued
@@ -158,11 +164,16 @@ async def test_pl487_deadline_boundary_requeues_once_without_releasing_custody(h
 @pytest.mark.asyncio
 @pytest.mark.parametrize('deadline', [True, False, 'yesterday', {}, []])
 async def test_pl487_malformed_deadlines_cannot_authorize_expiry(h, deadline):
-    before = write(h, record_dead_letter_deadline_at=deadline)
+    before = write(h, record_admission_deadline_at=deadline)
     metrics = Mock()
     await live.drain_recordings(h.store, metrics=metrics)
     after = read(h)
-    assert after == {**before, **retry_fields(T0, 3600)}
+    assert after == {
+        **before,
+        **retry_fields(T0, 60),
+        'record_dead_letter_deadline_at': T0 + RECORD_ADMISSION_RETRY_SECONDS,
+        'record_admission_deadline_at': T0 + RECORD_ADMISSION_RETRY_SECONDS,
+    }
     metrics.record_dead_letter.inc.assert_not_called()
 
 
@@ -170,9 +181,9 @@ async def test_pl487_malformed_deadlines_cannot_authorize_expiry(h, deadline):
 @pytest.mark.parametrize('deadline', [None, T0 - 1])
 async def test_pl487_kill_switch_stops_stamps_and_expiry_but_not_requeue(h, monkeypatch, deadline):
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
-    before = write(h, **({} if deadline is None else {'record_dead_letter_deadline_at': deadline}))
+    before = write(h, **({} if deadline is None else {'record_admission_deadline_at': deadline}))
     await live.drain_recordings(h.store)
-    assert read(h) == {**before, 'record_intake_claimed_at': T0, 'available_at': T0 + 3600}
+    assert read(h) == {**before, 'record_intake_claimed_at': T0, 'available_at': T0 + 60}
     write(h, state='dead', dead_letter_reason='record_barrier_aged', record_dead_letter_deadline_at=T0 - 1)
     assert requeue_record(h.store, SEGMENT, T0 + 1)
     assert read(h)['state'] == 'record_pending'
@@ -180,35 +191,38 @@ async def test_pl487_kill_switch_stops_stamps_and_expiry_but_not_requeue(h, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'error,failure_backoff,delay',
+    'error',
     [
-        (ValueError('another refusal'), 'on', 60),
-        (RuntimeError(BARRIER_NOT_CLOSED), 'on', 60),
-        (ValueError('retained capture tail not durable yet'), 'on', 900),
-        (ValueError('retained capture tail not durable yet'), 'off', 60),
+        TimeoutError(),
+        ValueError('another refusal'),
+        RuntimeError(BARRIER_NOT_CLOSED),
+        ValueError('retained capture tail not durable yet'),
     ],
 )
-async def test_pl487_other_failures_keep_their_own_retry_and_never_expire(
-    h, monkeypatch, error, failure_backoff, delay
-):
-    # The row is three days old. Transient failures keep 60 s; a not-ready tail
-    # backs off to the 15 min cap (SCA-6215) unless RECORD_DRAIN_FAILURE_BACKOFF
-    # is off. None of them expires.
-    monkeypatch.setenv('RECORD_DRAIN_FAILURE_BACKOFF', failure_backoff)
-    before = write(h, record_dead_letter_deadline_at=T0 - 1)
+async def test_pl487_old_rows_expire_after_a_failed_attempt(h, monkeypatch, error):
+    enqueued_at = T0 - 3 * 86400
+    before = write(h, enqueued_at=enqueued_at)
 
     async def refuse(*_args, **_kwargs):
         raise error
 
     monkeypatch.setattr(live, 'admit_recording', refuse)
     await live.drain_recordings(h.store)
-    assert read(h) == {**before, **retry_fields(T0, delay)}
+    assert read(h) == {
+        **before,
+        'available_at': T0 + 900,
+        'record_intake_claimed_at': T0,
+        'record_admission_deadline_at': enqueued_at + RECORD_ADMISSION_RETRY_SECONDS,
+        'state': 'dead',
+        'dead_letter_reason': RECORD_ADMISSION_AGED,
+        'record_dead_letter_at': T0,
+    }
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('race', ['successor-lease', 'admitted', 'privacy'])
 async def test_pl487_stale_worker_cannot_expire_a_new_owner_or_cross_privacy(h, monkeypatch, race):
-    before = write(h, record_dead_letter_deadline_at=T0 - 1)
+    before = write(h, enqueued_at=T0 - RECORD_ADMISSION_RETRY_SECONDS)
     observed = []
 
     async def race_then_refuse(store, _row):
@@ -275,7 +289,7 @@ def test_pl487_requeue_is_a_reason_and_state_cas_and_cannot_recreate_erased_work
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('age,delay', [(599, 60), (600, 900), (86399, 900), (86400, 3600), (None, 60), (True, 60)])
+@pytest.mark.parametrize('age,delay', [(599, 60), (600, 900), (None, 60), (True, 60)])
 async def test_pl482_barrier_retry_uses_durable_age_and_returns_at_the_bounded_deadline(
     h, monkeypatch, age, delay, request
 ):
@@ -300,11 +314,13 @@ async def test_pl482_barrier_retry_uses_durable_age_and_returns_at_the_bounded_d
     await live.drain_recordings(h.store)
     waiting = read(h)
     assert waiting['available_at'] == T0 + delay
-    assert waiting['record_dead_letter_deadline_at'] == T0 + RECORD_DEAD_LETTER_SECONDS
+    deadline = T0 + RECORD_ADMISSION_RETRY_SECONDS - (age if type(age) is int else 0)
+    assert waiting['record_dead_letter_deadline_at'] == deadline
     assert waiting == {
         **before,
         **retry_fields(T0, delay),
-        'record_dead_letter_deadline_at': T0 + RECORD_DEAD_LETTER_SECONDS,
+        'record_dead_letter_deadline_at': deadline,
+        'record_admission_deadline_at': deadline,
     }
     assert SEGMENT not in h.store.due('record_pending', T0 + delay - 0.01, 10)
     assert SEGMENT in h.store.due('record_pending', T0 + delay, 10)
@@ -336,9 +352,10 @@ async def test_pl482_backoff_kill_switch_restores_flat_retry_without_erasing_deb
     await live.drain_recordings(h.store)
     after = read(h)
     assert after['available_at'] == T0 + 60
-    assert after['record_dead_letter_deadline_at'] == T0 + RECORD_DEAD_LETTER_SECONDS
+    assert after['record_dead_letter_deadline_at'] == T0 + RECORD_ADMISSION_RETRY_SECONDS
     assert after == {
         **before,
         **retry_fields(T0, 60),
-        'record_dead_letter_deadline_at': T0 + RECORD_DEAD_LETTER_SECONDS,
+        'record_dead_letter_deadline_at': T0 + RECORD_ADMISSION_RETRY_SECONDS,
+        'record_admission_deadline_at': T0 + RECORD_ADMISSION_RETRY_SECONDS,
     }

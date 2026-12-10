@@ -276,6 +276,25 @@ def test_stale_registration_never_starts_upload(monkeypatch):
     assert client.uploads == 0 and len(state.registered) == 1
 
 
+def test_slow_registration_before_receipt_write_keeps_the_full_upload_start_window(monkeypatch):
+    from utils.batch_pipeline import artifacts
+
+    store, client, state = setup()
+    clock = [0.0]
+
+    def register(*args):
+        clock[0] += 45
+        state.registered.append(args)
+        persisted_at = clock[0]
+        clock[0] += 1
+        return persisted_at
+
+    store.register_artifact = register
+    monkeypatch.setattr(artifacts.time, 'monotonic', lambda: clock[0])
+    store.stage_audio(item(), b'audio')
+    assert client.uploads == 1 and len(state.registered) == 1
+
+
 def test_slow_upload_stops_new_chunks_before_deletion_outbox_can_drop_the_name(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(upload_policy.time, 'monotonic', lambda: clock[0])

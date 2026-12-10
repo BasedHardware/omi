@@ -7,9 +7,10 @@ type ComputeDeadCause string
 
 // Retained dead-letter causes.
 const (
-	DeadRecordBarrier ComputeDeadCause = "record_barrier_aged"
-	DeadDormantGPU    ComputeDeadCause = "held_expired"
-	DeadStagingInput  ComputeDeadCause = "input_expiring"
+	DeadRecordBarrier   ComputeDeadCause = "record_barrier_aged"
+	DeadRecordAdmission ComputeDeadCause = "record_admission_aged"
+	DeadDormantGPU      ComputeDeadCause = "held_expired"
+	DeadStagingInput    ComputeDeadCause = "input_expiring"
 )
 
 // ComputeInputLeg identifies how a retained staging input is eligible for expiry.
@@ -24,9 +25,9 @@ const (
 // Custody windows from config/batch_pipeline.py:36–37 and
 // config/batch_pipeline_retention.py:3–6.
 const (
-	ComputeHeldWindow   = 7 * 24 * time.Hour
-	ComputeInputWindow  = 59 * 24 * time.Hour
-	RecordBarrierWindow = 14 * 24 * time.Hour
+	ComputeHeldWindow     = 7 * 24 * time.Hour
+	ComputeInputWindow    = 59 * 24 * time.Hour
+	RecordAdmissionWindow = time.Hour
 )
 
 // ComputeHeldRow is the CAS observation for B16. AuthorityChecked affirms the
@@ -85,22 +86,32 @@ func DecideHeldExpiry(row ComputeHeldRow, now time.Time, expiryEnabled, stagingE
 	return ComputeExpiryDecision{}
 }
 
-// RecordBarrierExpiry applies the deadline only while the caller still owns
-// the record_pending drain lease and sees the same literal barrier refusal.
-// A non-nil zero deadline means malformed legacy metadata.
-// live.py:923–951 and config/batch_pipeline.py:37.
-func RecordBarrierExpiry(now time.Time, deadline *time.Time, enabled, fencedBarrierRefusal bool) ComputeExpiryDecision {
-	if !enabled || !fencedBarrierRefusal {
+// RecordAdmissionExpiry settles a due record at its persisted deadline. After
+// an unsuccessful attempt, only the owner of the current drain lease can
+// establish a deadline. For a partial coordinator, the first failed poll
+// starts the window and a successful poll clears it.
+func RecordAdmissionExpiry(now, enqueuedAt time.Time, deadline *time.Time, enabled, canStamp, partial bool) ComputeExpiryDecision {
+	if !enabled {
 		return ComputeExpiryDecision{}
 	}
-	if deadline == nil {
-		stamp := now.Add(RecordBarrierWindow)
-		return ComputeExpiryDecision{StampDeadlineAt: &stamp}
+	if deadline != nil && !deadline.IsZero() {
+		if !now.Before(*deadline) {
+			return ComputeExpiryDecision{Cause: DeadRecordAdmission}
+		}
+		return ComputeExpiryDecision{}
 	}
-	if !deadline.IsZero() && !now.Before(*deadline) {
-		return ComputeExpiryDecision{Cause: DeadRecordBarrier}
+	if !canStamp {
+		return ComputeExpiryDecision{}
 	}
-	return ComputeExpiryDecision{}
+	start := now
+	if !partial && !enqueuedAt.IsZero() && enqueuedAt.Before(now) {
+		start = enqueuedAt
+	}
+	stamp := start.Add(RecordAdmissionWindow)
+	if !now.Before(stamp) {
+		return ComputeExpiryDecision{Cause: DeadRecordAdmission, StampDeadlineAt: &stamp}
+	}
+	return ComputeExpiryDecision{StampDeadlineAt: &stamp}
 }
 
 // ComputeRedriveAction identifies the caller’s sanctioned redrive path.
@@ -136,7 +147,7 @@ func CanRedriveCompute(row ComputeHeldRow, request ComputeRedriveRequest) bool {
 	}
 	switch request.Action {
 	case RedriveRecordBarrier:
-		return row.Cause == DeadRecordBarrier
+		return row.Cause == DeadRecordBarrier || row.Cause == DeadRecordAdmission
 	case RedriveDormantGPU:
 		return row.Cause == DeadDormantGPU && row.DormantGPU
 	case RedriveNightlyGPU:
