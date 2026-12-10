@@ -14655,8 +14655,13 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'Tahun pertama $price, kemudian $yearly setahun';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Tahunan: $monthly/bln untuk tahun pertama';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Dibilkan setahun sekali: $price untuk tahun pertama, kemudian $yearly setahun';
   }
 
   @override
@@ -14674,10 +14679,20 @@ class AppLocalizationsMs extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'Tahun pertama';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/bln, $price setahun';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Perlu dibayar hari ini';
 
   @override
   String get yearlySwitchRenews => 'Diperbaharui';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date pada $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Termasuk kredit untuk baki bulan ini.';

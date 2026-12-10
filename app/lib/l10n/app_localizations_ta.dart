@@ -14722,8 +14722,13 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'முதல் ஆண்டு $price, பின்னர் ஆண்டுக்கு $yearly';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'ஆண்டு: முதல் ஆண்டு மாதம் $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'ஆண்டுக்கு ஒருமுறை கட்டணம்: முதல் ஆண்டு $price, பின்னர் ஆண்டுக்கு $yearly';
   }
 
   @override
@@ -14741,10 +14746,20 @@ class AppLocalizationsTa extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'முதல் ஆண்டு';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'மாதம் $monthly, ஆண்டுக்கு $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'இன்று செலுத்த வேண்டியது';
 
   @override
   String get yearlySwitchRenews => 'புதுப்பிப்பு';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date அன்று $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'இந்த மாதத்தின் மீதி நாட்களுக்கான கிரெடிட் சேர்க்கப்பட்டுள்ளது.';

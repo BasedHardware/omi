@@ -14640,8 +14640,13 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'Pirmieji metai $price, vėliau $yearly per metus';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Kasmet: $monthly/mėn. pirmaisiais metais';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Mokama kasmet: pirmieji metai $price, vėliau $yearly per metus';
   }
 
   @override
@@ -14659,10 +14664,20 @@ class AppLocalizationsLt extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'Pirmieji metai';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mėn., $price per metus';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Mokėti šiandien';
 
   @override
   String get yearlySwitchRenews => 'Atnaujinama';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date už $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Įskaičiuotas kreditas už likusią šio mėnesio dalį.';

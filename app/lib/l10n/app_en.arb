@@ -17928,9 +17928,18 @@
             }
         }
     },
-    "yearlySwitchFirstYearRow": "First year {price}, then {yearly} a year",
-    "@yearlySwitchFirstYearRow": {
-        "description": "Subtitle of the switch-to-yearly row (Plans & Billing, Settings, Home) for a monthly subscriber offered the first year at a lower price; price is the first-year price and yearly the regular yearly price it renews at, each with its currency, like US$199.00 and US$269.91",
+    "yearlySwitchFirstYearHeadline": "Yearly: {monthly}/mo for the first year",
+    "@yearlySwitchFirstYearHeadline": {
+        "description": "Headline of the switch-to-yearly row (Home, Settings, Plans & Billing) for a monthly subscriber offered the first year at a lower price; monthly is that first-year price divided by 12 with its currency, like US$16.58",
+        "placeholders": {
+            "monthly": {
+                "type": "String"
+            }
+        }
+    },
+    "yearlySwitchFirstYearBilled": "Billed yearly: {price} for the first year, then {yearly} a year",
+    "@yearlySwitchFirstYearBilled": {
+        "description": "Second line under the first-year headline: the first year is one yearly charge of price, and the plan then renews at the regular yearly price; amounts with their currency, like US$199.00 and US$269.91",
         "placeholders": {
             "price": {
                 "type": "String"
@@ -17964,6 +17973,18 @@
     "@yearlySwitchFirstYearLabel": {
         "description": "Label of the row in the switch-to-yearly preview that shows the lower price of the first year; the Plan row above shows the yearly price it renews at"
     },
+    "yearlySwitchFirstYearValue": "{monthly}/mo, {price} billed yearly",
+    "@yearlySwitchFirstYearValue": {
+        "description": "Value of the First year row in the switch-to-yearly preview: the first-year price per month and as the one yearly charge, like US$16.58/mo, US$199.00 billed yearly",
+        "placeholders": {
+            "monthly": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
     "yearlySwitchDueToday": "Due today",
     "@yearlySwitchDueToday": {
         "description": "Label of the amount charged today when switching to yearly"
@@ -17971,6 +17992,18 @@
     "yearlySwitchRenews": "Renews",
     "@yearlySwitchRenews": {
         "description": "Label of the date the yearly plan renews, in the switch-to-yearly preview"
+    },
+    "yearlySwitchRenewsAt": "{date} at {price}",
+    "@yearlySwitchRenewsAt": {
+        "description": "Value of the Renews row in the switch-to-yearly preview when the first year is discounted: the renewal date and the regular yearly price charged then, like Dec 9, 2027 at US$269.91",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
     },
     "yearlySwitchCreditNote": "Includes credit for the rest of this month.",
     "@yearlySwitchCreditNote": {

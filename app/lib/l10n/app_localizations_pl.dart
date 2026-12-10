@@ -14662,8 +14662,13 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'Pierwszy rok $price, potem $yearly rocznie';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Rocznie: $monthly/mies. w pierwszym roku';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Płatne rocznie: $price za pierwszy rok, potem $yearly rocznie';
   }
 
   @override
@@ -14681,10 +14686,20 @@ class AppLocalizationsPl extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'Pierwszy rok';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mies., $price rocznie';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Do zapłaty dziś';
 
   @override
   String get yearlySwitchRenews => 'Odnowienie';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zawiera kredyt za resztę tego miesiąca.';

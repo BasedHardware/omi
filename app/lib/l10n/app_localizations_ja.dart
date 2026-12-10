@@ -14411,8 +14411,13 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return '初年度$price、以降は年額$yearly';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '年払い: 初年度は月あたり$monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '年払い: 初年度$price、以降は年額$yearly';
   }
 
   @override
@@ -14430,10 +14435,20 @@ class AppLocalizationsJa extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => '初年度';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '月あたり$monthly、年額$price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '本日のお支払い';
 
   @override
   String get yearlySwitchRenews => '次回更新';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateに$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '今月の残り期間分のクレジットを含みます。';

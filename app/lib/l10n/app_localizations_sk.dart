@@ -14615,8 +14615,13 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'Prvý rok $price, potom $yearly ročne';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Ročne: $monthly/mes. prvý rok';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Účtované ročne: $price za prvý rok, potom $yearly ročne';
   }
 
   @override
@@ -14634,10 +14639,20 @@ class AppLocalizationsSk extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'Prvý rok';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes., $price ročne';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Na úhradu dnes';
 
   @override
   String get yearlySwitchRenews => 'Obnovenie';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zahŕňa kredit za zvyšok tohto mesiaca.';

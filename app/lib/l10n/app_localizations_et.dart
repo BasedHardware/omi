@@ -14613,8 +14613,13 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'Esimene aasta $price, seejärel $yearly aastas';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Aastane: $monthly/kuu esimesel aastal';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Arveldatakse kord aastas: esimene aasta $price, seejärel $yearly aastas';
   }
 
   @override
@@ -14632,10 +14637,20 @@ class AppLocalizationsEt extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'Esimene aasta';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/kuu, $price aastas';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Tasuda täna';
 
   @override
   String get yearlySwitchRenews => 'Uueneb';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date hinnaga $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Sisaldab krediiti selle kuu ülejäänud aja eest.';

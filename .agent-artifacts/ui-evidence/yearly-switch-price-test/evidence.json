@@ -11,21 +11,21 @@
     {
       "file": "002-mobile-ios-arm-a-full-price-confirm-sheet.png",
       "platform": "mobile-ios",
-      "description": "Arm A (full_price): the switch confirm sheet, unchanged from today (plan at US$269.91 a year, due today, renews), light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
+      "description": "Arm A (full_price): the switch confirm sheet, unchanged from today (plan at US$269.91 a year, due today US$249.92 for a payer 10 days into the month, renews Dec 9, 2027), light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "003-mobile-ios-arm-b-first-year-199-entry-points.png",
       "platform": "mobile-ios",
-      "description": "Arm B (first_year_199): the same three rows reading \"First year US$199.00, then US$269.91 a year\", light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
+      "description": "Arm B (first_year_199): the same three rows led by \"Yearly: US$16.58/mo for the first year\", then \"Billed yearly: US$199.00 for the first year, then US$269.91 a year\", light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "004-mobile-ios-arm-b-first-year-199-confirm-sheet.png",
       "platform": "mobile-ios",
-      "description": "Arm B (first_year_199): the confirm sheet with a First year US$199.00 row between the plan (US$269.91 a year) and the charge today, light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
+      "description": "Arm B (first_year_199): the confirm sheet: First year US$16.58/mo, US$199.00 billed yearly; due today US$179.01 and renews Dec 9, 2027 at US$269.91, the amounts of a Stripe sandbox switch 10 days into the month, light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
       "captured_by": "agent",
       "source": "visual-audit"
     }

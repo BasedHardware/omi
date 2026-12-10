@@ -14675,8 +14675,13 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return 'Első év $price, utána évi $yearly';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Éves: $monthly/hó az első évben';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Éves számlázás: az első év $price, utána évi $yearly';
   }
 
   @override
@@ -14694,10 +14699,20 @@ class AppLocalizationsHu extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => 'Első év';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/hó, évi $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Ma fizetendő';
 
   @override
   String get yearlySwitchRenews => 'Megújul';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Tartalmazza a hónap hátralévő részének jóváírását.';

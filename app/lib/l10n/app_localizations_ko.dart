@@ -14416,8 +14416,13 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String yearlySwitchFirstYearRow(String price, String yearly) {
-    return '첫해 $price, 이후 연 $yearly';
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '연간: 첫해 월 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '연간 청구: 첫해 $price, 이후 연 $yearly';
   }
 
   @override
@@ -14435,10 +14440,20 @@ class AppLocalizationsKo extends AppLocalizations {
   String get yearlySwitchFirstYearLabel => '첫해';
 
   @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '월 $monthly, 연 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '오늘 결제 금액';
 
   @override
   String get yearlySwitchRenews => '갱신일';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '이번 달 남은 기간의 크레딧이 포함됩니다.';

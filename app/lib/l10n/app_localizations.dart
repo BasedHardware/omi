@@ -25941,11 +25941,17 @@ abstract class AppLocalizations {
   /// **'Save {amount} a year with yearly'**
   String yearlySwitchHomeTitle(String amount);
 
-  /// Subtitle of the switch-to-yearly row (Plans & Billing, Settings, Home) for a monthly subscriber offered the first year at a lower price; price is the first-year price and yearly the regular yearly price it renews at, each with its currency, like US$199.00 and US$269.91
+  /// Headline of the switch-to-yearly row (Home, Settings, Plans & Billing) for a monthly subscriber offered the first year at a lower price; monthly is that first-year price divided by 12 with its currency, like US$16.58
   ///
   /// In en, this message translates to:
-  /// **'First year {price}, then {yearly} a year'**
-  String yearlySwitchFirstYearRow(String price, String yearly);
+  /// **'Yearly: {monthly}/mo for the first year'**
+  String yearlySwitchFirstYearHeadline(String monthly);
+
+  /// Second line under the first-year headline: the first year is one yearly charge of price, and the plan then renews at the regular yearly price; amounts with their currency, like US$199.00 and US$269.91
+  ///
+  /// In en, this message translates to:
+  /// **'Billed yearly: {price} for the first year, then {yearly} a year'**
+  String yearlySwitchFirstYearBilled(String price, String yearly);
 
   /// Second line of the Home row: nothing about the plan changes except billing once a year
   ///
@@ -25971,6 +25977,12 @@ abstract class AppLocalizations {
   /// **'First year'**
   String get yearlySwitchFirstYearLabel;
 
+  /// Value of the First year row in the switch-to-yearly preview: the first-year price per month and as the one yearly charge, like US$16.58/mo, US$199.00 billed yearly
+  ///
+  /// In en, this message translates to:
+  /// **'{monthly}/mo, {price} billed yearly'**
+  String yearlySwitchFirstYearValue(String monthly, String price);
+
   /// Label of the amount charged today when switching to yearly
   ///
   /// In en, this message translates to:
@@ -25982,6 +25994,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Renews'**
   String get yearlySwitchRenews;
+
+  /// Value of the Renews row in the switch-to-yearly preview when the first year is discounted: the renewal date and the regular yearly price charged then, like Dec 9, 2027 at US$269.91
+  ///
+  /// In en, this message translates to:
+  /// **'{date} at {price}'**
+  String yearlySwitchRenewsAt(String date, String price);
 
   /// Under the switch-to-yearly preview: today’s charge is lower because the unused part of the current month is credited
   ///

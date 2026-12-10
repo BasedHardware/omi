@@ -70,17 +70,27 @@ void _exposed(wire.GeneratedYearlySwitchResponse? offer) {
   if (arm != null && arm.isNotEmpty) yearlySwitchRecordExposure(yearlySwitchPriceTestFlag, arm);
 }
 
-/// The offer's one line: the first-year price and what it renews at, or the yearly saving.
-String yearlySwitchOfferLine(BuildContext context, wire.GeneratedYearlySwitchResponse offer) {
+/// The first-year price per month, as the rows and the sheet show it (US\$199.00 / 12 = US\$16.58).
+int yearlySwitchFirstYearMonthly(int firstYear) => (firstYear / 12).round();
+
+/// What a row says about the offer. The first-year price leads with its per-month equivalent, then
+/// one plain line with the yearly charge and the price it renews at; otherwise the yearly saving.
+({String? headline, String line}) yearlySwitchOfferText(
+    BuildContext context, wire.GeneratedYearlySwitchResponse offer) {
   final l10n = context.l10n;
   final firstYear = offer.firstYearAmount;
   if (firstYear != null && offer.yearlyAmount != null) {
-    return l10n.yearlySwitchFirstYearRow(
-      yearlySwitchMoney(firstYear, offer.currency),
-      yearlySwitchMoney(offer.yearlyAmount!, offer.currency),
+    return (
+      headline: l10n.yearlySwitchFirstYearHeadline(
+        yearlySwitchMoney(yearlySwitchFirstYearMonthly(firstYear), offer.currency),
+      ),
+      line: l10n.yearlySwitchFirstYearBilled(
+        yearlySwitchMoney(firstYear, offer.currency),
+        yearlySwitchMoney(offer.yearlyAmount!, offer.currency),
+      ),
     );
   }
-  return l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency));
+  return (headline: null, line: l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency)));
 }
 
 bool _usablePreview(wire.GeneratedYearlySwitchResponse? offer) =>
@@ -406,7 +416,10 @@ class _YearlySwitchSheetState extends State<YearlySwitchSheet> {
         if (offer.firstYearAmount != null) ...[
           PlanSwitchFactRow(
             label: l10n.yearlySwitchFirstYearLabel,
-            value: yearlySwitchMoney(offer.firstYearAmount!, currency),
+            value: l10n.yearlySwitchFirstYearValue(
+              yearlySwitchMoney(yearlySwitchFirstYearMonthly(offer.firstYearAmount!), currency),
+              yearlySwitchMoney(offer.firstYearAmount!, currency),
+            ),
             valueKey: const Key('yearly_switch_first_year'),
           ),
           Divider(height: 1, thickness: 1, color: OmiColors.border),
@@ -418,7 +431,13 @@ class _YearlySwitchSheetState extends State<YearlySwitchSheet> {
           emphasized: true,
         ),
         Divider(height: 1, thickness: 1, color: OmiColors.border),
-        PlanSwitchFactRow(label: l10n.yearlySwitchRenews, value: renews),
+        PlanSwitchFactRow(
+          label: l10n.yearlySwitchRenews,
+          // A discounted first year says the price it renews at next to the date.
+          value: offer.firstYearAmount == null
+              ? renews
+              : l10n.yearlySwitchRenewsAt(renews, yearlySwitchMoney(offer.yearlyAmount!, currency)),
+        ),
         if (offer.amountDueToday! < offer.yearlyAmount!)
           Padding(
             padding: const EdgeInsets.only(top: OmiSpacing.xxs),
@@ -629,13 +648,13 @@ class _YearlySwitchPlansRowState extends State<YearlySwitchPlansRow> {
     }
     final offer = _offer;
     if (offer == null) return const SizedBox.shrink();
-    final l10n = context.l10n;
+    final text = yearlySwitchOfferText(context, offer);
     return Padding(
       padding: const EdgeInsets.only(top: OmiSpacing.lg),
       child: YearlySwitchRow(
         key: const Key('yearly_switch_plans_row'),
-        title: l10n.yearlySwitchTitle,
-        subtitle: yearlySwitchOfferLine(context, offer),
+        title: text.headline ?? context.l10n.yearlySwitchTitle,
+        subtitle: text.line,
         color: OmiColors.surface2,
         tileColor: OmiColors.surface3,
         onTap: _open,
@@ -817,11 +836,12 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
       _emitShown(YearlySwitchSurface.home);
     }
     final l10n = context.l10n;
+    final text = yearlySwitchOfferText(context, offer);
     return HomePromptCardRow(
       key: const ValueKey('yearly_switch_home_row'),
       icon: Icons.event_repeat_outlined,
-      label: yearlySwitchOfferLine(context, offer),
-      subtitle: l10n.yearlySwitchHomeSubtitle,
+      label: text.headline ?? text.line,
+      subtitle: text.headline == null ? l10n.yearlySwitchHomeSubtitle : text.line,
       onTap: _open,
       onDismiss: _dismiss,
     );
@@ -880,11 +900,12 @@ class YearlySwitchSettingsOffer {
       _emitShown(YearlySwitchSurface.settings);
     }
     final l10n = context.l10n;
+    final text = yearlySwitchOfferText(context, offer);
     return OmiSettingsRow(
       key: const ValueKey('settings_row_yearlySwitch'),
       leading: const FaIcon(FontAwesomeIcons.solidCalendarDays),
-      title: l10n.yearlySwitchTitle,
-      subtitle: yearlySwitchOfferLine(context, offer),
+      title: text.headline ?? l10n.yearlySwitchTitle,
+      subtitle: text.line,
       showChevron: true,
       onTap: () async {
         final switched = await showYearlySwitchSheet(

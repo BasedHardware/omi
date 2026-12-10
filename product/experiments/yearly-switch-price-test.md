@@ -31,7 +31,9 @@ reported in an arm, so the three arms see the same readers.
 hash, so a rollout change never moves a reader. Each arm applies to all three entry points at once
 (Home row, Settings row, Plans & Billing row) and the confirm sheet.
 - `full_price` (A): today's offer, Omi Pro yearly at US$269.91.
-- `first_year_199` (B): "First year US$199.00, then US$269.91 a year". The switch applies live Stripe
+- `first_year_199` (B): headline "Yearly: US$16.58/mo for the first year" (per month, Nik 2026-12-09),
+  then "Billed yearly: US$199.00 for the first year, then US$269.91 a year"; the confirm sheet adds
+  "First year: US$16.58/mo, US$199.00 billed yearly" and "Renews <date> at US$269.91". The switch applies live Stripe
   coupon `omi-yearly-switch-first-year-199` (US$70.91 off once, USD, made for this test so its
   redemptions are told apart from the new-owner offer's) to the switch invoice only. The charge today
   is US$199 minus the credit for the unused month; the renewal is US$269.91. An app without this
@@ -47,9 +49,10 @@ US$199.00 (valid, once, USD, amount off = yearly price minus 19900). The switch 
 the same subscription is modified (no second subscription), `proration_behavior=always_invoice`,
 `payment_behavior=error_if_incomplete` (a declined card changes nothing), the charge must equal the
 preview the reader saw at its proration date, and the idempotency key is bound to that preview and
-the coupon. Verified in the Stripe sandbox on 2026-12-09: preview and switch both charged US$169.01
-(US$269.91 - US$29.99 credit - US$70.91), the discount was gone afterwards, the next renewal preview
-is US$269.91. A yearly to monthly change is scheduled for the period end (no proration credit), so the
+the coupon. Verified in the Stripe sandbox on 2026-12-09 through the backend's own preview and charge code, on
+test clocks 3, 10 and 22 days into the month: the sheet's amount equalled the charge each time
+(US$171.91, US$179.01, US$191.00 = US$199 minus the unused month's credit), the renewal was the switch
+date plus one year, the discount was gone afterwards and the next renewal preview is US$269.91. A yearly to monthly change is scheduled for the period end (no proration credit), so the
 discount cannot be turned into credit. Refunds stay with Support; refund the amount actually paid.
 
 **Unit and exposure.** One account. Exposure is `$feature_flag_called` with
