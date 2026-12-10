@@ -459,7 +459,7 @@ def test_historical_planner_deadline_interrupts_a_stuck_sync_call(monkeypatch: p
     monkeypatch.setattr(
         historical_runner,
         "plan_historical_graph_enrichment",
-        lambda **_kwargs: time.sleep(1),
+        lambda **_kwargs: time.sleep(0.2),  # 20x the deadline; a stuck call need not hold the worker for a second
     )
 
     with pytest.raises(historical_runner.HistoricalGraphPlannerTimeout):

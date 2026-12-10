@@ -608,6 +608,8 @@ SCHEMA_GROUPS = {
             'CustomerPortalSessionResponse',
             'RetentionOfferResponse',
             'YearlySwitchResponse',
+            'NewOwnerOfferResponse',
+            'PaywallDeclineOfferResponse',
             'PlanLimits',
             'routers__payment__PricingOption',
             'AvailablePlansResponse',

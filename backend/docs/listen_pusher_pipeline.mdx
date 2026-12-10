@@ -325,6 +325,16 @@ measures skipped and written rows by caller. `omi_conversations_v3_reconcile_bil
 measures confirmed builder writes, including leases and Home feed writes. Downstream notes
 processing has separate write attribution.
 
+`CONVERSATIONS_V3_WAKE_COALESCE` is off unless set to `on` (SCA-6050 Phase 1). On, a speech, batch-commit or
+sync-assignment write to a recording whose `v3_pending_since` is at least 90 s old is woken by a task named
+`-owed-<epoch>-<300 s slot>` instead of the minute name; a refused owed name keeps the `instant_live_text`
+follow-up. Ends, native ready, held Finish landings and keyed wakes keep their names. A committed builder pass
+creates only its earliest ordinary wake (race retry, unfinished group, held End); every settlement deadline keeps
+its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
+or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up is skipped only while
+the refused task is undispatched and due no later than the follow-up (Cloud Tasks `GetTask`, BASIC view). Unset
+or `off` restores every wake.
+
 Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
 landing stamps and content revisions against the transaction's reads. A changed source stays pending
 for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
@@ -381,8 +391,8 @@ and the [sync window note](./listen_pusher_pipeline/changes/2026-12-01-v3-older-
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
 (`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
-never goes in Git: it ships unbound on every loader, and a later change binds it to the Secret Manager
-secret of the same name, after an operator provisions it (version 1 `none`). It is read by every runtime
+never goes in Git: every loader binds it from the Secret Manager secret of the same name, pinned to one
+version (version 1 `none` admits nobody; later versions list the admitted tags). It is read by every runtime
 that runs builder passes (`store.load()`): the on-open builder on `backend` and `backend-integration`, and
 builder tasks on `backend-sync` and `backend-sync-backfill`. `pusher` and `backend-listen` only mark
 pending and enqueue. The sizes, cap and daily budget below must have one value on all four loaders
@@ -3232,6 +3242,15 @@ invalidation and enabled search synchronization run after commit. This does
 not change the completed-before-external-fanout ordering for normal processing.
 See [the atomic completion note](listen_pusher_pipeline/changes/2026-11-05-atomic-server-batch-completion.md).
 
+An ordinary capture end also uses this metadata handoff for a native
+`batch_live_v1` recording with a full upload seal, recorded audio references
+and an empty, readable live transcript. The handoff compares the Firestore
+snapshot revision against the current row. It rechecks consent and registers
+the batch obligation in the same transaction that closes capture. Newly arrived
+text or photos send the leased job back through finalization. Home shows the
+existing transcription wait until batch delivery. The batch workers still own
+allowance admission, transcription and projection.
+
 ```mermaid
 sequenceDiagram
     participant Client
@@ -5752,7 +5771,9 @@ Transcript writes stamp the index before encryption. Complete coverage also requ
 member's `recording_speaker_scopes_at_creation: true` proof; only absent-document creation
 sets it. Later repairs cannot certify unseen generations. Excluded members or failed saves
 make coverage partial; mobile then names only the available conversations. Budgets of 64
-members, 10,000 lines and 30 scopes fail with 413 before writes; transactions recheck visibility.
+members, 10,000 lines and 30 scopes bound each request: a recording over them offers only the
+open conversation (partial); an over-budget selection or open conversation fails with 413 before
+writes. Transactions recheck visibility.
 Each member commits its own receipt after whole-request prevalidation and a transactional
 voice fence. The response reports successes and failures per member, so mobile rolls back
 only failed members after a late conflict. Identical recording retries are read-only and
@@ -6918,10 +6939,23 @@ in `omi_listen_local_preview_sessions_total{outcome}`.
 An admitted session sends `local_preview: true` with `mobile_standard_batch: true`
 on `ready` and every `mobile_batch_admission` renewal, without the cohort or
 integration checks of the Standard batch admission: realtime apps and webhooks
-degrade for these sessions by ruling (David, 2026-10-25). The client then
+get no live segments for these sessions (David, 2026-10-25); they receive each
+committed batch part on arrival instead (below). The client then
 journals every pendant frame, visible or not, through the mobile Standard batch
 route above (lossless WAL, `/v2/sync-local-files`, batch record), so the batch
 lane owns the transcript.
+
+**Batch-arrival realtime webhooks (SCA-3363).** After projection commits a unit
+part, `utils/batch_pipeline/realtime_webhooks.py` sends that assignment's
+survivors to the owner's `realtime_transcript` developer webhook and enabled
+realtime apps, the same sinks and payload as the live pusher path. Record-origin
+parts are sent only with the `server_batch_only` marker (no live stream covered
+them); locked rows, redrives and captures that ended more than
+two hours ago (fixed `MAX_AGE_SECONDS`) are not.
+Delivery is at most once per `(segment_id, part_index)` (Redis `SET NX`, TTL 1
+day) and best effort: a full in-flight cap (64) drops the part. Kill switch
+`BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on). Counted in
+`omi_batch_realtime_webhook_dispatch_total{outcome}`.
 
 Listen opens no cloud provider socket at session start. With
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` (default on), the first decoded audio that

@@ -1,0 +1,241 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/BasedHardware/omi/backend-go/internal/pushd"
+)
+
+// server owns every socket and process-scoped task of one pod.
+type server struct {
+	cfg   config
+	sinks sinks
+	m     *metrics
+	log   *slog.Logger
+
+	draining atomic.Bool
+
+	mu    sync.Mutex
+	conns map[*connection]struct{}
+
+	finalizing sync.WaitGroup
+}
+
+func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
+	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}}
+}
+
+// routes serves the pod. lifetime outlives every socket: consumers and finalizations run
+// under it, not under the HTTP request, and it ends only after the drain.
+func (s *server) routes(lifetime context.Context) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		s.writeStatus(w, http.StatusOK, "healthy")
+	})
+	// Readiness for the load balancer: 503 once drain begins. /health stays 200.
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) {
+		if s.draining.Load() {
+			s.writeStatus(w, http.StatusServiceUnavailable, "draining")
+			return
+		}
+		s.writeStatus(w, http.StatusOK, "ready")
+	})
+	// The preStop hook curls this from inside the pod. Only a loopback peer may drain:
+	// the ingress routes the path, so an off-pod caller presents a non-loopback address.
+	mux.HandleFunc("POST /__internal/drain", func(w http.ResponseWriter, r *http.Request) {
+		if !loopback(r.RemoteAddr) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		s.beginDrain()
+		s.writeStatus(w, http.StatusOK, "draining")
+	})
+	mux.Handle("GET /metrics", s.m.handler())
+	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
+		s.listen(lifetime, w, r)
+	})
+	return mux
+}
+
+func (s *server) writeStatus(w http.ResponseWriter, code int, status string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	if _, err := w.Write([]byte(`{"status": "` + status + `"}`)); err != nil {
+		s.log.Debug("pushd status write failed", "error_type", errorType(err))
+	}
+}
+
+func loopback(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback))
+}
+
+func (s *server) beginDrain() {
+	s.mu.Lock()
+	already := s.draining.Swap(true)
+	s.mu.Unlock()
+	if !already {
+		s.log.Info("pushd drain started")
+	}
+}
+
+// listen is /v1/trigger/listen. A bad query is refused before the upgrade, as FastAPI's
+// validation does; every other refusal accepts first so listen sees a clean close frame.
+func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	params, err := pushd.ParseParams(r.URL.Query())
+	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(s.cfg.maxFrameBytes)
+	admission := pushd.Admit(params, s.draining.Load())
+	if admission.TimelineV2 && !s.send(ctx, ws, pushd.AudioTimelineAckFrame()) {
+		s.closeNow(ws)
+		return
+	}
+	if admission.Close != 0 {
+		reason := reasonAdmission
+		if admission.Close == pushd.CloseGoingAway {
+			reason = reasonDraining
+		}
+		s.m.sessions.WithLabelValues("refused", reason).Inc()
+		s.closeSocket(ws, admission.Close, admission.Reason)
+		return
+	}
+	c := &connection{srv: s, ws: ws, params: params, timelineV2: admission.TimelineV2}
+	if code, reason, metricReason := s.register(c); code != 0 {
+		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
+		s.closeSocket(ws, code, reason)
+		return
+	}
+	defer s.unregister(c)
+	// Every exit releases the transport, including one whose close handshake never ends.
+	defer s.closeNow(ws)
+	c.run(ctx)
+}
+
+func (s *server) send(ctx context.Context, ws *websocket.Conn, frame []byte) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return ws.Write(ctx, websocket.MessageBinary, frame) == nil
+}
+
+// closeSocket sends a close frame and waits up to five seconds for the peer's answer.
+func (s *server) closeSocket(ws *websocket.Conn, code int, reason string) {
+	if err := ws.Close(websocket.StatusCode(code), reason); err != nil {
+		s.log.Debug("pushd close handshake incomplete", "error_type", errorType(err))
+	}
+}
+
+func (s *server) closeNow(ws *websocket.Conn) {
+	if err := ws.CloseNow(); err != nil {
+		s.log.Debug("pushd close failed", "error_type", errorType(err))
+	}
+}
+
+func (s *server) register(c *connection) (int, string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.draining.Load() {
+		return pushd.CloseGoingAway, "Server draining", reasonDraining
+	}
+	if len(s.conns) >= s.cfg.maxSessions {
+		return pushd.CloseTryAgainLater, "", reasonCapacity
+	}
+	s.conns[c] = struct{}{}
+	s.m.active.Inc()
+	return 0, "", ""
+}
+
+func (s *server) unregister(c *connection) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.conns, c)
+	s.m.active.Dec()
+}
+
+func (s *server) sessions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.conns)
+}
+
+// startFinalization runs one opcode-104 task at process scope: it outlives its socket and
+// is drained at shutdown, like Python's start_background_task.
+func (s *server) startFinalization(ctx context.Context, uid, clientKind string, p pushd.Process, reply func([]byte)) {
+	s.finalizing.Add(1)
+	s.m.inflight.Inc()
+	go func() {
+		defer s.finalizing.Done()
+		defer s.m.inflight.Dec()
+		err := s.sinks.finalizer.Finalize(ctx, uid, clientKind, p, reply)
+		s.m.dispatched(sinkFinalization, err)
+		if err != nil {
+			s.log.Error("pushd finalization failed", "error_type", errorType(err))
+		}
+	}()
+}
+
+// shutdown drains the pod: readiness fails, new sockets are refused 1001, open sockets get
+// shutdownGrace to end and are then closed 1012 (uvicorn's restart code), every socket's
+// queues drain, and finalizations get finalizeTimeout.
+func (s *server) shutdown(ctx context.Context) error {
+	s.beginDrain()
+	if s.cfg.shutdownGrace > 0 {
+		grace, cancel := context.WithTimeout(ctx, s.cfg.shutdownGrace)
+		waitUntil(grace, func() bool { return s.sessions() == 0 })
+		cancel()
+	}
+	s.mu.Lock()
+	open := make([]*connection, 0, len(s.conns))
+	for c := range s.conns {
+		open = append(open, c)
+	}
+	s.mu.Unlock()
+	for _, c := range open {
+		c.closeFor(pushd.CloseServiceRestart, reasonShutdown)
+	}
+	waitUntil(ctx, func() bool { return s.sessions() == 0 })
+	done := make(chan struct{})
+	go func() { s.finalizing.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(s.cfg.finalizeTimeout):
+		return errors.New("pushd finalizations still running at the shutdown deadline")
+	case <-ctx.Done():
+		return errors.New("pushd shutdown deadline elapsed")
+	}
+	if s.sessions() != 0 {
+		return errors.New("pushd sockets still open at the shutdown deadline")
+	}
+	return nil
+}
+
+func waitUntil(ctx context.Context, done func() bool) {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for !done() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}

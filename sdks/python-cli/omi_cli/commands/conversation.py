@@ -277,10 +277,13 @@ def from_segments(
             message="Invalid datetime range",
             detail="--started-at cannot be after --finished-at.",
         )
+    # Unlike POST /conversations, which reads an offset-free timestamp as UTC,
+    # from-segments rejects it with a 422. Send naive input (including date-only
+    # values) on that same UTC axis so both create commands accept it alike.
     if started_at is not None:
-        body["started_at"] = started_at.isoformat()
+        body["started_at"] = (as_utc(started_at) if started_at.tzinfo is None else started_at).isoformat()
     if finished_at is not None:
-        body["finished_at"] = finished_at.isoformat()
+        body["finished_at"] = (as_utc(finished_at) if finished_at.tzinfo is None else finished_at).isoformat()
 
     with ctx.make_client() as client:
         result = client.post("/v1/dev/user/conversations/from-segments", json_body=body)

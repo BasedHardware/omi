@@ -50,11 +50,14 @@ def lane(monkeypatch):
     def effect(name):
         return lambda *args, **kwargs: state.calls.append((name, args))
 
-    def write(uid, payload):
+    def write(uid, payload, *, expected_stripe_grace=None):
         if state.error:
             raise state.error
+        if expected_stripe_grace is not None:
+            assert state.current == expected_stripe_grace
         state.calls.append(('write', (uid, payload)))
         state.current = Subscription.model_validate(payload)
+        return 'applied' if expected_stripe_grace is not None else None
 
     async def telemetry(*args, **kwargs):
         state.calls.append(('telemetry', ()))

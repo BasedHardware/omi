@@ -1,0 +1,26 @@
+{
+  "description": "Every integer is little-endian: seq 0x01020304, a negative recv_unix_ns, and a VAD window start above 2^32.",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": false,
+    "seq": 16909060,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": -2,
+        "raw_hex": "010203",
+        "claim": "",
+        "pcm_hex": "feff"
+      }
+    ],
+    "vad": {
+      "first_window_sample": 4328719365,
+      "probs": [
+        0.0,
+        0.5,
+        0.125
+      ]
+    }
+  },
+  "hex": "4c4550310104040302010100803e0000feffffffffffffff0300020000000000010203feff05040302010000000300000000000000003f0000003e"
+}

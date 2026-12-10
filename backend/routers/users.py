@@ -1251,12 +1251,14 @@ def get_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid
 
 
 @router.post('/v1/users/training-data-opt-in', tags=['v1'], response_model=UserStatusResponse)
-def set_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid)):
-    """Opt-in for training data program. User's request will be reviewed."""
+def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = Depends(auth.get_current_user_uid)):
+    """Opt-in for training data program. User's request will be reviewed.
+
+    Private cloud sync is only turned on when the client passes enable_cloud_sync=true after the user agreed to it.
+    """
     set_user_training_data_opt_in(uid, 'pending_review')
 
-    # Check if private cloud sync is enabled, if not, enable it
-    if not get_user_private_cloud_sync_enabled(uid):
+    if enable_cloud_sync and not get_user_private_cloud_sync_enabled(uid):
         set_user_private_cloud_sync_enabled(uid, True)
 
     # Send notification to user
@@ -2017,13 +2019,13 @@ def update_daily_summary_settings(data: DailySummarySettingsUpdate, uid: str = D
     Note: Hour is stored as local time. The system determines when to send
     based on the user's timezone and will send the summary at the correct local time
     """
+    if data.hour is not None and not (0 <= data.hour <= 23):
+        raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
+
     if data.enabled is not None:
         notification_db.set_daily_summary_enabled(uid, data.enabled)
 
     if data.hour is not None:
-        if not (0 <= data.hour <= 23):
-            raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
-
         try:
             notification_db.set_daily_summary_hour_local(uid, data.hour)
         except ValueError as e:

@@ -121,6 +121,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   final BleDiagnosticsLoader _bleDiagnosticsLoader;
   final FindDeviceRunner _findDeviceRunner;
   final Future<DeviceConnection?> Function(String) _chargingConnectionLoader;
+  final DeviceConnection? Function(String) _diagnosticsConnectionLookup;
   final CaptureWedgeMonitor _wedgeMonitor;
   final Set<String> _intentionalDisconnectDevices = {};
 
@@ -277,6 +278,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     CaptureWedgeMonitor? captureWedgeMonitor,
     Future<DeviceConnection?> Function(String)? chargingConnectionLoader,
     Future<DeviceConnection?> Function(String)? deviceInfoConnectionLoader,
+    DeviceConnection? Function(String)? diagnosticsConnectionLookup,
     DateTime Function()? clock,
     Duration Function()? monotonicNow,
     Duration? fullyChargedMinimumDwell,
@@ -291,6 +293,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         _bleDiagnosticsLoader = bleDiagnosticsLoader ?? BleHostApi().getDeviceDiagnostics,
         _findDeviceRunner = findDeviceRunner ?? _defaultFindDeviceRunner,
         _deviceInfoConnectionLoader = deviceInfoConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
+        _diagnosticsConnectionLookup =
+            diagnosticsConnectionLookup ?? ((deviceId) => ServiceManager.instance().device.connectionFor(deviceId)),
         _chargingConnectionLoader = chargingConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
         _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance {
     _fullyChargedAlert = FullyChargedAlertGate(
@@ -579,6 +583,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   final _firmwareRevisions = StreamController<FirmwareRevisionObservation>.broadcast(sync: true);
 
   Stream<FirmwareRevisionObservation> get firmwareRevisions => _firmwareRevisions.stream;
+
+  Future<String?> readFirmwareForDiagnostics(String deviceId) async {
+    final generation = _sessionGeneration;
+    if (!isConnected || connectedDevice?.id != deviceId) return null;
+    final version = await readConnectedFirmwareRevision(deviceId, _diagnosticsConnectionLookup);
+    return _isCurrent(generation) && isConnected && connectedDevice?.id == deviceId ? version : null;
+  }
 
   Future getDeviceInfo({bool forceRefresh = false}) async {
     final generation = _sessionGeneration;

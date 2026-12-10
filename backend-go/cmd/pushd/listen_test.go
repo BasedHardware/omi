@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/BasedHardware/omi/backend-go/internal/pushd"
+)
+
+func TestListenRefusesBadQueryBeforeUpgradeAndClosesAfterAcceptLikePython(t *testing.T) {
+	t.Parallel()
+	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
+	defer cancel()
+	url := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/v1/trigger/listen?sample_rate=16000"
+	_, resp, err := websocket.Dial(ctx, url, nil)
+	closeBody(t, resp)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing uid: err=%v resp=%v", err, resp)
+	}
+
+	for query, want := range map[string]websocket.StatusCode{
+		"uid=u&sample_rate=4000":                   pushd.ClosePolicy,
+		"uid=u&sample_rate=16000&audio_custody=2":  pushd.ClosePolicy,
+		"uid=u&sample_rate=16000&audio_timeline=3": pushd.ClosePolicy,
+	} {
+		if _, code := readUntilClose(t, h.dial(t, query)); code != want {
+			t.Errorf("%s: close %d, want %d", query, code, want)
+		}
+	}
+
+	ws := h.dial(t, "uid=u&sample_rate=16000&audio_timeline=2")
+	if got := readOne(t, ws); string(got) != string(pushd.AudioTimelineAckFrame()) {
+		t.Fatalf("first frame = %q, want the 202 ack", got)
+	}
+	hangUp(t, ws)
+
+	h.srv.beginDrain()
+	frames, code := readUntilClose(t, h.dial(t, "uid=u&audio_timeline=2"))
+	if code != pushd.CloseGoingAway || len(frames) != 1 {
+		t.Fatalf("draining socket: frames=%d close=%d; want the ack then 1001", len(frames), code)
+	}
+}
+
+func TestListenRefusesOverCapacityWith1013(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.maxSessions = 1
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	first := h.dial(t, "uid=u")
+	eventually(t, "first session", func() bool { return h.srv.sessions() == 1 })
+	if _, code := readUntilClose(t, h.dial(t, "uid=v")); code != pushd.CloseTryAgainLater {
+		t.Fatalf("second socket close = %d, want 1013", code)
+	}
+	hangUp(t, first)
+}
+
+func TestFramesReachEverySinkAndQueuesDrainAfterPeerClose(t *testing.T) {
+	t.Parallel()
+	one := 1
+	rec := newRecorder(pushd.Settings{WebhookSeconds: &one, AudioApps: true})
+	h := startHarness(t, testConfig(), rec.sinks())
+	ws := h.dial(t, "uid=u&sample_rate=16000&client_kind=mobile_ios")
+	send(t, ws, frameOf(pushd.OpHeartbeat, ""))
+	send(t, ws, frameOf(pushd.OpConversationID, "conv"))
+	send(t, ws, frameOf(pushd.OpTranscript, `{"segments":[{"text":"a"}]}`))
+	for i := range 4 {
+		send(t, ws, audioFrame(float64(i), make([]byte, 32000)))
+	}
+	send(t, ws, frameOf(pushd.OpSpeakerSample, `{"person_id":"p","conversation_id":"conv","segment_ids":["s"]}`))
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"conv","language":"en"}`))
+	// Close at once: the transcript and speaker queues have not flushed yet. Python keeps
+	// consuming after the socket ends; so must pushd.
+	if err := ws.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	eventually(t, "session end", func() bool { return sessionCount(h.m, "success", reasonPeer) == 1 })
+	// Finalization runs at process scope, so it may finish after the session.
+	eventually(t, "finalization", func() bool { _, _, finalized, _ := rec.snapshot(); return finalized == 1 })
+	transcripts, audio, _, learned := rec.snapshot()
+	if transcripts[sinkIntegrations] != 1 || transcripts[sinkTranscriptWebhook] != 1 {
+		t.Fatalf("transcripts = %v", transcripts)
+	}
+	if audio != 5 || learned != 1 {
+		t.Fatalf("audio=%d (4 webhook + 1 app) learned=%d", audio, learned)
+	}
+	rec.mu.Lock()
+	memoryID := rec.transcripts[sinkIntegrations][0].MemoryID
+	rec.mu.Unlock()
+	if memoryID != "conv" {
+		t.Fatal("transcript must route by the session conversation id")
+	}
+	if got := value(h.m.frames.WithLabelValues("101")); got != 4 {
+		t.Fatalf("audio frames counted = %v", got)
+	}
+}
+
+func TestInvalidFrameClosesWith1003(t *testing.T) {
+	t.Parallel()
+	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
+	for _, bad := range [][]byte{frameOf(999, ""), frameOf(pushd.OpTranscript, `{"segments":3}`)} {
+		ws := h.dial(t, "uid=u")
+		send(t, ws, bad)
+		if _, code := readUntilClose(t, ws); code != pushd.CloseUnsupported {
+			t.Fatalf("close = %d, want 1003", code)
+		}
+	}
+	ws := h.dial(t, "uid=u")
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
+	defer cancel()
+	if err := ws.Write(ctx, websocket.MessageText, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := readUntilClose(t, ws); code != pushd.CloseUnsupported {
+		t.Fatalf("text frame close = %d, want 1003", code)
+	}
+	eventually(t, "protocol outcomes", func() bool { return sessionCount(h.m, "cancelled", reasonProtocol) == 3 })
+}
+
+func TestOversizedFrameClosesWith1009(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.maxFrameBytes = 1024
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	ws := h.dial(t, "uid=u")
+	send(t, ws, audioFrame(0, make([]byte, 2048)))
+	if _, code := readUntilClose(t, ws); code != websocket.StatusMessageTooBig {
+		t.Fatalf("close = %d, want 1009", code)
+	}
+}
+
+func TestSilentUpstreamClosesWith1011AfterReceiveTimeout(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.receiveTimeout = 150 * time.Millisecond
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	ws := h.dial(t, "uid=u")
+	send(t, ws, frameOf(pushd.OpHeartbeat, ""))
+	if _, code := readUntilClose(t, ws); code != pushd.CloseInternal {
+		t.Fatalf("close = %d, want 1011", code)
+	}
+	eventually(t, "timeout outcome", func() bool { return sessionCount(h.m, "failure", reasonReceiveTimeout) == 1 })
+}
+
+func TestSettingsFailureClosesWith1011(t *testing.T) {
+	t.Parallel()
+	rec := newRecorder(pushd.Settings{})
+	rec.settingsErr = errors.New("store down")
+	h := startHarness(t, testConfig(), rec.sinks())
+	if _, code := readUntilClose(t, h.dial(t, "uid=u")); code != pushd.CloseInternal {
+		t.Fatalf("close = %d, want 1011", code)
+	}
+}
+
+func TestCloseControlAnswersAndFinalizationRepliesWith201(t *testing.T) {
+	t.Parallel()
+	rec := newRecorder(pushd.Settings{})
+	rec.reply = []byte(`{"status": "ok"}`)
+	h := startHarness(t, testConfig(), rec.sinks())
+	ws := h.dial(t, "uid=u&record_close_protocol=3")
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"c","record_close_only":true,"request_id":"r",`+
+		`"phase":"prepare","watermark":0}`))
+	if got := readOne(t, ws); string(got) != string(pushd.RecordCloseResultFrame("c", "r", pushd.ClosePrepare, "unsupported", 0)) {
+		t.Fatalf("206 = %q", got)
+	}
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"c"}`))
+	if got := readOne(t, ws); string(got) != "\xc9\x00\x00\x00"+`{"status": "ok"}` {
+		t.Fatalf("201 = %q", got)
+	}
+	hangUp(t, ws)
+}
+
+func TestPrivateCloudSessionsAreCountedAsUnported(t *testing.T) {
+	t.Parallel()
+	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{PrivateCloudSync: true}).sinks())
+	ws := h.dial(t, "uid=u")
+	send(t, ws, audioFrame(0, make([]byte, 64)))
+	hangUp(t, ws)
+	eventually(t, "unported count", func() bool {
+		return value(h.m.unported.WithLabelValues("private_cloud_custody")) == 1
+	})
+}
