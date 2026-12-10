@@ -31,11 +31,9 @@ CLAIM_SECONDS = 120
 OWNER_BATCH_SIZE = 100
 OWNER_CHECK_CONCURRENCY = 32
 # Stored generations this many UTC months back can still be recognised as a
-# pure rollover when the owner row predates the stored authority. Every visit
-# rewrites the stored generation and, since #26951, the authority, so an active
-# row is at most one check old; an older generation means the row was inactive
-# and only units parked since its reactivation can be released by it.
+# pure rollover when the owner row predates the stored authority.
 ROLLOVER_LOOKBACK_MONTHS = 3
+FREE_PLANS = ('basic', 'free')
 
 # Readback for the 2027-01-01 rollover (SCA-6157): one increment per owner
 # check that observed a changed generation, labelled by the policy decision.
@@ -115,6 +113,20 @@ def prior_generations(snapshot: dict, now: float) -> frozenset[str]:
     )
 
 
+def plain_free(snapshot: dict) -> bool:
+    """Stored plan is free and no grant or support credit is on record.
+
+    For such an owner a changed generation can only fund the monthly free
+    allowance, which David's 2026-12-01 policy does not spend on held audio,
+    so no legitimate paid, grant or credit release is withheld by holding it.
+    Any grant or credit field, even an expired or disabled one, is not plain.
+    """
+    if snapshot.get(GRANT_FIELD) or snapshot.get(SUPPORT_CREDIT_FIELD):
+        return False
+    # Without a grant the effective plan is the stored plan.
+    return (snapshot.get('subscription') or {}).get('plan', 'basic') in FREE_PLANS
+
+
 def authority(snapshot: dict, now: float) -> str:
     """The generation's inputs except the usage month (SCA-6157).
 
@@ -144,26 +156,37 @@ class Entitlement(tuple):
     A plain 2-tuple from an injected resolver still works; it has no authority,
     so the controller cannot tell a rollover apart and keeps releasing.
     ``prior`` holds the generations the same authority produced in earlier
-    months, for owner rows that have no stored authority.
+    months, and ``free`` whether the owner is plain free (``plain_free``), for
+    owner rows that have no stored authority.
     """
 
     authority: str | None
     prior: frozenset
+    free: bool
 
-    def __new__(cls, current: str, allowed: bool, authority_value: str | None = None, prior: frozenset = frozenset()):
+    def __new__(
+        cls,
+        current: str,
+        allowed: bool,
+        authority_value: str | None = None,
+        prior: frozenset = frozenset(),
+        free: bool = False,
+    ):
         made = super().__new__(cls, (current, allowed))
         made.authority = authority_value
         made.prior = prior
+        made.free = free
         return made
 
 
-def _classify(row: dict, current: str, period_free: str | None, prior: frozenset) -> str | None:
+def _classify(row: dict, current: str, period_free: str | None, prior: frozenset, free: bool) -> str | None:
     """Why the acknowledged generation changed, or None when it did not.
 
-    ``rollover``: only the usage month changed. ``legacy_unmatched``: the row
-    predates the stored authority and its generation matches no recent month,
-    so a change cannot be told apart from a rollover; it keeps the legacy
-    release and is counted on its own.
+    ``rollover``: only the usage month changed. A row that predates the stored
+    authority and matches no recent month is ambiguous: ``legacy_free`` when
+    the owner is plain free (held like a rollover, since only the free monthly
+    allowance could fund it), otherwise ``legacy_unmatched`` (legacy release,
+    so paid, grant and credit changes are never withheld).
     """
     previous = row.get('generation')
     if previous == current:
@@ -177,7 +200,9 @@ def _classify(row: dict, current: str, period_free: str | None, prior: frozenset
         return 'rollover' if stored == period_free else 'authority_changed'
     # Acknowledged before the authority was stored: the old generation is
     # today's authority at an earlier month exactly when nothing else changed.
-    return 'rollover' if previous in prior else 'legacy_unmatched'
+    if previous in prior:
+        return 'rollover'
+    return 'legacy_free' if free else 'legacy_unmatched'
 
 
 class AllowanceHolds:
@@ -275,6 +300,7 @@ class AllowanceHolds:
                 current, allowed = result
                 period_free = getattr(result, 'authority', None)
                 prior = getattr(result, 'prior', frozenset())
+                free = getattr(result, 'free', False)
                 decisions: list[tuple[str | None, bool]] = []
 
                 def acknowledge(tx):
@@ -285,8 +311,8 @@ class AllowanceHolds:
                     changed = current != row.get('generation')
                     # Same authority, different generation: only the usage month
                     # rolled over. Acknowledge it without re-offering held audio.
-                    kind = _classify(row, current, period_free, prior)
-                    hold = kind == 'rollover' and rollover_hold_enabled()
+                    kind = _classify(row, current, period_free, prior, free)
+                    hold = kind in ('rollover', 'legacy_free') and rollover_hold_enabled()
                     if changed:
                         decisions.append((kind, hold))
                     row.update(
@@ -313,7 +339,9 @@ class AllowanceHolds:
                         GENERATION_CHANGES.labels(outcome='first_check').inc()
                     elif kind == 'authority_changed':
                         GENERATION_CHANGES.labels(outcome='authority_changed').inc()
-                    elif kind == 'legacy_unmatched':
+                    elif kind == 'legacy_free' and hold:
+                        GENERATION_CHANGES.labels(outcome='legacy_free_held').inc()
+                    elif kind in ('legacy_free', 'legacy_unmatched'):
                         GENERATION_CHANGES.labels(outcome='legacy_generation_unmatched').inc()
                     else:
                         GENERATION_CHANGES.labels(outcome='unknown').inc()
@@ -413,7 +441,8 @@ def entitlement(uid: str, now: float, previous: str | None) -> Entitlement:
     if current == previous:
         return Entitlement(current, False, period_free)
     prior = prior_generations(data, now)
+    free = plain_free(data)
     allowance = funded_allowance(uid, lane='batch', support_credit=data.get(SUPPORT_CREDIT_FIELD))
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise RuntimeError('allowance unavailable')
-    return Entitlement(current, allowance.managed, period_free, prior)
+    return Entitlement(current, allowance.managed, period_free, prior, free)
