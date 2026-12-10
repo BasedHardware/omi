@@ -9,12 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/legacy_ring_fix_gates.dart';
 import 'package:omi/services/wals/legacy_ring_backoff.dart';
 import 'package:omi/services/wals/legacy_ring_receipts.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/wal_syncs.dart';
 
 import '../support/legacy_ring_model.dart';
 
@@ -38,6 +42,7 @@ void main() {
   Future<void> earlyLoss(DateTime at) => backoff.settlePass(
       deviceId: 'cv1',
       firstReadAt: at,
+      lastDataAt: at.add(const Duration(seconds: 5)),
       now: at.add(const Duration(seconds: 6)),
       complete: false,
       linkLost: true,
@@ -96,6 +101,7 @@ void main() {
     await backoff.settlePass(
         deviceId: 'cv1',
         firstReadAt: t0,
+        lastDataAt: t0.add(const Duration(seconds: 10)),
         now: t0.add(const Duration(seconds: 10)),
         complete: false,
         linkLost: true,
@@ -104,6 +110,7 @@ void main() {
     await backoff.settlePass(
         deviceId: 'cv1',
         firstReadAt: t0,
+        lastDataAt: t0.add(const Duration(seconds: 20)),
         now: t0.add(const Duration(seconds: 20)),
         complete: false,
         linkLost: true,
@@ -113,11 +120,48 @@ void main() {
 
   test('an app cancel or idle expiry is not a strike; a late loss is not a strike; charging is not', () async {
     Future<void> settle({required Duration after, bool linkLost = true, bool? charging = false}) => backoff.settlePass(
-        deviceId: 'cv1', firstReadAt: t0, now: t0.add(after), complete: false, linkLost: linkLost, charging: charging);
+        deviceId: 'cv1',
+        firstReadAt: t0,
+        lastDataAt: t0.add(after),
+        now: t0.add(after),
+        complete: false,
+        linkLost: linkLost,
+        charging: charging);
     await settle(after: const Duration(seconds: 5), linkLost: false);
     await settle(after: const Duration(seconds: 16));
     await settle(after: const Duration(seconds: 5), charging: true);
     expect(backoff.strikes('cv1', t0), 0);
+  });
+
+  test('survival counts only time spent receiving data, not a silent pendant ended by the idle timer', () async {
+    for (var i = 0; i < 3; i++) {
+      await earlyLoss(t0);
+    }
+    Future<void> settle({required Duration lastData, required Duration ended, bool linkLost = false}) =>
+        backoff.settlePass(
+            deviceId: 'cv1',
+            firstReadAt: t0,
+            lastDataAt: t0.add(lastData),
+            now: t0.add(ended),
+            complete: false,
+            linkLost: linkLost,
+            charging: false);
+    // Browned out 10 s in with no stream close; the 15 s idle timer ended the read at 25 s.
+    await settle(lastData: const Duration(seconds: 10), ended: const Duration(seconds: 25));
+    expect(backoff.strikes('cv1', t0), 3, reason: 'a silent pendant did not survive; strikes are kept');
+    await settle(lastData: const Duration(seconds: 10), ended: const Duration(seconds: 25), linkLost: true);
+    expect(backoff.strikes('cv1', t0), 3, reason: 'a loss past the strike window neither strikes nor clears');
+    await backoff.settlePass(
+        deviceId: 'cv1',
+        firstReadAt: t0,
+        lastDataAt: null,
+        now: t0.add(const Duration(seconds: 30)),
+        complete: false,
+        linkLost: false,
+        charging: false);
+    expect(backoff.strikes('cv1', t0), 3, reason: 'no data at all is not survival');
+    await settle(lastData: const Duration(seconds: 20), ended: const Duration(seconds: 35));
+    expect(backoff.strikes('cv1', t0), 0, reason: '20 s of received data clears');
   });
 
   test('state persists across instances and expires after 24 h or on a clock jump', () async {
@@ -162,7 +206,7 @@ void main() {
     });
 
     RingStorageSyncImpl syncFor(LegacyRingModel ring, LegacyRingFakeLocalSync local, DateTime Function() clock) {
-      final sync = RingStorageSyncImpl(LegacyRingTestListener(), clock: clock)
+      final sync = _ListedRing(LegacyRingTestListener(), clock: clock)
         ..testConnection = ring
         ..testCustody = PendantRingCustody(walValidator: (_) async => false)
         ..testLiveMarkSettle = Duration.zero;
@@ -203,5 +247,50 @@ void main() {
       expect(LegacyRingBrownoutBackoff.shared.engaged('cv1', now), isFalse);
       expect(ring.readSeq, 200);
     });
+
+    test('a user retry on the coordinated path is a manual sync when the independent drain is off', () async {
+      final ring = LegacyRingModel(readSeq: 0, writeSeq: 200, firmware: '3.0.21');
+      final local = LegacyRingFakeLocalSync();
+      final ringSync = syncFor(ring, local, () => t0);
+      final syncs = WalSyncs(LegacyRingTestListener(), ringSync: ringSync, phoneSync: _IdlePhone());
+      ringSync.setLocalSync(local); // WalSyncs wires its phone store; this test stores ring audio in the fake.
+      syncs.setDevice(BtDevice(id: 'cv1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21'));
+      expect(syncs.usesIndependentRingDrain, isFalse);
+      for (var i = 0; i < 3; i++) {
+        await LegacyRingBrownoutBackoff.shared.strike('cv1', t0);
+      }
+      expect(LegacyRingBrownoutBackoff.shared.engaged('cv1', t0), isTrue);
+
+      await syncs.syncAll();
+      expect(ring.reads, isEmpty, reason: 'an automatic coordinated pass is still deferred');
+
+      syncs.prepareManualRetry();
+      await syncs.syncAll();
+      expect(ring.reads, isNotEmpty, reason: 'the user asked for this sync');
+      expect(ring.readSeq, 200);
+    });
   });
+}
+
+/// Ring sync with a fixed WAL list: discovery is not under test.
+class _ListedRing extends RingStorageSyncImpl {
+  _ListedRing(super.listener, {super.clock});
+
+  @override
+  Future<void> refreshWalsFromDevice() async {}
+}
+
+class _IdlePhone extends LocalWalSyncImpl {
+  _IdlePhone() : super(LegacyRingTestListener());
+
+  @override
+  Future<List<Wal>> getMissingWals() async => [];
+
+  @override
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly(
+          {IWalSyncProgressListener? progress, Duration? maxCaptureAge}) async =>
+      null;
+
+  @override
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async => null;
 }

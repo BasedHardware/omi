@@ -618,9 +618,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         final complete = await _syncRing(wal, progress: progress, manual: manual);
         _syncPhase = 'finalize';
         if (!complete) {
-          // Leave wal.status as miss so the next sync session retries it.
-          // This preserves the "resume from same read_seq" guarantee — pairing
-          // with the no-advance-on-failure invariant in _syncRing.
+          // Leave wal.status as miss so the next sync session retries it. This preserves the "resume
+          // from same read_seq" guarantee, pairing with the no-advance-on-failure invariant in _syncRing.
           Logger.debug(
             'RingStorageSync: Ring transfer incomplete; unadvanced records preserved, will resume next sync',
           );
@@ -1135,6 +1134,7 @@ class RingStorageSyncImpl implements RingStorageSync {
 
     void receivedTransferData() {
       firstDataReceived = true;
+      pass.legacy?.lastDataAt = _clock();
       firstDataTimer?.cancel();
       idleTimer?.cancel();
       idleTimer = _transferTimer(const Duration(seconds: 15), () {
