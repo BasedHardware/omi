@@ -15821,10 +15821,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingHavingTrouble => 'Máte potíže?';
 
   @override
-  String get pairingHoldCloseTitle => 'Podržte Omi blízko telefonu';
-
-  @override
-  String get pairingLookingForOmi => 'Hledání zařízení Omi…';
+  String get pairingHoldCloseTitle => 'Podržte zařízení blízko telefonu';
 
   @override
   String get pairingConnecting => 'Připojování…';
@@ -15845,7 +15842,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingPickerClosed => 'Okno párování bylo zavřeno.';
 
   @override
-  String get pairingReadyTitle => 'Váš Omi je připraven';
+  String get pairingReadyTitle => 'Vaše zařízení je připravené';
 
   @override
   String get firstMemoryListeningDevice => 'Naslouchá přes zařízení Omi';

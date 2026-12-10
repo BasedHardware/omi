@@ -15936,10 +15936,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingHavingTrouble => 'சிக்கலா?';
 
   @override
-  String get pairingHoldCloseTitle => 'Omi-ஐ உங்கள் ஃபோனுக்கு அருகில் வைத்திருங்கள்';
-
-  @override
-  String get pairingLookingForOmi => 'உங்கள் Omi-ஐத் தேடுகிறது…';
+  String get pairingHoldCloseTitle => 'உங்கள் சாதனத்தை ஃபோனுக்கு அருகில் வைத்திருங்கள்';
 
   @override
   String get pairingConnecting => 'இணைக்கிறது…';
@@ -15960,7 +15957,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingPickerClosed => 'இணைத்தல் சாளரம் மூடப்பட்டது.';
 
   @override
-  String get pairingReadyTitle => 'உங்கள் Omi தயாராக உள்ளது';
+  String get pairingReadyTitle => 'உங்கள் சாதனம் தயாராக உள்ளது';
 
   @override
   String get firstMemoryListeningDevice => 'உங்கள் Omi மூலம் கேட்கிறது';

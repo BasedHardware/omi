@@ -15888,10 +15888,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingHavingTrouble => 'సమస్యగా ఉందా?';
 
   @override
-  String get pairingHoldCloseTitle => 'Omiని మీ ఫోన్‌కు దగ్గరగా ఉంచండి';
-
-  @override
-  String get pairingLookingForOmi => 'మీ Omi కోసం వెతుకుతోంది…';
+  String get pairingHoldCloseTitle => 'మీ పరికరాన్ని మీ ఫోన్‌కు దగ్గరగా ఉంచండి';
 
   @override
   String get pairingConnecting => 'కనెక్ట్ అవుతోంది…';
@@ -15912,7 +15909,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingPickerClosed => 'పెయిరింగ్ విండో మూసివేయబడింది.';
 
   @override
-  String get pairingReadyTitle => 'మీ Omi సిద్ధంగా ఉంది';
+  String get pairingReadyTitle => 'మీ పరికరం సిద్ధంగా ఉంది';
 
   @override
   String get firstMemoryListeningDevice => 'మీ Omi ద్వారా వింటోంది';

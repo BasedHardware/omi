@@ -15825,10 +15825,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingHavingTrouble => 'Bạn gặp sự cố?';
 
   @override
-  String get pairingHoldCloseTitle => 'Giữ Omi gần điện thoại';
-
-  @override
-  String get pairingLookingForOmi => 'Đang tìm Omi của bạn…';
+  String get pairingHoldCloseTitle => 'Giữ thiết bị của bạn gần điện thoại';
 
   @override
   String get pairingConnecting => 'Đang kết nối…';
@@ -15849,7 +15846,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingPickerClosed => 'Đã đóng cửa sổ ghép nối.';
 
   @override
-  String get pairingReadyTitle => 'Omi của bạn đã sẵn sàng';
+  String get pairingReadyTitle => 'Thiết bị của bạn đã sẵn sàng';
 
   @override
   String get firstMemoryListeningDevice => 'Đang nghe qua Omi';

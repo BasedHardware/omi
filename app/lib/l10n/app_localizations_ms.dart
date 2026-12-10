@@ -15861,10 +15861,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingHavingTrouble => 'Menghadapi masalah?';
 
   @override
-  String get pairingHoldCloseTitle => 'Dekatkan Omi dengan telefon anda';
-
-  @override
-  String get pairingLookingForOmi => 'Mencari Omi anda…';
+  String get pairingHoldCloseTitle => 'Dekatkan peranti anda dengan telefon';
 
   @override
   String get pairingConnecting => 'Menyambung…';
@@ -15885,7 +15882,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingPickerClosed => 'Tetingkap pemasangan ditutup.';
 
   @override
-  String get pairingReadyTitle => 'Omi anda sedia';
+  String get pairingReadyTitle => 'Peranti anda sedia';
 
   @override
   String get firstMemoryListeningDevice => 'Mendengar melalui Omi anda';

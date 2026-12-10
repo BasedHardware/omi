@@ -15848,10 +15848,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pairingHavingTrouble => 'Imate težave?';
 
   @override
-  String get pairingHoldCloseTitle => 'Približajte Omi telefonu';
-
-  @override
-  String get pairingLookingForOmi => 'Iskanje naprave Omi …';
+  String get pairingHoldCloseTitle => 'Približajte napravo telefonu';
 
   @override
   String get pairingConnecting => 'Povezovanje …';
@@ -15872,7 +15869,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pairingPickerClosed => 'Okno za povezovanje je bilo zaprto.';
 
   @override
-  String get pairingReadyTitle => 'Vaša naprava Omi je pripravljena';
+  String get pairingReadyTitle => 'Vaša naprava je pripravljena';
 
   @override
   String get firstMemoryListeningDevice => 'Poslušanje prek naprave Omi';

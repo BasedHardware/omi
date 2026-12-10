@@ -15589,10 +15589,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingHavingTrouble => 'お困りですか？';
 
   @override
-  String get pairingHoldCloseTitle => 'Omiをスマートフォンに近づけてください';
-
-  @override
-  String get pairingLookingForOmi => 'Omiを探しています…';
+  String get pairingHoldCloseTitle => 'デバイスをスマートフォンに近づけてください';
 
   @override
   String get pairingConnecting => '接続中…';
@@ -15613,7 +15610,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingPickerClosed => 'ペアリング画面が閉じられました。';
 
   @override
-  String get pairingReadyTitle => 'Omiの準備ができました';
+  String get pairingReadyTitle => 'デバイスの準備ができました';
 
   @override
   String get firstMemoryListeningDevice => 'Omiで聞き取り中';

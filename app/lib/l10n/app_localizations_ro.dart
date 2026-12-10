@@ -15888,10 +15888,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingHavingTrouble => 'Ai probleme?';
 
   @override
-  String get pairingHoldCloseTitle => 'Ține Omi aproape de telefon';
-
-  @override
-  String get pairingLookingForOmi => 'Se caută Omi…';
+  String get pairingHoldCloseTitle => 'Ține dispozitivul aproape de telefon';
 
   @override
   String get pairingConnecting => 'Se conectează…';
@@ -15912,7 +15909,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingPickerClosed => 'Fereastra de asociere a fost închisă.';
 
   @override
-  String get pairingReadyTitle => 'Omi este gata';
+  String get pairingReadyTitle => 'Dispozitivul tău este gata';
 
   @override
   String get firstMemoryListeningDevice => 'Ascultă prin Omi';

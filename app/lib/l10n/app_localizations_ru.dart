@@ -15872,10 +15872,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingHavingTrouble => 'Возникли проблемы?';
 
   @override
-  String get pairingHoldCloseTitle => 'Держите Omi рядом с телефоном';
-
-  @override
-  String get pairingLookingForOmi => 'Поиск Omi…';
+  String get pairingHoldCloseTitle => 'Держите устройство рядом с телефоном';
 
   @override
   String get pairingConnecting => 'Подключение…';
@@ -15896,7 +15893,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingPickerClosed => 'Окно сопряжения закрыто.';
 
   @override
-  String get pairingReadyTitle => 'Ваш Omi готов';
+  String get pairingReadyTitle => 'Ваше устройство готово';
 
   @override
   String get firstMemoryListeningDevice => 'Слушаем через Omi';

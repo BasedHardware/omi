@@ -15816,10 +15816,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingHavingTrouble => 'Kas tekkis probleem?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hoia Omi telefoni lähedal';
-
-  @override
-  String get pairingLookingForOmi => 'Omi otsimine…';
+  String get pairingHoldCloseTitle => 'Hoia oma seadet telefoni lähedal';
 
   @override
   String get pairingConnecting => 'Ühendamine…';
@@ -15840,7 +15837,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingPickerClosed => 'Sidumisaken suleti.';
 
   @override
-  String get pairingReadyTitle => 'Sinu Omi on valmis';
+  String get pairingReadyTitle => 'Sinu seade on valmis';
 
   @override
   String get firstMemoryListeningDevice => 'Kuulab sinu Omi kaudu';

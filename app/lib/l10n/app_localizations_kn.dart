@@ -15875,10 +15875,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingHavingTrouble => 'ತೊಂದರೆಯಾಗುತ್ತಿದೆಯೇ?';
 
   @override
-  String get pairingHoldCloseTitle => 'Omi ಅನ್ನು ನಿಮ್ಮ ಫೋನ್ ಹತ್ತಿರ ಇಡಿ';
-
-  @override
-  String get pairingLookingForOmi => 'ನಿಮ್ಮ Omi ಅನ್ನು ಹುಡುಕಲಾಗುತ್ತಿದೆ…';
+  String get pairingHoldCloseTitle => 'ನಿಮ್ಮ ಸಾಧನವನ್ನು ಫೋನ್ ಹತ್ತಿರ ಇಡಿ';
 
   @override
   String get pairingConnecting => 'ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ…';
@@ -15899,7 +15896,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingPickerClosed => 'ಜೋಡಣೆ ವಿಂಡೋವನ್ನು ಮುಚ್ಚಲಾಗಿದೆ.';
 
   @override
-  String get pairingReadyTitle => 'ನಿಮ್ಮ Omi ಸಿದ್ಧವಾಗಿದೆ';
+  String get pairingReadyTitle => 'ನಿಮ್ಮ ಸಾಧನ ಸಿದ್ಧವಾಗಿದೆ';
 
   @override
   String get firstMemoryListeningDevice => 'ನಿಮ್ಮ Omi ಮೂಲಕ ಆಲಿಸಲಾಗುತ್ತಿದೆ';

@@ -15836,10 +15836,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingHavingTrouble => 'Sorun mu yaşıyorsunuz?';
 
   @override
-  String get pairingHoldCloseTitle => 'Omi\'yi telefonunuza yakın tutun';
-
-  @override
-  String get pairingLookingForOmi => 'Omi\'niz aranıyor…';
+  String get pairingHoldCloseTitle => 'Cihazınızı telefonunuza yakın tutun';
 
   @override
   String get pairingConnecting => 'Bağlanıyor…';
@@ -15860,7 +15857,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingPickerClosed => 'Eşleştirme penceresi kapatıldı.';
 
   @override
-  String get pairingReadyTitle => 'Omi\'niz hazır';
+  String get pairingReadyTitle => 'Cihazınız hazır';
 
   @override
   String get firstMemoryListeningDevice => 'Omi\'niz üzerinden dinleniyor';

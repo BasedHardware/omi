@@ -1,0 +1,4 @@
+{
+  "change": "iPhone setup now uses pairing instructions that fit every supported device",
+  "platforms": ["ios"]
+}

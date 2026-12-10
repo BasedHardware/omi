@@ -15829,10 +15829,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingHavingTrouble => 'Onko ongelmia?';
 
   @override
-  String get pairingHoldCloseTitle => 'Pidä Omi lähellä puhelintasi';
-
-  @override
-  String get pairingLookingForOmi => 'Etsitään Omi-laitetta…';
+  String get pairingHoldCloseTitle => 'Pidä laitetta lähellä puhelintasi';
 
   @override
   String get pairingConnecting => 'Yhdistetään…';
@@ -15853,7 +15850,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';
 
   @override
-  String get pairingReadyTitle => 'Omi on valmis';
+  String get pairingReadyTitle => 'Laitteesi on valmis';
 
   @override
   String get firstMemoryListeningDevice => 'Kuunnellaan Omin kautta';

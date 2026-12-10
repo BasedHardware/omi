@@ -15749,10 +15749,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingHavingTrouble => 'มีปัญหาใช่ไหม?';
 
   @override
-  String get pairingHoldCloseTitle => 'ถือ Omi ไว้ใกล้โทรศัพท์';
-
-  @override
-  String get pairingLookingForOmi => 'กำลังค้นหา Omi ของคุณ…';
+  String get pairingHoldCloseTitle => 'ถืออุปกรณ์ของคุณไว้ใกล้โทรศัพท์';
 
   @override
   String get pairingConnecting => 'กำลังเชื่อมต่อ…';
@@ -15773,7 +15770,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingPickerClosed => 'ปิดหน้าต่างจับคู่แล้ว';
 
   @override
-  String get pairingReadyTitle => 'Omi ของคุณพร้อมแล้ว';
+  String get pairingReadyTitle => 'อุปกรณ์ของคุณพร้อมแล้ว';
 
   @override
   String get firstMemoryListeningDevice => 'กำลังฟังผ่าน Omi ของคุณ';

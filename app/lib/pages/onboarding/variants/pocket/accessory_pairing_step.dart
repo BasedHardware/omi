@@ -131,7 +131,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       // The list's own header says what to do.
       AccessoryPairingPhase.idle when listing => null,
       AccessoryPairingPhase.idle when empty => l10n.pairingAddDeviceHint,
-      AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
+      AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForDevice,
       AccessoryPairingPhase.connecting when _flow.switching => l10n.pairingSwitchingDevice,
       // A listed device's row shows its connect, slow connect and failure: one indicator, no jump.
       AccessoryPairingPhase.connecting when listing && _flow.onListedDevice => null,

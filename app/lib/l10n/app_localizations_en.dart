@@ -15805,10 +15805,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingHavingTrouble => 'Having trouble?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
-
-  @override
-  String get pairingLookingForOmi => 'Looking for your Omi…';
+  String get pairingHoldCloseTitle => 'Hold your device close to your phone';
 
   @override
   String get pairingConnecting => 'Connecting…';
@@ -15829,7 +15826,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingPickerClosed => 'The pairing window was closed.';
 
   @override
-  String get pairingReadyTitle => 'Your Omi is ready';
+  String get pairingReadyTitle => 'Your device is ready';
 
   @override
   String get firstMemoryListeningDevice => 'Listening through your Omi';

@@ -15845,10 +15845,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingHavingTrouble => 'Kyla problemų?';
 
   @override
-  String get pairingHoldCloseTitle => 'Laikykite Omi šalia telefono';
-
-  @override
-  String get pairingLookingForOmi => 'Ieškoma jūsų Omi…';
+  String get pairingHoldCloseTitle => 'Laikykite įrenginį šalia telefono';
 
   @override
   String get pairingConnecting => 'Jungiamasi…';
@@ -15869,7 +15866,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingPickerClosed => 'Susiejimo langas uždarytas.';
 
   @override
-  String get pairingReadyTitle => 'Jūsų Omi paruošta';
+  String get pairingReadyTitle => 'Jūsų įrenginys paruoštas';
 
   @override
   String get firstMemoryListeningDevice => 'Klausomasi per jūsų Omi';

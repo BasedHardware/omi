@@ -56,6 +56,7 @@ void main() {
       await tester.pump();
 
       expect(find.text(_l10n.pairingPickerClosed), findsOneWidget);
+      expect(find.text('Hold your device close to your phone'), findsOneWidget);
       final checklist = find.byKey(const Key('pairing_accessory_closed_checklist'));
       expect(checklist, findsOneWidget);
       for (final line in _closedChecklistLines) {
@@ -71,7 +72,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(connected, ['ID-1']);
-      expect(find.text(_l10n.pairingReadyTitle), findsOneWidget);
+      expect(find.text('Your device is ready'), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(done, isTrue);
@@ -88,7 +89,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final pickingRegion = tester.getSemantics(find.bySemanticsLabel(_l10n.pairingLookingForOmi));
+      final pickingRegion = tester.getSemantics(find.bySemanticsLabel(_l10n.pairingLookingForDevice));
       final pickingRegionId = pickingRegion.id;
 
       pending.complete(const AccessoryPick(AccessoryPickOutcome.cancelled));
@@ -118,6 +119,36 @@ void main() {
       expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.tap(find.byKey(const Key('pairing_accessory_not_now')));
       expect(skipped, isTrue);
+    });
+
+    testWidgets('picking, connecting and connection failure have a labelled live region', (tester) async {
+      final pendingPick = Completer<AccessoryPick>();
+      final pendingConnection = Completer<bool>();
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () => pendingPick.future,
+        connect: (_) => pendingConnection.future,
+      )));
+      await tester.pump();
+
+      void expectLiveRegion(String status) {
+        final finder = find.bySemanticsLabel(status);
+        expect(finder, findsOneWidget);
+        expect(tester.getSemantics(finder).getSemanticsData().hasFlag(SemanticsFlag.isLiveRegion), isTrue);
+      }
+
+      expectLiveRegion(_l10n.pairingLookingForDevice);
+
+      pendingPick.complete(_picked('ID-1'));
+      await tester.pump();
+      await tester.pump();
+      expectLiveRegion(_l10n.pairingConnecting);
+
+      pendingConnection.complete(false);
+      await tester.pump();
+      await tester.pump();
+      expectLiveRegion(_l10n.pairingConnectFailed);
     });
 
     testWidgets('a wrong pick leads with Choose a different device, which gives it back and opens the sheet',
@@ -218,7 +249,7 @@ void main() {
       )));
       await tester.pump();
       await tester.pump();
-      expect(find.text(_l10n.pairingLookingForOmi), findsOneWidget);
+      expect(find.text('Looking for your device…'), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       pending.complete(const AccessoryPick(AccessoryPickOutcome.cancelled));
       await tester.pump();

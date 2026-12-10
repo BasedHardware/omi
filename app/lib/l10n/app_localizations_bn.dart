@@ -15817,10 +15817,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get pairingHavingTrouble => 'সমস্যা হচ্ছে?';
 
   @override
-  String get pairingHoldCloseTitle => 'Omi ফোনের কাছে রাখুন';
-
-  @override
-  String get pairingLookingForOmi => 'Omi খোঁজা হচ্ছে…';
+  String get pairingHoldCloseTitle => 'আপনার ডিভাইসটি ফোনের কাছে রাখুন';
 
   @override
   String get pairingConnecting => 'সংযোগ করা হচ্ছে…';
@@ -15841,7 +15838,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get pairingPickerClosed => 'পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।';
 
   @override
-  String get pairingReadyTitle => 'আপনার Omi প্রস্তুত';
+  String get pairingReadyTitle => 'আপনার ডিভাইস প্রস্তুত';
 
   @override
   String get firstMemoryListeningDevice => 'আপনার Omi দিয়ে শুনছে';

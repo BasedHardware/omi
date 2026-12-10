@@ -15944,10 +15944,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingHavingTrouble => 'Probleme?';
 
   @override
-  String get pairingHoldCloseTitle => 'Halte Omi in die Nähe deines Smartphones';
-
-  @override
-  String get pairingLookingForOmi => 'Omi wird gesucht…';
+  String get pairingHoldCloseTitle => 'Halte dein Gerät in die Nähe deines Smartphones';
 
   @override
   String get pairingConnecting => 'Verbindung wird hergestellt…';
@@ -15968,7 +15965,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingPickerClosed => 'Das Kopplungsfenster wurde geschlossen.';
 
   @override
-  String get pairingReadyTitle => 'Dein Omi ist bereit';
+  String get pairingReadyTitle => 'Dein Gerät ist bereit';
 
   @override
   String get firstMemoryListeningDevice => 'Hört über dein Omi';

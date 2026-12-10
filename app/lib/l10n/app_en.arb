@@ -19451,13 +19451,9 @@
     "@pairingHavingTrouble": {
         "description": "Button on the pairing screens that opens the connection guide."
     },
-    "pairingHoldCloseTitle": "Hold Omi close to your phone",
+    "pairingHoldCloseTitle": "Hold your device close to your phone",
     "@pairingHoldCloseTitle": {
-        "description": "Title of the pairing screen while the phone looks for the Omi device."
-    },
-    "pairingLookingForOmi": "Looking for your Omi…",
-    "@pairingLookingForOmi": {
-        "description": "Status on the pairing screen while the system accessory picker is opening."
+        "description": "Title on the iOS onboarding pairing screen before a device connects."
     },
     "pairingConnecting": "Connecting…",
     "@pairingConnecting": {
@@ -19483,9 +19479,9 @@
     "@pairingPickerClosed": {
         "description": "Status on the pairing screen after the user closed the system accessory picker without choosing a device."
     },
-    "pairingReadyTitle": "Your Omi is ready",
+    "pairingReadyTitle": "Your device is ready",
     "@pairingReadyTitle": {
-        "description": "Title on the pairing screen once the Omi device is connected."
+        "description": "Title on the iOS onboarding pairing screen once the device connects."
     },
     "firstMemoryListeningDevice": "Listening through your Omi",
     "@firstMemoryListeningDevice": {
@@ -19537,7 +19533,7 @@
     },
     "pairingLookingForDevice": "Looking for your device…",
     "@pairingLookingForDevice": {
-        "description": "Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable."
+        "description": "Status while the iOS system accessory picker is looking for a nearby wearable during onboarding or from the Connect page."
     },
     "pairingConnectFailed": "Couldn't connect. Check that its light is red and it's next to your phone, or choose a different device.",
     "@pairingConnectFailed": {

@@ -15878,10 +15878,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingHavingTrouble => 'Gond van?';
 
   @override
-  String get pairingHoldCloseTitle => 'Tartsd az Omit a telefonod közelében';
-
-  @override
-  String get pairingLookingForOmi => 'Omi keresése…';
+  String get pairingHoldCloseTitle => 'Tartsd az eszközödet a telefonod közelében';
 
   @override
   String get pairingConnecting => 'Kapcsolódás…';
@@ -15902,7 +15899,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingPickerClosed => 'A párosítási ablak bezárult.';
 
   @override
-  String get pairingReadyTitle => 'Az Omi készen áll';
+  String get pairingReadyTitle => 'Az eszközöd készen áll';
 
   @override
   String get firstMemoryListeningDevice => 'Hallgatás az Omin keresztül';

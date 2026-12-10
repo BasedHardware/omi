@@ -27873,17 +27873,11 @@ abstract class AppLocalizations {
   /// **'Having trouble?'**
   String get pairingHavingTrouble;
 
-  /// Title of the pairing screen while the phone looks for the Omi device.
+  /// Title on the iOS onboarding pairing screen before a device connects.
   ///
   /// In en, this message translates to:
-  /// **'Hold Omi close to your phone'**
+  /// **'Hold your device close to your phone'**
   String get pairingHoldCloseTitle;
-
-  /// Status on the pairing screen while the system accessory picker is opening.
-  ///
-  /// In en, this message translates to:
-  /// **'Looking for your Omi…'**
-  String get pairingLookingForOmi;
 
   /// Status on the pairing screen after the user picked their Omi, while it connects.
   ///
@@ -27921,10 +27915,10 @@ abstract class AppLocalizations {
   /// **'The pairing window was closed.'**
   String get pairingPickerClosed;
 
-  /// Title on the pairing screen once the Omi device is connected.
+  /// Title on the iOS onboarding pairing screen once the device connects.
   ///
   /// In en, this message translates to:
-  /// **'Your Omi is ready'**
+  /// **'Your device is ready'**
   String get pairingReadyTitle;
 
   /// Status pill on the first-run recording step when audio comes from the Omi wearable.
@@ -27999,7 +27993,7 @@ abstract class AppLocalizations {
   /// **'Turn on your device and hold it close to your phone, then tap Add Device.'**
   String get pairingAddDeviceHint;
 
-  /// Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable.
+  /// Status while the iOS system accessory picker is looking for a nearby wearable during onboarding or from the Connect page.
   ///
   /// In en, this message translates to:
   /// **'Looking for your device…'**

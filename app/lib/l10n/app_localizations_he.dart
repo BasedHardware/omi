@@ -15706,10 +15706,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingHavingTrouble => 'נתקלתם בבעיה?';
 
   @override
-  String get pairingHoldCloseTitle => 'החזיקו את Omi קרוב לטלפון';
-
-  @override
-  String get pairingLookingForOmi => 'מחפש את Omi שלכם…';
+  String get pairingHoldCloseTitle => 'החזיקו את המכשיר שלכם קרוב לטלפון';
 
   @override
   String get pairingConnecting => 'מתחבר…';
@@ -15730,7 +15727,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingPickerClosed => 'חלון הצימוד נסגר.';
 
   @override
-  String get pairingReadyTitle => 'ה-Omi שלכם מוכן';
+  String get pairingReadyTitle => 'המכשיר שלכם מוכן';
 
   @override
   String get firstMemoryListeningDevice => 'מקשיב דרך Omi';

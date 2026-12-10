@@ -15595,10 +15595,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingHavingTrouble => '문제가 있나요?';
 
   @override
-  String get pairingHoldCloseTitle => 'Omi를 휴대폰 가까이에 두세요';
-
-  @override
-  String get pairingLookingForOmi => 'Omi를 찾는 중…';
+  String get pairingHoldCloseTitle => '기기를 휴대폰 가까이에 두세요';
 
   @override
   String get pairingConnecting => '연결 중…';
@@ -15619,7 +15616,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingPickerClosed => '페어링 창이 닫혔습니다.';
 
   @override
-  String get pairingReadyTitle => 'Omi를 사용할 준비가 됐어요';
+  String get pairingReadyTitle => '기기를 사용할 준비가 됐어요';
 
   @override
   String get firstMemoryListeningDevice => 'Omi로 듣는 중';

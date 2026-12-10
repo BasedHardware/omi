@@ -15855,10 +15855,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingHavingTrouble => 'Vai radušās problēmas?';
 
   @override
-  String get pairingHoldCloseTitle => 'Turiet Omi tālruņa tuvumā';
-
-  @override
-  String get pairingLookingForOmi => 'Meklē jūsu Omi…';
+  String get pairingHoldCloseTitle => 'Turiet ierīci tālruņa tuvumā';
 
   @override
   String get pairingConnecting => 'Savienojas…';
@@ -15879,7 +15876,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';
 
   @override
-  String get pairingReadyTitle => 'Jūsu Omi ir gatavs';
+  String get pairingReadyTitle => 'Jūsu ierīce ir gatava';
 
   @override
   String get firstMemoryListeningDevice => 'Klausās caur jūsu Omi';

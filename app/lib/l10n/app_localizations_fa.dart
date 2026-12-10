@@ -15820,10 +15820,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingHavingTrouble => 'مشکلی پیش آمده؟';
 
   @override
-  String get pairingHoldCloseTitle => 'Omi را نزدیک گوشی‌تان نگه دارید';
-
-  @override
-  String get pairingLookingForOmi => 'در حال پیدا کردن Omi…';
+  String get pairingHoldCloseTitle => 'دستگاهتان را نزدیک گوشی‌تان نگه دارید';
 
   @override
   String get pairingConnecting => 'در حال اتصال…';
@@ -15844,7 +15841,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingPickerClosed => 'پنجره جفت‌سازی بسته شد.';
 
   @override
-  String get pairingReadyTitle => 'Omi شما آماده است';
+  String get pairingReadyTitle => 'دستگاهتان آماده است';
 
   @override
   String get firstMemoryListeningDevice => 'در حال گوش‌دادن از طریق Omi';

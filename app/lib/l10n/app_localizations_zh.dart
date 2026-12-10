@@ -15563,10 +15563,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHavingTrouble => '遇到问题？';
 
   @override
-  String get pairingHoldCloseTitle => '将 Omi 靠近手机';
-
-  @override
-  String get pairingLookingForOmi => '正在查找您的 Omi…';
+  String get pairingHoldCloseTitle => '将您的设备靠近手机';
 
   @override
   String get pairingConnecting => '正在连接…';
@@ -15587,7 +15584,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPickerClosed => '配对窗口已关闭。';
 
   @override
-  String get pairingReadyTitle => '您的 Omi 已准备就绪';
+  String get pairingReadyTitle => '您的设备已准备就绪';
 
   @override
   String get firstMemoryListeningDevice => '正在通过 Omi 收听';

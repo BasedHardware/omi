@@ -15952,10 +15952,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingHavingTrouble => 'Nagkakaproblema?';
 
   @override
-  String get pairingHoldCloseTitle => 'Ilapit ang Omi sa phone mo';
-
-  @override
-  String get pairingLookingForOmi => 'Hinahanap ang Omi mo…';
+  String get pairingHoldCloseTitle => 'Ilapit ang device sa phone mo';
 
   @override
   String get pairingConnecting => 'Kumokonekta…';
@@ -15976,7 +15973,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingPickerClosed => 'Isinara ang window ng pagpapares.';
 
   @override
-  String get pairingReadyTitle => 'Handa na ang Omi mo';
+  String get pairingReadyTitle => 'Handa na ang device mo';
 
   @override
   String get firstMemoryListeningDevice => 'Nakikinig gamit ang Omi mo';
