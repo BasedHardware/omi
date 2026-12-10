@@ -78,7 +78,7 @@ func (s *Server) Mount(u Unit) error {
 		}
 	}
 	s.units[u.Name] = true
-	s.series += rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
+	s.series += u.Series()
 	return nil
 }
 
@@ -96,8 +96,7 @@ func (s *Server) unitProblems(u Unit) []string {
 		problems = append(problems, "the unit has no routes")
 	}
 	problems = append(problems, rules.ValidateReasons(reasonNames(u.Reasons), reasonNames(ShellReasons()))...)
-	added := rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
-	if s.series+added > s.cfg.MaxSeries {
+	if s.series+u.Series() > s.cfg.MaxSeries {
 		problems = append(problems, "the unit's request-counter series would exceed Config.MaxSeries: "+
 			"fewer reasons or routes, or a larger budget argued in the unit's DESIGN note")
 	}

@@ -12,6 +12,8 @@ package apix
 import (
 	"context"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
 // Call is the capability of one authenticated request. Only this package mints one, after
@@ -131,6 +133,13 @@ type Unit struct {
 	// Reasons names every reason the unit can emit, each once. An emitted reason that is
 	// not listed is counted as unknown.
 	Reasons []Reason
+}
+
+// Series is the upper bound of request-counter series the unit adds: each route can carry
+// each of the unit's reasons and each of the shell's. Mount charges it against
+// Config.MaxSeries.
+func (u Unit) Series() int {
+	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
 // TestCall describes the Call that CallForTest mints.

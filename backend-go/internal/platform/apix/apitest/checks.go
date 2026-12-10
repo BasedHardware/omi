@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
 // ScanLogs fails the test when the captured log output contains any forbidden string: a
@@ -51,7 +50,7 @@ func logLeaks(logs []byte, forbidden []string) []string {
 // the arithmetic Server.Mount applies to Config.MaxSeries, for one unit.
 func CheckSeries(tb testing.TB, unit apix.Unit, budget int) {
 	tb.Helper()
-	series := rules.Series(len(unit.Routes), len(unit.Reasons), len(apix.ShellReasons()))
+	series := unit.Series()
 	if series > budget {
 		tb.Errorf("unit %s can produce %d request-counter series (%d routes x (%d unit reasons + %d shell reasons)), over its budget of %d",
 			unit.Name, series, len(unit.Routes), len(unit.Reasons), len(apix.ShellReasons()), budget)

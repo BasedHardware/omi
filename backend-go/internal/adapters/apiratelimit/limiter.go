@@ -38,9 +38,11 @@ return {current, ttl}
 `
 
 // Config holds the operator's three knobs, which Python reads from the environment at
-// import (backend/utils/rate_limit_config.py:47-48,90). The binary reads them once.
+// import (backend/utils/rate_limit_config.py:47-48,85). The binary reads them once.
 type Config struct {
 	// Boost multiplies every non-exempt policy's maximum (RATE_LIMIT_BOOST). 1 is no boost.
+	// It must be set: zero is refused, because a forgotten field would otherwise cut every
+	// limit to one request per window.
 	Boost float64
 	// BoostExempt names the policies the boost never touches (RATE_LIMIT_BOOST_EXEMPT).
 	BoostExempt []string
@@ -59,8 +61,8 @@ func New(client *redisx.Client, cfg Config) (*Limiter, error) {
 	if client == nil {
 		return nil, errors.New("apiratelimit: a Redis client is required")
 	}
-	if math.IsNaN(cfg.Boost) || math.IsInf(cfg.Boost, 0) || cfg.Boost < 0 {
-		return nil, errors.New("apiratelimit: Boost must be a finite number, zero or more; 1 is no boost")
+	if math.IsNaN(cfg.Boost) || math.IsInf(cfg.Boost, 0) || cfg.Boost <= 0 {
+		return nil, errors.New("apiratelimit: Boost must be a finite number above zero; 1 is no boost")
 	}
 	cfg.BoostExempt = slices.Clone(cfg.BoostExempt)
 	return &Limiter{redis: client, cfg: cfg}, nil
