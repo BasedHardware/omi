@@ -186,8 +186,9 @@ jobs:
         name: Resolve changed files and backend unit shard count
         env:
           APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
-          # The shard count follows the selection on every pull request and
-          # merge group; the full_ci tier only controls guardrails.
+          # The shard count follows the selection on every pull request; a
+          # merge group runs the whole suite. The full_ci tier only controls
+          # guardrails.
           BASE_REF: ${{ github.base_ref }}
           UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
           UNIT_MAIN_BASE: ${{ steps.unit-plan.outputs.main_base }}

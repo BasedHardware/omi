@@ -1181,7 +1181,7 @@ checks:
     reason: "weekly audit must skip unused jobs, detect over-budget p50, and update one tracking issue"
   - id: backend-unit-scope-contract
     command: ["python3", ".github/actions/ci-tier/test_backend_unit_scope.py"]
-    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/workflows/backend-emulator-proofs.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/merge_group_changed_files.sh", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/workflows/backend-emulator-proofs.yml", ".github/workflows/backend-go-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
