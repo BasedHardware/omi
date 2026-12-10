@@ -1,0 +1,82 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-twiml-signature-of-other-fields",
+ "rules": [
+  "phone-calls.signature"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "unlimited"
+        },
+        "status": {
+         "stringValue": "active"
+        },
+        "current_period_end": {
+         "integerValue": "1799530729"
+        }
+       }
+      }
+     }
+    }
+   },
+   "users/uid-test-1/phone_numbers/number-a": {
+    "fields": {
+     "id": {
+      "stringValue": "number-a"
+     },
+     "phone_number": {
+      "stringValue": "+15550100001"
+     },
+     "friendly_name": {
+      "stringValue": "My phone"
+     },
+     "twilio_sid": {
+      "stringValue": "PNtest00000000000000000000000001"
+     },
+     "verified_at": {
+      "stringValue": "2026-12-10T20:38:49+00:00"
+     },
+     "is_primary": {
+      "booleanValue": true
+     },
+     "data_protection_level": {
+      "stringValue": "standard"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/twiml",
+  "query": [],
+  "headers": [
+   [
+    "content-type",
+    "application/x-www-form-urlencoded"
+   ],
+   [
+    "x-twilio-signature",
+    "8NsCVaByi+0KOMyqNdFV/AEnwaI="
+   ]
+  ],
+  "text": "AccountSid=ACtest00000000000000000000000000&CallId=call-1&CallSid=CA00000000000000000000000000000001&From=client%3Auid-test-1&To=%2B15550100002"
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

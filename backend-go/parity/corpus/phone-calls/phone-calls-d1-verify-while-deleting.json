@@ -1,0 +1,83 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-d1-verify-while-deleting",
+ "rules": [
+  "D1"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "unlimited"
+        },
+        "status": {
+         "stringValue": "active"
+        },
+        "current_period_end": {
+         "integerValue": "1799530729"
+        }
+       }
+      }
+     }
+    }
+   },
+   "account_deletions/uid-test-1": {
+    "fields": {
+     "wipe_status": {
+      "stringValue": "wiping"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [
+   {
+    "lane": "twilio.caller-id.validate",
+    "match": {
+     "method": "POST",
+     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
+     "body_contains": [
+      "PhoneNumber=%2B15550100001"
+     ]
+    },
+    "respond": {
+     "status": 201,
+     "json": {
+      "account_sid": "ACtest00000000000000000000000000",
+      "call_sid": "CAtest00000000000000000000000001",
+      "friendly_name": "+15550100001",
+      "phone_number": "+15550100001",
+      "validation_code": "123456"
+     }
+    }
+   }
+  ],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/numbers/verify",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "phone_number": "+15550100001"
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
