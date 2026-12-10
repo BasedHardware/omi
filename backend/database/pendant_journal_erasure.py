@@ -40,18 +40,25 @@ class BatchInput:
 _BUCKET_NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{1,220}[a-z0-9]')
 
 
-def persisted_bucket(name, configured=None, *, deadline=None):
-    """Open and qualify the bucket a journal row persisted, never the current config.
+def open_persisted_bucket(name, configured=None):
+    """The bucket a journal row persisted, never the current config. No I/O; qualify before erasing.
 
     The row (and the gate target copied from it) is server-written, so its bucket is the one
     the object was stored in even after BUCKET_PRIVATE_CLOUD_SYNC or the batch bucket changes.
-    Any access or qualification failure raises, which leaves the erasure pending and the gate held.
     """
     from utils.other.local_storage import create_storage_client
 
     if not isinstance(name, str) or not _BUCKET_NAME.fullmatch(name):
         raise ValueError('invalid persisted journal bucket')
-    bucket = configured if configured is not None and configured.name == name else create_storage_client().bucket(name)
+    if configured is not None and configured.name == name:
+        return configured
+    return create_storage_client().bucket(name)
+
+
+def persisted_bucket(name, configured=None, *, deadline=None):
+    """Open and qualify a persisted bucket. Any access or qualification failure raises, which leaves
+    the erasure pending and the gate held."""
+    bucket = open_persisted_bucket(name, configured)
     qualify_bucket(bucket, deadline=deadline)
     return bucket
 
@@ -314,7 +321,6 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
     if not repo.fence_owner(key, lambda tx, k: None):
         raise RuntimeError('journal readers draining')
     bucket = _journal_bucket(bucket)
-    opened = {}  # persisted bucket name -> qualified bucket
 
     def still_erasing(tx):
         state = root.get(transaction=tx).to_dict() or {}
@@ -337,6 +343,8 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
             deadline = time.monotonic() + _UNIT_SECONDS
 
             def erase():
+                # Qualification shares the unit's deadline with every page and call.
+                qualify_bucket(storage, deadline=deadline)
                 return _erase_through(storage, locator, deadline)
 
             unit.remote(erase, target=target, prove=erase, unit=uuid4().hex)
@@ -345,9 +353,7 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
                 raise RuntimeError('journal erasure outcome unresolved')
 
     def erase_object(row):
-        if row['bucket'] not in opened:
-            opened[row['bucket']] = persisted_bucket(row['bucket'], bucket)
-        storage = opened[row['bucket']]
+        storage = open_persisted_bucket(row['bucket'], bucket)
         erase_locator(
             storage, Intent(owner_key, row['object']), _archive_target(storage.name, owner_key, row['object'])
         )
@@ -355,8 +361,8 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
     for snap in child_rows(root, 'batch_inputs'):
         row = snap.to_dict()
         if row['generation'] == generation:
-            inputs, locator = batch_input(uid, row['uri'], repo.stage)
-            erase_locator(inputs, locator, _input_target(row['uri']))
+            bucket_name, path = _input_locator(uid, row['uri'], repo.stage)
+            erase_locator(open_persisted_bucket(bucket_name), BatchInput(path), _input_target(row['uri']))
             remove(snap.reference)
 
     for snap in child_rows(root, 'intents'):

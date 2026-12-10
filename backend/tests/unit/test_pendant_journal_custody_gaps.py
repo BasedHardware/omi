@@ -457,7 +457,7 @@ def test_one_identified_unit_holds_the_gate_across_pages_on_the_persisted_bucket
     monkeypatch.setattr(
         local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: SimpleNamespace(name=name))
     )
-    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, **k: qualified.append(bucket.name))
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, *, deadline: qualified.append(bucket.name))
     pages = _pages(monkeypatch, False, False, True)
     row = {'key': [OWNER, 'x', 'y', 7], 'bucket': 'old-bucket', 'object': NAME}
     repo, finished = _generation(monkeypatch, Unit, {'batch_inputs': [], 'intents': [_Snap(row)]})
@@ -910,3 +910,24 @@ def test_a_new_unit_never_inherits_an_earlier_recovery_reason(gates):
     gates.docs[GATE]['remote_inflight'] = False
     _mark(gates, True, unit='u2', target=ARCHIVE)
     assert gates.docs[GATE]['remote_unit'] == 'u2' and gates.docs[GATE]['remote_recovery_reason'] is None
+
+
+def test_live_qualification_runs_inside_the_unit_under_its_deadline(monkeypatch):
+    order = []
+
+    class Unit:
+        unresolved = False
+
+        def remote(self, call, *, target, prove, unit):
+            order.append('marked')
+            return call()
+
+    def qualify(bucket, *, deadline):
+        order.append(('qualify', bucket.name, 0 < deadline - erasure.time.monotonic() <= erasure._UNIT_SECONDS))
+
+    monkeypatch.setattr(erasure, 'qualify_bucket', qualify)
+    _pages(monkeypatch, True)
+    row = {'key': [OWNER, 'x', 'y', 7], 'bucket': 'archive-bucket', 'object': NAME}
+    repo, _ = _generation(monkeypatch, Unit, {'batch_inputs': [], 'intents': [_Snap(row)]})
+    erasure._erase_generation(UID, OWNER, repo, object(), object(), 7, BUCKET)
+    assert order == ['marked', ('qualify', 'archive-bucket', True)]
