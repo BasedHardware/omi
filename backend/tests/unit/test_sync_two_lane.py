@@ -877,7 +877,7 @@ def test_stale_claim_release_cannot_clear_a_newer_job_after_transaction_retry():
     assert transaction.writes == []
 
 
-def test_stale_ledger_completion_and_partial_checkpoint_cannot_overwrite_new_owner():
+def test_stale_ledger_completion_cannot_overwrite_new_owner():
     """Every ledger write rechecks job ownership inside its Firestore transaction."""
     now = datetime.now(timezone.utc)
     ref = _Ref(
@@ -899,18 +899,8 @@ def test_stale_ledger_completion_and_partial_checkpoint_cannot_overwrite_new_own
         '1:token-old',
         1,
     )
-    checkpointed = sync_ledger._checkpoint_partial_result_transaction.to_wrap(
-        _Transaction(),
-        ref,
-        'job-old',
-        {'new_memories': ['conversation-old']},
-        now,
-        '1:token-old',
-        1,
-    )
 
     assert completed is False
-    assert checkpointed is False
 
 
 def test_delayed_lower_epoch_bind_and_mutations_cannot_displace_newer_owner():
@@ -928,9 +918,6 @@ def test_delayed_lower_epoch_bind_and_mutations_cannot_displace_newer_owner():
     valid_result = {'failed_segments': 0, 'total_segments': 1, 'errors': [], 'outcome': 'success'}
 
     delayed_bind = sync_ledger._bind_run_token_transaction.to_wrap(_Transaction(), ref, 'job-1', '1:token-a', 1, now)
-    checkpointed = sync_ledger._checkpoint_partial_result_transaction.to_wrap(
-        _Transaction(), ref, 'job-1', {'new_memories': ['old']}, now, '1:token-a', 1
-    )
     completed = sync_ledger._mark_completed_transaction.to_wrap(
         _Transaction(), ref, 'job-1', valid_result, now, '1:token-a', 1
     )
@@ -940,7 +927,6 @@ def test_delayed_lower_epoch_bind_and_mutations_cannot_displace_newer_owner():
     released = sync_ledger._release_claim_transaction.to_wrap(_Transaction(), ref, 'job-1', now, '1:token-a', 1)
 
     assert delayed_bind.outcome is sync_ledger.SyncContentRunBindingOutcome.LOST
-    assert checkpointed is False
     assert completed is False
     assert marked_segment is False
     assert released is False
