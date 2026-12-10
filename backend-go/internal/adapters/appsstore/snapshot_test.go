@@ -39,7 +39,7 @@ func TestPublicLoadsTheApprovedPublicSetOnceAndWritesPythonsCache(t *testing.T) 
 	}
 	cached := b.do("GET", publicKey).Str
 	var records []map[string]any
-	if err := json.Unmarshal([]byte(cached), &records); err != nil || len(records) != 2 {
+	if err = json.Unmarshal([]byte(cached), &records); err != nil || len(records) != 2 {
 		t.Fatalf("the shared cache holds the reduced documents: %s, %v", cached, err)
 	}
 	for _, leaked := range []string{"s3cret", "client_secret", "tok", "mcp_oauth_tokens", "chat_prompt", "be helpful"} {

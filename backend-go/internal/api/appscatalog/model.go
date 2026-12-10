@@ -153,11 +153,12 @@ func (r *reader) flag(key string, fallback bool) bool {
 	return value
 }
 
-func (r *reader) optFlag(key string, fallback bool) *bool {
+// optFlag reads an optional flag that defaults to false; a stored null stays null.
+func (r *reader) optFlag(key string) *bool {
 	raw, present := r.fields[key]
 	switch {
 	case !present:
-		return &fallback
+		return new(bool)
 	case raw == nil:
 		return nil
 	}
@@ -302,13 +303,13 @@ func BuildApp(fields map[string]any) (app App, ok bool) {
 		ConnectedAccounts: r.texts("connected_accounts", false), RatingAvg: r.optFloat("rating_avg", &zero),
 		RatingCount: r.whole("rating_count"), Enabled: r.flag("enabled", false),
 		TriggerWorkflowMemories: r.flag("trigger_workflow_memories", true), Installs: r.whole("installs"),
-		Score: r.optFloat("score", nil), CreatedAt: r.stamp("created_at"), IsPaid: r.optFlag("is_paid", false),
+		Score: r.optFloat("score", nil), CreatedAt: r.stamp("created_at"), IsPaid: r.optFlag("is_paid"),
 		Price: r.optFloat("price", &zero), PaymentPlan: r.optText("payment_plan"),
-		PaymentLink: r.optText("payment_link"), IsUserPaid: r.optFlag("is_user_paid", false),
+		PaymentLink: r.optText("payment_link"), IsUserPaid: r.optFlag("is_user_paid"),
 		Thumbnails: r.texts("thumbnails", true), ThumbnailURLs: r.texts("thumbnail_urls", true),
-		IsInfluencer: r.optFlag("is_influencer", false), IsPopular: r.optFlag("is_popular", false),
-		Official: r.optFlag("official", false), SourceCodeURL: r.optText("source_code_url"),
-		Disabled: r.optFlag("disabled", false), DisabledReason: r.optText("disabled_reason"),
+		IsInfluencer: r.optFlag("is_influencer"), IsPopular: r.optFlag("is_popular"),
+		Official: r.optFlag("official"), SourceCodeURL: r.optText("source_code_url"),
+		Disabled: r.optFlag("disabled"), DisabledReason: r.optText("disabled_reason"),
 		DisabledAt: r.optText("disabled_at"), DisabledError: r.optText("disabled_error"),
 		Detail: Detail{
 			Email: r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
@@ -394,7 +395,10 @@ func buildActions(r *reader) (actions []string, null bool) {
 	list, null := r.objects("actions")
 	actions = make([]string, 0, len(list))
 	for _, fields := range list {
-		action, _ := fields["action"].(string)
+		action, isText := fields["action"].(string)
+		if !isText {
+			action = ""
+		}
 		switch action {
 		case "create_conversation", "create_facts", "read_memories", "read_conversations", "read_tasks":
 			actions = append(actions, action)

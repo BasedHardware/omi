@@ -60,14 +60,14 @@ type catalogMeta struct {
 	limit, offset, totalApps *int
 }
 
-// Approved serves GET /v1/approved-apps: the public catalog as a flat list.
-func (s *Service) Approved(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
+// approved serves GET /v1/approved-apps: the public catalog as a flat list.
+func (s *Service) approved(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
 	views, snapshot, err := s.publicViews(ctx, call, request.reviews)
 	return appList{views: views, hideLinks: s.hidesLinks(request.client), age: snapshot.Age}, refused(err)
 }
 
-// Popular serves GET /v1/apps/popular: the approved popular apps, most installed first.
-func (s *Service) Popular(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
+// popular serves GET /v1/apps/popular: the approved popular apps, most installed first.
+func (s *Service) popular(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
 	snapshot, err := s.ports.Catalog.Popular(ctx, call)
 	if err != nil {
 		return appList{}, refused(err)
@@ -87,9 +87,9 @@ func (s *Service) Popular(ctx context.Context, call apix.Call, request listReque
 	return appList{views: views, hideLinks: s.hidesLinks(request.client), age: snapshot.Age}, nil
 }
 
-// Mine serves GET /v1/apps: the public catalog plus the viewer's own private and
+// mine serves GET /v1/apps: the public catalog plus the viewer's own private and
 // unapproved apps and the apps a tester was granted, each marked enabled or not.
-func (s *Service) Mine(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
+func (s *Service) mine(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
 	snapshot, err := s.ports.Catalog.Public(ctx, call, request.reviews)
 	if err != nil {
 		return appList{}, refused(err)
@@ -191,9 +191,9 @@ func (s *Service) Enabled(ctx context.Context, call apix.Call, _ struct{}) ([]st
 	return ids, refused(err)
 }
 
-// Catalog serves GET /v2/apps: one capability's page, one category's page, or every
+// catalog serves GET /v2/apps: one capability's page, one category's page, or every
 // capability group with a page each.
-func (s *Service) Catalog(ctx context.Context, call apix.Call, request catalogRequest) (catalogPage, error) {
+func (s *Service) catalog(ctx context.Context, call apix.Call, request catalogRequest) (catalogPage, error) {
 	views, snapshot, err := s.publicViews(ctx, call, request.reviews)
 	if err != nil {
 		return catalogPage{}, refused(err)
@@ -235,9 +235,9 @@ func window(views []view, sorted []rules.Item, offset, limit int, filter string)
 	return pick(views, sorted[from:to]), &page
 }
 
-// Grouped serves GET /v2/apps/capability/{capability_id}/grouped: one capability's apps
+// grouped serves GET /v2/apps/capability/{capability_id}/grouped: one capability's apps
 // grouped by master category.
-func (s *Service) Grouped(ctx context.Context, call apix.Call, request groupedRequest) (catalogPage, error) {
+func (s *Service) grouped(ctx context.Context, call apix.Call, request groupedRequest) (catalogPage, error) {
 	views, snapshot, err := s.publicViews(ctx, call, request.reviews)
 	if err != nil {
 		return catalogPage{}, refused(err)

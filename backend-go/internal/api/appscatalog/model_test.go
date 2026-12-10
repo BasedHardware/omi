@@ -1,6 +1,7 @@
 package appscatalog_test
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestBuildAppSortsSetsAndReadsNestedModels(t *testing.T) {
 		t.Fatalf("integration = %+v", i)
 	}
 	tool := app.ChatTools[0]
-	if tool.Method != "POST" || !tool.AuthRequired || tool.Transport != "streamable_http" || tool.Parameters["type"] != "object" {
+	if tool.Method != http.MethodPost || !tool.AuthRequired || tool.Transport != "streamable_http" || tool.Parameters["type"] != "object" {
 		t.Fatalf("chat tool = %+v", tool)
 	}
 }
@@ -132,8 +133,15 @@ func TestReduceRemovesCredentialsAtAnyDepthAndDetailFields(t *testing.T) {
 		}
 	})
 	reduced := appscatalog.Reduce(fields)
-	integration, _ := reduced["external_integration"].(map[string]any)
-	step, _ := integration["auth_steps"].([]any)[0].(map[string]any)
+	integration, isObject := reduced["external_integration"].(map[string]any)
+	steps, isList := integration["auth_steps"].([]any)
+	if !isObject || !isList || len(steps) != 1 {
+		t.Fatalf("the integration keeps its shape: %v", reduced)
+	}
+	step, isObject := steps[0].(map[string]any)
+	if !isObject {
+		t.Fatalf("the auth step keeps its shape: %v", steps)
+	}
 	for _, gone := range []any{reduced["client_secret"], reduced["chat_prompt"], reduced["email"], integration["mcp_oauth_tokens"], step["refresh_token"]} {
 		if gone != nil {
 			t.Fatalf("reduced form still carries %v", gone)

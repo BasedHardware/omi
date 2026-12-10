@@ -24,9 +24,9 @@ type appDetail struct {
 	thumbnails []string
 }
 
-// Detail serves GET /v1/apps/{app_id}. The document is read uncached; the visibility rule
+// detail serves GET /v1/apps/{app_id}. The document is read uncached; the visibility rule
 // decides between the app, not found and forbidden.
-func (s *Service) Detail(ctx context.Context, call apix.Call, request detailRequest) (appDetail, error) {
+func (s *Service) detail(ctx context.Context, call apix.Call, request detailRequest) (appDetail, error) {
 	app, found, err := s.ports.Catalog.ByID(ctx, call, request.id)
 	if err != nil {
 		return appDetail{}, refused(err)

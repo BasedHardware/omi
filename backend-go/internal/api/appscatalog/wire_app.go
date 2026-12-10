@@ -179,11 +179,7 @@ func chatTools(tools []ChatTool) []chatToolWire {
 	}
 	out := make([]chatToolWire, 0, len(tools))
 	for _, tool := range tools {
-		out = append(out, chatToolWire{
-			Name: tool.Name, Description: tool.Description, Endpoint: tool.Endpoint, Method: tool.Method,
-			Parameters: tool.Parameters, AuthRequired: tool.AuthRequired, StatusMessage: tool.StatusMessage,
-			IsMCP: tool.IsMCP, Transport: tool.Transport,
-		})
+		out = append(out, chatToolWire(tool))
 	}
 	return out
 }

@@ -101,7 +101,11 @@ func reviewEntries(raw string) []rules.ReviewEntry {
 		if err := decoder.Decode(&value); err != nil {
 			return nil
 		}
-		fields, _ := value.(map[string]any)
+		// A member that is not an object is kept with no fields: it still counts as a review.
+		fields, isObject := value.(map[string]any)
+		if !isObject {
+			fields = nil
+		}
 		entries = append(entries, rules.ReviewEntry{Reviewer: reviewer, Fields: fields})
 	}
 	return entries
@@ -135,8 +139,11 @@ func (s *Store) cachedNumber(ctx context.Context, key string) (float64, error) {
 		return 0, signalsDown(err)
 	}
 	var number float64
-	if !present || json.Unmarshal([]byte(raw), &number) != nil {
+	if !present || !decodes(raw, &number) {
 		return 0, nil
 	}
 	return number, nil
 }
+
+// decodes reports whether raw is JSON of into's shape, filling it when it is.
+func decodes(raw string, into any) bool { return json.Unmarshal([]byte(raw), into) == nil }

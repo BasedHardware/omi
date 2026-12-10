@@ -111,7 +111,7 @@ func (s *Store) cached(ctx context.Context, key string) (records []map[string]an
 	if err != nil || !present {
 		return nil, false, err
 	}
-	if json.Unmarshal([]byte(raw), &records) != nil || len(records) == 0 {
+	if !decodes(raw, &records) || len(records) == 0 {
 		return nil, false, nil
 	}
 	for i, record := range records {

@@ -1,0 +1,31 @@
+# appsstore: the apps catalog's ports over Redis and Firestore
+
+Implements `appscatalog.Catalog`, `Viewer`, `Signals` and `Creators`. Store names are
+Python's: `plugins_data`, `testers`, `account_deletions`, the Redis keys
+`cache:<base64 name>`, `plugins:{id}:installs`, `plugins:{id}:reviews`,
+`users:{uid}:enabled_plugins`, `users:{uid}:paid_apps:{id}`, `apps:{id}:money_made`,
+`apps:{id}:usage_count`. It writes only the two shared catalog cache keys.
+
+The catalog is not tenant data. It is read with `docstore.Store.ScanCollection`, projected
+to the list fields, a page of 500 at a time. A viewer's own documents (`testers/{uid}`, the
+detail read) go through `Store.FencedRead`.
+
+| Rule | Test |
+| --- | --- |
+| A cold load reads each matching document once, drops what the wire model refuses, and writes the reduced list to the shared cache in Python's form with Python's lifetime; a fresh snapshot reads nothing and reports its age. | `TestPublicLoadsTheApprovedPublicSetOnceAndWritesPythonsCache`, `TestPopularLoadsApprovedPopularAppsWithThirtyMinuteCache` |
+| A removed app is served for at most the snapshot lifetime after the shared key is deleted, and at most the cache lifetime otherwise. | `TestARemovedAppIsServedForAtMostTheSnapshotAndCacheLifetimes` |
+| A cache Python wrote is read with no Firestore read, and its credentials are dropped. | `TestPublicReadsACachePythonWroteAndDropsItsCredentials` |
+| Review aggregates are added to a fresh snapshot from Redis alone. | `TestReviewAggregatesAreAddedToAFreshSnapshotWhenFirstAskedFor` |
+| An unreachable cache refuses before Firestore is read; a failed per-user Redis read is a counters refusal. | `TestAnUnreachableCacheRefusesBeforeFirestoreIsRead` |
+| An ended call reads nothing. | `TestAnEndedCallReadsNothing` |
+| A viewer's own apps are every app with their uid and no one else's; a call with no tenant is refused. | `TestOwnAppsReturnsEveryAppTheViewerCreatedAndNoOneElses` |
+| The tester document is read inside the viewer's deletion fence. | `TestTesterReadsTheViewersGrantInsideTheDeletionFence` |
+| Detail reads the full document; an id list is queried thirty ids at a time. | `TestByIDReadsTheFullDocumentAndByIDsChunksItsQuery` |
+| Per-user Redis reads are keyed by the call's tenant. | `TestViewerRedisReadsAreKeyedByTheTenant` |
+| Install counters are floored at zero, reviews keep their stored order, usage is served from its cache only. | `TestSignalsReadCountersReviewsAndCachedUsage` |
+| A creator's deletion marker is remembered for thirty seconds; a restored account is not deleting. | `TestDeletingRemembersAMarkerForItsLifetimeAndTreatsRestoredAsNotDeleting` |
+| The routes serve over the real stores. | `TestRoutesServeTheCatalogOverTheRealStores` |
+
+Tests that use the shared catalog cache keys or count Firestore reads open the bench with
+`openSerial` and do not call `t.Parallel`: the keys are fixed names, and the Firestore SDK
+runs the store's read counter only when the emulator variable is unset.

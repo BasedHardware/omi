@@ -2,6 +2,7 @@ package appsstore
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -66,7 +67,5 @@ func (s *Store) remember(read map[string]marker, now time.Time) {
 			}
 		}
 	}
-	for uid, known := range read {
-		s.markers[uid] = known
-	}
+	maps.Copy(s.markers, read)
 }

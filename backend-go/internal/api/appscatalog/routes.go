@@ -31,14 +31,14 @@ func (s *Service) Routes() []apix.Route {
 		return apix.Route{Method: "GET", Pattern: pattern, Policy: p, Handle: handle}
 	}
 	return []apix.Route{
-		get("/v1/apps", userLinks, apix.Typed(decodeList(true), s.Mine, encodeList)),
+		get("/v1/apps", userLinks, apix.Typed(decodeList(true), s.mine, encodeList)),
 		get("/v1/apps/enabled", user, apix.Typed(decodeNothing, s.Enabled, encodeIDs)),
-		get("/v2/apps", public, apix.Typed(decodeCatalog, s.Catalog, encodeCatalog)),
-		get("/v2/apps/capability/{capability_id}/grouped", public, apix.Typed(decodeGrouped, s.Grouped, encodeCatalog)),
-		get("/v2/apps/search", user, apix.Typed(decodeSearch, s.Search, encodeSearch)),
-		get("/v1/approved-apps", publicLinks, apix.Typed(decodeList(false), s.Approved, encodeList)),
-		get("/v1/apps/popular", userLinks, apix.Typed(decodeClient, s.Popular, encodeList)),
-		get("/v1/apps/{app_id}", userLinks, apix.Typed(decodeDetail, s.Detail, encodeDetail)),
+		get("/v2/apps", public, apix.Typed(decodeCatalog, s.catalog, encodeCatalog)),
+		get("/v2/apps/capability/{capability_id}/grouped", public, apix.Typed(decodeGrouped, s.grouped, encodeCatalog)),
+		get("/v2/apps/search", user, apix.Typed(decodeSearch, s.search, encodeSearch)),
+		get("/v1/approved-apps", publicLinks, apix.Typed(decodeList(false), s.approved, encodeList)),
+		get("/v1/apps/popular", userLinks, apix.Typed(decodeClient, s.popular, encodeList)),
+		get("/v1/apps/{app_id}", userLinks, apix.Typed(decodeDetail, s.detail, encodeDetail)),
 		get("/v1/app-categories", public, apix.Typed(decodeNothing, fixed(Categories), encodeOptions)),
 		get("/v1/apps/{app_id}/reviews", public, apix.Typed(decodeAppID, s.Reviews, encodeReviews)),
 		get("/v1/app/proactive-notification-scopes", public, apix.Typed(decodeNothing, fixed(NotificationScopes), encodeOptions)),

@@ -31,10 +31,10 @@ func text(p *string) string {
 	return *p
 }
 
-// Search serves GET /v2/apps/search: the candidate set the flags name, filtered by
+// search serves GET /v2/apps/search: the candidate set the flags name, filtered by
 // category, capability, the visibility rule, the query and a minimum rating, then sorted
 // and paged.
-func (s *Service) Search(ctx context.Context, call apix.Call, request searchRequest) (searchPage, error) {
+func (s *Service) search(ctx context.Context, call apix.Call, request searchRequest) (searchPage, error) {
 	ids, err := s.ports.Viewer.Enabled(ctx, call)
 	if err != nil {
 		return searchPage{}, refused(err)

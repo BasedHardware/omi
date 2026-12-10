@@ -4,6 +4,7 @@
 package appscatalog
 
 import (
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
@@ -94,14 +95,7 @@ type ChatTool struct {
 // IsPersona reports whether the app has the persona capability.
 func (a App) IsPersona() bool { return a.has(rules.CapPersona) }
 
-func (a App) has(capability string) bool {
-	for _, c := range a.Capabilities {
-		if c == capability {
-			return true
-		}
-	}
-	return false
-}
+func (a App) has(capability string) bool { return slices.Contains(a.Capabilities, capability) }
 
 // HasMCP reports whether the app's integration names an MCP server.
 func (a App) HasMCP() bool {
@@ -162,11 +156,4 @@ type Config struct {
 	PlayAccountKeySet bool
 }
 
-func (c Config) reviewer(uid string) bool {
-	for _, reviewer := range c.Reviewers {
-		if reviewer == uid {
-			return true
-		}
-	}
-	return false
-}
+func (c Config) reviewer(uid string) bool { return slices.Contains(c.Reviewers, uid) }
