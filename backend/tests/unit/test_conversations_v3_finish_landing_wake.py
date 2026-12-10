@@ -92,7 +92,7 @@ def test_awaits_only_expected_first_projections_and_dedupes_across_minutes(monke
     assert calls[0][0] == calls[1][0]
     assert calls[1][2] - calls[0][2] == 60
     assert len(names) == 1
-    ordinary.assert_called_with(UID, manual_end_id=None)
+    ordinary.assert_called_with(UID, source='batch_commit', manual_end_id=None)
 
 
 @pytest.mark.parametrize('failure', ['off', 'expired', 'redis', 'dispatch'])
@@ -108,7 +108,7 @@ def test_ordinary_wake_survives_missing_or_failed_hint(monkeypatch, projected, f
         monkeypatch.setattr(finish_landing, '_redis', Mock(side_effect=ConnectionError('redis unavailable')))
     triggers.committed_sync_assignment(UID, first_projection(FINAL))
     assert dispatch.call_count == (failure == 'dispatch')
-    ordinary.assert_called_once_with(UID, manual_end_id=None)
+    ordinary.assert_called_once_with(UID, source='batch_commit', manual_end_id=None)
 
 
 @pytest.mark.asyncio
@@ -148,7 +148,7 @@ async def test_held_cut_keeps_the_timed_wake(monkeypatch):
         now=now,
     )
     assert metrics.FINISH_HELD._value.get() == before + 1
-    enqueue.assert_called_once_with(UID, at=until)
+    enqueue.assert_called_once_with(UID, source='self_hold', at=until)
 
 
 @pytest.mark.parametrize('arm_name', ['off', 'on'])
@@ -225,7 +225,7 @@ def test_no_rule_touches_no_redis_and_keeps_the_ordinary_wake(monkeypatch, proje
     triggers.committed_sync_assignment(UID, first_projection(FINAL))
     finish_landing.observe_release(UID, [(FINISHING, now - timedelta(seconds=30))], {}, now)
     redis.assert_not_called()
-    ordinary.assert_called_once_with(UID, manual_end_id=None)
+    ordinary.assert_called_once_with(UID, source='batch_commit', manual_end_id=None)
 
 
 @pytest.mark.parametrize('active', [True, False])

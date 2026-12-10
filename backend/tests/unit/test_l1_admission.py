@@ -92,6 +92,9 @@ def test_kill_switch_off_restores_extraction(monkeypatch):
     conversation = _existing_desktop('kill-switch')
     conversation.content_kind = 'noise'
     conversation.transcript_segments = [segment('owner', 1)]
+    # R-20261026-02 keeps a noise card out whatever EPISODE_COMPOSER_REUSE says; its own switch reopens it.
+    assert l1_admission.skip_reason(conversation) == l1_admission.NOISE
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')
     assert l1_admission.skip_reason(conversation) is None
 
 

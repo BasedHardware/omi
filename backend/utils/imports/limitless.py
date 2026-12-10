@@ -291,7 +291,7 @@ def _is_macos_archive_metadata(name: str) -> bool:
 
 def _job_cancelled(job_id: str) -> bool:
     current = import_jobs_db.get_import_job(job_id)
-    return bool(current and current.get('status') == ImportJobStatus.cancelled.value)
+    return current is None or current.get('status') == ImportJobStatus.cancelled.value
 
 
 def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code: str = 'en') -> None:
@@ -312,15 +312,21 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
         zip_path: Path to the uploaded ZIP file
         language_code: Language code for conversation processing
     """
+    worker_id = str(uuid.uuid4())
+    processed_files = conversations_created = conversations_skipped = 0
+    claimed = False
     try:
-        # Update status to processing
-        import_jobs_db.update_import_job(
+        # Atomically claim a pending job; cancellation and duplicate starts are final.
+        if not import_jobs_db.update_import_job_unless_cancelled(
             job_id,
             {
                 'status': ImportJobStatus.processing.value,
                 'started_at': datetime.now(timezone.utc).isoformat(),
+                'worker_id': worker_id,
             },
-        )
+        ):
+            return
+        claimed = True
 
         # Open and scan the ZIP file
         with ZipFile(zip_path, 'r') as zf:
@@ -346,7 +352,8 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                 logger.info(f"[Limitless Import] First 5 lifelog files: {lifelog_files[:5]}")
 
             total_files = len(lifelog_files)
-            import_jobs_db.update_import_job(job_id, {'total_files': total_files})
+            if not import_jobs_db.update_import_job_unless_cancelled(job_id, {'total_files': total_files}):
+                return
 
             if total_files == 0:
                 # Log more details about what we found
@@ -355,7 +362,7 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                 if md_files:
                     logger.info(f"[Limitless Import] Sample .md files: {md_files[:10]}")
 
-                import_jobs_db.update_import_job(
+                import_jobs_db.update_import_job_unless_cancelled(
                     job_id,
                     {
                         'status': ImportJobStatus.failed.value,
@@ -371,6 +378,8 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
             errors: List[str] = []
 
             for lifelog_path in lifelog_files:
+                if _job_cancelled(job_id):
+                    return
                 try:
                     # Read and parse the lifelog
                     content = zf.read(lifelog_path).decode('utf-8')
@@ -381,7 +390,7 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                     # Skip empty files
                     if not segments:
                         processed_files += 1
-                        import_jobs_db.update_import_job(job_id, {'processed_files': processed_files})
+                        import_jobs_db.update_import_job_unless_cancelled(job_id, {'processed_files': processed_files})
                         continue
 
                     conversation_id = conversation_id_for_lifelog(uid, lifelog_path, started_at=started_at)
@@ -462,7 +471,7 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
 
                 # Update progress every 10 files to reduce database writes
                 if processed_files % 10 == 0 or processed_files == total_files:
-                    import_jobs_db.update_import_job(
+                    import_jobs_db.update_import_job_unless_cancelled(
                         job_id,
                         {
                             'processed_files': processed_files,
@@ -503,7 +512,7 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                 logger.info(f"Import job {job_id} was cancelled; skipping final status write")
                 return
 
-            import_jobs_db.update_import_job(
+            if not import_jobs_db.update_import_job_unless_cancelled(
                 job_id,
                 {
                     'status': final_status,
@@ -512,7 +521,8 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
                     'conversations_created': conversations_created,
                     'conversations_skipped': conversations_skipped,
                 },
-            )
+            ):
+                return
 
             # Send push notification
             if final_status == ImportJobStatus.completed.value:
@@ -548,14 +558,16 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
     except Exception as e:
         logger.error(f"Import job {job_id} failed: {str(e)}")
         traceback.print_exc()
-        import_jobs_db.update_import_job(
+        if not import_jobs_db.update_import_job_unless_cancelled(
             job_id,
             {
                 'status': ImportJobStatus.failed.value,
                 'error': str(e),
                 'completed_at': datetime.now(timezone.utc).isoformat(),
             },
-        )
+            worker_id=worker_id,
+        ):
+            return
 
         # Send failure notification
         _notify_import_job(
@@ -567,9 +579,24 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
         )
 
     finally:
+        try:
+            if claimed:
+                import_jobs_db.settle_import_job_cancellation(
+                    job_id,
+                    worker_id,
+                    {
+                        'processed_files': processed_files,
+                        'conversations_created': conversations_created,
+                        'conversations_skipped': conversations_skipped,
+                    },
+                )
+        except Exception as exc:
+            logger.warning(
+                'Limitless cancellation acknowledgement failed job_id=%s error_class=%s', job_id, type(exc).__name__
+            )
         # Clean up the ZIP file
         try:
-            if os.path.exists(zip_path):
+            if (claimed or import_jobs_db.unclaimed_import_upload_can_be_released(job_id)) and os.path.exists(zip_path):
                 os.remove(zip_path)
         except Exception as e:
             logger.error(f"Failed to clean up ZIP file {zip_path}: {e}")

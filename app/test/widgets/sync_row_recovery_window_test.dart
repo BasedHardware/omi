@@ -198,10 +198,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a server-held upload reads Transcription unavailable, not Processed or Transcribing', (tester) async {
+    await pumpRow(
+        tester,
+        makeWal(WalStatus.uploaded)
+          ..jobId = 'job-held'
+          ..serverHeld = true);
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('Transcribing'), findsNothing);
+  });
+
   testWidgets('a processed recording without a conversation does not claim one was created', (tester) async {
     await pumpRow(tester, makeWal(WalStatus.synced));
     expect(find.text('Processed'), findsOneWidget);
     expect(find.text('Conversation created'), findsNothing);
+  });
+
+  testWidgets('a backup copy the server keeps answering with the record wait reads On this phone', (tester) async {
+    await pumpRow(tester, makeWal(WalStatus.miss)..noteRecordWait(nowSeconds: 1700000100, longestServerHint: false));
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+
+    await pumpRow(tester, makeWal(WalStatus.miss));
+    expect(find.text('Waiting to sync'), findsOneWidget);
+    expect(find.text('On this phone'), findsNothing);
   });
 
   testWidgets('the row explains the rejection and offers no Retry', (tester) async {

@@ -1,8 +1,7 @@
 # Cloud Logging cost controls
 
-Cloud Logging Log Storage was about $90–115/day in October 2026. Most of it
-was request logs for traffic that is already counted elsewhere, plus VPC flow
-logs at 100% sampling. This page lists what is reduced, where, and how to undo
+The main sources of Cloud Logging Log Storage were request logs for traffic
+already counted elsewhere and VPC flow logs at 100% sampling. This page lists what is reduced, where, and how to undo
 each control. Retention (`_Default` 365 days) and the BigQuery sinks are out of
 scope by owner decision.
 

@@ -193,6 +193,7 @@ TOPIC_SWITCH = 'switching topics'
 # starts a ``background`` entry (passive speech the wearer takes no part in).
 TOPIC_SWITCH_SYNTHETIC = 'hazel hazel'
 BACKGROUND_MARK = 'tundra tundra'
+MEDIA_MARK = 'saffron saffron'
 
 
 def scripted_reply(prompt: str) -> Optional[str]:
@@ -201,7 +202,7 @@ def scripted_reply(prompt: str) -> Optional[str]:
     - the conversations-v3 outline (``utils/conversations/v3/outline.SYSTEM_PROMPT``): one
       conversation per stretch, plus a new one at every line containing ``switching topics``
       or ``hazel hazel`` (so tests can force a split), and a ``background`` one at every line containing
-      ``tundra tundra``, titled from the line's words;
+      ``tundra tundra`` and a media one at ``saffron saffron``, titled from the line's words;
     - v3 short-clip tasks (``models.short_tasks``): ``{"action_items": []}``.
     """
     if V3_OUTLINE_MARK in prompt:
@@ -214,18 +215,24 @@ def scripted_reply(prompt: str) -> Optional[str]:
                 TOPIC_SWITCH in text.lower()
                 or TOPIC_SWITCH_SYNTHETIC in text.lower()
                 or BACKGROUND_MARK in text.lower()
+                or MEDIA_MARK in text.lower()
             )
         ]
         conversations = []
         for first in firsts:
             text = next((t for n, t in lines if n == first), 'synthetic stretch')
             title = ' '.join(_words(text)[:5]).title() or 'Synthetic Stretch'
+            kind = 'conversation'
+            if BACKGROUND_MARK in text.lower():
+                kind = 'background'
+            elif MEDIA_MARK in text.lower():
+                kind = 'media'
             conversations.append(
                 {
                     'first_line': first,
                     'title': title,
                     'line': f'You talked about {title.lower()}.',
-                    'kind': 'background' if BACKGROUND_MARK in text.lower() else 'conversation',
+                    'kind': kind,
                     'people': [],
                     'emoji': '🧪',
                     'sections': [{'first_line': first, 'title': title}],
@@ -255,7 +262,13 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args: Any) -> None:  # quiet
         return
 
+    def _usage(self, usage: dict[str, Any]) -> None:
+        if hasattr(self, '_call'):
+            self._call['tokens_in'] = usage.get('prompt_tokens', usage.get('input_tokens', 0))
+            self._call['tokens_out'] = usage.get('completion_tokens', usage.get('output_tokens', 0))
+
     def _send(self, status: int, payload: Any) -> None:
+        self._usage(payload.get('usage') or {})
         body = json.dumps(payload).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
@@ -278,6 +291,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         model = str(body.get('model') or '')
         row = {'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'model': model}
+        self._call = row
         self.server.requests.append(row)  # type: ignore[attr-defined]
         status = self._scripted_failure(model)
         if status is not None:
@@ -389,6 +403,7 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _stream(self, model: str, message: dict[str, Any], finish: str, usage: dict[str, int]) -> None:
+        self._usage(usage)
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()

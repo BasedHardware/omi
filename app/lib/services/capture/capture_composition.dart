@@ -325,6 +325,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
       enabled: MobileBatchUploadHoldGate.enabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
+      transferInFlight: () => coordinator.hasInFlight,
       refreshFlags: MobileBatchUploadHoldGate.refresh,
     );
     final buffer = MobileBatchBuffer(

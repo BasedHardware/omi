@@ -169,6 +169,8 @@ PATH_TABLE: tuple[tuple[str, Optional[str], str], ...] = (
     ('backend/testing/pipeline_lab/registry.py', ALL, 'stage registry'),
     ('backend/testing/pipeline_lab/contracts.py', ALL, 'store contract'),
     ('backend/testing/pipeline_lab/cli.py', ALL, 'run command'),
+    ('backend/testing/pipeline_lab/quality*.py', None, 'quality reports'),
+    ('backend/testing/pipeline_lab/compare_metrics.py', None, 'quality report registration'),
     ('backend/testing/pipeline_lab/lanes/plugin.py', 'ingest', 'ingest, boundaries and speakers drivers'),
     ('backend/testing/pipeline_lab/__main__.py', ALL, 'run command'),
     ('backend/testing/pipeline_lab/worktrees.py', ALL, 'pinned arms'),

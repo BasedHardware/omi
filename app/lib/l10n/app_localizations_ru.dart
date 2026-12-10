@@ -8429,6 +8429,14 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ваш бесплатный пробный период длится до $date. До этого вы ничего не платите.';
+  }
+
+  @override
+  String get keepMyTrial => 'Оставить пробный период';
+
+  @override
   String get ifYouCancel => 'Если вы отмените:';
 
   @override
@@ -9088,6 +9096,17 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Ожидает синхронизации';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Автозагрузка выключена';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Автозагрузка выключена, потому что вы используете собственный сервис транскрипции. Кнопка «Синхронизация» отправляет эти записи в Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Автозагрузка выключена, потому что «Автосинхронизация» выключена. Кнопка «Синхронизация» отправляет эти записи в Omi.';
 
   @override
   String get syncStatusRetrying => 'Не удалось обработать — повтор';
@@ -15239,6 +15258,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Ваш план Omi не начался. Обновите карту, чтобы включить его.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновите карту, чтобы вернуть $plan';
   }
@@ -15862,6 +15884,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingConnected => 'Подключено';
 
   @override
+  String get pairingClosedCheckLight => 'Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Света всё ещё нет? Зарядите его несколько минут.';
+
+  @override
+  String get pairingClosedCheckNear => 'Поднесите устройство к телефону и попробуйте снова.';
+
+  @override
   String get pairingPickerClosed => 'Окно сопряжения закрыто.';
 
   @override
@@ -16046,7 +16077,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homeLockedSubtitle => 'Надёжно сохранено · разблокируйте, чтобы прочитать';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Надёжно сохранено до обновления лимита';
+  String get homeLockedSubtitleNoPlans => 'Надёжно сохранены · перейдите на тариф выше для обработки';
 
   @override
   String get homeTakingLonger => 'Занимает больше времени, чем обычно';
@@ -16451,6 +16482,18 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Ожидает обработки';
+
+  @override
+  String get heldAudioWaitingStatus => 'Ожидает обработки';
+
+  @override
+  String get heldAudioKeptNotice => 'Сохранено на вашем телефоне. Наши серверы хранят его 60 дней.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Улучшите план, чтобы обработать сейчас';
+
+  @override
   String get cloudHeldAudioBody => 'Обработка сейчас расходует минуты этого месяца, начиная с самых новых записей.';
 
   @override
@@ -16473,16 +16516,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Нет ожидающих записей для обработки';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Ожидание обновления минут';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Бесплатная обработка после обновления минут $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Бесплатная обработка после $date';
   }
 
   @override
@@ -16732,6 +16767,267 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Поднесите устройство ближе или проверьте его заряд';
 
   @override
+  String get yourDaysTitle => 'Ваши дни';
+
+  @override
+  String get yourDaysPreviousWeek => 'Прошлая неделя';
+
+  @override
+  String get yourDaysNextWeek => 'Следующая неделя';
+
+  @override
+  String get yourDaysPreviousMonth => 'Прошлый месяц';
+
+  @override
+  String get yourDaysNextMonth => 'Следующий месяц';
+
+  @override
+  String get yourDaysLoadFailed => 'Не удалось загрузить ваши дни';
+
+  @override
+  String get yourDaysCountsPartial => 'Некоторые разговоры могут отсутствовать в этих подсчётах';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Спросить об этой неделе';
+
+  @override
+  String get yourDaysTodaySoFar => 'Сегодня пока';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'сводка сегодня вечером в $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Сводки пока нет';
+
+  @override
+  String get yourDaysWriteRecap => 'Составить сводку';
+
+  @override
+  String get yourDaysWriting => 'Пишем…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Нет записей';
+
+  @override
+  String get yourDaysLight => 'Мало';
+
+  @override
+  String get yourDaysBusy => 'Много';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Дней: $count',
+      one: '1 день',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Суммировать эти дни';
+
+  @override
+  String get yourDaysAsk => 'Спросить о них';
+
+  @override
+  String get yourDaysSeeConversations => 'Посмотреть разговоры';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Суммируй мои дни ($range): что произошло, что было решено и что ещё осталось открытым.';
+  }
+
+  @override
+  String get activityLogTitle => 'Журнал активности';
+
+  @override
+  String get activityLogChangesTitle => 'Изменения, внесённые Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'История обработки';
+
+  @override
+  String get activityLogHistoryEmpty => 'Нечего показывать';
+
+  @override
+  String get activityLogAllChanges => 'Все изменения';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Наведён порядок: $count чел.',
+      one: 'Наведён порядок: 1 человек',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Обновлено воспоминаний: $count',
+      one: 'Обновлено 1 воспоминание',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Обновлено задач: $count',
+      one: 'Обновлена 1 задача',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Исправлено написаний: $count',
+      one: 'Исправлено 1 написание',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Обновлено разговоров: $count',
+      one: 'Обновлён 1 разговор',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Внесено изменений: $count',
+      one: 'Внесено 1 изменение',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Запись · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream навёл порядок: $count чел.',
+      one: 'Dream навёл порядок: 1 человек',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream внёс изменения: $count',
+      one: 'Dream внёс 1 изменение',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Записей только на этом телефоне: $count',
+      one: '1 запись только на этом телефоне',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Отправить до $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Нажмите, чтобы повторить попытку';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Запись приостановлена';
+
+  @override
+  String get phoneOnlySheetTitle => 'Только на этом телефоне';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi может расшифровать аудио давностью до 60 дней.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Осталось дней: $count',
+      one: 'Остался 1 день',
+      zero: 'Последний день',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Расшифровать все';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Расшифровать обе';
+
+  @override
+  String get phoneOnlyRemindLater => 'Напомнить через 3 дня';
+
+  @override
+  String get phoneOnlySaveAudio => 'Сохранить аудио';
+
+  @override
+  String get phoneOnlySaveAll => 'Сохранить все';
+
+  @override
+  String get phoneOnlySaveFailed => 'Не удалось сохранить аудио.';
+
+  @override
+  String get phoneOnlyTooOld => 'Слишком старая для расшифровки';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Подведи итоги этой недели';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Подведи итоги этих дней';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ещё $count',
+      one: 'ещё 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Подключите Omi к своим ИИ-агентам';
 
   @override
@@ -16878,4 +17174,32 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Вы сказали, что базилик вянет. Напомнить о поливе?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Говорите как обычно. Краткое содержание появится через несколько минут после окончания.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ваш первый день с Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Пример';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Стоматология должна перенести вашу чистку зубов с четверга. Предложили пятницу в 10 и оставят время, если вы перезвоните до среды.';
+
+  @override
+  String get homeSampleConversationTask => 'Позвонить в стоматологию до среды и подтвердить пятницу в 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Здравствуйте, это стоматология. Нам нужно перенести вашу чистку в четверг.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Пятница может подойти. Я проверю и перезвоню.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 }

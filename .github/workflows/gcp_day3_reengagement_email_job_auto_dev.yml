@@ -125,6 +125,7 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         if: ${{ steps.admitted_source.outputs.superseded != 'true' }}

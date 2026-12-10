@@ -8461,6 +8461,14 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Η δωρεάν δοκιμή σας διαρκεί έως τις $date. Μέχρι τότε δεν πληρώνετε τίποτα.';
+  }
+
+  @override
+  String get keepMyTrial => 'Διατήρηση δοκιμής';
+
+  @override
   String get ifYouCancel => 'Αν ακυρώσετε:';
 
   @override
@@ -9123,6 +9131,17 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Σε αναμονή συγχρονισμού';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Αυτόματη μεταφόρτωση ανενεργή';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Η αυτόματη μεταφόρτωση είναι ανενεργή επειδή χρησιμοποιείτε δικό σας πάροχο μεταγραφής. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Η αυτόματη μεταφόρτωση είναι ανενεργή επειδή η επιλογή «Αυτόματος συγχρονισμός» είναι απενεργοποιημένη. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
 
   @override
   String get syncStatusRetrying => 'Αποτυχία επεξεργασίας — νέα προσπάθεια';
@@ -15294,6 +15313,10 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'Το πρόγραμμα Omi δεν ξεκίνησε. Ενημερώστε την κάρτα σας για να το ενεργοποιήσετε.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ενημερώστε την κάρτα για να αποκτήσετε ξανά το $plan';
   }
@@ -15920,6 +15943,15 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingConnected => 'Συνδέθηκε';
 
   @override
+  String get pairingClosedCheckLight => 'Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.';
+
+  @override
+  String get pairingClosedCheckNear => 'Κράτησε τη συσκευή σου δίπλα στο τηλέφωνό σου και δοκίμασε ξανά.';
+
+  @override
   String get pairingPickerClosed => 'Το παράθυρο σύζευξης έκλεισε.';
 
   @override
@@ -16106,7 +16138,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ασφαλώς αποθηκευμένη · ξεκλειδώστε για ανάγνωση';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ασφαλώς αποθηκευμένη μέχρι να ανανεωθεί το όριό σας';
+  String get homeLockedSubtitleNoPlans => 'Διατηρούνται με ασφάλεια · αναβαθμίστε για επεξεργασία';
 
   @override
   String get homeTakingLonger => 'Αργεί περισσότερο από το συνηθισμένο';
@@ -16513,6 +16545,18 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Σε αναμονή επεξεργασίας';
+
+  @override
+  String get heldAudioWaitingStatus => 'Σε αναμονή επεξεργασίας';
+
+  @override
+  String get heldAudioKeptNotice => 'Αποθηκευμένο στο τηλέφωνό σας. Οι διακομιστές μας το διατηρούν για 60 ημέρες.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Αναβαθμίστε για άμεση επεξεργασία';
+
+  @override
   String get cloudHeldAudioBody =>
       'Η επεξεργασία τώρα χρησιμοποιεί τα λεπτά αυτού του μήνα, ξεκινώντας από τις νεότερες ηχογραφήσεις.';
 
@@ -16536,16 +16580,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Σε αναμονή της ανανέωσης των λεπτών σας';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date';
   }
 
   @override
@@ -16796,6 +16832,267 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Φέρτε το κοντά ή ελέγξτε αν είναι φορτισμένο';
 
   @override
+  String get yourDaysTitle => 'Οι ημέρες σας';
+
+  @override
+  String get yourDaysPreviousWeek => 'Προηγούμενη εβδομάδα';
+
+  @override
+  String get yourDaysNextWeek => 'Επόμενη εβδομάδα';
+
+  @override
+  String get yourDaysPreviousMonth => 'Προηγούμενος μήνας';
+
+  @override
+  String get yourDaysNextMonth => 'Επόμενος μήνας';
+
+  @override
+  String get yourDaysLoadFailed => 'Δεν ήταν δυνατή η φόρτωση των ημερών σας';
+
+  @override
+  String get yourDaysCountsPartial => 'Ορισμένες συνομιλίες ενδέχεται να λείπουν από αυτούς τους αριθμούς';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Ρωτήστε για αυτή την εβδομάδα';
+
+  @override
+  String get yourDaysTodaySoFar => 'Σήμερα μέχρι τώρα';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'σύνοψη απόψε στις $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Χωρίς σύνοψη ακόμα';
+
+  @override
+  String get yourDaysWriteRecap => 'Σύνταξη σύνοψης';
+
+  @override
+  String get yourDaysWriting => 'Σύνταξη…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Καμία εγγραφή';
+
+  @override
+  String get yourDaysLight => 'Λίγη δραστηριότητα';
+
+  @override
+  String get yourDaysBusy => 'Πολλή δραστηριότητα';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ημέρες',
+      one: '1 ημέρα',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Σύνοψη αυτών των ημερών';
+
+  @override
+  String get yourDaysAsk => 'Ρωτήστε για αυτές';
+
+  @override
+  String get yourDaysSeeConversations => 'Προβολή συνομιλιών';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Σύνοψη των ημερών μου ($range): τι έγινε, τι αποφάσισα και τι παραμένει ανοιχτό.';
+  }
+
+  @override
+  String get activityLogTitle => 'Ημερολόγιο δραστηριότητας';
+
+  @override
+  String get activityLogChangesTitle => 'Αλλαγές που έκανε το Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Ιστορικό επεξεργασίας';
+
+  @override
+  String get activityLogHistoryEmpty => 'Τίποτα προς εμφάνιση';
+
+  @override
+  String get activityLogAllChanges => 'Όλες οι αλλαγές';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Τακτοποίησε $count άτομα',
+      one: 'Τακτοποίησε 1 άτομο',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ενημέρωσε $count μνήμες',
+      one: 'Ενημέρωσε 1 μνήμη',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ενημέρωσε $count εργασίες',
+      one: 'Ενημέρωσε 1 εργασία',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Διόρθωσε $count ορθογραφίες',
+      one: 'Διόρθωσε 1 ορθογραφία',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ενημέρωσε $count συνομιλίες',
+      one: 'Ενημέρωσε 1 συνομιλία',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Έκανε $count αλλαγές',
+      one: 'Έκανε 1 αλλαγή',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Ηχογράφηση · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Το Dream τακτοποίησε $count άτομα',
+      one: 'Το Dream τακτοποίησε 1 άτομο',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Το Dream έκανε $count αλλαγές',
+      one: 'Το Dream έκανε 1 αλλαγή',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ηχογραφήσεις μόνο σε αυτό το τηλέφωνο',
+      one: '1 ηχογράφηση μόνο σε αυτό το τηλέφωνο',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Αποστολή πριν από $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Πατήστε για να δοκιμάσετε ξανά';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Παύση εγγραφής';
+
+  @override
+  String get phoneOnlySheetTitle => 'Μόνο σε αυτό το τηλέφωνο';
+
+  @override
+  String get phoneOnlySheetBody => 'Το Omi μπορεί να μεταγράφει ήχο ηλικίας έως 60 ημερών.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Απομένουν $count ημέρες',
+      one: 'Απομένει 1 ημέρα',
+      zero: 'Τελευταία ημέρα',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Μεταγραφή όλων';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Μεταγραφή και των δύο';
+
+  @override
+  String get phoneOnlyRemindLater => 'Υπενθυμίστε μου σε 3 ημέρες';
+
+  @override
+  String get phoneOnlySaveAudio => 'Αποθήκευση ήχου';
+
+  @override
+  String get phoneOnlySaveAll => 'Αποθήκευση όλων';
+
+  @override
+  String get phoneOnlySaveFailed => 'Αποτυχία αποθήκευσης ήχου.';
+
+  @override
+  String get phoneOnlyTooOld => 'Πολύ παλιό για απομαγνητοφώνηση';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Σύνοψε αυτή την εβδομάδα';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Σύνοψε αυτές τις ημέρες';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count ακόμα',
+      one: '+1 ακόμα',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Συνδέστε το Omi με τους πράκτορες τεχνητής νοημοσύνης σας';
 
   @override
@@ -16953,4 +17250,32 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Είπατε ότι ο βασιλικός μαραίνεται. Να σας θυμίσω να τον ποτίσετε;';
+
+  @override
+  String get homeListeningHintMessage => 'Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.';
+
+  @override
+  String get homeSampleConversationTitle => 'Η πρώτη σας μέρα με το Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Δείγμα';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Το οδοντιατρείο πρέπει να μεταφέρει τον καθαρισμό σας από την Πέμπτη. Πρότειναν Παρασκευή στις 10 και θα τον κρατήσουν αν τους πάρετε έως την Τετάρτη.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Πάρτε το οδοντιατρείο έως την Τετάρτη για να επιβεβαιώσετε Παρασκευή στις 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 }

@@ -32,6 +32,7 @@ class HomeRowShell extends StatelessWidget {
     this.actionTrailing = false,
     this.margin = homeMargin,
     this.titleMaxLines = 1,
+    this.alignContentToTop = false,
     this.subtitleMaxLines = 1,
     this.onDismiss,
     this.dismissLabel,
@@ -51,7 +52,7 @@ class HomeRowShell extends StatelessWidget {
   /// Replaces [subtitle] when the line is more than text (a chip, a live preview).
   final Widget? subtitleWidget;
 
-  /// A subtitle that names a problem uses `OmiColors.warning` or `OmiColors.danger`.
+  /// A subtitle that names a failure uses `OmiColors.danger`; delayed or pending states stay neutral.
   final Color? subtitleColor;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -68,8 +69,11 @@ class HomeRowShell extends StatelessWidget {
   /// Space around the card: [homeMargin] on Home, [listMargin] where the list has its own sides.
   final EdgeInsets margin;
 
-  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one.
-  final int titleMaxLines;
+  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one. Null: no cap.
+  final int? titleMaxLines;
+
+  /// Aligns the tile and text at the top so the tile sits beside the first title line.
+  final bool alignContentToTop;
 
   /// A prompt whose subtitle says what to do may wrap to two lines; list rows keep one.
   final int subtitleMaxLines;
@@ -136,6 +140,7 @@ class HomeRowShell extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: contentExtent),
                 child: Row(
+                  crossAxisAlignment: alignContentToTop ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
                     tile,
                     const SizedBox(width: 12),
@@ -149,7 +154,7 @@ class HomeRowShell extends StatelessWidget {
                                   ? Theme.of(context).textTheme.titleMedium?.copyWith(color: OmiColors.onAccent)
                                   : Theme.of(context).textTheme.titleMedium,
                               maxLines: titleMaxLines,
-                              overflow: TextOverflow.ellipsis),
+                              overflow: titleMaxLines == null ? null : TextOverflow.ellipsis),
                           if (line != null) ...[const SizedBox(height: 3), line],
                         ],
                       ),

@@ -1,0 +1,200 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
+	ctx := t.Context()
+	h := queuetest.Open(t, queuetest.Policy())
+	pool, setupErr := pgxpool.New(ctx, h.URL)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	t.Cleanup(pool.Close)
+	q := h.Store
+	s := sessionstore.New(pool, q)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionprivacy.New(pool).Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db := docstoretest.Open(t)
+	uid := "session-integration"
+	owner := db.Raw.Collection("users").Doc(uid)
+	if _, err := owner.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	ops := map[string]int{}
+	codec := crypt.New("0123456789abcdef0123456789abcdef")
+	count := func(path, op string, n int) { ops[path+"/"+op] += n }
+	writer := batchconv.SessionWriter{Docs: db.Store, Codec: codec, Clock: clock.Fixed{T: now}, Count: count}
+	outbox := batchfollow.SessionOutbox{Docs: db.Store, Count: count}
+	scope := func(fn func(queue.Admitting) error) {
+		t.Helper()
+		if err := q.Tenant(ctx, uid, func(sc *queue.Scope) error { return fn(sc.Admitting()) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var chunks []session.Chunk
+	scope(func(a queue.Admitting) error {
+		for i, capture := range []float64{101, 100} {
+			key := session.Key(uid, capture, sha256.Sum256([]byte{byte(i)}))
+			row, _, err := s.Admit(ctx, a, session.Chunk{UID: uid, Key: key, State: session.Pending, Route: session.GPU,
+				CaptureStart: capture, CaptureEnd: capture + 1, Object: session.ObjectRef{URI: "gs://fixture/clip", Generation: 5}})
+			if err != nil {
+				return err
+			}
+			chunks = append(chunks, row)
+		}
+		return s.Publish(ctx, a, chunks[0].SessionID, now, writer)
+	})
+	sid := chunks[0].SessionID
+	leases, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
+	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
+		t.Fatalf("lease order: %+v %v", leases, setupErr)
+	}
+	scope(func(a queue.Admitting) error {
+		finish := func(held sessionstore.Lease, text string) error {
+			granted, err := s.Authorize(ctx, a, held.Chunk.Key, held.Reservation())
+			if err != nil || !granted {
+				t.Fatalf("grant: %v %v", granted, err)
+			}
+			raw, err := json.Marshal(map[string]any{
+				"audio_seconds": 1, "speech_seconds": .5,
+				"words":       []map[string]any{{"word": text, "timestamp": []float64{.25, .75}}},
+				"diarization": map[string]any{"turns": []map[string]any{{"start": .25, "end": .75, "speaker": "SPEAKER_00"}}},
+			})
+			if err != nil {
+				return err
+			}
+			changed, err := s.Settle(ctx, a, held.Chunk.Key, held.Reservation(), session.Result{Payload: raw, SpeechSeconds: .5, Paid: true})
+			if err == nil && !changed {
+				t.Fatal("settlement was lost")
+			}
+			return err
+		}
+		if err := finish(leases[1], "late"); err != nil {
+			return err
+		}
+		if err := s.Summarize(ctx, a, sid, now.Add(20*time.Minute), outbox); err != nil {
+			return err
+		}
+		if ops["summary/write"] != 0 {
+			t.Fatal("summary ran with an unsettled chunk")
+		}
+		if err := finish(leases[0], "early"); err != nil {
+			return err
+		}
+		if err := s.Publish(ctx, a, sid, now, writer); err != nil {
+			return err
+		}
+		if ops["flush/write"] != 0 {
+			t.Fatal("session flushed before debounce")
+		}
+		return s.Publish(ctx, a, sid, now.Add(time.Minute), writer)
+	})
+	doc := owner.Collection("conversations").Doc(sid)
+	snapshot, setupErr := doc.Get(ctx)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	stored := snapshot.Data()
+	raw, setupErr := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	segments, setupErr := codec.Decode(uid, crypt.Transcript{Segments: raw, Compressed: true})
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	var transcript []struct {
+		Text  string  `json:"text"`
+		Start float64 `json:"start"`
+	}
+	encoded, setupErr := json.Marshal(segments)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	if err := json.Unmarshal(encoded, &transcript); err != nil {
+		t.Fatal(err)
+	}
+	if len(transcript) != 2 || !slices.Equal([]string{transcript[0].Text, transcript[1].Text}, []string{"Early", "Late"}) ||
+		transcript[0].Start != .25 || transcript[1].Start != 1.25 {
+		t.Fatalf("capture order or offsets: %+v", transcript)
+	}
+	scope(func(a queue.Admitting) error {
+		if err := s.Summarize(ctx, a, sid, now.Add(9*time.Minute), outbox); err != nil {
+			return err
+		}
+		if ops["summary/write"] != 0 {
+			t.Fatal("summary ran before ten minutes")
+		}
+		for range 2 {
+			if err := s.Summarize(ctx, a, sid, now.Add(11*time.Minute), outbox); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if ops["summary/write"] != 1 || ops["summary/read"] != 3 {
+		t.Fatalf("summary outbox operation count: %v", ops)
+	}
+	t.Logf("session operations for two results, including summary: %v", ops)
+	if _, err := doc.Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	scope(func(a queue.Admitting) error {
+		row := chunks[0]
+		row.CaptureStart, row.CaptureEnd = 103, 104
+		row.Key = session.Key(uid, 103, sha256.Sum256([]byte("three")))
+		var setupErr error
+		if row, _, setupErr = s.Admit(ctx, a, row); setupErr != nil {
+			return setupErr
+		}
+		claims, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
+		if setupErr != nil || len(claims) != 1 {
+			t.Fatalf("late lease: %+v %v", claims, setupErr)
+		}
+		if granted, err := s.Authorize(ctx, a, row.Key, claims[0].Reservation()); err != nil || !granted {
+			t.Fatalf("late grant: %v %v", granted, err)
+		}
+		raw := []byte(`{"audio_seconds":1,"speech_seconds":0.5,"words":[{"word":"three","timestamp":[0,0.5]}]}`)
+		if _, err := s.Settle(ctx, a, row.Key, claims[0].Reservation(), session.Result{Payload: raw, SpeechSeconds: .5}); err != nil {
+			return err
+		}
+		if err := s.Publish(ctx, a, sid, now.Add(time.Minute), writer); err != nil {
+			return err
+		}
+		row.CaptureStart, row.CaptureEnd = 104, 105
+		row.Key = session.Key(uid, 104, sha256.Sum256([]byte("four")))
+		_, _, setupErr = s.Admit(ctx, a, row)
+		if !errors.Is(setupErr, session.ErrDeleted) {
+			t.Fatalf("late upload recreated deleted session: %v", setupErr)
+		}
+		return nil
+	})
+	if db.Exists(t, "users/"+uid+"/conversations/"+sid) {
+		t.Fatal("conversation was recreated")
+	}
+}

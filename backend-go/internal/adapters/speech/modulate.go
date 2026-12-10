@@ -4,6 +4,7 @@ package speech
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -67,9 +68,35 @@ func NewModulate(cfg Config) (*Modulate, error) {
 		endpoint: origin.String(), key: cfg.ManagedKey, docs: cfg.Docs, codec: crypt.New(cfg.EncryptionSecret),
 		http: &http.Client{
 			Timeout:       300 * time.Second,
+			Transport:     modulateTransport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
+}
+
+// Close releases this client's idle connections. The transport is private, so
+// this does not touch http.DefaultTransport.
+func (m *Modulate) Close() {
+	if m != nil && m.http != nil {
+		m.http.CloseIdleConnections()
+	}
+}
+
+func modulateTransport() *http.Transport {
+	return &http.Transport{
+		Proxy: nil,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConns:          2,
+		MaxIdleConnsPerHost:   2,
+		ForceAttemptHTTP2:     true,
+	}
 }
 
 // Request carries normalized WAV or FLAC and a language fallback. Callers resolve

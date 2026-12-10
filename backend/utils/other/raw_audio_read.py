@@ -258,6 +258,7 @@ def raw_chunks_for_listing(
     list_raw=list_packs,
     source_metadata=False,
     memo=None,
+    on_archive_error=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
@@ -284,6 +285,8 @@ def raw_chunks_for_listing(
     except Exception:
         if require_archive or include_raw:
             raise
+        if on_archive_error is not None:
+            on_archive_error()
         log_failure('other')
         return []
 

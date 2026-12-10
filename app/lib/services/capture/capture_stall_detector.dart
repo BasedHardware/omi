@@ -6,6 +6,8 @@
 // 15, 2026-12-04).
 // No timer, no BLE read, no request: a stall is only ever judged at an existing event.
 
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
 
 /// What one inventory refresh knows about the two queues. Built from in-memory WALs only.
@@ -19,7 +21,41 @@ class CaptureStallSnapshot {
     required this.devicePendingSeconds,
     required this.deviceOffsets,
     this.deviceDownloadFractions = const {},
-  });
+  }) : _ownedMaps = false;
+
+  const CaptureStallSnapshot._owned({
+    required this.phonePendingSeconds,
+    required this.phoneWalStates,
+    required this.hasNetwork,
+    required this.connectedDeviceId,
+    required this.devicePendingSeconds,
+    required this.deviceOffsets,
+    required this.deviceDownloadFractions,
+  }) : _ownedMaps = true;
+
+  static const _missStateTokens = <String>[
+    'miss:0',
+    'miss:1',
+    'miss:2',
+    'miss:3',
+    'miss:4',
+    'miss:5',
+    'miss:6',
+    'miss:7',
+    'miss:8',
+    'miss:9',
+    'miss:10',
+  ];
+
+  /// Interned `status:retryCount` state token avoiding per-WAL string allocation for `miss:<n>`.
+  static String walStateToken(String statusName, int retryCount) {
+    if (statusName == 'miss' && retryCount >= 0 && retryCount < _missStateTokens.length) {
+      return _missStateTokens[retryCount];
+    }
+    return '$statusName:$retryCount';
+  }
+
+  final bool _ownedMaps;
 
   /// Kept audio waiting to upload from the phone (`_isUploadStallCandidate` WALs).
   final int phonePendingSeconds;
@@ -311,7 +347,9 @@ class CaptureStallDetector {
     _previousHadNetwork = snapshot.hasNetwork;
     _previousPhoneBelowFloor = phoneBelowFloor;
     if (phoneProgressAt.isAfter(now)) phoneProgressAt = now; // a clock set ahead never fires early
-    _previousPhone = Map.of(snapshot.phoneWalStates);
+    _previousPhone = snapshot._ownedMaps
+        ? snapshot.phoneWalStates
+        : (snapshot.phoneWalStates.isEmpty ? const {} : Map.of(snapshot.phoneWalStates));
     final phoneStalledFor = now.difference(phoneProgressAt);
     final phoneFired = !phoneBelowFloor && snapshot.hasNetwork && phoneStalledFor >= stallWindow;
 
@@ -338,8 +376,12 @@ class CaptureStallDetector {
     if (deviceProgressAt.isAfter(now)) deviceProgressAt = now;
     if (deviceId != null) {
       _previousDevicePending = snapshot.devicePendingSeconds;
-      _previousOffsets = Map.of(snapshot.deviceOffsets);
-      _previousFractions = Map.of(snapshot.deviceDownloadFractions);
+      _previousOffsets = snapshot._ownedMaps
+          ? snapshot.deviceOffsets
+          : (snapshot.deviceOffsets.isEmpty ? const {} : Map.of(snapshot.deviceOffsets));
+      _previousFractions = snapshot._ownedMaps
+          ? snapshot.deviceDownloadFractions
+          : (snapshot.deviceDownloadFractions.isEmpty ? const {} : Map.of(snapshot.deviceDownloadFractions));
     }
     final deviceStalledFor = now.difference(deviceProgressAt);
     final deviceFired = deviceId != null && !deviceBelowFloor && deviceStalledFor >= stallWindow;
@@ -392,7 +434,7 @@ class CaptureStallDetector {
   /// (uploaded, retired, deleted), is movement. A WAL that only appeared is new audio, not progress.
   bool _phoneMoved(Map<String, String> current) {
     final previous = _previousPhone;
-    if (previous == null) return false;
+    if (previous == null || identical(previous, current)) return false;
     for (final entry in previous.entries) {
       final now = current[entry.key];
       if (now == null || now != entry.value) return true;
@@ -420,5 +462,116 @@ class CaptureStallDetector {
       }
     }
     return false;
+  }
+}
+
+/// Stateful [CaptureStallSnapshot] builder that memoizes the immutable `phoneWalStates`
+/// map across refreshes when the eligible queue is unchanged, interns common `miss:<n>`
+/// tokens, and gathers connected-device metrics in a single pass.
+class CaptureStallSnapshotBuilder<T> {
+  CaptureStallSnapshotBuilder({
+    required String Function(T) idOf,
+    required Object Function(T) statusOf,
+    required String Function(T) statusNameOf,
+    required int Function(T) retryCountOf,
+    required bool Function(T, String) isOnConnectedDevice,
+    required int Function(T) secondsOf,
+    required String Function(T) deviceSlotOf,
+    required int Function(T) storageOffsetOf,
+    required double? Function(T) downloadFractionOf,
+  })  : _idOf = idOf,
+        _statusOf = statusOf,
+        _statusNameOf = statusNameOf,
+        _retryCountOf = retryCountOf,
+        _isOnConnectedDevice = isOnConnectedDevice,
+        _secondsOf = secondsOf,
+        _deviceSlotOf = deviceSlotOf,
+        _storageOffsetOf = storageOffsetOf,
+        _downloadFractionOf = downloadFractionOf;
+
+  final String Function(T) _idOf;
+  final Object Function(T) _statusOf;
+  final String Function(T) _statusNameOf;
+  final int Function(T) _retryCountOf;
+  final bool Function(T, String) _isOnConnectedDevice;
+  final int Function(T) _secondsOf;
+  final String Function(T) _deviceSlotOf;
+  final int Function(T) _storageOffsetOf;
+  final double? Function(T) _downloadFractionOf;
+
+  List<(String, Object, int)>? _phoneInput;
+  Map<String, String>? _phoneStates;
+
+  void clear() {
+    _phoneInput = null;
+    _phoneStates = null;
+  }
+
+  Map<String, String> _buildPhoneStates(List<T> items) {
+    if (items.isEmpty) {
+      _phoneInput = null;
+      return _phoneStates = const {};
+    }
+    final prev = _phoneInput;
+    final cached = _phoneStates;
+    if (prev != null && cached != null && prev.length == items.length) {
+      var same = true;
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        final p = prev[i];
+        if (p.$1 != _idOf(item) || p.$2 != _statusOf(item) || p.$3 != _retryCountOf(item)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return cached;
+    }
+    final states = HashMap<String, String>();
+    final input = List<(String, Object, int)>.generate(
+      items.length,
+      (i) {
+        final item = items[i];
+        final id = _idOf(item);
+        final status = _statusOf(item);
+        final retryCount = _retryCountOf(item);
+        states[id] = CaptureStallSnapshot.walStateToken(_statusNameOf(item), retryCount);
+        return (id, status, retryCount);
+      },
+      growable: false,
+    );
+    _phoneInput = input;
+    return _phoneStates = states;
+  }
+
+  CaptureStallSnapshot build({
+    required List<T> phoneItems,
+    required int phonePendingSeconds,
+    required bool hasNetwork,
+    required String? connectedDeviceId,
+    required Iterable<T> missingItems,
+  }) {
+    var devicePendingSeconds = 0;
+    Map<String, int>? deviceOffsets;
+    Map<String, double>? deviceDownloadFractions;
+    if (connectedDeviceId != null) {
+      for (final item in missingItems) {
+        if (!_isOnConnectedDevice(item, connectedDeviceId)) continue;
+        final seconds = _secondsOf(item);
+        if (seconds > 0) devicePendingSeconds += seconds;
+        final slot = _deviceSlotOf(item);
+        (deviceOffsets ??= {})[slot] = _storageOffsetOf(item);
+        final fraction = _downloadFractionOf(item);
+        if (fraction != null) (deviceDownloadFractions ??= {})[slot] = fraction;
+      }
+    }
+    return CaptureStallSnapshot._owned(
+      phonePendingSeconds: phonePendingSeconds,
+      phoneWalStates: _buildPhoneStates(phoneItems),
+      hasNetwork: hasNetwork,
+      connectedDeviceId: connectedDeviceId,
+      devicePendingSeconds: devicePendingSeconds,
+      deviceOffsets: deviceOffsets ?? const {},
+      deviceDownloadFractions: deviceDownloadFractions ?? const {},
+    );
   }
 }

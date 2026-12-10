@@ -8404,6 +8404,14 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Uji coba gratis Anda berlaku hingga $date. Anda tidak membayar apa pun sebelum itu.';
+  }
+
+  @override
+  String get keepMyTrial => 'Pertahankan Uji Coba';
+
+  @override
   String get ifYouCancel => 'Jika Anda membatalkan:';
 
   @override
@@ -9062,6 +9070,17 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Menunggu sinkronisasi';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Unggah otomatis nonaktif';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Unggah otomatis nonaktif karena Anda memakai penyedia transkripsi sendiri. “Sinkronkan” mengirim rekaman ini ke Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Unggah otomatis nonaktif karena “Sinkronisasi otomatis” dimatikan. “Sinkronkan” mengirim rekaman ini ke Omi.';
 
   @override
   String get syncStatusRetrying => 'Gagal diproses — mencoba lagi';
@@ -15208,6 +15227,9 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Paket Omi Anda tidak dimulai. Perbarui kartu Anda untuk mengaktifkannya.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Perbarui kartu untuk mendapatkan kembali $plan';
   }
@@ -15827,6 +15849,15 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingConnected => 'Terhubung';
 
   @override
+  String get pairingClosedCheckLight => 'Tidak ada lampu? Tekan tombol sekali untuk menyalakannya.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Masih tidak ada lampu? Isi daya beberapa menit.';
+
+  @override
+  String get pairingClosedCheckNear => 'Dekatkan perangkat Anda ke ponsel, lalu coba lagi.';
+
+  @override
   String get pairingPickerClosed => 'Jendela pemasangan ditutup.';
 
   @override
@@ -16011,7 +16042,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get homeLockedSubtitle => 'Tersimpan aman · buka kunci untuk membaca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Tersimpan aman hingga kuota Anda direset';
+  String get homeLockedSubtitleNoPlans => 'Tersimpan aman · upgrade paket untuk memprosesnya';
 
   @override
   String get homeTakingLonger => 'Memakan waktu lebih lama dari biasanya';
@@ -16415,6 +16446,18 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Menunggu pemrosesan';
+
+  @override
+  String get heldAudioWaitingStatus => 'Menunggu pemrosesan';
+
+  @override
+  String get heldAudioKeptNotice => 'Tersimpan di ponsel Anda. Server kami menyimpannya selama 60 hari.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade untuk memproses sekarang';
+
+  @override
   String get cloudHeldAudioBody => 'Proses Sekarang menggunakan menit bulan ini, dimulai dari rekaman terbaru.';
 
   @override
@@ -16437,16 +16480,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Diproses gratis setelah menit Anda diperbarui pada $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Diproses gratis setelah $date';
   }
 
   @override
@@ -16697,6 +16732,267 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Dekatkan perangkat, atau pastikan baterainya terisi';
 
   @override
+  String get yourDaysTitle => 'Hari-harimu';
+
+  @override
+  String get yourDaysPreviousWeek => 'Minggu sebelumnya';
+
+  @override
+  String get yourDaysNextWeek => 'Minggu berikutnya';
+
+  @override
+  String get yourDaysPreviousMonth => 'Bulan sebelumnya';
+
+  @override
+  String get yourDaysNextMonth => 'Bulan berikutnya';
+
+  @override
+  String get yourDaysLoadFailed => 'Tidak dapat memuat hari-harimu';
+
+  @override
+  String get yourDaysCountsPartial => 'Beberapa percakapan mungkin tidak termasuk dalam hitungan ini';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Tanya Tentang Minggu Ini';
+
+  @override
+  String get yourDaysTodaySoFar => 'Hari ini sejauh ini';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'ringkasan malam ini pukul $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Belum ada ringkasan';
+
+  @override
+  String get yourDaysWriteRecap => 'Tulis Ringkasan';
+
+  @override
+  String get yourDaysWriting => 'Menulis…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Tidak ada rekaman';
+
+  @override
+  String get yourDaysLight => 'Sedikit';
+
+  @override
+  String get yourDaysBusy => 'Banyak';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count hari',
+      one: '1 hari',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Ringkas Hari-Hari Ini';
+
+  @override
+  String get yourDaysAsk => 'Tanya Tentang Hari-Hari Ini';
+
+  @override
+  String get yourDaysSeeConversations => 'Lihat Percakapan';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Buat ringkasan hari-hariku ($range): apa yang terjadi, apa yang saya putuskan, dan apa yang masih belum selesai.';
+  }
+
+  @override
+  String get activityLogTitle => 'Log aktivitas';
+
+  @override
+  String get activityLogChangesTitle => 'Perubahan yang dilakukan Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Riwayat pemrosesan';
+
+  @override
+  String get activityLogHistoryEmpty => 'Tidak ada yang bisa ditampilkan';
+
+  @override
+  String get activityLogAllChanges => 'Semua perubahan';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Merapikan $count orang',
+      one: 'Merapikan 1 orang',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Memperbarui $count kenangan',
+      one: 'Memperbarui 1 kenangan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Memperbarui $count tugas',
+      one: 'Memperbarui 1 tugas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Memperbaiki $count ejaan',
+      one: 'Memperbaiki 1 ejaan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Memperbarui $count percakapan',
+      one: 'Memperbarui 1 percakapan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Melakukan $count perubahan',
+      one: 'Melakukan 1 perubahan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Rekaman · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream merapikan $count orang',
+      one: 'Dream merapikan 1 orang',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream melakukan $count perubahan',
+      one: 'Dream melakukan 1 perubahan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rekaman hanya di ponsel ini',
+      one: '1 rekaman hanya di ponsel ini',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Kirim sebelum $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Ketuk untuk mencoba lagi';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Perekaman dijeda';
+
+  @override
+  String get phoneOnlySheetTitle => 'Hanya di ponsel ini';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi dapat mentranskripsikan audio hingga usia 60 hari.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count hari tersisa',
+      one: '1 hari tersisa',
+      zero: 'Hari terakhir',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transkripsikan Semua';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transkripsikan Keduanya';
+
+  @override
+  String get phoneOnlyRemindLater => 'Ingatkan Saya dalam 3 Hari';
+
+  @override
+  String get phoneOnlySaveAudio => 'Simpan audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Simpan Semua';
+
+  @override
+  String get phoneOnlySaveFailed => 'Gagal menyimpan audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Terlalu lama untuk ditranskripsi';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Ringkas minggu ini';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Ringkas hari-hari ini';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count lainnya',
+      one: '+1 lainnya',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Hubungkan Omi ke agen AI Anda';
 
   @override
@@ -16848,4 +17144,31 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Anda bilang kemangi mulai layu. Ingatkan untuk menyiramnya?';
+
+  @override
+  String get homeListeningHintMessage => 'Bicara seperti biasa. Ringkasan muncul beberapa menit setelah Anda selesai.';
+
+  @override
+  String get homeSampleConversationTitle => 'Hari pertama Anda dengan Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Contoh';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Klinik gigi perlu memindahkan jadwal pembersihan gigi Anda hari Kamis. Mereka menawarkan Jumat pukul 10 dan akan menahannya jika Anda menelepon balik sebelum Rabu.';
+
+  @override
+  String get homeSampleConversationTask => 'Telepon klinik gigi sebelum Rabu untuk konfirmasi Jumat pukul 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Halo, ini dari klinik gigi. Kami perlu memindahkan jadwal pembersihan gigi Anda hari Kamis.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Jumat mungkin bisa. Saya cek dulu dan telepon balik.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 }

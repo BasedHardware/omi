@@ -8477,6 +8477,14 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Tatagal ang iyong libreng trial hanggang $date. Wala kang babayaran bago iyon.';
+  }
+
+  @override
+  String get keepMyTrial => 'Panatilihin ang Trial';
+
+  @override
   String get ifYouCancel => 'Kung magcancel ka:';
 
   @override
@@ -9141,6 +9149,17 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Naghihintay na mag-sync';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Naka-off ang awtomatikong pag-upload';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Naka-off ang awtomatikong pag-upload dahil gumagamit ka ng sarili mong transcription provider. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Naka-off ang awtomatikong pag-upload dahil naka-off ang “Awtomatikong pag-sync”. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
 
   @override
   String get syncStatusRetrying => 'Hindi naproseso — sinusubukang muli';
@@ -15315,6 +15334,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'I-update ang card para maibalik ang $plan';
   }
@@ -15942,6 +15964,15 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingConnected => 'Nakakonekta';
 
   @override
+  String get pairingClosedCheckLight => 'Walang ilaw? Pindutin nang isang beses ang button para buksan ito.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Wala pa ring ilaw? I-charge ito nang ilang minuto.';
+
+  @override
+  String get pairingClosedCheckNear => 'Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.';
+
+  @override
   String get pairingPickerClosed => 'Isinara ang window ng pagpapares.';
 
   @override
@@ -16127,7 +16158,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ligtas na nakaimbak · i-unlock para basahin';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ligtas na nakatago hanggang sa mag-reset ang iyong allowance';
+  String get homeLockedSubtitleNoPlans => 'Ligtas na naka-imbak · I-upgrade para i-process';
 
   @override
   String get homeTakingLonger => 'Mas matagal kaysa karaniwan';
@@ -16532,6 +16563,19 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Naghihintay na iproseso';
+
+  @override
+  String get heldAudioWaitingStatus => 'Naghihintay na iproseso';
+
+  @override
+  String get heldAudioKeptNotice =>
+      'Naka-save sa iyong telepono. Pinapanatili ito ng mga server namin sa loob ng 60 araw.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Mag-upgrade para iproseso ngayon';
+
+  @override
   String get cloudHeldAudioBody => 'Gumagamit ng minutes ngayong buwan ang Iproseso Ngayon; pinakabago muna.';
 
   @override
@@ -16554,16 +16598,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Walang naghihintay iproseso';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Naghihintay mag-renew ang minutes mo';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Ipoproseso nang libre pagkatapos ng $date';
   }
 
   @override
@@ -16814,6 +16850,267 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Ilapit ito, o tingnan kung nakacharge ito';
 
   @override
+  String get yourDaysTitle => 'Mga araw mo';
+
+  @override
+  String get yourDaysPreviousWeek => 'Nakaraang linggo';
+
+  @override
+  String get yourDaysNextWeek => 'Susunod na linggo';
+
+  @override
+  String get yourDaysPreviousMonth => 'Nakaraang buwan';
+
+  @override
+  String get yourDaysNextMonth => 'Susunod na buwan';
+
+  @override
+  String get yourDaysLoadFailed => 'Hindi ma-load ang mga araw mo';
+
+  @override
+  String get yourDaysCountsPartial => 'Maaaring hindi kasama ang ilang pag-uusap sa mga bilang na ito';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Magtanong Tungkol sa Linggong Ito';
+
+  @override
+  String get yourDaysTodaySoFar => 'Ngayong araw sa ngayon';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'buod ngayong gabi sa $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Wala pang buod';
+
+  @override
+  String get yourDaysWriteRecap => 'Sumulat ng Buod';
+
+  @override
+  String get yourDaysWriting => 'Sinusulat…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Walang naitala';
+
+  @override
+  String get yourDaysLight => 'Konti';
+
+  @override
+  String get yourDaysBusy => 'Marami';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count araw',
+      one: '1 araw',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Ibuod ang Mga Araw na Ito';
+
+  @override
+  String get yourDaysAsk => 'Magtanong Tungkol sa Mga Ito';
+
+  @override
+  String get yourDaysSeeConversations => 'Tingnan ang Mga Pag-uusap';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Ibuod ang mga araw ko ($range): ano ang nangyari, ano ang napagdesisyunan ko, at ano ang hindi pa natatapos.';
+  }
+
+  @override
+  String get activityLogTitle => 'Log ng aktibidad';
+
+  @override
+  String get activityLogChangesTitle => 'Mga pagbabagong ginawa ni Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Kasaysayan ng pagproseso';
+
+  @override
+  String get activityLogHistoryEmpty => 'Walang maipapakita';
+
+  @override
+  String get activityLogAllChanges => 'Lahat ng pagbabago';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Inayos ang $count tao',
+      one: 'Inayos ang 1 tao',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Na-update ang $count alaala',
+      one: 'Na-update ang 1 alaala',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Na-update ang $count gawain',
+      one: 'Na-update ang 1 gawain',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Naitama ang $count pagbaybay',
+      one: 'Naitama ang 1 pagbaybay',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Na-update ang $count pag-uusap',
+      one: 'Na-update ang 1 pag-uusap',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Gumawa ng $count pagbabago',
+      one: 'Gumawa ng 1 pagbabago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Pagre-record · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Inayos ni Dream ang $count tao',
+      one: 'Inayos ni Dream ang 1 tao',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Gumawa si Dream ng $count pagbabago',
+      one: 'Gumawa si Dream ng 1 pagbabago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pag-record na nasa teleponong ito lamang',
+      one: '1 pag-record na nasa teleponong ito lamang',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Ipadala bago ang $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'I-tap para subukang muli';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Naka-pause ang pag-record';
+
+  @override
+  String get phoneOnlySheetTitle => 'Nasa teleponong ito lamang';
+
+  @override
+  String get phoneOnlySheetBody => 'Kaya ng Omi i-transcribe ang audio na may edad hanggang 60 araw.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count araw na lang',
+      one: '1 araw na lang',
+      zero: 'Huling araw',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'I-transcribe ang Lahat';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'I-transcribe ang Dalawa';
+
+  @override
+  String get phoneOnlyRemindLater => 'Ipaalala sa Akin sa Loob ng 3 Araw';
+
+  @override
+  String get phoneOnlySaveAudio => 'I-save ang audio';
+
+  @override
+  String get phoneOnlySaveAll => 'I-save ang Lahat';
+
+  @override
+  String get phoneOnlySaveFailed => 'Nabigo ang pagsave ng audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Masyadong luma upang i-transcribe';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Buodin ang linggong ito';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Buodin ang mga araw na ito';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count pa',
+      one: '+1 pa',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Ikonekta ang Omi sa mga AI agent mo';
 
   @override
@@ -16970,4 +17267,33 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sabi mo nalalanta ang basil. I-remind kitang diligan ito?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ang unang araw mo kasama ang Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Halimbawa';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Kailangang ilipat ng dental clinic ang paglilinis ng ngipin mo sa Huwebes. Inalok nila ang Biyernes ng 10 at itatabi nila ito kung tatawag ka ulit bago mag-Miyerkules.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 }

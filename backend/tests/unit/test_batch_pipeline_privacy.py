@@ -145,6 +145,14 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
     blob.delete.assert_called_once_with(if_generation_match=42)
 
 
+def test_completion_ttl_targets_the_production_database(monkeypatch):
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    assert all('/databases/omi-uc1/' in resource for resource in ttl_resources('based-hardware'))
+    assert all('/databases/(default)/' in resource for resource in ttl_resources('based-hardware-dev'))
+    with pytest.raises(ValueError, match='requires a named Firestore database'):
+        ttl_resources('based-hardware', '(default)')
+
+
 def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities():
     resources = ttl_resources('demo-synthetic', 'synthetic-db')
     assert len(resources) == len(set(resources)) == 19
@@ -308,7 +316,7 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
 
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
-    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)

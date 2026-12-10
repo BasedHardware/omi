@@ -44,9 +44,14 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.stage_timings import StageTimings
-from utils.executors import admission_executor, db_executor, run_blocking, sync_executor
+from utils.executors import admission_executor, create_task_with_read_origin, db_executor, run_blocking, sync_executor
 
 logger = logging.getLogger(__name__)
+
+# Constant Firestore read origins for the worker's own loops (closed set, never ids). Task creation
+# copies the context, so their reads stop recording 'unset'; run_blocking hands them on to threads.
+LANE_READ_ORIGIN = 'task:batch_worker_lane'
+MAINTENANCE_READ_ORIGIN = 'task:batch_worker_maintenance'
 
 # Set per lane task: a cycle that claimed leases is not an empty queue, even
 # when every lease was deferred (allowance-exhausted owners), so it must not
@@ -214,11 +219,13 @@ class Pump:
         relaying = asyncio.create_task(relay())
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        maintaining = asyncio.create_task(self._maintain_loop(halt))
+        maintaining = create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN)
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
         lanes = [
-            asyncio.create_task(self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0))
+            create_task_with_read_origin(
+                self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0), origin=LANE_READ_ORIGIN
+            )
             for index in range(self.flights)
         ]
         try:
@@ -839,7 +846,7 @@ class Pump:
                             # The HPA sizes on worker_flight: idle-only release must not buy a GPU.
                             (
                                 'worker_flight_deep'
-                                if all(v.item.priority == Priority.DEEP for v in leases)
+                                if all(v.item.priority >= Priority.DEEP for v in leases)
                                 else 'worker_flight'
                             ),
                             sync_executor,

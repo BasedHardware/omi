@@ -225,6 +225,14 @@ class WalRetentionRisk {
   final int blockedCount;
 
   final String reason;
+
+  /// The reason [maxRetainedCaptureWalCount] raises. It is a warning only: no frame is refused for it.
+  static const countCapReason = 'count_cap';
+
+  /// True when this risk can refuse new audio (disk reserve, unknown free space), so the disk must be
+  /// freed now. The count cap never refuses a frame: under it audio stays durably admitted and a
+  /// parked uplink (locked_uplink_park) keeps uploading only in its bursts.
+  bool get refusesAudio => reason != countCapReason;
 }
 
 /// The capture manifest is immutable per conversation, so claiming one for a
@@ -281,6 +289,35 @@ bool walCoveredByTranscript(Wal wal, List<(int, int)> transcriptSpans, int conve
   }
   return unionStart <= start + walTranscriptPauseToleranceSeconds &&
       unionEnd >= end - walTranscriptPauseToleranceSeconds;
+}
+
+/// Strict zero-tolerance coverage check for sole-copy live `onDeviceOnly` WALs (SCA-7508).
+/// Uses unrounded double-precision [exactTranscriptSpans] anchored on the phone clock so
+/// outward integer rounding (`floor`/`ceil`) can never hide sub-second or multi-second gaps.
+@visibleForTesting
+bool walStrictlyCoveredByTranscript(Wal wal, List<(double, double)> exactTranscriptSpans) {
+  final framesPerSecond = wal.codec.getFramesPerSecond();
+  if (wal.seconds <= 0 ||
+      (wal.totalFrames > 0 &&
+          (framesPerSecond <= 0 ||
+              wal.totalFrames % framesPerSecond != 0 ||
+              wal.totalFrames ~/ framesPerSecond != wal.seconds))) {
+    return false;
+  }
+  final start = wal.timerStart.toDouble(), end = (wal.timerStart + wal.seconds).toDouble();
+  final spans = [
+    for (final span in exactTranscriptSpans)
+      if (span.$1.isFinite && span.$2.isFinite && span.$2 > span.$1) span,
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  final first = spans.indexWhere((span) => span.$2 > start);
+  if (first < 0 || spans[first].$1 > start) return false;
+  var unionEnd = spans[first].$2;
+  for (final span in spans.skip(first + 1)) {
+    if (unionEnd >= end) break;
+    if (span.$1 > unionEnd) return false;
+    if (span.$2 > unionEnd) unionEnd = span.$2;
+  }
+  return unionEnd >= end;
 }
 
 /// Where a saved transcript starts on the phone's clock, from when its live segments last arrived:

@@ -15705,6 +15705,18 @@ abstract class AppLocalizations {
   /// **'Your plan will remain active until {date}. After that, you\'ll be moved to the free version with limited features.'**
   String cancelBillingPeriodInfo(String date);
 
+  /// Cancel flow, last step, while the subscription is still in its free trial: when the trial ends and that nothing is charged before then
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial runs until {date}. You pay nothing before then.'**
+  String cancelTrialNotice(String date);
+
+  /// Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial
+  ///
+  /// In en, this message translates to:
+  /// **'Keep My Trial'**
+  String get keepMyTrial;
+
   /// Header for consequences list
   ///
   /// In en, this message translates to:
@@ -16874,6 +16886,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Waiting to sync'**
   String get syncStatusWaiting;
+
+  /// Offline Sync row status for a recording on the phone that is not uploaded by itself because automatic upload is off. Replaces Waiting to sync.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic upload off'**
+  String get syncStatusAutoUploadOff;
+
+  /// One line on Offline Sync and On the Way when recordings stay on the phone because a third-party transcription provider is selected. Sync is the existing Sync button.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.'**
+  String get autoUploadOffCustomStt;
+
+  /// One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.'**
+  String get autoUploadOffAutoSync;
 
   /// No description provided for @syncStatusRetrying.
   ///
@@ -26817,6 +26847,12 @@ abstract class AppLocalizations {
   /// **'Update it, or get {plan} back for {price} a month'**
   String paymentDeclinedMonthlyMessage(String plan, String price);
 
+  /// Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi plan did not start. Update your card to turn it on.'**
+  String get trialChargeDeclinedMessage;
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:
@@ -27861,6 +27897,24 @@ abstract class AppLocalizations {
   /// **'Connected'**
   String get pairingConnected;
 
+  /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
+  ///
+  /// In en, this message translates to:
+  /// **'No light? Press the button once to turn it on.'**
+  String get pairingClosedCheckLight;
+
+  /// Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery.
+  ///
+  /// In en, this message translates to:
+  /// **'Still no light? Charge it for a few minutes.'**
+  String get pairingClosedCheckCharge;
+
+  /// Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold your device next to your phone, then try again.'**
+  String get pairingClosedCheckNear;
+
   /// Status on the pairing screen after the user closed the system accessory picker without choosing a device.
   ///
   /// In en, this message translates to:
@@ -28155,10 +28209,10 @@ abstract class AppLocalizations {
   /// **'Kept safe · unlock to read'**
   String get homeLockedSubtitle;
 
-  /// Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button).
+  /// Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'.
   ///
   /// In en, this message translates to:
-  /// **'Kept safe until your allowance resets'**
+  /// **'Kept safe · upgrade to process'**
   String get homeLockedSubtitleNoPlans;
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
@@ -28839,6 +28893,30 @@ abstract class AppLocalizations {
   /// **'{duration} waiting'**
   String cloudHeldAudioTitle(String duration);
 
+  /// Heading for a recording (or set of recordings) already uploaded on the free plan that has not been processed yet, on a conversation's Summary tab and on On the Way.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to process'**
+  String get heldAudioWaitingTitle;
+
+  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording is uploaded but not processed yet. No date is promised.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to process'**
+  String get heldAudioWaitingStatus;
+
+  /// One line under a waiting recording: the phone keeps its own copy, and the server keeps the unprocessed upload for 60 days. 'it' is the waiting audio. Keep the number and 'days' together (non-breaking space).
+  ///
+  /// In en, this message translates to:
+  /// **'Saved on your phone. Our servers keep it 60 days.'**
+  String get heldAudioKeptNotice;
+
+  /// Button (or trailing row label) when Upgrade is the only way offered: upgrading the plan processes the waiting audio right away. Keep it short; it is a compact button.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade to process now'**
+  String get heldAudioUpgradeToProcess;
+
   /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
   ///
   /// In en, this message translates to:
@@ -28875,23 +28953,11 @@ abstract class AppLocalizations {
   /// **'Nothing is waiting to process'**
   String get heldProcessNothingWaiting;
 
-  /// On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting for your minutes to renew'**
-  String get onTheWayCloudHeldTitle;
-
   /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
   ///
   /// In en, this message translates to:
   /// **'Processes free after your minutes renew on {date}'**
   String cloudHeldAudioStatus(String date);
-
-  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.
-  ///
-  /// In en, this message translates to:
-  /// **'Processes free after {date}'**
-  String heldProcessesFreeAfter(String date);
 
   /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
   ///
@@ -29307,6 +29373,318 @@ abstract class AppLocalizations {
   /// **'Bring it close, or check that it\'s charged'**
   String get deviceLinkNotNearbyHint;
 
+  /// Title of the calendar page opened from Home's calendar button: the user's days, as recaps by week and a heat map by month.
+  ///
+  /// In en, this message translates to:
+  /// **'Your days'**
+  String get yourDaysTitle;
+
+  /// Screen-reader label of the back arrow that shows the previous week in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous week'**
+  String get yourDaysPreviousWeek;
+
+  /// Screen-reader label of the forward arrow that shows the next week in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Next week'**
+  String get yourDaysNextWeek;
+
+  /// Screen-reader label of the back arrow that shows the previous month in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous month'**
+  String get yourDaysPreviousMonth;
+
+  /// Screen-reader label of the forward arrow that shows the next month in Your days.
+  ///
+  /// In en, this message translates to:
+  /// **'Next month'**
+  String get yourDaysNextMonth;
+
+  /// Error shown when Your days could not load the week's recaps or the month's conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your days'**
+  String get yourDaysLoadFailed;
+
+  /// Quiet notice above the month heat map when the server returned only part of the month's conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Some conversations may be missing from these counts'**
+  String get yourDaysCountsPartial;
+
+  /// Button at the bottom of the week view that opens chat scoped to the days of the shown week. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask About This Week'**
+  String get yourDaysAskAboutWeek;
+
+  /// Title of today's card in the week view before today's recap exists.
+  ///
+  /// In en, this message translates to:
+  /// **'Today so far'**
+  String get yourDaysTodaySoFar;
+
+  /// Second half of today's card subtitle, after the conversation count: when the nightly recap is written. {time} is a clock time like '10 PM'.
+  ///
+  /// In en, this message translates to:
+  /// **'recap tonight at {time}'**
+  String yourDaysRecapTonight(String time);
+
+  /// Subtitle of a past day's card in the week view that has conversations but no recap.
+  ///
+  /// In en, this message translates to:
+  /// **'No recap yet'**
+  String get yourDaysNoRecapYet;
+
+  /// Button on a past day's card that asks Omi to write that day's recap now. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Write Recap'**
+  String get yourDaysWriteRecap;
+
+  /// Shown on a day's card while its recap is being written. Uses a single ellipsis character.
+  ///
+  /// In en, this message translates to:
+  /// **'Writing…'**
+  String get yourDaysWriting;
+
+  /// A day's card in the week view when nothing was recorded that day.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing recorded'**
+  String get yourDaysNothingRecorded;
+
+  /// Left end of the month heat map legend: lightly filled days had few conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get yourDaysLight;
+
+  /// Right end of the month heat map legend: strongly filled days had many conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Busy'**
+  String get yourDaysBusy;
+
+  /// How many days the selection in the month view covers, shown before the conversation count.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 day} other{{count} days}}'**
+  String yourDaysDayCount(int count);
+
+  /// Primary button under a selection of days in the month view: opens chat with a prefilled request to summarize those days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize These Days'**
+  String get yourDaysSummarize;
+
+  /// Button under a selection of days in the month view: opens chat scoped to those days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask About Them'**
+  String get yourDaysAsk;
+
+  /// Button under a selection of days in the month view: lists the conversations from those days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'See Conversations'**
+  String get yourDaysSeeConversations;
+
+  /// Chat message prefilled (not sent) when the user taps Summarize These Days. {range} is a date or date range like 'Nov 20 – Nov 22'. Written as the user speaking to Omi.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize my days ({range}): what happened, what I decided, and what\'s still open.'**
+  String yourDaysSummarizePrompt(String range);
+
+  /// Name of the Settings row and page listing what Omi changed on its own and its processing history. Keep sentence case: the product name is exactly 'Activity log'.
+  ///
+  /// In en, this message translates to:
+  /// **'Activity log'**
+  String get activityLogTitle;
+
+  /// Section header in the Activity log above the changes Omi made on its own (merging people, fixing spellings).
+  ///
+  /// In en, this message translates to:
+  /// **'Changes Omi made'**
+  String get activityLogChangesTitle;
+
+  /// Section header in the Activity log above the history of recordings Omi processed, including ones that failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing history'**
+  String get activityLogHistoryTitle;
+
+  /// Shown under Processing history in the Activity log when there is no history to list.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to show'**
+  String get activityLogHistoryEmpty;
+
+  /// Last row of the Changes Omi made section: opens the full list of changes.
+  ///
+  /// In en, this message translates to:
+  /// **'All changes'**
+  String get activityLogAllChanges;
+
+  /// Activity log row title for one pass in which Omi cleaned up the user's people list (merged or dismissed people).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Tidied up 1 person} other{Tidied up {count} people}}'**
+  String activityLogTidiedPeople(int count);
+
+  /// Activity log row title for one pass in which Omi updated, merged or retired memories.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Updated 1 memory} other{Updated {count} memories}}'**
+  String activityLogChangedMemories(int count);
+
+  /// Activity log row title for one pass in which Omi closed or merged tasks.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Updated 1 task} other{Updated {count} tasks}}'**
+  String activityLogChangedTasks(int count);
+
+  /// Activity log row title for one pass in which Omi corrected how words or names were spelled in transcripts.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Fixed 1 spelling} other{Fixed {count} spellings}}'**
+  String activityLogFixedTerms(int count);
+
+  /// Activity log row title for one pass in which Omi retitled or updated conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Updated 1 conversation} other{Updated {count} conversations}}'**
+  String activityLogChangedConversations(int count);
+
+  /// Activity log row title for one pass of other changes Omi made on its own.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Made 1 change} other{Made {count} changes}}'**
+  String activityLogMadeChanges(int count);
+
+  /// Title of an untitled conversation in a day's Conversations list. {time} is the clock time it started, like '2:05 PM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording · {time}'**
+  String dayPageRecordingAt(String time);
+
+  /// One-line note on a day's recap page when Omi's nightly cleanup (called Dream) merged or dismissed people that day. Followed by a Review link.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Dream tidied up 1 person} other{Dream tidied up {count} people}}'**
+  String dayPageDreamPeople(int count);
+
+  /// One-line note on a day's recap page when Omi's nightly cleanup (called Dream) changed things that day. Followed by a Review link.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Dream made 1 change} other{Dream made {count} changes}}'**
+  String dayPageDreamChanges(int count);
+
+  /// Title of the Home alert card for recordings the user kept on the phone that have not been transcribed yet.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording only on this phone} other{{count} recordings only on this phone}}'**
+  String phoneOnlyCardTitle(int count);
+
+  /// Second line of the Home alert card: the date after which the oldest recording kept on the phone can no longer be transcribed. {date} is like 'Dec 18'.
+  ///
+  /// In en, this message translates to:
+  /// **'Send before {date}'**
+  String phoneOnlySendBefore(String date);
+
+  /// Second line of the Home alert card when sending a recording kept on the phone failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to try again'**
+  String get phoneOnlyTapToTryAgain;
+
+  /// Second line of the Home alert card when the phone is out of storage and recording stopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording paused'**
+  String get phoneOnlyRecordingPaused;
+
+  /// Title of the sheet listing recordings kept only on this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Only on this phone'**
+  String get phoneOnlySheetTitle;
+
+  /// Explanation at the top of the sheet listing recordings kept only on this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can transcribe audio up to 60 days old.'**
+  String get phoneOnlySheetBody;
+
+  /// Under each recording kept on the phone: days left before it is too old to transcribe (60-day limit).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Last day} =1{1 day left} other{{count} days left}}'**
+  String phoneOnlyDaysLeft(int count);
+
+  /// Primary button in the sheet: sends every recording kept on the phone to be transcribed. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribe All'**
+  String get phoneOnlyTranscribeAll;
+
+  /// Primary button in the sheet when exactly two recordings are kept on the phone. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribe Both'**
+  String get phoneOnlyTranscribeBoth;
+
+  /// Button in the sheet that hides the Home alert card for 3 days. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Remind Me in 3 Days'**
+  String get phoneOnlyRemindLater;
+
+  /// Accessibility label of the save (download) icon on one recording kept only on this phone. Saves the recording's audio as a WAV file through the system share sheet (Save to Files on iOS).
+  ///
+  /// In en, this message translates to:
+  /// **'Save audio'**
+  String get phoneOnlySaveAudio;
+
+  /// Button (Title Case) under Transcribe All in the 'Only on this phone' sheet: saves the audio of every listed recording as WAV files in one system share sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Save All'**
+  String get phoneOnlySaveAll;
+
+  /// Error toast when building or sharing the WAV file for a recording kept only on this phone fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save the audio.'**
+  String get phoneOnlySaveFailed;
+
+  /// Status line of a recording kept only on this phone that is 60 or more days old: the server no longer transcribes it, so it can only be saved or deleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Too old to transcribe'**
+  String get phoneOnlyTooOld;
+
+  /// Text already typed in the chat input when the user taps 'Ask About This Week' on Your days (the weekly calendar). The user can send it as is or edit it first. A request to the assistant, sentence case.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize this week'**
+  String get yourDaysAskWeekDraft;
+
+  /// Text already typed in the chat input when the user selects several days on the Your days month calendar and taps 'Ask About Them'. The user can send it as is or edit it first. A request to the assistant, sentence case.
+  ///
+  /// In en, this message translates to:
+  /// **'Summarize these days'**
+  String get yourDaysAskDaysDraft;
+
+  /// Short suffix on an Activity log row that previews the first of several automatic changes (for example 'Fraxel → Fraxtal +3 more'). {count} is how many other changes the row holds.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{+1 more} other{+{count} more}}'**
+  String activityLogMoreChanges(int count);
+
   /// Onboarding heading introducing the option to connect Omi with a personal AI agent.
   ///
   /// In en, this message translates to:
@@ -29600,6 +29978,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You said the basil was wilting. Want a watering reminder?'**
   String get onboardingAgentExample47;
+
+  /// One line under Home's Listening row while an Omi is listening and the account has no conversations yet: when the result appears
+  ///
+  /// In en, this message translates to:
+  /// **'Talk as usual. A summary appears a few minutes after you finish.'**
+  String get homeListeningHintMessage;
+
+  /// Title of the sample conversation Home shows a new account before it has any conversation. The app draws it; it is not a real recording.
+  ///
+  /// In en, this message translates to:
+  /// **'Your first day with Omi'**
+  String get homeSampleConversationTitle;
+
+  /// Small label on Home's sample conversation row and page, so it is never mistaken for the owner's own recording. One short word.
+  ///
+  /// In en, this message translates to:
+  /// **'Sample'**
+  String get homeSampleConversationLabel;
+
+  /// Summary of the sample conversation: a short phone call from a dental office about moving an appointment. Shows what a real summary reads like. Generic places only, no names or brands.
+  ///
+  /// In en, this message translates to:
+  /// **'The dental office needs to move your Thursday cleaning. They offered Friday at 10 and will hold it if you call back by Wednesday.'**
+  String get homeSampleConversationSummary;
+
+  /// The one example task from the sample conversation, as Omi would write it from the call.
+  ///
+  /// In en, this message translates to:
+  /// **'Call the dental office by Wednesday to confirm Friday at 10'**
+  String get homeSampleConversationTask;
+
+  /// First line of the sample conversation's 3-line transcript: the dental office calls the owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Hi, it\'s the dental office. We need to move your Thursday cleaning.'**
+  String get homeSampleConversationLine1;
+
+  /// Second line of the sample transcript, said by the owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Friday could work. Let me check and call you back.'**
+  String get homeSampleConversationLine2;
+
+  /// Third line of the sample transcript, said by the dental office.
+  ///
+  /// In en, this message translates to:
+  /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
+  String get homeSampleConversationLine3;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

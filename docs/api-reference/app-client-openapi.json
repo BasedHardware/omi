@@ -3863,6 +3863,17 @@
       },
       "AppSubscriptionResponse": {
         "properties": {
+          "has_cancellable_subscription": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Cancellable Subscription"
+          },
           "subscription": {
             "anyOf": [
               {
@@ -19635,6 +19646,18 @@
             "title": "Apps Results",
             "type": "array"
           },
+          "arrival_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival At"
+          },
           "calendar_event_id": {
             "anyOf": [
               {
@@ -19656,6 +19679,17 @@
               }
             ],
             "title": "Call Platform"
+          },
+          "clock": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock"
           },
           "finished_at": {
             "anyOf": [
@@ -19761,6 +19795,18 @@
             "default": false,
             "title": "Truncated",
             "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           }
         },
         "required": [
@@ -21685,6 +21731,12 @@
       },
       "ImportJobResponse": {
         "properties": {
+          "cancellation_pending": {
+            "default": false,
+            "description": "Cancellation accepted; worker has not yet acknowledged its final counters",
+            "title": "Cancellation Pending",
+            "type": "boolean"
+          },
           "conversations_created": {
             "anyOf": [
               {
@@ -26887,8 +26939,17 @@
         "type": "object"
       },
       "PaymentIssue": {
-        "description": "A paid plan whose renewal charge failed and can still be paid.\n\nSet only while the stored Stripe subscription is past_due or unpaid with an\nopen invoice. The fix is a Stripe-hosted page the client opens through\nPOST /v1/payments/customer-portal; this response carries no payment URL.",
+        "description": "A paid plan whose charge failed and can still be paid.\n\n``renewal_declined``: a renewal charge failed; set while the stored Stripe subscription is\npast_due or unpaid with an open invoice. ``trial_charge_declined``: the first charge after a\nfree trial failed; set only while the subscription is past_due and Stripe still retries that\ninvoice. The fix is a Stripe-hosted page the client opens through\nPOST /v1/payments/customer-portal; this response carries no payment URL.",
         "properties": {
+          "kind": {
+            "default": "renewal_declined",
+            "enum": [
+              "renewal_declined",
+              "trial_charge_declined"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "monthly_switch": {
             "anyOf": [
               {
@@ -27134,6 +27195,52 @@
           "days_remaining"
         ],
         "title": "PaymentUpgradeSubscriptionResponse",
+        "type": "object"
+      },
+      "PaywallDeclineOfferResponse": {
+        "description": "The arm for a reader who just backed out of the yearly checkout; no ``arm`` means not in the test\n(the shipped monthly sheet, no exposure). ``trial_days`` comes with ``long_trial``; ``new_owner_offer``\nwith ``first_year_199`` (an expired window there means the shipped monthly sheet).",
+        "properties": {
+          "arm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arm"
+          },
+          "experiment": {
+            "title": "Experiment",
+            "type": "string"
+          },
+          "new_owner_offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewOwnerOfferResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trial_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Days"
+          }
+        },
+        "required": [
+          "experiment"
+        ],
+        "title": "PaywallDeclineOfferResponse",
         "type": "object"
       },
       "PaywallStatusResponse": {
@@ -34760,6 +34867,18 @@
             "title": "Apps Results",
             "type": "array"
           },
+          "arrival_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival At"
+          },
           "calendar_event_id": {
             "anyOf": [
               {
@@ -34781,6 +34900,17 @@
               }
             ],
             "title": "Call Platform"
+          },
+          "clock": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock"
           },
           "finished_at": {
             "anyOf": [
@@ -34873,6 +35003,18 @@
           },
           "structured": {
             "$ref": "#/components/schemas/SimpleStructured"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           }
         },
         "required": [
@@ -52819,7 +52961,7 @@
     },
     "/v1/conversations": {
       "get": {
-        "description": "List responses may omit detail-only fields such as transcript_segments. Clients should treat omitted transcript_segments as unknown/not loaded, not as an empty transcript. Large accounts can outrun the request budget; such responses return a partial newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831).",
+        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Large accounts can outrun the request budget; such responses return a partial newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831).",
         "operationId": "get_conversations_v1_conversations_get",
         "parameters": [
           {
@@ -72546,6 +72688,113 @@
         "summary": "Payment Issue Monthly Switch Endpoint"
       }
     },
+    "/v1/payments/paywall-decline-offer": {
+      "post": {
+        "description": "Asked once the reader is back from the yearly checkout without buying (utils.paywall_decline_offer).\nThe only place a reader is assigned an arm; for ``first_year_199`` it opens their own new-owner window.",
+        "operationId": "paywall_decline_offer_endpoint_v1_payments_paywall_decline_offer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Build",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-App-Build"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaywallDeclineOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Paywall Decline Offer Endpoint"
+      }
+    },
     "/v1/payments/play/purchases": {
       "post": {
         "description": "Verify a Google Play purchase token, bind it to this account and grant Omi Pro once Google says it is paid.",
@@ -86375,9 +86624,19 @@
         ]
       },
       "post": {
-        "description": "Opt-in for training data program. User's request will be reviewed.",
+        "description": "Opt-in for training data program. User's request will be reviewed.\n\nPrivate cloud sync is only turned on when the client passes enable_cloud_sync=true after the user agreed to it.",
         "operationId": "set_training_data_opt_in_status_v1_users_training_data_opt_in_post",
         "parameters": [
+          {
+            "in": "query",
+            "name": "enable_cloud_sync",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Enable Cloud Sync",
+              "type": "boolean"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

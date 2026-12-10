@@ -75,10 +75,15 @@ class RecordingWedgeMonitor extends CaptureWedgeMonitor {
   int connected = 0;
   final List<bool> endedIntentionally = [];
   final List<bool> transcriptExpected = [];
+  final List<bool> audioPausesInSilence = [];
   @override
   void setTranscriptExpected(int handle, bool expected) => transcriptExpected.add(expected);
   @override
-  int onCaptureSessionConnected({required String deviceId, required String source}) => ++connected;
+  int onCaptureSessionConnected({required String deviceId, required String source, bool audioPausesInSilence = false}) {
+    this.audioPausesInSilence.add(audioPausesInSilence);
+    return ++connected;
+  }
+
   @override
   void onCaptureSessionEnded(int handle, {required int binaryBytesSent, bool intentional = false}) {
     endedIntentionally.add(intentional);
@@ -750,6 +755,34 @@ void main() {
       monitor.dispose();
     }
   });
+
+  for (final (firmware, pauses) in [('3.0.21', true), ('3.0.17', false)]) {
+    test('a CV1 on firmware $firmware opens its wedge session with audioPausesInSilence $pauses', () async {
+      final monitor = RecordingWedgeMonitor();
+      final world = await CaptureReplayWorld.boot(
+          tempDir: directory,
+          pendantCodec: BleAudioCodec.opus,
+          initialPrefs: {'uid': 'owner'},
+          captureWedgeMonitor: monitor);
+      world.deviceConnection = ScriptedDeviceConnection();
+      try {
+        await world.controller.streamDeviceRecording(
+            device: BtDevice(
+                id: 'omi',
+                name: 'Omi',
+                type: DeviceType.omi,
+                rssi: -40,
+                modelNumber: 'Omi CV 1',
+                firmwareRevision: firmware));
+        await world.settle();
+        expect(monitor.audioPausesInSilence, isNotEmpty);
+        expect(monitor.audioPausesInSilence.toSet(), {pauses});
+      } finally {
+        await world.dispose();
+        monitor.dispose();
+      }
+    });
+  }
 
   test('phone-only overflow wins over an unexpired Standard batch authorization', () async {
     final previous = OnDeviceTranscriptionController.instance;

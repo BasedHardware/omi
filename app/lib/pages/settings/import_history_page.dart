@@ -110,6 +110,12 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   Timer? _pollTimer;
   final Set<String> _cancellingJobs = {};
   int _jobReadGeneration = 0;
+  bool _refreshing = false;
+  final Map<String, int> _settlementReads = {};
+  static const _maxSettlementReads = 20; // One minute, then explicit Refresh.
+
+  bool get _needsPolling => _jobs
+      .any((job) => job.isProcessing || (job.isCancelling && (_settlementReads[job.jobId] ?? 0) < _maxSettlementReads));
 
   @override
   void initState() {
@@ -125,13 +131,15 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   }
 
   Future<void> _loadJobs() async {
+    if (_jobs.isNotEmpty) return _retrySettlement();
+    final generation = ++_jobReadGeneration;
     setState(() {
       _isLoading = true;
       _loadFailed = false;
     });
     try {
       final jobs = await widget.loadJobs();
-      if (mounted) {
+      if (mounted && generation == _jobReadGeneration) {
         setState(() {
           _jobs = jobs;
           _isLoading = false;
@@ -140,7 +148,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       }
     } catch (e) {
       Logger.debug('Error loading import jobs: $e');
-      if (mounted) {
+      if (mounted && generation == _jobReadGeneration) {
         setState(() {
           _isLoading = false;
           _loadFailed = true;
@@ -151,33 +159,42 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
 
   void _startPollingIfNeeded() {
     _pollTimer?.cancel();
-
-    // Check if any jobs are still processing
-    final hasProcessingJobs = _jobs.any((job) => job.isProcessing);
-
-    if (hasProcessingJobs) {
+    if (_needsPolling) {
       _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+        if (_refreshing) return;
+        for (final job in _jobs.where((job) => job.isCancelling)) {
+          _settlementReads.update(job.jobId, (count) => count + 1, ifAbsent: () => 1);
+        }
         _refreshJobs();
       });
     }
   }
 
-  Future<void> _refreshJobs() async {
+  Future<bool> _refreshJobs({bool showError = false}) async {
+    if (_refreshing) return false;
+    _refreshing = true;
     final generation = ++_jobReadGeneration;
     try {
       final jobs = await widget.loadJobs();
-      if (mounted && generation == _jobReadGeneration) {
-        setState(() => _jobs = jobs);
-
-        // Stop polling if no more processing jobs
-        final hasProcessingJobs = jobs.any((job) => job.isProcessing);
-        if (!hasProcessingJobs) {
-          _pollTimer?.cancel();
-        }
-      }
+      if (!mounted || generation != _jobReadGeneration) return false;
+      setState(() => _jobs = jobs);
+      return true;
     } catch (e) {
       Logger.debug('Error refreshing jobs: $e');
+      if (mounted && showError) {
+        OmiFeedback.error(context, context.l10n.couldNotRefreshConversations,
+            actionLabel: context.l10n.retry, onAction: () => _retrySettlement());
+      }
+      return false;
+    } finally {
+      _refreshing = false;
+      if (mounted) _startPollingIfNeeded();
     }
+  }
+
+  Future<void> _retrySettlement() async {
+    _settlementReads.clear();
+    await _refreshJobs(showError: true);
   }
 
   Future<void> _cancelJob(ImportJobResponse job) async {
@@ -193,8 +210,8 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
         setState(() => _jobs = [for (final current in _jobs) current.jobId == job.jobId ? cancelled : current]);
       } else {
         // A 409 can mean the worker finished first. Refresh before deciding it failed.
-        await _refreshJobs();
-        if (mounted && _jobs.any((current) => current.jobId == job.jobId && current.isProcessing)) {
+        final refreshed = await _refreshJobs();
+        if (mounted && (!refreshed || _jobs.any((current) => current.jobId == job.jobId && current.isProcessing))) {
           OmiFeedback.error(
             context,
             context.l10n.somethingWentWrong,
@@ -523,7 +540,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     switch (job.status) {
       case ImportJobStatus.pending:
         statusIcon = FontAwesomeIcons.hourglass;
-        statusColor = OmiColors.warning;
+        statusColor = OmiColors.textSecondary;
         statusText = context.l10n.statusPending;
         break;
       case ImportJobStatus.processing:
@@ -544,7 +561,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       case ImportJobStatus.cancelled:
         statusIcon = FontAwesomeIcons.ban;
         statusColor = OmiColors.textTertiary;
-        statusText = context.l10n.cancelled;
+        statusText = job.isCancelling ? context.l10n.cancelling : context.l10n.cancelled;
         break;
     }
 
@@ -579,7 +596,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
               ),
               const SizedBox(width: OmiSpacing.xs),
               // Status icon (don't show for completed)
-              if (job.isProcessing)
+              if (job.isProcessing || job.isCancelling)
                 _RotatingSyncIcon(color: statusColor, size: 18)
               else if (job.status != ImportJobStatus.completed)
                 FaIcon(statusIcon, color: statusColor, size: 18),
@@ -598,6 +615,12 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                   ],
                 ),
               ),
+              if (job.isCancelling)
+                TextButton(
+                  key: ValueKey('refresh_import_${job.jobId}'),
+                  onPressed: _retrySettlement,
+                  child: Text(context.l10n.refresh),
+                ),
               if (job.isProcessing)
                 TextButton(
                   key: ValueKey('cancel_import_${job.jobId}'),

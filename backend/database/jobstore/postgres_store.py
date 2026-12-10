@@ -178,8 +178,10 @@ class PostgresTransaction:
         row = self.store.first_pending_in(self.conn, owner_key)
         return self._locked_query_row(*row) if row else None
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [self._locked_query_row(*row) for row in self.store.pending_page_in(self.conn, owner_key, limit)]
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return [
+            self._locked_query_row(*row) for row in self.store.pending_page_in(self.conn, owner_key, limit, after=after)
+        ]
 
     def first_ready_pending(self, owner_key: str) -> dict | None:
         """The owner's earliest-captured pending row that already has a result (bounded head wait)."""
@@ -284,15 +286,18 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         with self._read_conn() as conn:
             rows = conn.execute(
                 "SELECT key FROM jobs WHERE namespace=%s AND state='allowance_held' "
+                "AND (%s::float8 IS NULL OR capture_at < %s) "
                 "AND (%s::text IS NULL OR owner_key=%s) "
                 "AND (%s::float8 IS NULL OR (capture_at, key COLLATE \"C\") > (%s, %s)) "
                 'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
                 (
                     self.namespace,
+                    before,
+                    before,
                     owner_key,
                     owner_key,
                     after[0] if after else None,
@@ -428,15 +433,21 @@ class PostgresStore:
             ).fetchall()
         return next((enqueued_at for enqueued_at, doc in rows if is_admissible_ready(doc, now)), None)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
         """Overflow-stamped unattempted ready jobs with ``overflow_due_at`` <= ``now``, oldest first, as on Firestore."""
+        cursor = 'AND ((doc->>\'overflow_due_at\')::float8, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.namespace, now, *after) if after is not None else (self.namespace, now)
         with self._read_conn() as conn:
             rows = conn.execute(
-                "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
-                "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
-                "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
-                "ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s",
-                (self.namespace, now, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
+                sql()
+                .SQL(
+                    "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
+                    "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
+                    "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
+                    "{}ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s"
+                )
+                .format(sql().SQL(cursor)),
+                (*params, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
             ).fetchall()
         return [row[0] for row in rows]
 
@@ -569,7 +580,7 @@ class PostgresStore:
     def control_candidates(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
     ) -> list[str]:
-        if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+        if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
             raise ValueError('bounded priority and pool required')
         p, at = f'p{priority}', f'p{priority}_{pool}_at'
         with self._read_conn() as conn:
@@ -846,12 +857,18 @@ class PostgresStore:
             (self.namespace, owner_key),
         ).fetchone()
 
-    def pending_page_in(self, conn: Any, owner_key: str, limit: int) -> list[tuple[str, dict]]:
-        """``first_pending_in``'s rows, at most ``limit`` (capped at 160)."""
+    def pending_page_in(self, conn: Any, owner_key: str, limit: int, *, after=None) -> list[tuple[str, dict]]:
+        """Capture-ordered pending rows strictly after the cursor, at most 160."""
+        cursor = 'AND (capture_at, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.namespace, owner_key, *after) if after is not None else (self.namespace, owner_key)
         return conn.execute(
-            'SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending '
-            'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
-            (self.namespace, owner_key, max(1, min(limit, 160))),
+            sql()
+            .SQL(
+                'SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending {}'
+                'ORDER BY capture_at, key COLLATE "C" LIMIT %s'
+            )
+            .format(sql().SQL(cursor)),
+            (*params, max(1, min(limit, 160))),
         ).fetchall()
 
     def write_doc(self, conn: Any, table: str, key: str, value: dict) -> None:
@@ -882,7 +899,7 @@ class PostgresStore:
             )
 
     def service_frontier_in(self, conn: Any, priority: int) -> float:
-        if priority not in (0, 1, 2):
+        if priority not in (0, 1, 2, 3):
             raise ValueError('bounded priority required')
         psycopg_sql = sql()
         query = psycopg_sql.SQL('SELECT max({}) FROM control WHERE namespace = %s').format(

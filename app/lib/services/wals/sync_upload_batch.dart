@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
@@ -28,17 +31,6 @@ bool _batchHasRoom(int batchFiles, int batchSeconds, Wal next) =>
     batchFiles == 0 ||
     (batchFiles < syncUploadBatchMaxFiles && batchSeconds + next.seconds <= _syncUploadBatchAudioSeconds);
 
-List<Wal> _takeWithinBudget(Iterable<Wal> wals) {
-  final batch = <Wal>[];
-  var seconds = 0;
-  for (final wal in wals) {
-    if (!_batchHasRoom(batch.length, seconds, wal)) break;
-    batch.add(wal);
-    seconds += wal.seconds;
-  }
-  return batch;
-}
-
 const _captureEvidenceHeaderMaxBytes = 4096;
 
 bool _isAsciiHexDigit(int c) =>
@@ -61,12 +53,13 @@ bool _isValidCaptureClaimRoot(String root) {
   return true;
 }
 
-/// Exact zero-allocation equivalent of `RegExp(r'^[A-Za-z0-9_.\-]{1,255}$')`.
-bool _isValidCaptureClaimName(String name) {
-  final len = name.length;
-  if (len == 0 || len > 255) return false;
-  for (var i = 0; i < len; i++) {
-    final c = name.codeUnitAt(i);
+/// Exact zero-allocation equivalent of `RegExp(r'^[A-Za-z0-9_.\-]{1,255}$')`
+/// applied to `s.substring(start)` without allocating a substring.
+bool _isValidCaptureClaimNameSlice(String s, int start) {
+  final len = s.length - start;
+  if (len <= 0 || len > 255) return false;
+  for (var i = start; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
     final ok = (c >= 0x61 && c <= 0x7A) || // a-z
         (c >= 0x30 && c <= 0x39) || // 0-9
         c == 0x5F || // _
@@ -78,16 +71,26 @@ bool _isValidCaptureClaimName(String name) {
   return true;
 }
 
+int _lastSlashIndex(String s) {
+  for (var i = s.length - 1; i >= 0; i--) {
+    if (s.codeUnitAt(i) == 0x2F) return i;
+  }
+  return -1;
+}
+
 String _walUploadFileName(Wal wal) {
   final filePath = wal.filePath;
   if (filePath != null && filePath.isNotEmpty) {
-    final slash = filePath.lastIndexOf('/');
+    final slash = _lastSlashIndex(filePath);
     return slash < 0 ? filePath : filePath.substring(slash + 1);
   }
   return wal.getFileName();
 }
 
-bool _legacyCaptureClaimable(Wal wal, String name) {
+@visibleForTesting
+String walUploadFileName(Wal wal) => _walUploadFileName(wal);
+
+bool _legacyCaptureClaimableMeta(Wal wal) {
   final root = wal.captureRoot;
   final start = wal.sourceFrameStart;
   final epoch = wal.sourceClockEpoch;
@@ -100,9 +103,11 @@ bool _legacyCaptureClaimable(Wal wal, String name) {
       wal.sampleRate > 0 &&
       wal.channel == 1 &&
       (wal.codec.isOpusSupported() || wal.codec == BleAudioCodec.pcm16) &&
-      _isValidCaptureClaimRoot(root) &&
-      _isValidCaptureClaimName(name);
+      _isValidCaptureClaimRoot(root);
 }
+
+bool _legacyCaptureClaimable(Wal wal, String name) =>
+    _legacyCaptureClaimableMeta(wal) && _isValidCaptureClaimNameSlice(name, 0);
 
 Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
   if (!_legacyCaptureClaimable(wal, name)) return null;
@@ -118,7 +123,14 @@ Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
   };
 }
 
-bool captureEvidenceWalClaimable(Wal wal) => _legacyCaptureClaimable(wal, _walUploadFileName(wal));
+bool captureEvidenceWalClaimable(Wal wal) {
+  if (!_legacyCaptureClaimableMeta(wal)) return false;
+  final filePath = wal.filePath;
+  if (filePath != null && filePath.isNotEmpty) {
+    return _isValidCaptureClaimNameSlice(filePath, _lastSlashIndex(filePath) + 1);
+  }
+  return _isValidCaptureClaimNameSlice(wal.getFileName(), 0);
+}
 
 Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   final legacy = _legacyCaptureClaim(wal, name);
@@ -126,7 +138,7 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
       wal.fileSha256 == null ||
       wal.totalFrames <= 0 ||
       wal.channel != 1 ||
-      !_isValidCaptureClaimName(name)) {
+      !_isValidCaptureClaimNameSlice(name, 0)) {
     return legacy;
   }
   final ring = wal.ringPosition;
@@ -158,13 +170,61 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
 
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
 
-// The sync endpoint assigns one source per multipart request, including recovered id-less files.
-bool _isPhoneMicrophoneUpload(Wal wal) {
-  final name = _walUploadFileName(wal).toLowerCase();
-  return name.contains('phonemic') || name.contains('omibatchphone');
+const _mobileStandardBatchPrefix = 'audio_omimobilebatch';
+
+bool _startsWithAsciiAt(String s, int start, String prefix) {
+  final pLen = prefix.length;
+  if (s.length - start < pLen) return false;
+  for (var i = 0; i < pLen; i++) {
+    if (s.codeUnitAt(start + i) != prefix.codeUnitAt(i)) return false;
+  }
+  return true;
 }
 
-bool isMobileStandardBatchWal(Wal wal) => _walUploadFileName(wal).startsWith('audio_omimobilebatch');
+bool _containsAsciiIgnoreCase(String s, int start, String lowerNeedle) {
+  final nLen = lowerNeedle.length;
+  final limit = s.length - nLen;
+  if (limit < start) return false;
+  final first = lowerNeedle.codeUnitAt(0);
+  for (var i = start; i <= limit; i++) {
+    if ((s.codeUnitAt(i) | 0x20) != first) continue;
+    var matched = true;
+    for (var j = 1; j < nLen; j++) {
+      if ((s.codeUnitAt(i + j) | 0x20) != lowerNeedle.codeUnitAt(j)) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+// The sync endpoint assigns one source per multipart request, including recovered id-less files.
+bool _isPhoneMicrophoneUpload(Wal wal) {
+  final filePath = wal.filePath;
+  final String name;
+  final int start;
+  if (filePath != null && filePath.isNotEmpty) {
+    name = filePath;
+    start = _lastSlashIndex(filePath) + 1;
+  } else {
+    name = wal.getFileName();
+    start = 0;
+  }
+  return _containsAsciiIgnoreCase(name, start, 'phonemic') || _containsAsciiIgnoreCase(name, start, 'omibatchphone');
+}
+
+@visibleForTesting
+bool isPhoneMicrophoneUpload(Wal wal) => _isPhoneMicrophoneUpload(wal);
+
+bool isMobileStandardBatchWal(Wal wal) {
+  final filePath = wal.filePath;
+  if (filePath != null && filePath.isNotEmpty) {
+    return _startsWithAsciiAt(filePath, _lastSlashIndex(filePath) + 1, _mobileStandardBatchPrefix);
+  }
+  return _startsWithAsciiAt(wal.getFileName(), 0, _mobileStandardBatchPrefix);
+}
 
 double _syncWalAudioStart(Wal wal) {
   if (captureEvidenceWalClaimable(wal) || isMobileStandardBatchWal(wal)) {
@@ -204,11 +264,28 @@ String? captureEvidenceUploadHeader(List<Wal> wals, List<File> files) {
   }
   final claims = <Map<String, dynamic>>[];
   for (var i = 0; i < wals.length; i++) {
-    final claim = _captureEvidenceClaim(wals[i], files[i].uri.pathSegments.last);
+    final claim = _captureEvidenceClaim(wals[i], WalCoverageWaits.basename(files[i].path));
     if (claim == null) return null;
     claims.add(claim);
   }
   return _encodeCaptureEvidenceClaims(claims);
+}
+
+bool _sameDouble(double? a, double? b) =>
+    (a == b && (a == null || a != 0.0 || a.isNegative == b!.isNegative)) ||
+    (a != null && b != null && a.isNaN && b.isNaN);
+
+bool _sameWalLocation(Wal a, Wal b) {
+  final ga = a.geolocation;
+  final gb = b.geolocation;
+  if (identical(ga, gb)) return true;
+  if (ga == null || gb == null) return false;
+  if (!_sameDouble(ga.latitude, gb.latitude) || !_sameDouble(ga.longitude, gb.longitude)) return false;
+  final ta = ga.time;
+  final tb = gb.time;
+  if (identical(ta, tb)) return true;
+  if (ta == null || tb == null) return false;
+  return ta.microsecondsSinceEpoch == tb.microsecondsSinceEpoch;
 }
 
 String? _walLocationBatchKey(Wal wal) {
@@ -221,8 +298,51 @@ String? _walLocationBatchKey(Wal wal) {
 /// recording session, batch family and location — exactly the tuple
 /// [nextSyncUploadBatch] groups a batch by. The drain's per-recording share
 /// cap counts batches with this key.
-String recordingGroupKey(Wal wal) =>
-    '${wal.conversationId}|${wal.recordingSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
+///
+/// The drain asks for this key for every pending WAL on every batch turn, so
+/// it is memoized per WAL and recomputed whenever any input changed.
+String recordingGroupKey(Wal wal) {
+  final filePath = wal.filePath;
+  final geolocation = wal.geolocation;
+  final memo = _recordingGroupKeys[wal];
+  if (memo != null && memo.matches(wal, filePath, geolocation)) return memo.key;
+  final key =
+      '${wal.conversationId}|${wal.recordingSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
+  // Without a file path the batch family comes from the WAL's generated name; keep that uncached.
+  if (filePath != null && filePath.isNotEmpty) {
+    _recordingGroupKeys[wal] = _RecordingGroupKeyMemo(wal, filePath, geolocation, key);
+  }
+  return key;
+}
+
+final _recordingGroupKeys = Expando<_RecordingGroupKeyMemo>('recordingGroupKey');
+
+class _RecordingGroupKeyMemo {
+  _RecordingGroupKeyMemo(Wal wal, this.filePath, this.geolocation, this.key)
+      : conversationId = wal.conversationId,
+        recordingSessionId = wal.recordingSessionId,
+        latitude = geolocation?.latitude,
+        longitude = geolocation?.longitude,
+        timeMicros = geolocation?.time?.microsecondsSinceEpoch;
+
+  final String? conversationId;
+  final String? recordingSessionId;
+  final String filePath;
+  final Geolocation? geolocation;
+  final double? latitude;
+  final double? longitude;
+  final int? timeMicros;
+  final String key;
+
+  bool matches(Wal wal, String? currentPath, Geolocation? currentGeolocation) =>
+      currentPath == filePath &&
+      wal.conversationId == conversationId &&
+      wal.recordingSessionId == recordingSessionId &&
+      identical(currentGeolocation, geolocation) &&
+      currentGeolocation?.latitude == latitude &&
+      currentGeolocation?.longitude == longitude &&
+      currentGeolocation?.time?.microsecondsSinceEpoch == timeMicros;
+}
 
 /// Legacy WALs without a session ID can share a conversation with unrelated
 /// audio. The upload gate paces those by the individual submitted file names.
@@ -312,6 +432,33 @@ Map<Wal, String> recordingGroupKeysForTargets(List<Wal> allWals, Iterable<Wal> t
   return keys;
 }
 
+/// Single-WAL equivalent of `recordingGroupKeysForTargets(allWals, [target])[target]!`
+/// without allocating a full map across every pending WAL when no group is deferred.
+String recordingGroupKeyForTarget(List<Wal> allWals, Wal target) {
+  if (target.conversationId != null || target.recordingSessionId != null) {
+    return recordingGroupKey(target);
+  }
+  final device = target.device;
+  final run = <Wal>[
+    for (final wal in allWals)
+      if (wal.conversationId == null && wal.recordingSessionId == null && wal.device == device) wal,
+  ];
+  if (run.isEmpty) return 'device-run|$device|${target.timerStart}';
+  run.sort((a, b) => a.timerStart.compareTo(b.timerStart));
+  var runStart = run.first.timerStart;
+  var runEnd = run.first.timerStart + run.first.seconds;
+  for (final wal in run) {
+    if (wal.timerStart > runEnd + _deviceRunGapToleranceSeconds) {
+      runStart = wal.timerStart;
+      runEnd = wal.timerStart + wal.seconds;
+    } else if (wal.timerStart + wal.seconds > runEnd) {
+      runEnd = wal.timerStart + wal.seconds;
+    }
+    if (identical(wal, target)) return 'device-run|$device|$runStart';
+  }
+  return 'device-run|$device|${target.timerStart}';
+}
+
 /// Batches one recording may consume before a drain with other recordings
 /// waiting moves on to them (36 × 300s = 3h of audio). Oldest-first ordering
 /// is kept for the server's backfill deadline, but a pathological recording
@@ -338,7 +485,7 @@ const drainRecordingShareWindowSeconds = 24 * 3600;
 /// prefixes to the existing bounded End wait and late-tail repair while uploading the audio normally.
 void clearEndTagForUncommittedPrefix(Wal closing, Iterable<Wal> indexed) {
   final path = closing.filePath;
-  if (path == null || EndCheckpointUploads.endIdFor([path]) == null) return;
+  if (path == null || EndCheckpointUploads.endIdForPath(path) == null) return;
   if (!hasCommittedEndPrefix(closing, indexed)) EndCheckpointUploads.forget(path);
 }
 
@@ -368,57 +515,96 @@ bool hasCommittedEndPrefix(Wal closing, Iterable<Wal> indexed) {
 /// history newest-first starved exactly the recordings with the least recovery
 /// time left; oldest-first makes every interruption cost the newest audio,
 /// which has the most slack, instead.
+int _compareSyncPriority(
+  Wal a,
+  WalCaptureTimeClass aClass,
+  int aIndex,
+  Wal b,
+  WalCaptureTimeClass bClass,
+  int bIndex,
+) {
+  if (aClass != bClass) return aClass.index.compareTo(bClass.index);
+  final byStart =
+      aClass == WalCaptureTimeClass.live ? b.timerStart.compareTo(a.timerStart) : a.timerStart.compareTo(b.timerStart);
+  return byStart != 0 ? byStart : aIndex.compareTo(bIndex);
+}
+
 List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Function(Wal)? holdLabel}) {
-  final indexed = [for (var i = 0; i < pending.length; i++) (pending[i], i)]..sort((a, b) {
-      final aClass = walCaptureTimeClass(a.$1, nowSeconds);
-      final bClass = walCaptureTimeClass(b.$1, nowSeconds);
-      if (aClass != bClass) return aClass.index.compareTo(bClass.index);
-      final aLive = aClass == WalCaptureTimeClass.live;
-      final byStart = aLive ? b.$1.timerStart.compareTo(a.$1.timerStart) : a.$1.timerStart.compareTo(b.$1.timerStart);
-      return byStart != 0 ? byStart : a.$2.compareTo(b.$2);
-    });
-  if (indexed.isEmpty) return const [];
-  final ordered = [for (final entry in indexed) entry.$1];
-  bool isEndFile(Wal wal) => EndCheckpointUploads.endIdFor([wal.filePath ?? '']) != null;
+  if (pending.isEmpty) return const [];
+  var first = pending[0];
+  var firstClass = walCaptureTimeClass(first, nowSeconds);
+  var firstIndex = 0;
+  for (var i = 1; i < pending.length; i++) {
+    final wal = pending[i];
+    final walClass = walCaptureTimeClass(wal, nowSeconds);
+    if (_compareSyncPriority(wal, walClass, i, first, firstClass, firstIndex) < 0) {
+      first = wal;
+      firstClass = walClass;
+      firstIndex = i;
+    }
+  }
+  final hasEndFiles = EndCheckpointUploads.hasTaggedFiles;
+  bool isEndFile(Wal wal) => hasEndFiles && EndCheckpointUploads.endIdForPath(wal.filePath) != null;
   // The backend admission key covers the entire bundle. Keep each positioned
   // safety WAL's identity stable if more audio seals during an ambiguous POST.
   final shared = ReliabilityExperiments.enabled('shared_capture_receipts');
   bool singleJob(Wal wal) =>
       isEndFile(wal) || (shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal));
-  if (singleJob(ordered.first)) return [ordered.first];
-  final conversationId = ordered.first.conversationId;
-  final recordingSessionId = ordered.first.recordingSessionId;
-  final phone = _isPhoneMicrophoneUpload(ordered.first);
-  final locationKey = _walLocationBatchKey(ordered.first);
-  final hold = holdLabel?.call(ordered.first);
-  final recovered = ordered.first.recoveredMobileBatchHold;
-  final group = ordered
-      .where(
-        (wal) =>
-            !singleJob(wal) &&
-            _isPhoneMicrophoneUpload(wal) == phone &&
-            wal.conversationId == conversationId &&
-            wal.recordingSessionId == recordingSessionId &&
-            (walClockPriorityOff ||
-                walCaptureTimeClass(wal, nowSeconds) == walCaptureTimeClass(ordered.first, nowSeconds)) &&
-            isMobileStandardBatchWal(wal) == isMobileStandardBatchWal(ordered.first) &&
-            holdLabel?.call(wal) == hold &&
-            wal.recoveredMobileBatchHold == recovered &&
-            _walLocationBatchKey(wal) == locationKey,
-      )
-      .toList();
-  final firstClaim = _captureEvidenceClaim(group.first, _walUploadFileName(group.first));
+  if (singleJob(first)) return [first];
+  final conversationId = first.conversationId;
+  final recordingSessionId = first.recordingSessionId;
+  final phone = _isPhoneMicrophoneUpload(first);
+  final mobileBatch = isMobileStandardBatchWal(first);
+  final hold = holdLabel?.call(first);
+  final recovered = first.recoveredMobileBatchHold;
+  final groupIndexed = <(Wal, WalCaptureTimeClass, int)>[];
+  for (var i = 0; i < pending.length; i++) {
+    final wal = pending[i];
+    if (i == firstIndex) {
+      groupIndexed.add((wal, firstClass, i));
+      continue;
+    }
+    if (wal.conversationId != conversationId ||
+        wal.recordingSessionId != recordingSessionId ||
+        wal.recoveredMobileBatchHold != recovered) {
+      continue;
+    }
+    final walClass = walCaptureTimeClass(wal, nowSeconds);
+    if (!walClockPriorityOff && walClass != firstClass) continue;
+    if (!_sameWalLocation(wal, first) ||
+        isMobileStandardBatchWal(wal) != mobileBatch ||
+        _isPhoneMicrophoneUpload(wal) != phone ||
+        holdLabel?.call(wal) != hold ||
+        singleJob(wal)) {
+      continue;
+    }
+    groupIndexed.add((wal, walClass, i));
+  }
+  if (groupIndexed.length > 1) {
+    groupIndexed.sort((a, b) => _compareSyncPriority(a.$1, a.$2, a.$3, b.$1, b.$2, b.$3));
+  }
+  final firstClaim = _captureEvidenceClaim(first, _walUploadFileName(first));
   if (firstClaim == null) {
-    return _takeWithinBudget(group.where((wal) => _captureEvidenceClaim(wal, _walUploadFileName(wal)) == null));
+    final batch = <Wal>[];
+    var seconds = 0;
+    for (final entry in groupIndexed) {
+      final wal = entry.$1;
+      if (!identical(wal, first) && _captureEvidenceClaim(wal, _walUploadFileName(wal)) != null) continue;
+      if (!_batchHasRoom(batch.length, seconds, wal)) break;
+      batch.add(wal);
+      seconds += wal.seconds;
+    }
+    return batch;
   }
   final batch = <Wal>[];
   final claims = <Map<String, dynamic>>[];
   final names = <String>{};
   var batchSeconds = 0;
-  for (final wal in group) {
+  for (final entry in groupIndexed) {
+    final wal = entry.$1;
     if (!_batchHasRoom(batch.length, batchSeconds, wal)) break;
     final name = _walUploadFileName(wal);
-    final claim = _captureEvidenceClaim(wal, name);
+    final claim = identical(wal, first) ? firstClaim : _captureEvidenceClaim(wal, name);
     if (claim == null || claim.containsKey('position') != firstClaim.containsKey('position')) continue;
     if (names.contains(name)) break;
     if (_encodeCaptureEvidenceClaims([...claims, claim]) == null) break;

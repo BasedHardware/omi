@@ -73,4 +73,24 @@ void main() {
       expect(await cancelImportJob('j1'), isNull);
     }
   });
+  test('history failure is not an empty list; valid empty history still is', () async {
+    status = 503;
+    await expectLater(getImportJobs(), throwsA(isA<HttpException>()));
+    status = 200;
+    reply = '{invalid';
+    await expectLater(getImportJobs(), throwsFormatException);
+    reply = '[]';
+    expect(await getImportJobs(), isEmpty);
+  });
+  test('cancellation settlement is decoded and legacy receipts remain compatible', () async {
+    reply = jsonEncode({'job_id': 'j1', 'status': 'cancelled', 'cancellation_pending': true});
+    expect((await cancelImportJob('j1'))!.isCancelling, isTrue);
+    reply = jsonEncode([
+      {'job_id': 'j1', 'status': 'cancelled', 'cancellation_pending': false, 'conversations_created': 7}
+    ]);
+    final settled = (await getImportJobs()).single;
+    expect(settled.isCancelling, isFalse);
+    expect(settled.conversationsCreated, 7);
+    expect(ImportJobResponse.fromJson({'job_id': 'old', 'status': 'cancelled'}).cancellationPending, isFalse);
+  });
 }

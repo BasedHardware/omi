@@ -1450,6 +1450,54 @@ async def test_scoped_flex_needs_background_intent_and_standard_reserve(monkeypa
     assert provider.calls[0].timeout_ms == pytest.approx(standard_ms, abs=1)
 
 
+@pytest.mark.parametrize(
+    'lane, caller, header, expected',
+    [
+        ('conversation-v3-summary', 'backend', 'x-omi-background-flex-budget-ms', None),
+        ('conversation-v3-summary', 'backend', 'x-omi-background-summary-flex-budget-ms', 57_000),
+        ('conversation-v3-summary', 'desktop', 'x-omi-background-summary-flex-budget-ms', None),
+        ('conversation-v3-outline', 'backend', 'x-omi-background-flex-budget-ms', 57_000),
+    ],
+)
+def test_gateway_summary_budget_requires_new_backend_header(lane, caller, header, expected):
+    from starlette.requests import Request
+
+    from llm_gateway.routers import openai_compatible
+
+    request = Request({'type': 'http', 'headers': [(header.encode(), b'57000')]})
+    assert openai_compatible._background_flex_budget(request, caller, f'omi:auto:{lane}') == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'lane, switch, retry_switch, budget, expected_tier',
+    [
+        ('conversation-v3-summary', 'on', 'on', 57_000, 'flex'),
+        ('conversation-v3-summary', 'on', 'on', None, None),
+        ('conversation-v3-summary', 'on', 'on', 53_000, None),
+        ('conversation-v3-summary', 'off', 'on', 57_000, None),
+        ('conversation-v3-summary', 'on', 'off', 57_000, None),
+        ('conversation-v3-summary-open', 'on', 'on', 57_000, None),
+    ],
+)
+async def test_v3_summary_flex_requires_scoped_background_intent(
+    monkeypatch, lane, switch, retry_switch, budget, expected_tier
+):
+    lane = f'omi:auto:{lane}'
+    monkeypatch.setenv(executor.OUTLINE_FLEX_SWITCH, switch)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, retry_switch)
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+    _install_retry_clock(monkeypatch)
+    await execute_chat_completion(
+        resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
+    )
+    assert [call.request.get('service_tier') for call in provider.calls] == [expected_tier]
+
+
 @pytest.mark.asyncio
 async def test_sub_reserve_background_deadline_bounds_standard_provider_call(monkeypatch):
     import asyncio

@@ -9,7 +9,7 @@ The lab adds only the seams production gets from its infrastructure:
   has called the beta and v3 live routes (two Redis markers). :func:`admit` writes them
   with the product's own writers, as the phone would, then asks ``conversations_v3_enabled``;
 - **Cloud Tasks**: ``v3/tasks.LoopbackTasks`` (installed by the run);
-- **attribution**: outline calls are tagged with the stretch's first recording id and notes
+- **attribution**: outline calls are tagged with the stretch's recordings and notes
   calls with the v3 conversation id (``X-Pipeline-Lab-*`` headers through the capture scope).
 """
 
@@ -100,8 +100,18 @@ def install_attribution(stack: ExitStack) -> None:
         with capture_scope(str((row or {}).get('id') or '') or None, 'v3_notes'):
             return original_process(uid, row, *args, **kwargs)
 
-    stack.enter_context(patch.object(outline, 'messages', messages))
-    stack.enter_context(patch.object(models, 'outline', tagged_outline))
+    derive_outline = getattr(service, '_derive_outline', None)
+    if derive_outline is not None:
+
+        async def tagged_derive(uid, key, token, group, *args, **kwargs):
+            ids = tuple(dict.fromkeys(str(line['conversation_id']) for line in group['lines']))
+            with capture_scope(ids[0] if ids else None, 'v3_outline', recording_ids=ids):
+                return await derive_outline(uid, key, token, group, *args, **kwargs)
+
+        stack.enter_context(patch.object(service, '_derive_outline', tagged_derive))
+    else:  # earlier arms made outline calls directly
+        stack.enter_context(patch.object(outline, 'messages', messages))
+        stack.enter_context(patch.object(models, 'outline', tagged_outline))
     stack.enter_context(patch.object(service, '_process', tagged_process))
 
 
@@ -174,7 +184,7 @@ class ProductV3Ops:
     def _wake(uid: str, cid: str, manual_end: bool) -> None:
         from utils.conversations.v3 import triggers
 
-        triggers.changed(uid, cid, manual_end=manual_end)
+        triggers.changed(uid, cid, source='manual_end' if manual_end else 'speech_write', manual_end=manual_end)
 
     async def arrive(self, uid: str, arrival: Arrival) -> dict[str, Any]:
         if arrival.partial:

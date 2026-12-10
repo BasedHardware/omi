@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Unified deterministic health gate for Omi mobile releases (iOS + Android).
 
-Used for both Beta -> 1% Production admission (`--stage admit`) and staged
-rollout hops (`--stage hop`: Android 1%->10%->50%->100%, iOS phased->100%).
+Used for both initial production admission (`--stage admit`) and staged
+rollout hops (`--stage hop`: Android 10%->50%->100%, iOS phased->100%).
 
 Three layers, evaluated deterministically with zero third-party dependencies:
 1. Android Play Vitals (`playdeveloperreporting.googleapis.com`):
@@ -11,7 +11,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Hard-breaches (`action="halt"`) when distinctUsers >= 20 and crash rate exceeds
      max(2x baseline, 2.5%) or ANR rate exceeds max(2x baseline, 1.5%), attaching
      top Play Vitals errorIssues signatures.
-   - Thin-sample admission (`stage="admit"`): allows 1% Production admission when
+   - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
      gates the build before upload). On rollout hops (`stage="hop"`), holds until
      Play Vitals has >=20 users.
@@ -26,7 +26,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
-   - Thin-sample rule (`stage="admit"`): allows admission to 1% Production even with
+   - Thin-sample rule (`stage="admit"`): allows initial production admission even with
      <20 observed pendant users when no regression is present; enforces statistical
      checks on rollout hops (`stage="hop"`).
 
@@ -49,6 +49,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import logging
 import os
 import re
 import subprocess
@@ -99,10 +100,11 @@ CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
 # PostHog Hog functions that apply 2% sampling to mobile health events.
 POSTHOG_CANARY_HOG_FUNCTIONS = (
     "01a147fe-0748-0000-6dd2-c23e39cf9a3a",  # Keep-list sampling (Device Session Ended / Recording Started)
-    "01a1727c-015e-0000-4cf8-a02a1c045fba",  # Capture Wedge Detected, Local WAL Stuck, Recording Start Failed
-    "01a14997-d076-0000-366b-5533e678e2c9",  # Recording Upload Failed
+    "01a1727c-015e-0000-4cf8-a02a1c045fba",  # Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed
 )
 POSTHOG_CANARY_INPUT_KEY = "canaryBuilds"
+POSTHOG_CANARY_BUILD_WARNING_LIMIT = 6
+LOGGER = logging.getLogger(__name__)
 
 ACTION_ORDER = {"proceed": 0, "hold": 1, "halt": 2}
 EXIT_CODES = {"proceed": 0, "hold": 2, "halt": 1}
@@ -603,7 +605,7 @@ def judge_play_vitals(
             return CheckResult(
                 name="play_vitals",
                 action="proceed",
-                reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; admitted for 1% rollout",
+                reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; admitted for initial rollout",
                 details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage},
             )
         return CheckResult(
@@ -922,6 +924,21 @@ def judge_capture_health(
     weighted_pendant = row.pendant_users if row is not None else 0.0
     weighted_wedge = row.wedge_users if row is not None else 0.0
     observed_wedge = row.raw_wedge_users if row is not None else 0
+    sampled_events = row.sampled_events if row is not None else 0
+    details = {
+        "build": build,
+        "stage": stage,
+        "observed_pendant_users": observed,
+        "observed_wedge_users": observed_wedge,
+        "sampled_events": sampled_events,
+    }
+    if stage in ("hop", "admit") and sampled_events:
+        warning = (
+            f"CANARY_SAMPLING_DRIFT {os_name} build {build} ({stage}): "
+            f"{sampled_events} health events with omi_sample_pct < 100 in the last {hours}h"
+        )
+        LOGGER.warning("%s", warning)
+        details["warning"] = warning
 
     if row is None or weighted_pendant <= 0:
         if observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS):
@@ -932,20 +949,20 @@ def judge_capture_health(
                     f"{os_name} {build}: {observed_wedge} observed capture-wedge users with 0 ended pendant "
                     f"sessions in last {hours}h; holding until denominator is available"
                 ),
-                details={"observed_pendant_users": 0, "observed_wedge_users": observed_wedge, "stage": stage},
+                details=details,
             )
         if stage == "admit":
             return CheckResult(
                 name="capture_health",
                 action="proceed",
-                reason=f"{os_name} {build}: 0 pendant users in last {hours}h (thin-sample admitted for 1% rollout)",
-                details={"observed_pendant_users": 0, "stage": stage},
+                reason=f"{os_name} {build}: 0 pendant users in last {hours}h (thin-sample admitted for initial rollout)",
+                details=details,
             )
         return CheckResult(
             name="capture_health",
             action="hold",
             reason=f"{os_name} {build}: no pendant sessions in last {hours}h; waiting before expanding rollout",
-            details={"observed_pendant_users": 0, "stage": stage},
+            details=details,
         )
 
     rate = row.rate or 0.0
@@ -978,18 +995,15 @@ def judge_capture_health(
     if enough_for_ratio and prev_rate is not None and rate > CAPTURE_RATE_MULTIPLE * prev_rate:
         breach_reasons.append(f"more than {CAPTURE_RATE_MULTIPLE:.0f}x baseline {prev_build}")
 
-    details = {
-        "build": build,
+    details.update({
         "version": row.version,
-        "observed_pendant_users": observed,
         "weighted_pendant_users": weighted_pendant,
-        "observed_wedge_users": observed_wedge,
         "weighted_wedge_users": weighted_wedge,
         "rate": rate,
         "per_day": per_day,
         "baseline_build": prev_build,
         "baseline_rate": prev_rate,
-    }
+    })
 
     if breach_reasons:
         parts.append("BREACH: " + ", ".join(breach_reasons))
@@ -1128,18 +1142,35 @@ def sync_posthog_canary_builds(
                 call("PATCH", url, {"inputs": new_inputs})
                 updated += 1
         would_add: set[str] = set()
+        platform_counts = dict.fromkeys(capture_health.PLATFORM_OS, 0)
         for url in urls:
             _, current_csv = read_inputs(url)
             entries = {item.strip() for item in current_csv.split(",") if item.strip()}
+            merged_entries = set(filter(None, _merge_csv(current_csv).split(",")))
+            resulting_entries = merged_entries if read_only else entries
+            for os_key in platform_counts:
+                # An unprefixed build exempts both platforms in Hog.
+                builds = {entry.lower().removeprefix(f"{os_key}:") for entry in resulting_entries}
+                count = sum(bool(BUILD_RE.fullmatch(build)) for build in builds)
+                platform_counts[os_key] = max(platform_counts[os_key], count)
             if read_only:
                 # A dry run cannot PATCH, so a not-yet-exempted candidate is a
                 # planned add, not a failure; the live run still verifies it.
                 would_add |= required - entries
                 continue
-            if not required <= entries or entries != set(filter(None, _merge_csv(current_csv).split(","))):
+            if not required <= entries or entries != merged_entries:
                 raise ReleaseHealthError("canaryBuilds readback differs from the required configuration")
     except Exception as exc:  # noqa: BLE001
         return False, f"failed syncing/verifying {url}: {exc}"
+    for os_key, count in platform_counts.items():
+        if count > POSTHOG_CANARY_BUILD_WARNING_LIMIT:
+            LOGGER.warning(
+                "CANARY_PRUNE_DRIFT %s canaryBuilds %s %d entries in one sampler (expected at most %d)",
+                os_key,
+                "would retain" if read_only else "retains",
+                count,
+                POSTHOG_CANARY_BUILD_WARNING_LIMIT,
+            )
     if read_only:
         planned = f"; dry run would add {','.join(sorted(would_add))}" if would_add else ""
         return True, f"read canaryBuilds on all {len(urls)} functions (read-only){planned}"

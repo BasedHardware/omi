@@ -98,7 +98,7 @@ There are exactly two ways out, and they mean different things.
 | A removable **date** filter | `OmiDateFilterChip(start:, end:, onClear:)` — calendar glyph, localized date or `start – end`, ×; remove semantics `removeFilter` + the date | a raw `InputChip`, a filter with no way off |
 | A level (how sure Omi is, how close a voice is) | `OmiLevelMeter(level: 0–3, semanticsLabel:)` — three neutral steps; a newly filled step animates in (`OmiMotion.standard`) | a percentage, a coloured or traffic-light bar |
 | Loading indicator | `OmiSpinner` (small / regular / large) | `CircularProgressIndicator(` with a local colour and stroke (`raw-spinner`) |
-| Something happening live (Omi listening, work running quietly) | `OmiLiveDot(live:)` — a small success-green dot that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle, and never around the pendant or another device's image | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
+| Something happening live (Omi listening, work running quietly) | `OmiLiveDot(live:)` — a small dot in the accent (`OmiColors.live`, never red or green) that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle, and never around the pendant or another device's image | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
 | A paired device's link state (Home header pill, phone mic sheet) | `DeviceGlyph(image:, size:, away:)` (`lib/pages/home/widgets/device_glyph.dart`) — the product image itself: full colour while connected, greyed and faded while away. Header pill labels are one line (`maxLines: 1`, `softWrap: false`) | a ring, a red slash or a badge on the device image (David, 2026-12-05) |
 | Locked card preview | `OmiLockedPreview(child:, label:, onPressed:)` — clips a child-only blur and a translucent surface beneath an `OmiButton.tertiary`; excludes the obscured content from touch and semantics | a dark strip with readable content overlapping its upgrade label |
 
@@ -205,6 +205,8 @@ order and a 12-hour clock on everyone.
 | `dateTime` | Sep 23, 2026 10:43 AM | an absolute moment (details, exports) |
 | `timestamp` | 10:43 AM · Yesterday at 10:43 AM · Sep 21 10:43 AM | a moment in a feed or chat |
 | `timeRange` | 10:17 – 11:19 AM | a span; across days both ends carry the date |
+| `dayRange` | Nov 20 · Nov 20 – Nov 22 | a span of whole days (calendar selections) |
+| `monthYear` / `weekdayShort` / `narrowWeekdays` | November 2026 · Fri · S M T W T F S | calendar headings |
 | `OmiDuration.offset` | 0:05 · 3:38 · 1:02:05 | a position in a recording, time remaining |
 | `OmiDuration.compact` | 8s · 4m 10s · 42m · 1h 5m | a length — the list row and the detail page use the same one |
 | `OmiDuration.live` | 8s · 10m 1s · 1h 5m 1s | an elapsed live length that keeps ticking every second |
@@ -411,8 +413,11 @@ Home's rows follow [home.md](home.md): one model (`buildHome`), one row shape (`
 ### Import cancellation
 
 Import history lets a pending/processing import be cancelled. The action is disabled while its
-request is pending. A confirmed cancellation displays the returned job and stops its polling,
-retaining the count of conversations already imported. A stale read cannot restore Processing.
-If the request fails, refresh the job to distinguish a worker that already finished from a failed
-cancel; show an error and retain the retry action only for a still-active job. Count badges wrap
-below the status row so the cancellation action remains visible on narrow screens.
+request is pending. An accepted cancellation with `cancellation_pending=true` displays Cancelling
+until the owning worker acknowledges its final counters. Poll every three seconds, at most twenty
+settlement reads per visit; then retain Cancelling and the last known counts with an explicit Refresh
+control. A failed refresh never replaces history with an empty list. Once acknowledged, display
+Cancelled and stop polling. Old receipts without the additive field retain their legacy behavior.
+A stale read cannot restore Processing. If cancel fails, refresh to distinguish a worker that already
+finished; on an unsuccessful refresh or still-active job, retain the row and offer Try Again. Count
+badges wrap below the status so cancellation and refresh remain visible on narrow screens.

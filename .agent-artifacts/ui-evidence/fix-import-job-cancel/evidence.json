@@ -14,6 +14,13 @@
       "description": "Confirmed cancelled job retains three imported conversations; production widget render, synthetic server receipt.",
       "captured_by": "agent",
       "source": "manual"
+    },
+    {
+      "file": "003-mobile-android-import-stopping.png",
+      "platform": "mobile-android",
+      "description": "Accepted cancellation awaiting worker acknowledgement, with last-known counters and manual Refresh; production widget render with synthetic receipts and real bundled fonts.",
+      "captured_by": "agent",
+      "source": "manual"
     }
   ]
 }

@@ -1,6 +1,7 @@
 """Executable presentation policy, live-price arithmetic, and dark-route contract."""
 
 import json
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -626,3 +627,26 @@ def test_endpoint_daily_cap_entry_is_observed_not_inferred(client, monkeypatch, 
     assert response.status_code == 200
     assert response.json()['usage'].get('mcp_cap_reached', False) is (enabled and reached)
     assert len(reads) == int(enabled)
+
+
+@pytest.mark.parametrize('fix', ['false', 'true'])
+def test_storefront_current_serves_the_cancel_flag_that_still_applies(client, monkeypatch, fix):
+    """#27543: an expired Basic cancellation stops blocking checkout only with the fix on;
+    a paid cancellation still inside its period stays pending either way."""
+    monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', fix)
+    now = int(time.time())
+    expired_basic = Subscription(
+        plan=PlanType.basic, cancel_at_period_end=True, stripe_subscription_id='sub_old', current_period_end=now - 86400
+    )
+    pending_paid = Subscription(
+        plan=PlanType.unlimited_v2,
+        cancel_at_period_end=True,
+        stripe_subscription_id='sub_live',
+        current_price_id='price_omi_pro_month',
+        current_period_end=now + 86400,
+    )
+    for row, expected in ((expired_basic, fix == 'false'), (pending_paid, True)):
+        monkeypatch.setattr(route.users_db, 'get_user_valid_subscription', lambda uid, _row=row, **kwargs: _row)
+        response = client.get('/v2/payments/plans', headers={'X-App-Platform': 'ios'})
+        assert response.status_code == 200, response.text
+        assert response.json()['current']['cancel_at_period_end'] is expected, (row.plan, fix)

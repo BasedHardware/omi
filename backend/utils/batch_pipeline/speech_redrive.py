@@ -182,9 +182,9 @@ def redrive_one(
     if marker['state'] == 'failed_held':
         return 'failed_held'
     if marker['state'] == 'running':
-        uri = artifacts.find_recovery_result(item, token)
-        if uri:
-            payload = artifacts.load_result(item, uri)
+        recovered = artifacts.recover_result(item, token)
+        if recovered is not None:
+            uri, payload = recovered
             outcome = result_outcome(payload)
             if outcome not in {'success', 'no_recoverable_speech', 'silence'} or (
                 outcome == 'success' and not payload.get('words')
@@ -436,9 +436,9 @@ def prepared_independent_one(
         return 'failed_held'
     if job['recovery_state'] == 'running':
         # A crashed take-over reconciles its artifact without repeating STT.
-        uri = artifacts.find_recovery_result(item, token)
-        if uri:
-            payload = artifacts.load_result(item, uri)
+        recovered = artifacts.recover_result(item, token)
+        if recovered is not None:
+            uri, payload = recovered
             outcome = result_outcome(payload)
             if outcome != 'success' or not payload.get('words'):
                 failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}

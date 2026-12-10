@@ -8429,6 +8429,14 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaše besplatno probno razdoblje traje do $date. Do tada ne plaćate ništa.';
+  }
+
+  @override
+  String get keepMyTrial => 'Zadrži probno razdoblje';
+
+  @override
   String get ifYouCancel => 'Ako otkazujete:';
 
   @override
@@ -9086,6 +9094,17 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Čeka sinkronizaciju';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatski prijenos isključen';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatski prijenos je isključen jer koristite vlastiti pružatelj transkripcije. „Sinkroniziraj“ šalje ove snimke u Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatski prijenos je isključen jer je opcija „Automatska sinkronizacija“ isključena. „Sinkroniziraj“ šalje ove snimke u Omi.';
 
   @override
   String get syncStatusRetrying => 'Obrada nije uspjela — ponovni pokušaj';
@@ -15228,6 +15247,9 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Vaš Omi plan nije započeo. Ažurirajte karticu da ga uključite.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ažurirajte karticu kako biste vratili $plan';
   }
@@ -15848,6 +15870,15 @@ class AppLocalizationsHr extends AppLocalizations {
   String get pairingConnected => 'Povezano';
 
   @override
+  String get pairingClosedCheckLight => 'Nema svjetla? Pritisnite gumb jednom da ga uključite.';
+
+  @override
+  String get pairingClosedCheckCharge => 'I dalje nema svjetla? Punite ga nekoliko minuta.';
+
+  @override
+  String get pairingClosedCheckNear => 'Približite uređaj telefonu pa pokušajte ponovno.';
+
+  @override
   String get pairingPickerClosed => 'Prozor za uparivanje zatvoren je.';
 
   @override
@@ -16032,7 +16063,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get homeLockedSubtitle => 'Sigurno spremljeno · otključaj za čitanje';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sigurno spremljeno dok se ne obnovi tvoja kvota';
+  String get homeLockedSubtitleNoPlans => 'Sigurno sačuvane · nadogradi za obradu';
 
   @override
   String get homeTakingLonger => 'Traje dulje nego obično';
@@ -16436,6 +16467,18 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Čeka obradu';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čeka obradu';
+
+  @override
+  String get heldAudioKeptNotice => 'Spremljeno na tvom telefonu. Na našim serverima se čuva 60 dana.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nadogradi za trenutačnu obradu';
+
+  @override
   String get cloudHeldAudioBody => 'Obrada odmah koristi minute ovog mjeseca, prvo najnovije snimke.';
 
   @override
@@ -16458,16 +16501,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Ništa ne čeka obradu';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čeka se obnova tvojih minuta';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Besplatno se obrađuje nakon obnove tvojih minuta $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Besplatno se obrađuje nakon $date';
   }
 
   @override
@@ -16717,6 +16752,267 @@ class AppLocalizationsHr extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Približi ga ili provjeri je li napunjen';
 
   @override
+  String get yourDaysTitle => 'Tvoji dani';
+
+  @override
+  String get yourDaysPreviousWeek => 'Prethodni tjedan';
+
+  @override
+  String get yourDaysNextWeek => 'Sljedeći tjedan';
+
+  @override
+  String get yourDaysPreviousMonth => 'Prethodni mjesec';
+
+  @override
+  String get yourDaysNextMonth => 'Sljedeći mjesec';
+
+  @override
+  String get yourDaysLoadFailed => 'Nije moguće učitati tvoje dane';
+
+  @override
+  String get yourDaysCountsPartial => 'Neki razgovori možda nedostaju u ovim brojevima';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Pitaj o ovom tjednu';
+
+  @override
+  String get yourDaysTodaySoFar => 'Danas do sada';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'sažetak večeras u $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Još nema sažetka';
+
+  @override
+  String get yourDaysWriteRecap => 'Napiši sažetak';
+
+  @override
+  String get yourDaysWriting => 'Pisanje…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Ništa nije snimljeno';
+
+  @override
+  String get yourDaysLight => 'Malo';
+
+  @override
+  String get yourDaysBusy => 'Puno';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dana',
+      one: '1 dan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Sažmi ove dane';
+
+  @override
+  String get yourDaysAsk => 'Pitaj o njima';
+
+  @override
+  String get yourDaysSeeConversations => 'Prikaži razgovore';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Sažmi moje dane ($range): što se dogodilo, što sam odlučio i što je još otvoreno.';
+  }
+
+  @override
+  String get activityLogTitle => 'Dnevnik aktivnosti';
+
+  @override
+  String get activityLogChangesTitle => 'Promjene koje je Omi napravio';
+
+  @override
+  String get activityLogHistoryTitle => 'Povijest obrade';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nema ništa za prikazati';
+
+  @override
+  String get activityLogAllChanges => 'Sve promjene';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pospremio $count osoba',
+      one: 'Pospremio 1 osobu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ažurirao $count uspomena',
+      one: 'Ažurirao 1 uspomenu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ažurirao $count zadataka',
+      one: 'Ažurirao 1 zadatak',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ispravio $count pravopisnih pogrešaka',
+      one: 'Ispravio 1 pravopisnu pogrešku',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ažurirao $count razgovora',
+      one: 'Ažurirao 1 razgovor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Napravio $count promjena',
+      one: 'Napravio 1 promjenu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Snimka · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream je pospremio $count osoba',
+      one: 'Dream je pospremio 1 osobu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream je napravio $count promjena',
+      one: 'Dream je napravio 1 promjenu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count snimki samo na ovom telefonu',
+      one: '1 snimka samo na ovom telefonu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Pošalji prije $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Dodirni za ponovni pokušaj';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Snimanje pauzirano';
+
+  @override
+  String get phoneOnlySheetTitle => 'Samo na ovom telefonu';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi može transkribirati zvuk star do 60 dana.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Još $count dana',
+      one: 'Još 1 dan',
+      zero: 'Posljednji dan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transkribiraj sve';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transkribiraj obje';
+
+  @override
+  String get phoneOnlyRemindLater => 'Podsjeti me za 3 dana';
+
+  @override
+  String get phoneOnlySaveAudio => 'Spremi audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Spremi sve';
+
+  @override
+  String get phoneOnlySaveFailed => 'Spremanje audija nije uspjelo.';
+
+  @override
+  String get phoneOnlyTooOld => 'Prestaro za transkribiranje';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Sažmi ovaj tjedan';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Sažmi ove dane';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count više',
+      one: '+1 više',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Povežite Omi sa svojim AI agentima';
 
   @override
@@ -16875,4 +17171,31 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Kažeš da bosiljak vene. Da te podsjetim da ga zaliješ?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Razgovarajte kao i obično. Sažetak se pojavi nekoliko minuta nakon što završite.';
+
+  @override
+  String get homeSampleConversationTitle => 'Vaš prvi dan s Omijem';
+
+  @override
+  String get homeSampleConversationLabel => 'Primjer';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Stomatološka ordinacija mora pomaknuti vaše čišćenje zubi s četvrtka. Ponudili su petak u 10 i zadržat će termin ako ih nazovete do srijede.';
+
+  @override
+  String get homeSampleConversationTask => 'Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Dobar dan, ovdje stomatološka ordinacija. Moramo pomaknuti vaše čišćenje u četvrtak.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Petak bi mogao odgovarati. Provjerit ću i nazvati vas.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
 }

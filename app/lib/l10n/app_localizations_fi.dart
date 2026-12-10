@@ -8402,6 +8402,14 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ilmainen kokeilusi on voimassa $date asti. Siihen asti et maksa mitään.';
+  }
+
+  @override
+  String get keepMyTrial => 'Pidä kokeilu';
+
+  @override
   String get ifYouCancel => 'Jos peruutat:';
 
   @override
@@ -9059,6 +9067,17 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Odottaa synkronointia';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automaattinen lähetys pois päältä';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automaattinen lähetys on pois päältä, koska käytät omaa litterointipalveluasi. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automaattinen lähetys on pois päältä, koska ”Automaattinen synkronointi” on pois päältä. ”Synkronoi” lähettää nämä tallenteet Omiin.';
 
   @override
   String get syncStatusRetrying => 'Käsittely epäonnistui — yritetään uudelleen';
@@ -15198,6 +15217,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Päivitä kortti saadaksesi $plan takaisin';
   }
@@ -15819,6 +15841,15 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingConnected => 'Yhdistetty';
 
   @override
+  String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Pidä laitetta puhelimesi vieressä ja yritä uudelleen.';
+
+  @override
   String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';
 
   @override
@@ -16001,7 +16032,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvassa · avaa lukeaksesi';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvassa, kunnes kiintiösi nollautuu';
+  String get homeLockedSubtitleNoPlans => 'Turvallisesti tallessa · päivitä tilauksesi käsittelyä varten';
 
   @override
   String get homeTakingLonger => 'Kestää tavallista kauemmin';
@@ -16404,6 +16435,18 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Odottaa käsittelyä';
+
+  @override
+  String get heldAudioWaitingStatus => 'Odottaa käsittelyä';
+
+  @override
+  String get heldAudioKeptNotice => 'Tallennettu puhelimeesi. Palvelimemme säilyttävät sitä 60 päivää.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Päivitä niin käsitellään heti';
+
+  @override
   String get cloudHeldAudioBody => 'Käsittely nyt käyttää tämän kuun minuutteja, uusimmat ensin.';
 
   @override
@@ -16426,16 +16469,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Mitään ei odota käsittelyä';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Odotetaan minuuttiesi uusiutumista';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Käsitellään maksutta $date jälkeen';
   }
 
   @override
@@ -16683,6 +16718,267 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Tu se lähemmäs tai tarkista, että se on ladattu';
 
   @override
+  String get yourDaysTitle => 'Omat päiväsi';
+
+  @override
+  String get yourDaysPreviousWeek => 'Edellinen viikko';
+
+  @override
+  String get yourDaysNextWeek => 'Seuraava viikko';
+
+  @override
+  String get yourDaysPreviousMonth => 'Edellinen kuukausi';
+
+  @override
+  String get yourDaysNextMonth => 'Seuraava kuukausi';
+
+  @override
+  String get yourDaysLoadFailed => 'Päiviesi lataaminen ei onnistunut';
+
+  @override
+  String get yourDaysCountsPartial => 'Joitakin keskusteluja voi puuttua näistä luvuista';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Kysy tästä viikosta';
+
+  @override
+  String get yourDaysTodaySoFar => 'Tänään tähän mennessä';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'yhteenveto tänään klo $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Ei vielä yhteenvetoa';
+
+  @override
+  String get yourDaysWriteRecap => 'Kirjoita yhteenveto';
+
+  @override
+  String get yourDaysWriting => 'Kirjoitetaan…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Mitään ei tallennettu';
+
+  @override
+  String get yourDaysLight => 'Vähän';
+
+  @override
+  String get yourDaysBusy => 'Paljon';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count päivää',
+      one: '1 päivä',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Yhteenveto näistä päivistä';
+
+  @override
+  String get yourDaysAsk => 'Kysy näistä';
+
+  @override
+  String get yourDaysSeeConversations => 'Näytä keskustelut';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Tee yhteenveto päivistäni ($range): mitä tapahtui, mitä päätin ja mikä on vielä kesken.';
+  }
+
+  @override
+  String get activityLogTitle => 'Toimintaloki';
+
+  @override
+  String get activityLogChangesTitle => 'Omin tekemät muutokset';
+
+  @override
+  String get activityLogHistoryTitle => 'Käsittelyhistoria';
+
+  @override
+  String get activityLogHistoryEmpty => 'Ei näytettävää';
+
+  @override
+  String get activityLogAllChanges => 'Kaikki muutokset';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Siisti $count henkilöä',
+      one: 'Siisti 1 henkilön',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Päivitti $count muistoa',
+      one: 'Päivitti 1 muiston',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Päivitti $count tehtävää',
+      one: 'Päivitti 1 tehtävän',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Korjasi $count kirjoitusasua',
+      one: 'Korjasi 1 kirjoitusasun',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Päivitti $count keskustelua',
+      one: 'Päivitti 1 keskustelun',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Teki $count muutosta',
+      one: 'Teki 1 muutoksen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Tallennus · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream siisti $count henkilöä',
+      one: 'Dream siisti 1 henkilön',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream teki $count muutosta',
+      one: 'Dream teki 1 muutoksen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennusta vain tällä puhelimella',
+      one: '1 tallennus vain tällä puhelimella',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Lähetä viimeistään $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Yritä uudelleen napauttamalla';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Tallennus on tauolla';
+
+  @override
+  String get phoneOnlySheetTitle => 'Vain tällä puhelimella';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi voi litteroida jopa 60 päivää vanhaa ääntä.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count päivää jäljellä',
+      one: '1 päivä jäljellä',
+      zero: 'Viimeinen päivä',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Litteroi kaikki';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Litteroi molemmat';
+
+  @override
+  String get phoneOnlyRemindLater => 'Muistuta 3 päivän kuluttua';
+
+  @override
+  String get phoneOnlySaveAudio => 'Tallenna ääni';
+
+  @override
+  String get phoneOnlySaveAll => 'Tallenna kaikki';
+
+  @override
+  String get phoneOnlySaveFailed => 'Äänen tallentaminen epäonnistui.';
+
+  @override
+  String get phoneOnlyTooOld => 'Liian vanha litteroitavaksi';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Tee yhteenveto tästä viikosta';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Tee yhteenveto näistä päivistä';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count lisää',
+      one: '+1 lisää',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Yhdistä Omi tekoälyagentteihisi';
 
   @override
@@ -16838,4 +17134,33 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sanoit, että basilika nuutuu. Muistutanko kastelusta?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ensimmäinen päiväsi Omin kanssa';
+
+  @override
+  String get homeSampleConversationLabel => 'Esimerkki';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Hammaslääkäri joutuu siirtämään torstain hammaspuhdistuksesi. He tarjosivat perjantaita kello 10 ja pitävät ajan, jos soitat takaisin keskiviikkoon mennessä.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Perjantai voisi sopia. Tarkistan ja soitan takaisin.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
 }

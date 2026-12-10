@@ -40,7 +40,7 @@ from models.structured import Structured  # type: ignore[reportAttributeAccessIs
 from models.transcript_segment import TranscriptSegment
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.executors import db_executor, run_blocking, storage_executor
+from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.notification_dispatch import (
     NotificationDispatchStatus,
     NotificationIntent,
@@ -1074,18 +1074,16 @@ def _job_cancelled(job_id: str) -> bool:
     return current is None or current.get('status') == ImportJobStatus.cancelled.value
 
 
-def _record_cancelled_counts(job_id: str, processed: int, created: int, skipped: int) -> None:
+def _record_cancelled_counts(job_id: str, worker_id: str, processed: int, created: int, skipped: int) -> None:
     """The counts a cancelled import reached, so its history matches the conversations it left.
 
-    Progress is otherwise written only every 10 files. This writes the counters alone
-    (``update_import_job_progress``), never ``status``, so the cancel stands; a deleted
-    job is not recreated. Best effort: the import has already stopped.
+    Called after the last file has returned. The owning worker acknowledges the
+    cancellation with its counters in one transaction; a deleted job stays deleted.
+    Best effort: a failed write leaves cancellation pending for the client.
     """
-    if not processed:
-        return
     progress = {'processed_files': processed, 'conversations_created': created, 'conversations_skipped': skipped}
     try:
-        import_jobs_db.update_import_job_progress(job_id, progress)
+        import_jobs_db.settle_import_job_cancellation(job_id, worker_id, progress)
     except Exception as exc:
         logger.warning(
             'transcript import cancel counts not recorded job_id=%s error_class=%s', job_id, type(exc).__name__
@@ -1112,13 +1110,13 @@ def _notify(uid: str, job_id: str, title: str, body: str, data: Dict[str, str]) 
         logger.warning('transcript import notification not delivered job_id=%s status=%s', job_id, outcome.status.value)
 
 
-def _fail(uid: str, job_id: str, message: str) -> None:
+def _fail(uid: str, job_id: str, message: str, worker_id: Optional[str] = None) -> None:
     failed = {
         'status': ImportJobStatus.failed.value,
         'error': message,
         'completed_at': datetime.now(timezone.utc).isoformat(),
     }
-    if not import_jobs_db.update_import_job_unless_cancelled(job_id, failed):
+    if not import_jobs_db.update_import_job_unless_cancelled(job_id, failed, worker_id=worker_id):
         logger.info('transcript import job %s was cancelled; not recording its failure', job_id)
         return
     _notify(uid, job_id, 'Transcript Import Failed', message, {'type': 'import_failed', 'job_id': job_id})
@@ -1153,7 +1151,7 @@ class _Settlement:
             raise
 
 
-async def _settle_failure(settlement: _Settlement, uid: str, job_id: str, message: str) -> None:
+async def _settle_failure(settlement: _Settlement, uid: str, job_id: str, message: str, worker_id: str) -> None:
     """Record the import's failure, even when a shutdown cancels the task while that write is queued.
 
     The cancel can remove the queued write from the db pool before it begins; it is then
@@ -1161,9 +1159,9 @@ async def _settle_failure(settlement: _Settlement, uid: str, job_id: str, messag
     settlement, so the second attempt writes nothing.
     """
     try:
-        await run_blocking(db_executor, settlement.run, _fail, uid, job_id, message)
+        await run_blocking(db_executor, settlement.run, _fail, uid, job_id, message, worker_id)
     except asyncio.CancelledError:
-        await run_blocking(db_executor, settlement.run, _fail, uid, job_id, message)
+        await run_blocking(db_executor, settlement.run, _fail, uid, job_id, message, worker_id)
         raise
 
 
@@ -1229,6 +1227,9 @@ def _import_file(
                 )
 
 
+_CLAIM_DRAIN_TIMEOUT_SECONDS = 5.0
+
+
 async def process_transcript_import(
     job_id: str,
     uid: str,
@@ -1246,18 +1247,40 @@ async def process_transcript_import(
     slot is held for the whole import (backend/AGENTS.md, lane 2).
     """
     upload: Optional[_Upload] = None
+    worker_id = str(uuid.uuid4())
+    created = skipped = processed = 0
+    interrupted = False
+    claimed = False
+    claim_unresolved = False
     # The final status write and a shutdown's "interrupted" failure each claim this as
     # they begin in a pool thread; only the first writes (_Settlement).
     settlement = _Settlement()
     try:
-        started = {'status': ImportJobStatus.processing.value, 'started_at': datetime.now(timezone.utc).isoformat()}
-        if not await run_blocking(db_executor, import_jobs_db.update_import_job_unless_cancelled, job_id, started):
-            logger.info('transcript import job %s was cancelled before it started', job_id)
+        started = {
+            'status': ImportJobStatus.processing.value,
+            'started_at': datetime.now(timezone.utc).isoformat(),
+            'worker_id': worker_id,
+        }
+        claim = start_background_task(
+            run_blocking(db_executor, import_jobs_db.update_import_job_unless_cancelled, job_id, started),
+            name="transcript_import_claim",
+        )
+        try:
+            claimed = await asyncio.shield(claim)
+        except asyncio.CancelledError:
+            # A pool transaction may still claim the job after the await is cancelled.
+            # Drain only briefly; an unknown outcome keeps the upload and state intact.
+            try:
+                claimed = await asyncio.wait_for(asyncio.shield(claim), timeout=_CLAIM_DRAIN_TIMEOUT_SECONDS)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                claim_unresolved = True
+            raise
+        if not claimed:
+            logger.info('transcript import job %s was not pending; worker did not claim it', job_id)
             return
         source = TRANSCRIPT_ORIGINS.get(origin, ConversationSource.unknown)
         owner_name = await run_blocking(db_executor, get_user_full_name, uid)
         people = await run_blocking(db_executor, load_people_names, uid)
-        created = skipped = processed = 0
         errors: List[str] = []
         upload = await run_blocking(storage_executor, _open_upload, upload_path, original_filename, tz)
         total = len(upload.entries)
@@ -1274,12 +1297,12 @@ async def process_transcript_import(
                 uid,
                 job_id,
                 'No transcript files (.srt, .vtt or .txt) were found in the upload.',
+                worker_id,
             )
             return
         monthly_limit_reached = False
         for entry in upload.entries:
             if await run_blocking(db_executor, _job_cancelled, job_id):
-                await run_blocking(db_executor, _record_cancelled_counts, job_id, processed, created, skipped)
                 logger.info('transcript import job %s cancelled after %s of %s files', job_id, processed, total)
                 return
             try:
@@ -1316,7 +1339,6 @@ async def process_transcript_import(
                 if not await run_blocking(
                     db_executor, import_jobs_db.update_import_job_unless_cancelled, job_id, progress
                 ):
-                    await run_blocking(db_executor, _record_cancelled_counts, job_id, processed, created, skipped)
                     logger.info('transcript import job %s cancelled after %s of %s files', job_id, processed, total)
                     return
         if errors and created == 0 and skipped == 0 and not monthly_limit_reached:
@@ -1327,6 +1349,7 @@ async def process_transcript_import(
                 uid,
                 job_id,
                 f'None of the {total} file(s) could be imported ({errors[0]}).',
+                worker_id,
             )
             return
         completed = {
@@ -1366,18 +1389,28 @@ async def process_transcript_import(
             },
         )
     except asyncio.CancelledError:
+        interrupted = True
         # Shutdown cancels tracked background tasks (drain_background_tasks): record the
         # interruption rather than leave the job processing with no worker behind it. A
         # final write that already began owns the settlement, so this then writes nothing;
         # one the cancel removed from the pool's queue never claimed it, so this does.
-        await run_blocking(db_executor, settlement.run, _fail, uid, job_id, INTERRUPTED_ERROR)
+        if claimed:
+            await run_blocking(db_executor, settlement.run, _fail, uid, job_id, INTERRUPTED_ERROR, worker_id)
         raise
     # A cancel while these failures are written is not caught by the CancelledError
     # handler above (it is raised inside a sibling clause); _settle_failure covers it.
     except TranscriptImportError as exc:
-        await _settle_failure(settlement, uid, job_id, str(exc))
+        await _settle_failure(settlement, uid, job_id, str(exc), worker_id)
     except Exception as exc:
         logger.error('transcript import job failed job_id=%s error_class=%s', job_id, type(exc).__name__)
-        await _settle_failure(settlement, uid, job_id, UNEXPECTED_IMPORT_ERROR)
+        await _settle_failure(settlement, uid, job_id, UNEXPECTED_IMPORT_ERROR, worker_id)
     finally:
-        await run_blocking(storage_executor, _release_upload, job_id, upload_path, upload)
+        # Do not acknowledge a shutdown: a cancelled await can leave its file thread
+        # running, and these local counters cannot certify that thread's final result.
+        if claimed and not interrupted:
+            await run_blocking(db_executor, _record_cancelled_counts, job_id, worker_id, processed, created, skipped)
+        if claimed or (
+            not claim_unresolved
+            and await run_blocking(db_executor, import_jobs_db.unclaimed_import_upload_can_be_released, job_id)
+        ):
+            await run_blocking(storage_executor, _release_upload, job_id, upload_path, upload)

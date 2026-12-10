@@ -31,8 +31,12 @@ Future<void> capture(WidgetTester tester, String name) async {
 
 void main() {
   setUpAll(loadFonts);
-  ImportJobResponse job(ImportJobStatus status) =>
-      ImportJobResponse(jobId: 'j1', status: status, source: ImportJobSource.transcriptFiles, conversationsCreated: 3);
+  ImportJobResponse job(ImportJobStatus status, {bool settling = false, int created = 3}) => ImportJobResponse(
+      jobId: 'j1',
+      status: status,
+      source: ImportJobSource.transcriptFiles,
+      conversationsCreated: created,
+      cancellationPending: settling);
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -121,22 +125,107 @@ void main() {
     expect(find.byKey(const ValueKey('cancel_import_j1')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('a stale polling response cannot undo a confirmed cancellation', (tester) async {
-    final staleRead = Completer<List<ImportJobResponse>>();
+  for (final manual in [false, true]) {
+    testWidgets('a stale ${manual ? 'manual' : 'polling'} response cannot undo a confirmed cancellation',
+        (tester) async {
+      final staleRead = Completer<List<ImportJobResponse>>();
+      var reads = 0;
+      await open(tester,
+          load: ({int limit = 50}) async {
+            if (++reads == 1) return [job(ImportJobStatus.processing)];
+            return staleRead.future;
+          },
+          cancel: (_) async => job(ImportJobStatus.cancelled));
+      Future<void>? manualRefresh;
+      if (manual) {
+        manualRefresh = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+        await tester.pump();
+      } else {
+        await tester.pump(const Duration(seconds: 3));
+      }
+      await tester.tap(find.byKey(const ValueKey('cancel_import_j1')));
+      await tester.pump();
+      staleRead.complete([job(ImportJobStatus.processing)]);
+      await tester.pump();
+      await manualRefresh;
+      expect(find.text('Cancelled'), findsOneWidget);
+      expect(find.byKey(const ValueKey('cancel_import_j1')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('cancel keeps refreshing until final worker counters are acknowledged', (tester) async {
     var reads = 0;
     await open(tester,
         load: ({int limit = 50}) async {
-          if (++reads == 1) return [job(ImportJobStatus.processing)];
-          return staleRead.future;
+          reads++;
+          if (reads == 1) return [job(ImportJobStatus.processing)];
+          return [job(ImportJobStatus.cancelled, settling: reads < 3, created: reads < 3 ? 3 : 7)];
         },
-        cancel: (_) async => job(ImportJobStatus.cancelled));
-    await tester.pump(const Duration(seconds: 3));
+        cancel: (_) async => job(ImportJobStatus.cancelled, settling: true));
     await tester.tap(find.byKey(const ValueKey('cancel_import_j1')));
     await tester.pump();
-    staleRead.complete([job(ImportJobStatus.processing)]);
+    expect(find.text('Cancelling…'), findsOneWidget);
+    expect(find.text('Cancelled'), findsNothing);
+    await capture(tester, '003-mobile-android-import-stopping');
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Cancelling…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Cancelled'), findsOneWidget);
+    expect(find.textContaining('7'), findsWidgets);
+    await tester.pump(const Duration(seconds: 9));
+    expect(reads, 3);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('failed cancel and failed history preserve row and retry action', (tester) async {
+    var reads = 0;
+    var attempts = 0;
+    await open(tester,
+        load: ({int limit = 50}) async {
+          if (++reads > 1) throw const HttpException('offline');
+          return [job(ImportJobStatus.processing)];
+        },
+        cancel: (_) async => ++attempts == 1 ? null : job(ImportJobStatus.cancelled));
+    await tester.tap(find.byKey(const ValueKey('cancel_import_j1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Something went wrong! Please try again later.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cancel_import_j1')), findsOneWidget);
+    expect(find.textContaining('3'), findsWidgets);
+    await tester.tap(find.text('Try Again'));
+    await tester.pump();
+    expect(attempts, 2);
+    expect(find.text('Cancelled'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('unacknowledged cancellation stops automatic reads and offers manual refresh', (tester) async {
+    var reads = 0;
+    var acknowledged = false;
+    var offline = true;
+    await open(tester,
+        load: ({int limit = 50}) async {
+          if (++reads == 1) return [job(ImportJobStatus.processing)];
+          if (offline) throw const HttpException('offline');
+          return [job(ImportJobStatus.cancelled, settling: !acknowledged, created: acknowledged ? 8 : 3)];
+        },
+        cancel: (_) async => job(ImportJobStatus.cancelled, settling: true));
+    await tester.tap(find.byKey(const ValueKey('cancel_import_j1')));
+    await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(seconds: 3));
+    }
+    expect(reads, 21);
+    await tester.pump(const Duration(seconds: 30));
+    expect(reads, 21, reason: 'a crashed/unreachable worker cannot trigger endless polling');
+    expect(find.text('Cancelling…'), findsOneWidget);
+    expect(find.text('Cancelled'), findsNothing);
+    expect(find.textContaining('3'), findsWidgets);
+    offline = false;
+    acknowledged = true;
+    await tester.tap(find.byKey(const ValueKey('refresh_import_j1')));
     await tester.pump();
     expect(find.text('Cancelled'), findsOneWidget);
-    expect(find.byKey(const ValueKey('cancel_import_j1')), findsNothing);
+    expect(find.textContaining('8'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
   });
 }

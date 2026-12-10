@@ -13,7 +13,6 @@ import (
 type Service struct {
 	InterruptedHandback InterruptedNotesHandback
 	ConfirmNotesReceipt CommittedNotesLookup
-	AdmitNotesV2        bool
 
 	Queue        *queue.Store
 	Outbox       Outbox
@@ -112,11 +111,29 @@ func enqueueIntent(ctx context.Context, scope *queue.Scope, in Intent) (queue.Jo
 	if err != nil {
 		return queue.Job{}, err
 	}
-	existing, err := readIntent(job)
-	if err != nil || job.Kind != Kind || existing != in {
+	if !matchesEnqueuedIntent(job, in) {
 		return queue.Job{}, ErrInvalid
 	}
 	return job, nil
+}
+
+func matchesEnqueuedIntent(job queue.Job, in Intent) bool {
+	existing, err := readIntent(job)
+	return err == nil && job.Kind == Kind && existing == in
+}
+
+type ordinarySyncWorkKey struct{}
+
+// OrdinarySyncWork reports whether the context belongs to a serving ordinary-sync attempt.
+func OrdinarySyncWork(ctx context.Context) bool {
+	return ctx.Value(ordinarySyncWorkKey{}) != nil
+}
+
+func (s *Service) withWorkload(ctx context.Context, in Intent) context.Context {
+	if s.NotesPrompt != nil && in.Trigger == rules.SyncUpdate && !in.RequiresBYOK {
+		return context.WithValue(ctx, ordinarySyncWorkKey{}, true)
+	}
+	return ctx
 }
 
 // Work loads the bound row, persists structure, and commits fanout before
@@ -126,6 +143,7 @@ func (s *Service) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	if err != nil {
 		return queue.Fail(CauseInvalid)
 	}
+	ctx = s.withWorkload(ctx, in)
 	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues,
 		LiveBYOK: run.Secret() != "", Initializing: run.Job().Initializing}
 	state, snapshot, err := s.beginWork(ctx, run, claim)
@@ -278,6 +296,7 @@ func (s *Service) Exhausted(ctx context.Context, run *queue.Reconcile) queue.Res
 	if err != nil {
 		return queue.Park()
 	}
+	ctx = s.withWorkload(ctx, in)
 	if in.FoldedSync() && run.Job().Initializing && s.Folded != nil {
 		expired, expireErr := s.expireFoldedSync(ctx, run, in)
 		if errors.Is(expireErr, queue.ErrLease) || errors.Is(expireErr, context.Canceled) {

@@ -53,11 +53,14 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
-    def pending_page(self, owner_key, limit):
+    def pending_page(self, owner_key, limit, *, after=None):
         jobs = [
             v
             for (table, _), v in self.rows.items()
-            if table == 'jobs' and v['owner_key'] == owner_key and v['merge_pending']
+            if table == 'jobs'
+            and v['owner_key'] == owner_key
+            and v['merge_pending']
+            and (after is None or (v['capture_at'], v['segment_id']) > after)
         ]
         return deepcopy(sorted(jobs, key=lambda v: (v['capture_at'], v['segment_id']))[:limit])
 
@@ -129,13 +132,14 @@ class MemoryStore:
         )
         return [key for _, key in rows[:limit]]
 
-    def allowance_page(self, owner_key, after, limit):
+    def allowance_page(self, owner_key, after, limit, *, before=None):
         rows = sorted(
             (v['capture_at'], key)
             for (table, key), v in self.rows.items()
             if table == 'jobs'
             and v['state'] == 'allowance_held'
             and (owner_key is None or v['owner_key'] == owner_key)
+            and (before is None or v['capture_at'] < before)
             and (after is None or (v['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[:limit]]

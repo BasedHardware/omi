@@ -11,6 +11,11 @@ ids only. Nothing in it is trusted: every referenced run is fetched from the
 GitHub API, its prod-environment approvals are read from the run's `approvals`
 endpoint, and its receipt is read from that run's artifact. The dispatching run
 id is bound from `GITHUB_RUN_ID`, never from the packet.
+
+The prior image is likewise not trusted from the packet alone. Each accepted
+baseline is pinned in this module, and the live incumbent's qualification run,
+protected promotion run and receipt artifact are re-resolved from the GitHub
+API before that digest may serve as the observed baseline.
 """
 
 from __future__ import annotations
@@ -59,6 +64,21 @@ from verify_pusher_live_deployment_gate import GateError, capacity_evidence
 from verify_pusher_promotion_evidence import _validate_canary, canonical_sha256
 
 BASELINE = "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f"
+# Serving receipt restored by Release on SCA-6392, qualified by run 47095012320.
+SCA_6392_BASELINE = "gcr.io/based-hardware/pusher@sha256:705b678dc392fec93bd7eed0b4ce495cf5f76d7c541d1787996de12b12b2ec49"
+# Live incumbent promoted by the protected 2026-12-09 image-only run. Its lineage
+# is pinned here and re-verified from those runs, never taken from the packet: the
+# packet's qualification_run_id qualifies this run's candidate, and a rollback
+# packet's promotion.run_id names the future promotion being reversed.
+INCUMBENT_IMAGE = "gcr.io/based-hardware/pusher@sha256:3177d6b53a5ed6f9a9ec71756987db5106c69fa919ae5809d702f0386468ad37"
+INCUMBENT_EVIDENCE = {
+    "source_sha": "1d68e5b33b2e270c85b1b0aa5d4cdb128f2a437d",
+    "qualification_run_id": 48165732617,
+    "promotion_run_id": 48180073125,
+    "receipt_artifact_id": 16227862076,
+}
+BASELINES = (BASELINE, SCA_6392_BASELINE, INCUMBENT_IMAGE)
+PROTECTED_ROLLBACK_BASELINES = (SCA_6392_BASELINE, INCUMBENT_IMAGE)
 REQUIRED_FIXES = (
     "8609f6c25c6c4d6586dbc87c17e75e59a66b8f1f",  # #25779
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
@@ -115,7 +135,7 @@ MANUAL_RESTORE_PATH = (
     f"Release prod-operator, per {RUNBOOK} (Manual recovery after a HOLD): confirm deployment/{TARGET} in "
     f"{NAMESPACE} still has the receipt's deployment_uid_before, and stop and escalate if it does not. "
     "List the rollout history and choose the revision whose pusher image is verified to read "
-    f"{BASELINE}; restore only with kubectl -n {NAMESPACE} rollout undo deployment/{TARGET} "
+    f"{{baseline}}; restore only with kubectl -n {NAMESPACE} rollout undo deployment/{TARGET} "
     "--to-revision=<that verified revision>, never an unpinned undo. Then wait for rollout status and read back "
     "that digest on every ready pod and a clean deploy_status_report.py --env prod --include-gke --gke-service pusher. "
     "If the restore is refused or the readback differs, leave traffic as it is and escalate to Release."
@@ -373,33 +393,38 @@ def validate_packet(packet, mode, workflow_sha, run_id):
     Review and approval are not packet fields: they are resolved from the GitHub
     API for every referenced run and for this run.
     """
-    required = PACKET_FIELDS | ({"reviewed_preview", "canary"} if mode in {"canary", "promote"} else set())
+    require(isinstance(packet, dict), "protected_evidence_mismatch")
+    prior = packet.get("prior_image")
+    references = {}
+    if mode in {"canary", "promote"}:
+        references = {"reviewed_preview": "reviewed_forward_preview_missing", "canary": "canary_evidence_missing"}
+    if mode == "rollback" and prior in PROTECTED_ROLLBACK_BASELINES:
+        references = {"promotion": "protected_promotion_missing"}
     require(
-        isinstance(packet, dict)
-        and packet.get("schema") == 2
+        packet.get("schema") == 2
         and packet.get("mode") == mode
         and mode in MODES
-        and set(packet) == required
+        and set(packet) == PACKET_FIELDS | references.keys()
         and SHA.fullmatch(packet.get("source_sha") or "")
         and packet["source_sha"] != "0" * 40
-        and packet["prior_image"] == BASELINE
+        and prior in BASELINES
         and IMAGE.fullmatch(packet.get("candidate_image") or "")
-        and packet["candidate_image"].split("@")[1] != BASELINE.split("@")[1]
+        and packet["candidate_image"].split("@")[1] != prior.split("@")[1]
         and type(packet.get("qualification_run_id")) is int
         and packet["qualification_run_id"] > 0,
         "protected_evidence_mismatch",
     )
+    for key, reason in references.items():
+        reference = packet[key]
+        require(
+            isinstance(reference, dict)
+            and set(reference) == {"run_id"}
+            and type(reference["run_id"]) is int
+            and reference["run_id"] > 0
+            and reference["run_id"] != run_id,
+            reason,
+        )
     if mode in {"canary", "promote"}:
-        for key, reason in (("reviewed_preview", "reviewed_forward_preview_missing"), ("canary", "canary_evidence_missing")):
-            reference = packet[key]
-            require(
-                isinstance(reference, dict)
-                and set(reference) == {"run_id"}
-                and type(reference["run_id"]) is int
-                and reference["run_id"] > 0
-                and reference["run_id"] != run_id,
-                reason,
-            )
         require(packet["reviewed_preview"]["run_id"] != packet["canary"]["run_id"], "protected_evidence_mismatch")
     dispatch = workflow_run_metadata(run_id, PROMOTION_WORKFLOW, expected_sha=workflow_sha, require_success=False)
     require(dispatch["status"] == "in_progress", "protected_run_unqualified")
@@ -478,6 +503,94 @@ def download_receipt(run_id):
         receipt = read_json(Path(tmp) / "receipt.json")
     require(receipt["status"] == "PASS" and receipt["run_id"] == run_id, "protected_run_receipt_refused")
     return receipt
+
+
+def protected_receipt_artifact(run_id, artifact_id):
+    """Prove the named run still publishes exactly the receipt artifact the record pins.
+
+    The artifact id is part of the pinned lineage, not a lookup hint: a run whose
+    receipt artifact was replaced, expired or re-uploaded under another id is not
+    the run that promoted the incumbent.
+    """
+    require(type(artifact_id) is int and artifact_id > 0, "protected_receipt_artifact_invalid")
+    payload = json.loads(
+        run(
+            ["gh", "api", f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100"],
+            "protected_receipt_artifact_unavailable",
+        )
+    )
+    artifacts = payload.get("artifacts") if isinstance(payload, dict) else None
+    require(isinstance(artifacts, list), "protected_receipt_artifact_unavailable")
+    matches = [artifact for artifact in artifacts if artifact.get("id") == artifact_id]
+    require(
+        len(matches) == 1
+        and matches[0].get("name") == RECEIPT_ARTIFACT
+        and matches[0].get("expired") is False
+        and (matches[0].get("workflow_run") or {}).get("id") == run_id,
+        "protected_receipt_artifact_mismatch",
+    )
+
+
+def check_incumbent_baseline():
+    """Bind the live incumbent to the qualification and protected promotion that produced it.
+
+    The three ids and the receipt artifact are pinned constants. Every one is
+    re-resolved from the GitHub API and the receipt is compared field by field, so
+    a missing, failed or mismatched piece of the lineage refuses the baseline
+    instead of admitting the digest on its provenance claims alone.
+    """
+    evidence = INCUMBENT_EVIDENCE
+    qualification = workflow_run_metadata(
+        evidence["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=evidence["source_sha"]
+    )
+    protected_receipt_artifact(evidence["promotion_run_id"], evidence["receipt_artifact_id"])
+    promotion = workflow_run_metadata(evidence["promotion_run_id"], PROMOTION_WORKFLOW)
+    receipt = download_receipt(evidence["promotion_run_id"])
+    receipt_fields = {
+        *BINDING_FIELDS,
+        "schema",
+        "mode",
+        "stage",
+        "status",
+        "run_id",
+        "workflow_sha",
+        "serving_image",
+        "live_inverse_server_dry_run",
+        "canary_inverse_receipt",
+        "deploy_status_report",
+        "binding_sha256",
+    }
+    require(isinstance(receipt, dict) and receipt_fields <= set(receipt), "incumbent_baseline_evidence_mismatch")
+    binding = {key: receipt[key] for key in BINDING_FIELDS}
+    require(
+        receipt["schema"] == 2
+        and receipt["mode"] == "promote"
+        and receipt["stage"] == "complete"
+        and receipt["status"] == "PASS"
+        and receipt["run_id"] == evidence["promotion_run_id"]
+        and receipt["workflow_sha"] == promotion["head_sha"]
+        and receipt["source_sha"] == evidence["source_sha"]
+        and receipt["qualification_run_id"] == evidence["qualification_run_id"]
+        and receipt["prior_image"] != INCUMBENT_IMAGE
+        and receipt["candidate_image"] == INCUMBENT_IMAGE
+        and receipt["serving_image"] == INCUMBENT_IMAGE
+        and receipt["live_inverse_server_dry_run"] == "PASS"
+        and receipt["canary_inverse_receipt"] == "PASS"
+        and receipt["deploy_status_report"] == "PASS"
+        and receipt["binding_sha256"] == canonical_sha256(binding),
+        "incumbent_baseline_evidence_mismatch",
+    )
+    return {
+        "image": INCUMBENT_IMAGE,
+        "source_sha": evidence["source_sha"],
+        "qualification_run_id": evidence["qualification_run_id"],
+        "qualification_workflow_id": qualification["workflow_id"],
+        "promotion_run_id": evidence["promotion_run_id"],
+        "promotion_workflow_id": promotion["workflow_id"],
+        "promotion_workflow_sha": promotion["head_sha"],
+        "receipt_artifact_id": evidence["receipt_artifact_id"],
+        "binding_sha256": receipt["binding_sha256"],
+    }
 
 
 def download_canary(run_id):
@@ -839,9 +952,13 @@ def verify_serving(live, before, changed, image, result):
 def execute(mode, packet, live, result, *, writer=None):
     """Run one operation. `live` is read-only; only promote and rollback receive a writer."""
     require((writer is not None) == (mode in {"promote", "rollback"}), "invalid_execution_binding")
+    if packet["prior_image"] == INCUMBENT_IMAGE:
+        result["stage"] = "verify_incumbent_baseline"
+        result["incumbent_baseline"] = check_incumbent_baseline()
     candidate = packet["candidate_image"]
     if mode == "rollback":
         return rollback(packet, live, writer, result)
+    prior = packet["prior_image"]
 
     result["stage"] = "verify_qualified_candidate"
     for fix in REQUIRED_FIXES:
@@ -853,7 +970,7 @@ def execute(mode, packet, live, result, *, writer=None):
 
     result["stage"] = "observe_baseline"
     before = state(live)
-    require(before["image"] == BASELINE, "observed_image_changed")
+    require(before["image"] == prior, "observed_image_changed")
     result.update(summary(before), deployment_uid_before=before["deployment"][0])
     if mode in {"canary", "promote"}:
         result["stage"] = "verify_reviewed_preview"
@@ -864,30 +981,30 @@ def execute(mode, packet, live, result, *, writer=None):
 
     baseline = live.deployment()
     result["stage"] = "server_dry_run_forward"
-    admitted = live.probe(baseline, TARGET, BASELINE, candidate)
+    admitted = live.probe(baseline, TARGET, prior, candidate)
     result["forward_server_dry_run"] = "PASS"
     result["stage"] = "server_dry_run_baseline_self"
     # Current-state rollback evidence: today's admission accepts the baseline
     # object. Warden evaluates the object, so the oldObject difference between
     # this dry-run and a real restore does not change the verdict (scoped ruling).
-    live.probe(baseline, TARGET, BASELINE, BASELINE, allow_same=True)
+    live.probe(baseline, TARGET, prior, prior, allow_same=True)
     result["live_baseline_server_dry_run"] = "PASS"
     result["rollback_evidence"] = "baseline_self_server_dry_run"
-    require_unchanged(live, before, BASELINE)
+    require_unchanged(live, before, prior)
     if mode in {"preview", "canary"}:
         return
 
     verify_canary_cleanup(live, result["canary_run_id"])
     result["stage"] = "check_live_surge_capacity"
     check_capacity(live, baseline, admitted)
-    require_unchanged(live, before, BASELINE)
+    require_unchanged(live, before, prior)
 
     # From here on the forward write has been attempted. Every exception, not only an
     # admission refusal, goes through recovery: there is no path back to main()'s
     # generic evidence error, and nothing retries the forward write.
     result.update(stage="live_patch_attempted", live_write_attempted=True, reverse_patch="not_attempted")
     try:
-        changed = writer.patch_image(baseline, TARGET, BASELINE, candidate)
+        changed = writer.patch_image(baseline, TARGET, prior, candidate)
         result.update(patch_observed=version(changed), patched_deployment_uid=version(changed)[0], requested_image=candidate)
         result["stage"] = "read_post_move_state"
         after = live.deployment()
@@ -896,7 +1013,7 @@ def execute(mode, packet, live, result, *, writer=None):
             "live_candidate_not_persisted",
         )
         result["stage"] = "server_dry_run_post_move_inverse"
-        live.probe(after, TARGET, candidate, BASELINE)
+        live.probe(after, TARGET, candidate, prior)
     except Exception as error:
         if isinstance(error, Refused) and result["stage"] == "server_dry_run_post_move_inverse":
             # Admission answered and refused the inverse (or changed more than the image).
@@ -919,6 +1036,7 @@ def execute(mode, packet, live, result, *, writer=None):
     result.update(
         deploy_status_report="PASS",
         serving_image=candidate,
+        serving_template_sha256=template_sha256(changed),
         serving_deployment_uid=identity["deployment_uid"],
         serving_generation=identity["generation"],
         ready_replicas=identity["ready_replicas"],
@@ -941,7 +1059,7 @@ def hold(live, result, hold_stage, *, reason):
         stage="hold",
         hold_stage=hold_stage,
         reason=reason,
-        manual_restore_path=MANUAL_RESTORE_PATH,
+        manual_restore_path=MANUAL_RESTORE_PATH.format(baseline=result.get("prior_image", BASELINE)),
         deployment_uid_observed=observed_uid,
         serving_image_observed=observed_image,
     )
@@ -973,6 +1091,7 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
     the run reports REVERSED (still a failed promote). Any failure of the patch or
     of that verification is a HOLD with no further patch.
     """
+    prior = before["image"]
     result["stage"] = "reverse_after_write"
     try:
         fresh = live.deployment()
@@ -984,7 +1103,7 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
         result.update(reverse_patch="rejected_on_preconditions", reverse_refusal=categorical(error))
         hold(live, result, "reverse_preconditions_unproven", reason=trigger)
     try:
-        reversed_obj = writer.patch_image(fresh, TARGET, candidate, BASELINE)
+        reversed_obj = writer.patch_image(fresh, TARGET, candidate, prior)
         result.update(
             reverse_patch="succeeded",
             reverse_patch_observed=version(reversed_obj),
@@ -998,7 +1117,7 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
         hold(live, result, "reverse_patch_failed", reason=trigger)
     try:
         result["stage"] = "verify_reverse_serving"
-        identity = verify_serving(live, before, reversed_obj, BASELINE, result)
+        identity = verify_serving(live, before, reversed_obj, prior, result)
     except Exception as error:
         result["reverse_refusal"] = categorical(error)
         hold(live, result, "reverse_serving_unverified", reason=trigger)
@@ -1006,7 +1125,7 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
         stage="reversed_after_write",
         reason=f"{trigger}_REVERSED",
         deploy_status_report="PASS",
-        serving_image=BASELINE,
+        serving_image=prior,
         serving_deployment_uid=identity["deployment_uid"],
         serving_generation=identity["generation"],
         ready_replicas=identity["ready_replicas"],
@@ -1014,34 +1133,72 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
     raise Reversed(f"{trigger}_REVERSED")
 
 
+def check_rollback_promotion(packet, result):
+    """Bind the inverse to the successful protected image-only promotion it reverses."""
+    run_id = packet["promotion"]["run_id"]
+    metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW)
+    approvers = run_approvals(run_id)
+    promotion = download_receipt(run_id)
+    require(
+        promotion["schema"] == 2
+        and promotion["mode"] == "promote"
+        and promotion["stage"] == "complete"
+        and promotion["workflow_sha"] == metadata["head_sha"]
+        and promotion["live_inverse_server_dry_run"] == "PASS"
+        and promotion["deploy_status_report"] == "PASS"
+        and promotion["serving_image"] == packet["candidate_image"]
+        and all(promotion[key] == value for key, value in evidence_binding(packet).items()),
+        "protected_promotion_mismatch",
+    )
+    result.setdefault("approvals", {})["promotion"] = approvers
+    result["promotion_run_id"] = run_id
+    return promotion
+
+
 def rollback(packet, live, writer, result):
+    prior = packet["prior_image"]
+    candidate = packet["candidate_image"]
+    promotion = None
+    if prior in PROTECTED_ROLLBACK_BASELINES:
+        result["stage"] = "verify_protected_promotion"
+        promotion = check_rollback_promotion(packet, result)
     result["stage"] = "verify_baseline_registry"
     digest = run(
-        ["gcloud", "container", "images", "describe", BASELINE, "--format=value(image_summary.digest)"],
+        ["gcloud", "container", "images", "describe", prior, "--format=value(image_summary.digest)"],
         "baseline_registry_unavailable",
     ).strip()
-    require(digest == BASELINE.split("@")[1], "baseline_registry_mismatch")
+    require(digest == prior.split("@")[1], "baseline_registry_mismatch")
     result["stage"] = "observe_candidate"
     before = state(live)
-    require(before["image"] == packet["candidate_image"], "observed_image_changed")
+    require(before["image"] == candidate, "observed_image_changed")
     result.update(summary(before), deployment_uid_before=before["deployment"][0])
+    deployment = live.deployment()
+    require(version(deployment) == before["deployment"], "state_changed_while_verifying")
+    if promotion:
+        require(
+            before["deployment"][0] == promotion["serving_deployment_uid"]
+            and before["namespace_uid"] == promotion["namespace_uid"]
+            and template_sha256(deployment) == promotion["serving_template_sha256"]
+            and result["dependencies_sha256"] == promotion["dependencies_sha256"],
+            "protected_promotion_state_changed",
+        )
     result["stage"] = "server_dry_run_inverse"
-    live.probe(live.deployment(), TARGET, packet["candidate_image"], BASELINE)
+    live.probe(deployment, TARGET, candidate, prior)
     result["live_inverse_server_dry_run"] = "PASS"
-    require_unchanged(live, before, packet["candidate_image"])
+    require_unchanged(live, before, candidate)
     result.update(stage="live_patch_attempted", live_write_attempted=True, reverse_patch="not_attempted")
     try:
-        changed = writer.patch_image(live.deployment(), TARGET, packet["candidate_image"], BASELINE)
-        result.update(patch_observed=version(changed), patched_deployment_uid=version(changed)[0], requested_image=BASELINE)
+        changed = writer.patch_image(deployment, TARGET, candidate, prior)
+        result.update(patch_observed=version(changed), patched_deployment_uid=version(changed)[0], requested_image=prior)
         result["stage"] = "verify_serving"
-        identity = verify_serving(live, before, changed, BASELINE, result)
+        identity = verify_serving(live, before, changed, prior, result)
     except Exception as error:
         # Rollback is itself the reverse; a failure after its write is never retried.
         result["post_write_failure"] = categorical(error)
         hold(live, result, "rollback_unverified", reason=UNCERTAIN_AFTER_WRITE)
     result.update(
         deploy_status_report="PASS",
-        serving_image=BASELINE,
+        serving_image=prior,
         serving_deployment_uid=identity["deployment_uid"],
         serving_generation=identity["generation"],
         ready_replicas=identity["ready_replicas"],
@@ -1102,7 +1259,7 @@ def main():
             post_write_failure=result.get("reason"),
             reason=UNCERTAIN_AFTER_WRITE,
             hold_stage=result.get("hold_stage") or "unhandled_after_write",
-            manual_restore_path=MANUAL_RESTORE_PATH,
+            manual_restore_path=MANUAL_RESTORE_PATH.format(baseline=result.get("prior_image", BASELINE)),
         )
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] == "PASS" else 1

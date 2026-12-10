@@ -8422,6 +8422,14 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Je gratis proefperiode loopt tot $date. Tot die tijd betaal je niets.';
+  }
+
+  @override
+  String get keepMyTrial => 'Proefperiode houden';
+
+  @override
   String get ifYouCancel => 'Als je annuleert:';
 
   @override
@@ -9080,6 +9088,17 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Wacht op synchronisatie';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatisch uploaden staat uit';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatisch uploaden staat uit omdat je je eigen transcriptieprovider gebruikt. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatisch uploaden staat uit omdat ‘Automatisch synchroniseren’ uit staat. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
 
   @override
   String get syncStatusRetrying => 'Verwerken mislukt — opnieuw proberen';
@@ -15235,6 +15254,9 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Werk je kaart bij om $plan terug te krijgen';
   }
@@ -15857,6 +15879,15 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingConnected => 'Verbonden';
 
   @override
+  String get pairingClosedCheckLight => 'Geen lampje? Druk één keer op de knop om hem aan te zetten.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Nog steeds geen lampje? Laad hem een paar minuten op.';
+
+  @override
+  String get pairingClosedCheckNear => 'Houd je apparaat naast je telefoon en probeer het opnieuw.';
+
+  @override
   String get pairingPickerClosed => 'Het koppelvenster is gesloten.';
 
   @override
@@ -16040,7 +16071,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get homeLockedSubtitle => 'Veilig bewaard · ontgrendel om te lezen';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Veilig bewaard tot je limiet opnieuw wordt ingesteld';
+  String get homeLockedSubtitleNoPlans => 'Veilig bewaard · upgrade om te verwerken';
 
   @override
   String get homeTakingLonger => 'Duurt langer dan gebruikelijk';
@@ -16443,6 +16474,18 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Wacht op verwerking';
+
+  @override
+  String get heldAudioWaitingStatus => 'Wacht op verwerking';
+
+  @override
+  String get heldAudioKeptNotice => 'Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade om nu te verwerken';
+
+  @override
   String get cloudHeldAudioBody =>
       'Nu verwerken gebruikt de minuten van deze maand, te beginnen met de nieuwste opnames.';
 
@@ -16466,16 +16509,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Er staat niets klaar om te verwerken';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Wachten tot je minuten zijn vernieuwd';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Wordt gratis verwerkt nadat je minuten op $date zijn vernieuwd';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Wordt gratis verwerkt na $date';
   }
 
   @override
@@ -16726,6 +16761,267 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Breng het dichtbij of controleer of het is opgeladen';
 
   @override
+  String get yourDaysTitle => 'Jouw dagen';
+
+  @override
+  String get yourDaysPreviousWeek => 'Vorige week';
+
+  @override
+  String get yourDaysNextWeek => 'Volgende week';
+
+  @override
+  String get yourDaysPreviousMonth => 'Vorige maand';
+
+  @override
+  String get yourDaysNextMonth => 'Volgende maand';
+
+  @override
+  String get yourDaysLoadFailed => 'Kon jouw dagen niet laden';
+
+  @override
+  String get yourDaysCountsPartial => 'In deze tellingen ontbreken mogelijk enkele gesprekken';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Vraag over deze week';
+
+  @override
+  String get yourDaysTodaySoFar => 'Vandaag tot nu toe';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'samenvatting vanavond om $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Nog geen samenvatting';
+
+  @override
+  String get yourDaysWriteRecap => 'Samenvatting schrijven';
+
+  @override
+  String get yourDaysWriting => 'Schrijven…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Niets opgenomen';
+
+  @override
+  String get yourDaysLight => 'Weinig';
+
+  @override
+  String get yourDaysBusy => 'Veel';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dagen',
+      one: '1 dag',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Vat deze dagen samen';
+
+  @override
+  String get yourDaysAsk => 'Vraag ernaar';
+
+  @override
+  String get yourDaysSeeConversations => 'Gesprekken bekijken';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Vat mijn dagen samen ($range): wat er gebeurde, wat ik besloot en wat nog openstaat.';
+  }
+
+  @override
+  String get activityLogTitle => 'Activiteitenlog';
+
+  @override
+  String get activityLogChangesTitle => 'Wijzigingen door Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Verwerkingsgeschiedenis';
+
+  @override
+  String get activityLogHistoryEmpty => 'Niets te tonen';
+
+  @override
+  String get activityLogAllChanges => 'Alle wijzigingen';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count personen opgeschoond',
+      one: '1 persoon opgeschoond',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count herinneringen bijgewerkt',
+      one: '1 herinnering bijgewerkt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count taken bijgewerkt',
+      one: '1 taak bijgewerkt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count spellingen gecorrigeerd',
+      one: '1 spelling gecorrigeerd',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gesprekken bijgewerkt',
+      one: '1 gesprek bijgewerkt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count wijzigingen uitgevoerd',
+      one: '1 wijziging uitgevoerd',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Opname · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream heeft $count personen opgeschoond',
+      one: 'Dream heeft 1 persoon opgeschoond',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream heeft $count wijzigingen uitgevoerd',
+      one: 'Dream heeft 1 wijziging uitgevoerd',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count opnames alleen op deze telefoon',
+      one: '1 opname alleen op deze telefoon',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Versturen vóór $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tik om het opnieuw te proberen';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Opname gepauzeerd';
+
+  @override
+  String get phoneOnlySheetTitle => 'Alleen op deze telefoon';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi kan audio tot 60 dagen oud transcriberen.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nog $count dagen',
+      one: 'Nog 1 dag',
+      zero: 'Laatste dag',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Alles transcriberen';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Beide transcriberen';
+
+  @override
+  String get phoneOnlyRemindLater => 'Herinner mij over 3 dagen';
+
+  @override
+  String get phoneOnlySaveAudio => 'Audio opslaan';
+
+  @override
+  String get phoneOnlySaveAll => 'Alles opslaan';
+
+  @override
+  String get phoneOnlySaveFailed => 'Kan de audio niet opslaan.';
+
+  @override
+  String get phoneOnlyTooOld => 'Te oud om te transcriberen';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Vat deze week samen';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Vat deze dagen samen';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count meer',
+      one: '+1 meer',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Verbind Omi met je AI-agenten';
 
   @override
@@ -16878,4 +17174,32 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Je zei dat de basilicum slap hangt. Zal ik je herinneren water te geven?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent.';
+
+  @override
+  String get homeSampleConversationTitle => 'Je eerste dag met Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Voorbeeld';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'De tandartspraktijk moet je gebitsreiniging van donderdag verzetten. Ze boden vrijdag om 10 uur aan en houden die vrij als je voor woensdag terugbelt.';
+
+  @override
+  String get homeSampleConversationTask => 'Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Vrijdag zou kunnen. Ik kijk het na en bel u terug.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 }

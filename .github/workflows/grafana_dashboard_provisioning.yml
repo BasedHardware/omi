@@ -31,15 +31,15 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Select the Grafana to provision'
+        description: 'Select the Grafana to provision (dev monitoring retired; prod only)'
         type: choice
-        options: [prod, dev]
+        options: [prod]
         default: prod
         required: true
       alert_scope:
-        description: 'Select all alerts, the Soniox daily-hours alert, or the SCA-2116 page alarms'
+        description: 'Select all alerts or a fixed production alert scope'
         type: choice
-        options: [all, soniox-alert, sca-2116-page-alarms]
+        options: [all, soniox-alert, sca-2116-page-alarms, capture-retry-cap-shadow]
         default: all
         required: true
       alert_operation:
@@ -59,7 +59,7 @@ on:
         type: string
         required: false
       source_sha:
-        description: 'Full source SHA from the original scoped apply run (restore only)'
+        description: 'Full SHA of the original apply (restore), or the qualified main SHA (capture-retry-cap-shadow apply)'
         type: string
         required: false
 
@@ -68,7 +68,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: grafana-dashboard-provisioning-${{ github.event.inputs.environment || 'dev' }}
+  group: grafana-dashboard-provisioning-${{ github.event_name == 'workflow_dispatch' && 'prod' || 'push' }}
   cancel-in-progress: false
 
 env:
@@ -145,6 +145,33 @@ jobs:
                 exit 1
               fi
               ;;
+            capture-retry-cap-shadow)
+              [[ "$GITHUB_REF" == refs/heads/main && "$ENVIRONMENT" == prod ]] || { echo 'Retry-cap alert requires main and prod' >&2; exit 1; }
+              [[ "$MONITORING_SCOPE" == full ]] || { echo 'Retry-cap alert cannot be combined with a dashboard scope' >&2; exit 1; }
+              [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Retry-cap alert requires a full lowercase source_sha' >&2; exit 1; }
+              case "$ALERT_OPERATION" in
+                apply)
+                  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+                    git fetch --no-tags --unshallow --filter=blob:none origin "$GITHUB_SHA"
+                  fi
+                  git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA" || { echo 'source_sha must be reachable from the main dispatch commit' >&2; exit 1; }
+                  mkdir retry-cap-source
+                  git archive "$SOURCE_SHA" backend/charts/monitoring/alert-rules.json backend/charts/monitoring/alerts |
+                    tar -xf - -C retry-cap-source
+                  # The pinned definition must still be the one the dispatch commit carries.
+                  python3 backend/scripts/provision_retry_cap_alert.py dry-run \
+                    --rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \
+                    --dispatch-rules-file backend/charts/monitoring/alert-rules.json
+                  ;;
+                restore)
+                  [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'restore requires a positive source_run_id' >&2; exit 1; }
+                  ;;
+                *)
+                  echo 'unsupported retry-cap alert operation' >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
             *)
               echo 'unsupported alert_scope' >&2
               exit 1
@@ -152,16 +179,16 @@ jobs:
           esac
 
   provision:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: validate
-    environment: ${{ matrix.environment == 'prod' && 'prod' || 'development' }}
+    environment: prod
     concurrency:
       group: grafana-alert-provisioning-${{ matrix.environment }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        environment: ["${{ github.event.inputs.environment || 'dev' }}"]
+        environment: ["${{ github.event.inputs.environment || 'prod' }}"]
     steps:
       - uses: actions/checkout@v7
       - name: Refuse a scoped dispatch outside production
@@ -178,7 +205,7 @@ jobs:
           # auto-deploy uses for alert-route verification). The former TV
           # instance credential is reserved for the separate retirement tool.
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-          GRAFANA_URL: ${{ matrix.environment == 'prod' && 'https://monitor.omi.me' || 'https://monitor.omiapi.com' }}
+          GRAFANA_URL: https://monitor.omi.me
           GIT_SHORT_SHA: ${{ github.sha }}
           MONITORING_SCOPE: ${{ github.event.inputs.scope || 'full' }}
           # First land provisions only the custom repo-first boards (string
@@ -206,7 +233,7 @@ jobs:
         if: matrix.environment == 'prod' && (github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && inputs.scope == 'full'))
         env:
           BUSINESS_GRAFANA_TOKEN: ${{ secrets.BUSINESS_GRAFANA_TOKEN }}
-          GRAFANA_URL: ${{ matrix.environment == 'prod' && 'https://monitor.omi.me' || 'https://monitor.omiapi.com' }}
+          GRAFANA_URL: https://monitor.omi.me
           GIT_SHORT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -319,20 +346,64 @@ jobs:
           python3 backend/scripts/provision_page_alarms.py apply \
             --source-sha "$GITHUB_SHA" --source-run-id "$GITHUB_RUN_ID" \
             --backup-file "$RUNNER_TEMP/sca-2116-page-alarms.json"
-      - name: Verify the SCA-2116 backup came from a completed main dispatch
-        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'restore'
+      - name: Check out the pinned retry-cap alert definitions
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: retry-cap-source
+          persist-credentials: false
+          sparse-checkout: |
+            /backend/charts/monitoring/alert-rules.json
+            /backend/charts/monitoring/alerts/
+          sparse-checkout-cone-mode: false
+      - name: Capture the retry-cap alert preimage
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_retry_cap_alert.py prepare \
+            --rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \
+            --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
+      - name: Preserve the retry-cap preimage before any rule write
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        uses: actions/upload-artifact@v7
+        with:
+          name: capture-retry-cap-shadow-${{ github.run_id }}
+          path: ${{ runner.temp }}/capture-retry-cap-shadow.json
+          if-no-files-found: error
+          retention-days: 15
+      - name: Apply only the retry-cap shadow alert
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_retry_cap_alert.py apply \
+            --rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \
+            --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
+      - name: Verify the backup came from a completed main dispatch
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && (inputs.alert_scope == 'sca-2116-page-alarms' || inputs.alert_scope == 'capture-retry-cap-shadow') && inputs.alert_operation == 'restore'
         env:
           GH_TOKEN: ${{ github.token }}
+          ALERT_SCOPE: ${{ inputs.alert_scope }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         run: |
           set -euo pipefail
           workflow="repos/$GITHUB_REPOSITORY/actions/workflows/grafana_dashboard_provisioning.yml"
           workflow_id="$(gh api "$workflow" --jq .id)"
+          # Retry-cap restore verifies the pinned SHA in the downloaded preimage.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
-            jq -e --arg workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" '
+            jq -e --arg workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" --arg scope "$ALERT_SCOPE" '
               (.workflow_id | tostring) == $workflow_id and .head_repository.full_name == $repo
-              and .head_branch == "main" and .head_sha == $sha and .event == "workflow_dispatch"
+              and .head_branch == "main" and .event == "workflow_dispatch"
+              and ($scope == "capture-retry-cap-shadow" or .head_sha == $sha)
               and .status == "completed"
             ' >/dev/null
       - name: Download the selected SCA-2116 apply backup
@@ -355,6 +426,26 @@ jobs:
           python3 backend/scripts/provision_page_alarms.py restore \
             --source-sha "$SOURCE_SHA" --source-run-id "$SOURCE_RUN_ID" \
             --backup-file "$RUNNER_TEMP/sca-2116-restore/sca-2116-page-alarms.json"
+      - name: Download the selected retry-cap apply backup
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'restore'
+        uses: actions/download-artifact@v7
+        with:
+          name: capture-retry-cap-shadow-${{ inputs.source_run_id }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/capture-retry-cap-restore
+      - name: Restore only the retry-cap shadow alert
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'restore'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_retry_cap_alert.py restore \
+            --source-sha "$SOURCE_SHA" --source-run-id "$SOURCE_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/capture-retry-cap-restore/capture-retry-cap-shadow.json"
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
         if: always()
         uses: actions/upload-artifact@v7

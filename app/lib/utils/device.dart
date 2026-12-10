@@ -183,6 +183,16 @@ class DeviceUtils {
     return matches(modelNumber) || matches(deviceName);
   }
 
+  /// CV1 firmware 3.0.18+ stops sending audio after 10 s of silence while the link
+  /// stays up (`CONFIG_OMI_VAD_HOLD_MS`), so a quiet link carries no audio bytes.
+  /// Earlier CV1 firmware streams continuously.
+  static bool pausesAudioInSilence(BtDevice device) {
+    if (device.type != DeviceType.omi) return false;
+    if (!isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name)) return false;
+    final firmware = _tryParseVersion(device.firmwareRevision);
+    return firmware != null && firmware >= Version(3, 0, 18);
+  }
+
   /// Whether a [DeviceType.omi] device is the consumer CV1 pendant rather than
   /// another omi-enumerated variant (DevKit 1/2, Glass, Neo, Friend), which all
   /// report the same DeviceType. Used to scope CV1-only UI like the "How to use

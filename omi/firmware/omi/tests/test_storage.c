@@ -35,6 +35,8 @@ static struct bt_conn z_conn_a = {.id = 1, .mtu = 64};
 static struct bt_conn z_conn_b = {.id = 2, .mtu = 64};
 static struct bt_conn z_conn_c = {.id = 3, .mtu = 64};
 static struct bt_conn *z_conn;
+static bool z_fast_profile;
+static unsigned z_bulk_starts;
 
 #define Z_MAX_NOTIFIES 1024
 static struct {
@@ -129,6 +131,15 @@ struct bt_conn *get_current_connection_ref(void)
 {
     return z_conn ? bt_conn_ref(z_conn) : NULL;
 }
+void transport_set_bulk_sync(struct bt_conn *conn, bool active)
+{
+    if (conn && conn == z_conn) {
+        z_fast_profile = active;
+        if (active) {
+            z_bulk_starts++;
+        }
+    }
+}
 int transport_bulk_tx_acquire(k_timeout_t timeout)
 {
     return 0;
@@ -222,6 +233,7 @@ static void z_connect(struct bt_conn *c)
 static void z_disconnect(void)
 {
     z_conn = NULL;
+    z_fast_profile = false;
     storage_connection_changed();
 }
 static int z_find_notify(uint8_t opcode, struct bt_conn *conn, int from)
@@ -253,6 +265,8 @@ static void z_reset_all(void)
     z_conn_c.id = 3;
     z_conn_a.mtu = z_conn_b.mtu = z_conn_c.mtu = 64;
     z_conn = NULL;
+    z_fast_profile = false;
+    z_bulk_starts = 0;
     z_notify_count = 0;
     z_notify_err = 0;
     z_advance_calls = 0;
@@ -277,7 +291,11 @@ static void z_reset_all(void)
     info_requested = 0;
     read_request_pending = 0;
     atomic_set(&stop_requested, 0);
+#ifdef OMI_CV1_BASELINE_STORAGE_SOURCE
     reset_transfer_state();
+#else
+    reset_transfer_state(NULL);
+#endif
     info_deadline = read_deadline = 0;
     storage_cmd_msgq.head = storage_cmd_msgq.used = 0;
     live_mark_msgq.head = live_mark_msgq.used = 0;
@@ -410,6 +428,9 @@ static void test_read_advance_done(void)
     z_send_cmd(&z_conn_b, rd, sizeof(rd));
     z_run(1);
     CHECK(transfer_active);
+#ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
+    CHECK(z_fast_profile && z_bulk_starts == 1);
+#endif
     CHECK(z_find_notify(0x05, &z_conn_b, 0) >= 0);
     CHECK(z_find_notify(0x03, &z_conn_b, 0) >= 0);
 
@@ -428,7 +449,7 @@ static void test_read_advance_done(void)
     CHECK(ack9 >= 0);
 
     z_run(4);
-    CHECK(!transfer_active);
+    CHECK(!transfer_active && !z_fast_profile);
     int done = z_find_notify(0x04, &z_conn_b, 0);
     CHECK(done >= 0 && z_notifies[done].len == 10);
     CHECK(z_sd.read_seq == 2);
@@ -448,7 +469,7 @@ static void test_disconnect_mid_read(void)
 
     z_on_sd_read = z_disconnect;
     z_run(1);
-    CHECK(!transfer_active);
+    CHECK(!transfer_active && !z_fast_profile);
     CHECK(z_find_notify(0x04, &z_conn_a, 0) < 0);
 
     z_connect(&z_conn_b);
@@ -475,11 +496,36 @@ static void test_clear_terminates_read(void)
     z_send_cmd(&z_conn_b, clr, sizeof(clr));
     z_run(1);
     CHECK(z_clear_calls == 1);
-    CHECK(!transfer_active);
+    CHECK(!transfer_active && !z_fast_profile);
     int ack = z_find_notify(0x01, &z_conn_b, 0);
     CHECK(ack >= 0 && z_notifies[ack].data[1] == 0);
     printf("clear_read ok\n");
 }
+
+#ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
+static void test_empty_read_and_stop_profile(void)
+{
+    z_reset_all();
+    z_connect(&z_conn_b);
+    uint8_t read[9] = {CMD_RING_READ};
+    sys_put_be64(z_sd.write_seq, read + 1);
+    z_send_cmd(&z_conn_b, read, sizeof(read));
+    z_run(3);
+    CHECK(z_find_notify(NOTIFY_DONE, &z_conn_b, 0) >= 0);
+    CHECK(z_bulk_starts == 0 && !z_fast_profile);
+
+    sys_put_be64(0, read + 1);
+    z_send_cmd(&z_conn_b, read, sizeof(read));
+    z_run(1);
+    CHECK(z_bulk_starts == 1 && z_fast_profile);
+    uint8_t stop = CMD_STOP_SYNC;
+    z_send_cmd(&z_conn_b, &stop, sizeof(stop));
+    z_run(1);
+    CHECK(!transfer_active && !z_fast_profile);
+    CHECK(z_advance_calls == 0 && z_sd.read_seq == 0);
+    printf("empty_read_and_stop_profile ok\n");
+}
+#endif
 
 /* The ring accumulates packets while INFO is waiting for the phone's MTU.
  * Each connected status poll used to force a commit during that wait. */
@@ -581,6 +627,7 @@ int main(void)
     test_clear_terminates_read();
     test_status_polls_during_stalled_drain();
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
+    test_empty_read_and_stop_profile();
     test_idle_worker_waits_for_wake();
 #endif
     printf("storage harness: %d failures\n", failures);

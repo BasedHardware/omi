@@ -8,6 +8,8 @@ already stored ("first import wins").
 """
 
 import io
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import uuid as uuid_lib
 from datetime import datetime, timezone
 from zipfile import ZipFile
@@ -16,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from database.document_ids import document_id_from_seed
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.imports import limitless
 from utils.notification_dispatch import (
     NotificationDispatchOutcome,
@@ -23,6 +26,10 @@ from utils.notification_dispatch import (
     NotificationDispatcher,
     NotificationKind,
 )
+
+_REAL_CONDITIONAL_JOB_UPDATE = limitless.import_jobs_db.update_import_job_unless_cancelled
+_REAL_SETTLE_CANCELLATION = limitless.import_jobs_db.settle_import_job_cancellation
+_REAL_GET_JOB = limitless.import_jobs_db.get_import_job
 
 UID = "user-abc"
 FN_A = "2025-10-08_07h00m25s_Morning-standup.md"
@@ -77,6 +84,17 @@ def store(monkeypatch):
     monkeypatch.setattr(limitless.import_jobs_db, "create_import_job", MagicMock())
     monkeypatch.setattr(limitless.import_jobs_db, "update_import_job", MagicMock())
     monkeypatch.setattr(limitless.import_jobs_db, "get_import_job", MagicMock(return_value={'status': 'processing'}))
+
+    # Existing parser/idempotency cases exercise the worker against conditional job writes.
+    def conditional(job_id, fields, **kwargs):
+        current = limitless.import_jobs_db.get_import_job(job_id)
+        if current is None or current.get('status') == 'cancelled':
+            return False
+        limitless.import_jobs_db.update_import_job(job_id, fields)
+        return True
+
+    monkeypatch.setattr(limitless.import_jobs_db, "update_import_job_unless_cancelled", conditional)
+    monkeypatch.setattr(limitless.import_jobs_db, "settle_import_job_cancellation", MagicMock())
     monkeypatch.setattr(
         limitless,
         "dispatch_notification",
@@ -466,3 +484,85 @@ def test_cancelling_an_import_stops_the_worker(store, monkeypatch, tmp_path):
     _run_import(tmp_path, _zip_bytes(lifelogs))
 
     assert len(store.docs) < len(lifelogs), "the worker kept importing after the cancel"
+
+
+@pytest.mark.parametrize('cancel_at', ['pending', 'first-file', 'before-completion', 'failure'])
+def test_limitless_cancel_is_final_and_acknowledges_only_after_worker_stops(store, monkeypatch, tmp_path, cancel_at):
+    client = StrictFirestore()
+    ref = client.collection('import_jobs').document('job-1')
+    ref.create({'status': 'pending'})
+    monkeypatch.setattr(limitless.import_jobs_db, 'db', client)
+    monkeypatch.setattr(limitless.import_jobs_db, 'get_import_job', _REAL_GET_JOB)
+    monkeypatch.setattr(limitless.import_jobs_db, 'settle_import_job_cancellation', _REAL_SETTLE_CANCELLATION)
+
+    def cancel():
+        assert limitless.import_jobs_db.cancel_import_job_if_active('job-1', firestore_client=client)
+
+    if cancel_at == 'pending':
+        cancel()
+    persist = store.persist_imported_conversation
+
+    def save(uid, data):
+        if cancel_at in ('first-file', 'failure'):
+            cancel()
+            assert ref.get().to_dict()['cancellation_pending'] is True
+        if cancel_at == 'failure':
+            raise RuntimeError('save unavailable')
+        return persist(uid, data)
+
+    monkeypatch.setattr(limitless.lifecycle_service, 'persist_imported_conversation', save)
+
+    def conditional(job_id, fields, **kwargs):
+        if cancel_at == 'before-completion' and fields.get('status') in ('completed', 'failed'):
+            cancel()
+        return _REAL_CONDITIONAL_JOB_UPDATE(job_id, fields, **kwargs)
+
+    monkeypatch.setattr(limitless.import_jobs_db, 'update_import_job_unless_cancelled', conditional)
+    _run_import(tmp_path, _zip_bytes({f'lifelogs/2026-10-0{i}_10h00m00s_Call.md': _lifelog_md() for i in range(1, 4)}))
+    state = ref.get().to_dict()
+    assert state['status'] == 'cancelled'
+    assert state['cancellation_pending'] is False
+    expected = {'pending': 0, 'first-file': 1, 'before-completion': 3, 'failure': 0}[cancel_at]
+    assert len(store.docs) == expected
+    assert state.get('conversations_created', 0) == expected
+    assert state.get('processed_files', 0) == (1 if cancel_at == 'failure' else expected)
+    limitless.dispatch_notification.assert_not_called()
+    assert not (tmp_path / 'export.zip').exists()
+
+
+@pytest.mark.parametrize('cancel_active', [False, True])
+def test_limitless_rejected_duplicate_preserves_active_workers_zip(store, monkeypatch, tmp_path, cancel_active):
+    client = StrictFirestore()
+    ref = client.collection('import_jobs').document('job-1')
+    ref.create({'status': 'pending'})
+    monkeypatch.setattr(limitless.import_jobs_db, 'db', client)
+    monkeypatch.setattr(limitless.import_jobs_db, 'get_import_job', _REAL_GET_JOB)
+    monkeypatch.setattr(limitless.import_jobs_db, 'update_import_job_unless_cancelled', _REAL_CONDITIONAL_JOB_UPDATE)
+    monkeypatch.setattr(limitless.import_jobs_db, 'settle_import_job_cancellation', _REAL_SETTLE_CANCELLATION)
+    entered, release = threading.Event(), threading.Event()
+    original_zip = limitless.ZipFile
+
+    def before_open(*args, **kwargs):
+        entered.set()
+        release.wait(5)
+        return original_zip(*args, **kwargs)
+
+    monkeypatch.setattr(limitless, 'ZipFile', before_open)
+    path = tmp_path / 'active.zip'
+    path.write_bytes(_zip_bytes({f'lifelogs/{FN_A}': _lifelog_md()}))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(limitless.process_limitless_import, 'job-1', UID, str(path))
+        try:
+            assert entered.wait(3)
+            owner = ref.get().to_dict()['worker_id']
+            if cancel_active:
+                assert limitless.import_jobs_db.cancel_import_job_if_active('job-1', firestore_client=client)
+            limitless.process_limitless_import('job-1', UID, str(path))
+            assert path.exists()
+            assert ref.get().to_dict()['worker_id'] == owner
+        finally:
+            release.set()
+        first.result(timeout=3)
+    assert not path.exists()
+    assert ref.get().to_dict()['status'] == ('cancelled' if cancel_active else 'completed')
+    assert len(store.docs) == (0 if cancel_active else 1)

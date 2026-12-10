@@ -172,6 +172,26 @@ def test_update_live_document_still_writes_and_returns_true(monkeypatch):
     assert store.documents[CONVERSATION_PATH]['data_protection_level'] == 'standard'
 
 
+def test_identical_prepared_fields_skip_update_with_only_the_existing_read(monkeypatch):
+    _fake_store(monkeypatch, data_protection_level='standard', language='en', record_lane_owner='batch_sync_v1')
+    reads = []
+    read = _RaceDocumentRef.get
+
+    def counted_get(ref):
+        reads.append(ref._path)
+        return read(ref)
+
+    def unexpected_update(*_args, **_kwargs):
+        pytest.fail('identical stored fields should not be written again')
+
+    monkeypatch.setattr(_RaceDocumentRef, 'get', counted_get)
+    monkeypatch.setattr(_RaceDocumentRef, 'update', unexpected_update)
+    owners = {}
+    assert conversations_db.update_conversation(UID, CONVERSATION_ID, {'language': 'en'}, record_owner_out=owners)
+    assert reads == [CONVERSATION_PATH]
+    assert owners == {CONVERSATION_ID: 'batch_sync_v1'}
+
+
 def test_update_uses_the_snapshot_data_protection_level(monkeypatch):
     """The snapshot's data_protection_level still reaches the write prep.
 

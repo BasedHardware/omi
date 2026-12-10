@@ -233,7 +233,8 @@ class StagedAudio:
         self._streams[id(item)] = (item, capture_stream(item, context))
         self._languages[id(item)] = (
             item,
-            stt_language(
+            getattr(item, 'session_language', None)
+            or stt_language(
                 context,
                 duration_seconds=item.duration_seconds,
                 expected_owner_id=item.owner_id,

@@ -19,9 +19,22 @@ from testing.listen_pusher_stack import run as stack_runner
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # Unbounded `apt-get` against the hosted-runner Azure mirror can stall with no
-# output until the job ceiling. The hermetic gauntlets must keep Acquire
+# output until the job ceiling, so the hermetic gauntlets keep Acquire
 # retries/timeouts on both update and install, plus a step-level timeout.
-_BOUNDED_APT_GET = 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+_APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+
+# The install must not read the runner's own apt sources: on ubuntu-26.04 image
+# 20261207.23.1 some AWS runners boot with an empty
+# /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501), which
+# made `apt-get install redis-server` fail with "no installation candidate".
+# Each step therefore generates its source list and passes an apt config that
+# disables /etc/apt/sources.list.d.
+_REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
+_REDIS_APT_UPDATE = f'sudo apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+_REDIS_APT_INSTALL = (
+    f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
+    f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
+)
 
 
 @pytest.mark.parametrize('value', ['0', '301', 'nan', 'inf'])
@@ -55,8 +68,9 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert 'for attempt in 1 2 3' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert f'{_BOUNDED_APT_GET} update' in job
-    assert f'{_BOUNDED_APT_GET} install --yes redis-server' in job
+    assert _REDIS_APT_UPDATE in job
+    assert _REDIS_APT_INSTALL in job
+    assert 'Dir::Etc::sourceparts "-"' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"' in job
     assert 'name: Show listen gauntlet process diagnostics on failure' in job
@@ -150,7 +164,9 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     trigger = workflow.split('jobs:', 1)[0]
 
-    assert "  pull_request:\n    branches: main\n" in trigger
+    assert (
+        "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
+    )
     assert "  merge_group:\n    types: [checks_requested]\n" in trigger
     assert 'paths:' not in trigger
 
@@ -199,11 +215,20 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress
-    # must leave the gate neutral instead of executing against `cancelled`
-    # upstream results and minting a red check with no code cause.
-    assert 'if: ${{ !cancelled() }}' in gate
-    assert 'if: ${{ always() }}' not in gate
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
+        '\n  replay-harness-phase0a-gauntlet:\n', 1
+    )[0]
+    assert "github.event_name != 'pull_request'" in pipeline_lab
+    assert "github.event_name != 'push'" in pipeline_lab
+    merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
+    assert 'pipeline-lab-scenarios' not in merge_gate
+    # Drafts defer the gate. Superseded pull_request runs stay neutral.
+    assert "github.event.pull_request.draft" in gate
+    assert (
+        "if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        in gate
+    )
+    assert 'if: ${{ always() }}' not in gate.split('    steps:\n', 1)[0]
     gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
     for job_name in (
         'scope',
@@ -270,8 +295,9 @@ def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
 def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
 
-    assert workflow.count(f'{_BOUNDED_APT_GET} update') == 3
-    assert workflow.count(f'{_BOUNDED_APT_GET} install --yes redis-server') == 3
+    assert workflow.count(_REDIS_APT_UPDATE) == 3
+    assert workflow.count(_REDIS_APT_INSTALL) == 3
+    assert workflow.count('Dir::Etc::sourceparts "-"') == 3
     assert 'sudo apt-get install --yes redis-server' not in workflow
 
 
@@ -310,7 +336,7 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'push', 'merge_group'])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
 @pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
 def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
     """Execute the workflow shell against a depth-one merge, without network."""
@@ -353,7 +379,6 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     environment = os.environ | {
         'EVENT_NAME': event,
         'PR_BASE_REF': 'main',
-        'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
         'NIGHTLY_MAIN_SHA': '',
@@ -428,3 +453,9 @@ def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() ->
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
     assert stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS >= 60.0
+
+
+def test_backend_hermetic_has_no_main_push_trigger() -> None:
+    workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
+    trigger = workflow.split('jobs:', 1)[0]
+    assert '  push:' not in trigger
