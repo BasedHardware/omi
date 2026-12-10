@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10",
     "homeSampleConversationLine1": "Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.",
     "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
-    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим."
+    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.",
+    "paywallTrialMonthlyNoTrial": "Без безплатен пробен период",
+    "paywallTrialChargedToday": "{price}, таксува се днес"
 }

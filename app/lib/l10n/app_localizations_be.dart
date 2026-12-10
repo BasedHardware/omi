@@ -17184,4 +17184,12 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бясплатнага пробнага перыяду';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, спісваецца сёння';
+  }
 }

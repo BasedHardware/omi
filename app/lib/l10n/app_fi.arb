@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10",
     "homeSampleConversationLine1": "Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.",
     "homeSampleConversationLine2": "Perjantai voisi sopia. Tarkistan ja soitan takaisin.",
-    "homeSampleConversationLine3": "Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan."
+    "homeSampleConversationLine3": "Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.",
+    "paywallTrialMonthlyNoTrial": "Ei ilmaista kokeilua",
+    "paywallTrialChargedToday": "{price}, veloitetaan tänään"
 }

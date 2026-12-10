@@ -17240,4 +17240,12 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sense prova gratuïta';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, es cobra avui';
+  }
 }

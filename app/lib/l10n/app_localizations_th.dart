@@ -17060,4 +17060,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ไม่มีช่วงทดลองใช้ฟรี';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price เรียกเก็บวันนี้';
+  }
 }

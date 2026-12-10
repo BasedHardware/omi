@@ -17291,4 +17291,12 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Walang libreng trial';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, sisingilin ngayon';
+  }
 }

@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Bis Mittwoch die Zahnarztpraxis anrufen und Freitag um 10 bestätigen",
     "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
     "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
-    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei."
+    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.",
+    "paywallTrialMonthlyNoTrial": "Keine kostenlose Testphase",
+    "paywallTrialChargedToday": "{price}, wird heute abgebucht"
 }

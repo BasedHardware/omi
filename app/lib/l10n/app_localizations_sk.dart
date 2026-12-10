@@ -17143,4 +17143,12 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez skúšobnej verzie zadarmo';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, účtované dnes';
+  }
 }

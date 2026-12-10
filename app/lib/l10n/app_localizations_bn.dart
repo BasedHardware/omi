@@ -17134,4 +17134,12 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'কোনো ফ্রি ট্রায়াল নেই';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, আজই চার্জ হবে';
+  }
 }

@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Truca a la clínica dental abans de dimecres per confirmar divendres a les 10",
     "homeSampleConversationLine1": "Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.",
     "homeSampleConversationLine2": "Divendres em podria anar bé. Ho miro i us torno a trucar.",
-    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem."
+    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem.",
+    "paywallTrialMonthlyNoTrial": "Sense prova gratuïta",
+    "paywallTrialChargedToday": "{price}, es cobra avui"
 }

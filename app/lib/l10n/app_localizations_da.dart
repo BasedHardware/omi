@@ -17142,4 +17142,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis prøveperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, trækkes i dag';
+  }
 }

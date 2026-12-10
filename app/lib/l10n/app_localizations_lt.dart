@@ -17172,4 +17172,12 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Be nemokamo bandomojo laikotarpio';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, nuskaitoma šiandien';
+  }
 }

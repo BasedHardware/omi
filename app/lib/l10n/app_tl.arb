@@ -12643,5 +12643,7 @@
     "homeSampleConversationTask": "Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10",
     "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
     "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
-    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin."
+    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.",
+    "paywallTrialMonthlyNoTrial": "Walang libreng trial",
+    "paywallTrialChargedToday": "{price}, sisingilin ngayon"
 }

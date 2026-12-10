@@ -30014,6 +30014,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
+
+  /// Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only
+  ///
+  /// In en, this message translates to:
+  /// **'No free trial'**
+  String get paywallTrialMonthlyNoTrial;
+
+  /// Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month
+  ///
+  /// In en, this message translates to:
+  /// **'{price}, charged today'**
+  String paywallTrialChargedToday(String price);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

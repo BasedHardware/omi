@@ -26172,6 +26172,35 @@
         "title": "OfflineQueueInstruction",
         "type": "string"
       },
+      "OnboardingPaywallTestsResponse": {
+        "description": "Each test's arm; an absent arm means the reader is not in that test (the shipped paywall, no exposure).",
+        "properties": {
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          },
+          "trial_terms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Terms"
+          }
+        },
+        "title": "OnboardingPaywallTestsResponse",
+        "type": "object"
+      },
       "OnboardingStateResponse": {
         "properties": {
           "acquisition_source": {
@@ -72474,6 +72503,109 @@
           }
         ],
         "summary": "Start New Owner Offer Endpoint"
+      }
+    },
+    "/v1/payments/onboarding-paywall-tests": {
+      "post": {
+        "description": "Asked by app builds that can show every arm: on the onboarding consent step and onboarding\npaywalls (``assign``), and by other trial paywalls to read the stored arm. The only place a reader\nis assigned; the arm is stored and checkout honours it.",
+        "operationId": "onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post",
+        "parameters": [
+          {
+            "description": "False only reads a stored arm and never enrolls the reader.",
+            "in": "query",
+            "name": "assign",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False only reads a stored arm and never enrolls the reader.",
+              "title": "Assign",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Build",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-App-Build"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingPaywallTestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Onboarding Paywall Tests Endpoint"
       }
     },
     "/v1/payments/overage-info": {

@@ -148,6 +148,25 @@ Future<NewOwnerOffer?> getNewOwnerOffer() => _newOwnerOffer('GET', 'v1/payments/
 /// when it cannot be read, and then the offer is not shown.
 Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/payments/new-owner-offer/start');
 
+/// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
+/// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
+/// Null when it cannot be read: the shipped paywall then runs, with no exposure.
+Future<Map<String, dynamic>?> getOnboardingPaywallTests({required bool assign}) async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
+      headers: {},
+      method: 'POST',
+      body: '',
+    );
+    if (response == null || response.statusCode != 200) return null;
+    final decoded = jsonDecode(response.body);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<NewOwnerOffer?> _newOwnerOffer(String method, String path) async {
   try {
     final response = await makeApiCall(url: '${Env.apiBaseUrl}$path', headers: {}, method: method, body: '');

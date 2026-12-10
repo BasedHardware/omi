@@ -17185,4 +17185,12 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без безкоштовного пробного періоду';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, списання сьогодні';
+  }
 }

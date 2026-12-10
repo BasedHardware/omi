@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Ring tandläkaren senast onsdag och bekräfta fredag kl. 10",
     "homeSampleConversationLine1": "Hej, det är från tandläkarmottagningen. Vi behöver flytta din tandrengöring på torsdag.",
     "homeSampleConversationLine2": "Fredag skulle kunna funka. Jag kollar och ringer tillbaka.",
-    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den."
+    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.",
+    "paywallTrialMonthlyNoTrial": "Ingen gratis provperiod",
+    "paywallTrialChargedToday": "{price}, debiteras i dag"
 }

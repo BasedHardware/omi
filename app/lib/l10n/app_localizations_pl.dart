@@ -17199,4 +17199,12 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez darmowego okresu próbnego';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, płatne od dziś';
+  }
 }

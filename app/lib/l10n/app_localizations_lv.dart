@@ -17181,4 +17181,12 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez bezmaksas izmēģinājuma';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, maksa tiek iekasēta šodien';
+  }
 }

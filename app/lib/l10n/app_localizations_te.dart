@@ -17210,4 +17210,12 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ఉచిత ట్రయల్ లేదు';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, ఈరోజే ఛార్జ్ అవుతుంది';
+  }
 }

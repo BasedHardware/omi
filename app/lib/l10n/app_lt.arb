@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Iki trečiadienio paskambinti į odontologijos kliniką ir patvirtinti penktadienį 10 val.",
     "homeSampleConversationLine1": "Laba diena, skambiname iš odontologijos klinikos. Turime perkelti jūsų ketvirtadienio dantų valymą.",
     "homeSampleConversationLine2": "Penktadienis galėtų tikti. Pasitikrinsiu ir perskambinsiu.",
-    "homeSampleConversationLine3": "Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime."
+    "homeSampleConversationLine3": "Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.",
+    "paywallTrialMonthlyNoTrial": "Be nemokamo bandomojo laikotarpio",
+    "paywallTrialChargedToday": "{price}, nuskaitoma šiandien"
 }

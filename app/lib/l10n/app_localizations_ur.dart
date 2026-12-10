@@ -17160,4 +17160,12 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'کوئی مفت ٹرائل نہیں';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price، آج چارج ہوگا';
+  }
 }

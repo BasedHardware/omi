@@ -12643,5 +12643,7 @@
     "homeSampleConversationTask": "शुक्रवारी 10 वाजता निश्चित करण्यासाठी बुधवारपर्यंत डेंटल क्लिनिकला फोन करा",
     "homeSampleConversationLine1": "नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.",
     "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
-    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू."
+    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.",
+    "paywallTrialMonthlyNoTrial": "मोफत ट्रायल नाही",
+    "paywallTrialChargedToday": "{price}, आज शुल्क आकारले जाईल"
 }

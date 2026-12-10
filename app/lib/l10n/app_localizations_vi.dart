@@ -17147,4 +17147,12 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Không có dùng thử miễn phí';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, thu phí hôm nay';
+  }
 }

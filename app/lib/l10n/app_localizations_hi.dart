@@ -17127,4 +17127,12 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'कोई फ्री ट्रायल नहीं';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, आज चार्ज होगा';
+  }
 }

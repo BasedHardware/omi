@@ -21253,5 +21253,18 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "paywallTrialMonthlyNoTrial": "No free trial",
+    "@paywallTrialMonthlyNoTrial": {
+        "description": "Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only"
+    },
+    "paywallTrialChargedToday": "{price}, charged today",
+    "@paywallTrialChargedToday": {
+        "description": "Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
     }
 }

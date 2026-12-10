@@ -17198,4 +17198,12 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Geen gratis proefperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, vandaag afgeschreven';
+  }
 }

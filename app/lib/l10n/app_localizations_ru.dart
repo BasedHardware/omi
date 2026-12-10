@@ -17198,4 +17198,12 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бесплатного пробного периода';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, списание сегодня';
+  }
 }

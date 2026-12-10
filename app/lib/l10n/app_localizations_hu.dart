@@ -17207,4 +17207,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Nincs ingyenes próbaidőszak';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, terhelés ma';
+  }
 }

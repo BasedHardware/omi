@@ -17159,4 +17159,12 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ei ilmaista kokeilua';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, veloitetaan tänään';
+  }
 }

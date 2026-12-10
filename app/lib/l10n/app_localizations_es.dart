@@ -17206,4 +17206,12 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sin prueba gratis';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, se cobra hoy';
+  }
 }

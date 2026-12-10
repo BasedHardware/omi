@@ -17167,4 +17167,12 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tanpa uji coba gratis';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, ditagih hari ini';
+  }
 }

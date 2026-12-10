@@ -17141,4 +17141,12 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tasuta prooviaega pole';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, võetakse täna';
+  }
 }

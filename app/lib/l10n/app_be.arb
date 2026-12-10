@@ -12643,5 +12643,7 @@
     "homeSampleConversationTask": "Патэлефанаваць у стаматалогію да серады і пацвердзіць пятніцу а 10",
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
-    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем."
+    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
+    "paywallTrialChargedToday": "{price}, спісваецца сёння"
 }

@@ -3421,6 +3421,64 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   Map<String, Object> get properties => {"trial": trial};
 }
 
+enum PaywallTrialTermsCheckoutArm {
+  control("control"),
+  yearlyOnly("yearly_only");
+  const PaywallTrialTermsCheckoutArm(this.wireName);
+  final String wireName;
+}
+
+enum PaywallTrialTermsCheckoutInterval {
+  month("month"),
+  year("year");
+  const PaywallTrialTermsCheckoutInterval(this.wireName);
+  final String wireName;
+}
+
+enum PaywallTrialTermsCheckoutOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed");
+  const PaywallTrialTermsCheckoutOutcome(this.wireName);
+  final String wireName;
+}
+
+final class PaywallTrialTermsCheckout extends RegisteredEvent {
+  const PaywallTrialTermsCheckout({required this.arm, required this.interval, required this.trial, required this.outcome});
+  final PaywallTrialTermsCheckoutArm arm;
+  final PaywallTrialTermsCheckoutInterval interval;
+  final bool trial;
+  final PaywallTrialTermsCheckoutOutcome outcome;
+  @override
+  String get wireName => "Paywall Trial Terms Checkout";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "interval": interval.wireName, "trial": trial, "outcome": outcome.wireName};
+}
+
+final class OnboardingSecondPaywallShown extends RegisteredEvent {
+  const OnboardingSecondPaywallShown();
+  @override
+  String get wireName => "Onboarding Second Paywall Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum OnboardingSecondPaywallAnsweredOutcome {
+  purchased("purchased"),
+  closed("closed");
+  const OnboardingSecondPaywallAnsweredOutcome(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
+  const OnboardingSecondPaywallAnswered({required this.outcome});
+  final OnboardingSecondPaywallAnsweredOutcome outcome;
+  @override
+  String get wireName => "Onboarding Second Paywall Answered";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName};
+}
+
 final class PaywallProofShown extends RegisteredEvent {
   const PaywallProofShown({required this.quotes});
   final int quotes;

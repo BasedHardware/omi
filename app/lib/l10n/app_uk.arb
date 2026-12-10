@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "Зателефонувати в стоматологію до середи й підтвердити пʼятницю о 10",
     "homeSampleConversationLine1": "Добрий день, це стоматологія. Нам потрібно перенести вашу чистку в четвер.",
     "homeSampleConversationLine2": "Пʼятниця може підійти. Я перевірю й передзвоню.",
-    "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо."
+    "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.",
+    "paywallTrialMonthlyNoTrial": "Без безкоштовного пробного періоду",
+    "paywallTrialChargedToday": "{price}, списання сьогодні"
 }

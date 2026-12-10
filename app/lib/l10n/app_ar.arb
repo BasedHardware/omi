@@ -5137,5 +5137,7 @@
     "homeSampleConversationTask": "اتصل بعيادة الأسنان قبل الأربعاء لتأكيد الجمعة الساعة 10",
     "homeSampleConversationLine1": "مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.",
     "homeSampleConversationLine2": "قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.",
-    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك."
+    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.",
+    "paywallTrialMonthlyNoTrial": "بدون فترة تجريبية مجانية",
+    "paywallTrialChargedToday": "{price}، يُخصم اليوم"
 }

@@ -115,6 +115,8 @@ from utils.overage import (
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils import monthly_switch, yearly_switch
+from utils import omi_flags
+from utils import onboarding_paywall_tests as paywall_tests
 import os
 import logging
 
@@ -985,6 +987,18 @@ def create_checkout_session_endpoint(
         resolved_checkout_promo_id = resolved_promotion.id
         resolved_checkout_attribution = stripe_utils.promotion_code_attribution(resolved_promotion)
 
+    # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
+    # subscriber promised something this checkout cannot give, so refuse rather than charge at once.
+    # Checked before either reactivation path: a stale free-trial button must never undo a scheduled
+    # cancellation (reactivation clears cancel_at_period_end); a plain resubscribe sends no trial.
+    if request.trial_days and (users_db.get_stripe_customer_id(uid) or play_subscriptions_db.is_play_customer(uid)):
+        raise HTTPException(status_code=400, detail="trial_unavailable")
+    # Trial-terms experiment: a reader assigned yearly-only gets free days on the yearly plan alone.
+    if request.trial_days and paywall_tests.monthly_trial_refused(
+        uid, request.price_id, resolve=omi_flags.resolve, stored=lambda: users_db.get_paywall_test_arms(uid)
+    ):
+        raise HTTPException(status_code=400, detail="trial_unavailable")
+
     # Only the exact current JPY price may reactivate; never open new Checkout.
     if management_only and currency_binding is not None:
         current = users_db.get_user_subscription(uid)
@@ -1024,10 +1038,6 @@ def create_checkout_session_endpoint(
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
     idempotency_key = str(uuid.uuid4())
     existing_customer_id = users_db.get_stripe_customer_id(uid)
-    # A trial is only for a first-time subscriber. A client that asked for one on behalf of a former
-    # subscriber promised something this checkout cannot give, so refuse rather than charge at once.
-    if request.trial_days and (existing_customer_id or play_subscriptions_db.is_play_customer(uid)):
-        raise HTTPException(status_code=400, detail="trial_unavailable")
     trial_period_days = request.trial_days or None
     try:
         checkout_options = {
