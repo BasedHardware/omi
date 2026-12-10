@@ -28,8 +28,10 @@ from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
+from database.conversation_revisions import firestore_revision_datetime
 from database.conversation_terminal_effects import (
     begin_terminal_transaction_attempt,
     refresh_terminal_visibility_after_commit,
@@ -68,7 +70,7 @@ from config.finalization_notes import admit_v2_notes
 from utils.conversations.backfill_stats import same_timestamp_revision
 from utils.account_cutover.fence import background_job_should_skip_account
 from utils.conversations.terminal_relevance import stamp_terminal_decision
-from database.server_batch_capture_handoff import capture_allowed, manual_stop_patch
+from database.server_batch_capture_handoff import capture_allowed, manual_stop_patch, sealed_native_registration
 from utils.conversations import terminal_settled
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD, finalization_finish_stamp
 from utils.conversations.processing_trigger import (
@@ -80,8 +82,10 @@ from utils.conversations.processing_trigger import (
 from utils.conversations.lifecycle_clocks import speech_clock
 from utils.conversations.recovery import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
+    native_preview_capture_authorized,
     raw_transcript_bytes,
     recovery_audio_file_ids,
+    sealed_native_capture_owes_transcript,
     structured_has_protected_content,
 )
 
@@ -1168,10 +1172,9 @@ def mark_finalization_completed(
     )
 
 
-def _is_client_finalize(job: Mapping[str, Any]) -> bool:
-    """The user ended this capture. Uses the documented resolver, so a legacy force_process job counts."""
+def _matches_processing_trigger(job: Mapping[str, Any], expected: ProcessingTrigger) -> bool:
     try:
-        return trigger_for_finalization_job(job) is ProcessingTrigger.CLIENT_FINALIZE
+        return trigger_for_finalization_job(job) is expected
     except ValueError:
         return False
 
@@ -1187,11 +1190,12 @@ def _complete_server_batch_capture_txn(
     lease_epoch: int,
     now: datetime,
     projection_collection: Any | None = None,
+    register_native: Callable[[Any, dict], bool] | None = None,
 ) -> str:
     """Commit the raw-capture handoff and its job terminal as one generation.
 
-    No external fanout is owed by a zero-preview capture: register_recording
-    already reserved its durable batch obligation. All reads precede writes.
+    No external fanout is owed by a zero-preview capture. Its durable batch
+    obligation is either already registered or enlisted in this transaction.
 
     A user finish (``client_finalize``) of a v3 recording also stores ``v3_manual_end_requested``.
     An explicit stop with native provenance waits for the sealed transcript projection.
@@ -1219,7 +1223,18 @@ def _complete_server_batch_capture_txn(
         and current.get('finalization_job_id') == job_ref.id
         and current.get('finalization_revision') == revision
     )
-    allowed = capture_allowed(capture, current)
+    allowed = (
+        capture_allowed(capture, current)
+        if register_native is None
+        else (
+            _matches_processing_trigger(job, ProcessingTrigger.CAPTURE_END)
+            and capture.get('_recovery_transcript_decoded') is True
+            and not capture.get('transcript_segments')
+            and not capture.get('photos')
+            and sealed_native_capture_owes_transcript(capture)
+            and sealed_native_capture_owes_transcript(current)
+        )
+    )
     # Only this primitive's committed terminal is an idempotent success. A
     # generic completed/fenced job must never authorize a raw-capture handoff.
     if job.get('status') == 'completed':
@@ -1236,16 +1251,31 @@ def _complete_server_batch_capture_txn(
         )
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return 'lease_conflict'
+    if (
+        register_native is not None
+        and bound
+        and current.get('status') == 'processing'
+        and native_preview_capture_authorized(current)
+    ):
+        # The read path supplies Firestore's snapshot revision. Late text or a
+        # changed capture must go back through normal finalization admission.
+        revision_read = firestore_revision_datetime(getattr(conversation_snapshot, 'update_time', None))
+        if revision_read is None or capture.get('updated_at') != revision_read:
+            return 'capture_changed'
     if not bound or not allowed or current.get('status') != 'processing':
         transaction.update(job_ref, _fenced_finalization_update(now))
         _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
         return 'fenced'
+    if register_native is not None and not register_native(transaction, {**current, 'id': conversation_id}):
+        return 'capture_changed'
 
     terminal = {**current, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     manual_end_update: dict[str, Any] = (
         {'v3_manual_end_requested': True}
-        if current.get('recording') is True and _is_client_finalize(job) and server_batch.manual_end_marker_enabled()
+        if current.get('recording') is True
+        and _matches_processing_trigger(job, ProcessingTrigger.CLIENT_FINALIZE)
+        and server_batch.manual_end_marker_enabled()
         else {}
     )
     if manual_end_update and not current.get(FINISH_STAMP_FIELD):
@@ -1308,20 +1338,26 @@ def complete_server_batch_capture(
     lease_epoch: int,
     *,
     firestore_client: Any = None,
+    register_sealed_native: bool = False,
 ) -> str:
     client = _client(firestore_client)
-    result = track_queue_transaction(firestore.transactional)(_complete_server_batch_capture_txn)(
-        client.transaction(),
-        _job_ref(client, job_id),
-        _conversation_ref(client, uid, conversation_id),
-        uid,
-        conversation_id,
-        capture,
-        dispatch_generation,
-        lease_epoch,
-        _now(),
-        client.collection(FINALIZATION_PROJECTION_COLLECTION),
-    )
+    register_native = sealed_native_registration(client, uid, conversation_id) if register_sealed_native else None
+    try:
+        result = track_queue_transaction(firestore.transactional)(_complete_server_batch_capture_txn)(
+            client.transaction(),
+            _job_ref(client, job_id),
+            _conversation_ref(client, uid, conversation_id),
+            uid,
+            conversation_id,
+            capture,
+            dispatch_generation,
+            lease_epoch,
+            _now(),
+            client.collection(FINALIZATION_PROJECTION_COLLECTION),
+            register_native,
+        )
+    except BatchPrivacyBlocked:
+        return 'fenced'
     if result == 'completed':
         # These observers may read and start their own transactions, so they
         # must run after the atomic owner commit (also safe on redelivery).

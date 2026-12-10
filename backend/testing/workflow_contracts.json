@@ -206,7 +206,6 @@
       "sources": [
         "backend/utils/memory/legacy_backfill.py",
         "backend/utils/memory/legacy_backfill_support.py",
-        "backend/utils/memory/legacy_backfill_inventory.py",
         "backend/scripts/backfill_legacy_memories.py"
       ],
       "tests": [
@@ -233,8 +232,7 @@
         "backend/utils/memory/canonical_memory_adapter.py"
       ],
       "tests": [
-        "tests/unit/test_ws_j_delete_privacy.py",
-        "tests/unit/test_canonical_kg_promotion.py"
+        "tests/unit/test_ws_j_delete_privacy.py"
       ],
       "checks": [
         "no_large_tuple_results"

@@ -1047,6 +1047,18 @@ def projection_followup_backoff_seconds() -> float:
     return value
 
 
+def scan_parking_enabled() -> bool:
+    """Ship-on fixed-scan cut (SCA-7495 PR-3); only ``off`` restores today's scans.
+
+    On: unchanged blocked/incomplete finish and follow-up rows park on their discovery clocks
+    (``database.batch_pipeline_scan_parking``), the serving projection sweep runs on the
+    maintenance leader only, and the upload-coalescing drain polls every 60 s while it finds nothing
+    due. ``off`` (after trimming and lowercasing) restores every page and cadence; rows already
+    parked return within one parking bound (3600 s). Any other value keeps it on.
+    """
+    return os.getenv('BATCH_SCAN_PARKING', 'on').strip().lower() != 'off'
+
+
 WORKER_PIPELINE_DEPTH_DEFAULT = 2
 WORKER_PIPELINE_DEPTH_MAX = 4
 

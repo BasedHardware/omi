@@ -67,7 +67,7 @@ func checkTypes(ctx context.Context, root, module string) ([]string, error) {
 				return nil, err
 			}
 			problems = append(problems, found...)
-		case roleNone, roleRules, rolePlatform, roleTool:
+		case roleNone, roleRules, rolePlatform, roleTool, roleStream:
 		}
 	}
 	return problems, nil

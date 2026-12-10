@@ -246,6 +246,24 @@ jobs:
         self.assertIn("exception FAKE_RUNTIME_CONFIG is missing expires", errors)
         self.assertIn("exception FAKE_RUNTIME_CONFIG is missing allowed_sources", errors)
 
+    def test_exception_expiry_uses_the_injected_day(self) -> None:
+        policy = json.loads(json.dumps(POLICY))
+        policy["kinds"]["config"] = [*policy["kinds"]["config"], "FAKE_EXPIRING_CONFIG"]
+        policy["exceptions"] = {
+            "FAKE_EXPIRING_CONFIG": {
+                "owner": "platform",
+                "reason": "fixture",
+                "expires": "2026-12-12",
+                "allowed_sources": ["github_secrets"],
+            }
+        }
+
+        self.assertEqual(CHECKER.validate_policy(policy, today=CHECKER.dt.date(2026, 12, 12)), [])
+        self.assertEqual(
+            CHECKER.validate_policy(policy, today=CHECKER.dt.date(2026, 12, 13)),
+            ["exception FAKE_EXPIRING_CONFIG expired on 2026-12-12"],
+        )
+
     def test_current_tree_paths_use_git_posix_separators(self) -> None:
         windows_path = PureWindowsPath(r"C:\repo\.github\workflows\deploy.yml")
         windows_root = PureWindowsPath(r"C:\repo")

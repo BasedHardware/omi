@@ -152,6 +152,8 @@ Future<void> _pump(WidgetTester tester, Widget child,
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+  final theme = buildOmiTheme(brightness: Brightness.dark);
+  final titleStyle = theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge ?? const TextStyle();
   await tester.pumpWidget(RepaintBoundary(
     key: _boundary,
     child: MultiProvider(
@@ -163,7 +165,10 @@ Future<void> _pump(WidgetTester tester, Widget child,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
-        theme: buildOmiTheme(brightness: Brightness.dark).copyWith(platform: TargetPlatform.iOS),
+        theme: theme.copyWith(
+          platform: TargetPlatform.iOS,
+          appBarTheme: theme.appBarTheme.copyWith(titleTextStyle: titleStyle.copyWith(fontFamily: 'Roboto')),
+        ),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: page
@@ -209,7 +214,7 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('Plan & Usage: on your phone, and waiting in the cloud until the minutes renew', (tester) async {
+  testWidgets('Plan & Usage: on your phone, and waiting in the cloud', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 1, 18), 80 * 60),
@@ -230,9 +235,14 @@ void main() {
       expect(find.text('Process on Phone Now'), findsOneWidget);
       expect(find.text("Use This Month's Minutes"), findsOneWidget);
       expect(find.text('3h 5m waiting'), findsOneWidget);
-      expect(find.text('Processes free after your minutes renew on Jan 1'), findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
       expect(find.text("Process now uses this month's minutes, newest first."), findsOneWidget);
       expect(find.text('Process Now'), findsOneWidget);
+      // Beside Process Now, Upgrade stays short; no date is promised.
+      expect(find.descendant(of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade')),
+          findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '01-plan-usage-held-audio');
 
       await tester.tap(find.text("Use This Month's Minutes"));
@@ -316,28 +326,37 @@ void main() {
       final none = _usage(_subscription(remaining: 0, held: _held));
       addTearDown(none.dispose);
       await _pump(tester, const CloudHeldAudioCard(), usage: none, height: 300);
-      expect(find.text('Processes free after your minutes renew on Jan 1'), findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
       expect(find.text("Process now uses this month's minutes, newest first."), findsNothing);
       expect(find.byKey(const Key('cloud_held_process')), findsNothing);
-      expect(find.byKey(const Key('cloud_held_upgrade')), findsOneWidget);
+      // Alone, the button carries what upgrading does: process it now.
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade to process now')),
+          findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '07-cloud-held-no-minutes');
 
       final running = _usage(_subscription(held: _held.copyWith(processing: true)));
       addTearDown(running.dispose);
       await _pump(tester, const CloudHeldAudioCard(key: Key('running')), usage: running, height: 300);
       expect(find.text('Processing'), findsOneWidget);
-      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Our servers keep it'), findsNothing);
+      expect(find.text('Upgrade to process now'), findsNothing);
       expect(find.byKey(const Key('cloud_held_process')), findsNothing);
       await _shot(tester, '08-cloud-held-processing');
     });
   });
 
-  testWidgets('the renewal date is the 1st after the current UTC month', (tester) async {
+  testWidgets('the retention notice stays visible after the capture month', (tester) async {
     await withClock(Clock.fixed(DateTime.utc(2027, 2, 27, 23, 30)), () async {
       final usage = _usage(_subscription(held: _held));
       addTearDown(usage.dispose);
       await _pump(tester, const CloudHeldAudioCard(), usage: usage, height: 300);
-      expect(find.text('Processes free after your minutes renew on Mar 1'), findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Mar 1'), findsNothing);
     });
   });
 
@@ -361,7 +380,7 @@ void main() {
     });
   });
 
-  testWidgets('On the Way: kept and held audio, and when each held day processes free', (tester) async {
+  testWidgets('On the Way: kept and held audio, with a status for each day', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
@@ -382,8 +401,9 @@ void main() {
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
       expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Processes free after Jan 1'), findsOneWidget);
+      expect(find.text('Waiting to process'), findsOneWidget);
       expect(find.text('Processing'), findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });
   });
@@ -394,8 +414,16 @@ void main() {
       final usage = _usage(_subscription());
       addTearDown(usage.dispose);
       await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), sync: sync, usage: usage, page: true);
-      expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
-      expect(find.text('Processes free after Jan 1, or upgrade to process it now'), findsOneWidget);
+      // The notice title and the day's status both say it is waiting; no date is promised.
+      expect(find.text('Waiting to process'), findsNWidgets(2));
+      final notice = find.byKey(const Key('on_the_way_allowance_held'));
+      expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+      expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
+          findsOneWidget);
+      // The whole row opens the plans; no trailing label squeezes the notice.
+      expect(find.descendant(of: notice, matching: find.text('Upgrade')), findsNothing);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '10-on-the-way-legacy-server');
     });
   });
