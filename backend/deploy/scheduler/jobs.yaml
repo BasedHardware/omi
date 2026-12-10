@@ -437,6 +437,48 @@ environments:
           min_backoff: 5s
         attempt_deadline: 300s
         owner: backend/docs/runbooks/app-review-config.md
+      # SCA-7911 step 2: internal sweeps re-declared for their first prod apply (one-job
+      # gcp_scheduler_reconcile.yml dispatch each). Roll back by pausing the job, then declare it PAUSED.
+      - name: summary-auto-retry-sweep
+        region: us-central1
+        schedule: "*/15 * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/summary-auto-retry/sweep
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        # At most 6 retries, 3 at a time, each under the 165 s reprocess budget:
+        # two waves fit in 600s and never straddle the next tick (SCA-6950).
+        attempt_deadline: 600s
+        owner: backend/docs/pending-work.md
+      - name: batch-stock-census-ages
+        region: us-central1
+        schedule: "5 * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/batch-census/run?age_distribution=true
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 1800s
+        owner: backend/docs/runbooks/batch-stuck-census.md
       # SCA-7911: the four jobs below were live in prod but undeclared until 2026-12-09.
       # Declared exactly as deployed (ro-prod list, 2026-12-09T23:24Z) so a full apply changes nothing.
       - name: play-billing-reconcile-hourly

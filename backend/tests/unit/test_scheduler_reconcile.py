@@ -134,7 +134,11 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "frame-request-retention-hourly",
         "summary-auto-retry-sweep",
     }
-    assert set(prod_jobs) == PROD_DEPLOYED_JOBS
+    # SCA-7911 step 2: two internal sweeps are declared ahead of their release apply.
+    assert set(prod_jobs) == PROD_DEPLOYED_JOBS | {"summary-auto-retry-sweep", "batch-stock-census-ages"}
+    for name in ("summary-auto-retry-sweep", "batch-stock-census-ages"):
+        assert prod_jobs[name]["state"] == "ENABLED" and "lifecycle" not in prod_jobs[name]
+    assert {"error-class-alerts-sweep", "frame-request-retention-hourly"}.isdisjoint(prod_jobs)
     # C4: prod is active (Plan C prod activation; it also sweeps the provider-stt outbox); dev stays planned.
     assert dev_jobs["enrichment-maintenance"]["lifecycle"] == "planned"
     assert "lifecycle" not in prod_jobs["enrichment-maintenance"]
