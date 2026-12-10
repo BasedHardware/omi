@@ -35,11 +35,14 @@ def fresh(row):
     return bool(covers and end and end - covers < timedelta(minutes=5))
 
 
-def needs_open_reconcile(row):
+def needs_open_reconcile(row, *, promote_llm=False):
     return row.get('v3_derived') and (
         row.get('status') == 'in_progress'
         or row.get('v3_unlocked')
-        or (v3_summary_first_open_gating_enabled() and row.get('v3_process_failure_reason') == 'outline')
+        or (
+            row.get('v3_process_failure_reason') == 'outline'
+            and (promote_llm or v3_summary_first_open_gating_enabled())
+        )
     )
 
 

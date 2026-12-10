@@ -72,6 +72,7 @@ from utils.conversations.v3 import (
     models,
     metrics,
     policy,
+    summary,
     visibility,
     context,
 )
@@ -922,6 +923,7 @@ async def _plan_projection(
     lock_delay,
     run_id,
     first_open_gating,
+    recover_failed_outline=False,
     ownership: planner.Ownership | None = None,
 ):
     preferred = conversation_id if on_open and custom_timing else None
@@ -1274,7 +1276,7 @@ async def _plan_projection(
                 # returns the previous notes and the only automatic rewrite is spent on nothing.
                 row['summary_covers_through'] = None
             outline_recovered = (
-                first_open_gating
+                (first_open_gating or recover_failed_outline)
                 and on_open
                 and prior
                 and prior.get('v3_process_failure_reason') == 'outline'
@@ -1296,7 +1298,9 @@ async def _plan_projection(
                 or outline_recovered
                 or (prior or {}).get('tile_state') == 'transcribing'
             )
-            keep_prior_status = not needs_processing if first_open_gating else not (rewrite or promoted)
+            keep_prior_status = (
+                not needs_processing if first_open_gating else not (rewrite or promoted or outline_recovered)
+            )
             if prior is not None and was_ended and keep_prior_status:
                 row['status'] = prior['status']
                 done = recovered_native_notes or companion_recovered
@@ -1511,7 +1515,8 @@ async def reconcile(
         if background and flex_enabled and not (on_open or derive or internal_end)
         else None
     )
-    promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
+    promote_outline = on_open and promote_llm and flex_enabled and not derive
+    promote = {'promote_llm': True} if promote_outline else {}
     if not lean:
         token = await end_priority.first_claim(
             uid,
@@ -1666,6 +1671,9 @@ async def reconcile(
             target = existing.get(conversation_id)
             if target is None:
                 return 'stored'
+            # An earlier open may have recovered the row before this pass acquired the lease.
+            if promote_outline and not summary.needs_open_reconcile(target, promote_llm=True):
+                return 'stored'
             ids = set(target.get('v3_recording_ids') or [])
             groups = [
                 g
@@ -1755,6 +1763,7 @@ async def reconcile(
             lock_delay=lock_delay,
             run_id=run_id,
             first_open_gating=first_open_gating,
+            recover_failed_outline=promote_outline,
         )
 
         rows = await plan(ownership=ownership)
