@@ -944,7 +944,10 @@ def run_overflow_pass(h, now, outbox, health):
     )
 
 
-def test_pl1019_overflow_reaches_work_after_fenced_due_page(h, vendor_overflow):
+def test_pl1019_overflow_reaches_work_after_fenced_due_page(h, vendor_overflow, monkeypatch):
+    # #27965 defers privacy-blocked rows out of aged_ready by default; switch the defer off here
+    # so this test keeps pinning the #27885/#27940 tie-breaking continuation cursor fallback.
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')
     now, outbox, health, wakes = vendor_overflow
     blocked_ids = [f'{index:064x}' for index in range(1, AGED_READY_SCAN_LIMIT + 1)]
     eligible = f'{AGED_READY_SCAN_LIMIT + 1:064x}'
