@@ -669,6 +669,10 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`.
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '1'
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
             version: '1'
@@ -761,7 +765,7 @@ overlay:
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -1233,6 +1237,10 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`.
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '1'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1280,7 +1288,7 @@ overlay:
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -1714,6 +1722,10 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`.
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '1'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1803,7 +1815,7 @@ overlay:
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -2183,6 +2195,10 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`.
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '1'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -2238,7 +2254,7 @@ overlay:
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}

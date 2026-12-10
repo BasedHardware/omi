@@ -541,9 +541,9 @@ A derived-budget park recorded before paging shipped, with indexed unlocked wind
 when it is recorded and waits out the usual backoff. See the [bounded pending](../listen_pusher_pipeline/changes/2026-11-26-v3-bounded-pending.md)
 and [bounded unlocked](../listen_pusher_pipeline/changes/2026-11-26-v3-bounded-unlocked.md) change notes.
 A one-seed closure still over the derived budget (one long recording owning hundreds of locked
-one-line windows) parks with `v3_bounded_pending_attempted` already set. The allowance ships with
-`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` unbound on every loader: the code default is empty, so nobody is
-admitted. Owner tags never go in Git (this repository is public), so the list reaches the loaders only
+one-line windows) parks with `v3_bounded_pending_attempted` already set. The owner list
+`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` is bound on every loader from its Secret Manager secret (created
+2026-12-10 with version 1 `none`, so nobody is admitted until a version lists a tag). Owner tags never go in Git (this repository is public), so the list reaches the loaders only
 through Secret Manager.
 
 **Before the first owner (once, its own change).** This step needs an operator with Secret Manager and
