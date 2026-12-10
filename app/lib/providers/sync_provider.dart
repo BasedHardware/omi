@@ -1229,7 +1229,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {
     if (_deviceSyncs?.transfersHeldForClear == true) return;
-    if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareLegacySdRetry();
+    if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareManualRetry();
     final generation = _sessionGeneration;
     if (_startBackgroundSync) {
       await _wakeTransfer(trigger);
