@@ -15596,6 +15596,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Đã đặt hàng. Kiểm tra email để xem xác nhận.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Đổi mã trả trước';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Chỉ có thể đổi mã đã được thanh toán đầy đủ trước tại đây.';
+
+  @override
   String get prepaidCodeEntry => 'Bạn có mã?';
 
   @override

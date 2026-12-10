@@ -15646,6 +15646,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Поръчката е направена. Проверете имейла си за потвърждението.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активиране на предплатен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тук могат да се активират само изцяло предплатени кодове.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override

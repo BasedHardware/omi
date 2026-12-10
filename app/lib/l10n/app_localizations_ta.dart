@@ -15702,6 +15702,13 @@ class AppLocalizationsTa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ஆர்டர் செய்யப்பட்டது. உறுதிப்படுத்தலுக்கு உங்கள் மின்னஞ்சலைப் பாருங்கள்.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'முன்பணம் செலுத்திய குறியீட்டைப் பயன்படுத்தவும்';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'முழுமையாக முன்பணம் செலுத்திய குறியீடுகளை மட்டுமே இங்கே பயன்படுத்த முடியும்.';
+
+  @override
   String get prepaidCodeEntry => 'குறியீடு உள்ளதா?';
 
   @override

@@ -12216,6 +12216,8 @@
     "playPaidAppUnavailable": "Android वर उपलब्ध नाही",
     "pageNotAvailableInApp": "हे पेज अ‍ॅपमध्ये उपलब्ध नाही.",
     "shopOrderPlacedCheckEmail": "ऑर्डर दिली आहे. पुष्टीकरणासाठी तुमचा ईमेल तपासा.",
+    "prepaidCodeOnlyEntry": "प्रीपेड कोड वापरा",
+    "prepaidCodeOnlyDiscountError": "येथे फक्त पूर्ण आगाऊ पैसे भरलेले कोड वापरता येतात.",
     "prepaidCodeEntry": "कोड आहे?",
     "prepaidCodeTitle": "कोड रिडीम करा",
     "prepaidCodeFieldHint": "तुमचा कोड टाका",

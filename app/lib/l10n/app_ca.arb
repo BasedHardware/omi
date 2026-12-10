@@ -4710,6 +4710,8 @@
     "playPaidAppUnavailable": "No disponible a Android",
     "pageNotAvailableInApp": "Aquesta pàgina no està disponible a l'app.",
     "shopOrderPlacedCheckEmail": "Comanda feta. Consulta el correu per veure la confirmació.",
+    "prepaidCodeOnlyEntry": "Bescanvia un codi de prepagament",
+    "prepaidCodeOnlyDiscountError": "Aquí només es poden bescanviar codis pagats íntegrament per avançat.",
     "prepaidCodeEntry": "Tens un codi?",
     "prepaidCodeTitle": "Bescanvia un codi",
     "prepaidCodeFieldHint": "Introdueix el teu codi",

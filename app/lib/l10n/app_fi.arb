@@ -4710,6 +4710,8 @@
     "playPaidAppUnavailable": "Ei saatavilla Androidilla",
     "pageNotAvailableInApp": "Tämä sivu ei ole käytettävissä sovelluksessa.",
     "shopOrderPlacedCheckEmail": "Tilaus tehty. Vahvistus on sähköpostissasi.",
+    "prepaidCodeOnlyEntry": "Lunasta ennakkoon maksettu koodi",
+    "prepaidCodeOnlyDiscountError": "Täällä voi lunastaa vain kokonaan ennakkoon maksettuja koodeja.",
     "prepaidCodeEntry": "Onko sinulla koodi?",
     "prepaidCodeTitle": "Lunasta koodi",
     "prepaidCodeFieldHint": "Syötä koodisi",

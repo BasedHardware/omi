@@ -15643,6 +15643,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Заказ оформлен. Подтверждение придёт на вашу почту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активировать предоплаченный код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Здесь можно активировать только полностью предоплаченные коды.';
+
+  @override
   String get prepaidCodeEntry => 'Есть код?';
 
   @override

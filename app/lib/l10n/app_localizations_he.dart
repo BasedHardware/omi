@@ -15484,6 +15484,12 @@ class AppLocalizationsHe extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ההזמנה בוצעה. האישור נשלח לאימייל שלך.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'מימוש קוד ששולם מראש';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'אפשר לממש כאן רק קודים ששולמו במלואם מראש.';
+
+  @override
   String get prepaidCodeEntry => 'יש לך קוד?';
 
   @override

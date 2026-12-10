@@ -15672,6 +15672,12 @@ class AppLocalizationsIt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Ordine effettuato. Controlla l\'email per la conferma.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Riscatta un codice prepagato';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Qui è possibile riscattare solo codici interamente prepagati.';
+
+  @override
   String get prepaidCodeEntry => 'Hai un codice?';
 
   @override

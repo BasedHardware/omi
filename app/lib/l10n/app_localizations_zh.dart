@@ -15345,6 +15345,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '订单已提交。请查收确认邮件。';
 
   @override
+  String get prepaidCodeOnlyEntry => '兑换预付费代码';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的代码。';
+
+  @override
   String get prepaidCodeEntry => '有兑换码？';
 
   @override

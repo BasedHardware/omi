@@ -4745,6 +4745,8 @@
     "playPaidAppUnavailable": "Недоступно на Android",
     "pageNotAvailableInApp": "Эта страница недоступна в приложении.",
     "shopOrderPlacedCheckEmail": "Заказ оформлен. Подтверждение придёт на вашу почту.",
+    "prepaidCodeOnlyEntry": "Активировать предоплаченный код",
+    "prepaidCodeOnlyDiscountError": "Здесь можно активировать только полностью предоплаченные коды.",
     "prepaidCodeEntry": "Есть код?",
     "prepaidCodeTitle": "Активировать код",
     "prepaidCodeFieldHint": "Введите ваш код",

@@ -4745,6 +4745,8 @@
     "playPaidAppUnavailable": "Non disponible sur Android",
     "pageNotAvailableInApp": "Cette page n'est pas disponible dans l'app.",
     "shopOrderPlacedCheckEmail": "Commande passée. Consultez vos e-mails pour la confirmation.",
+    "prepaidCodeOnlyEntry": "Utiliser un code prépayé",
+    "prepaidCodeOnlyDiscountError": "Seuls les codes entièrement prépayés peuvent être utilisés ici.",
     "prepaidCodeEntry": "Vous avez un code ?",
     "prepaidCodeTitle": "Utiliser un code",
     "prepaidCodeFieldHint": "Saisissez votre code",

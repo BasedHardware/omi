@@ -4710,6 +4710,8 @@
     "playPaidAppUnavailable": "Non disponibile su Android",
     "pageNotAvailableInApp": "Questa pagina non è disponibile nell'app.",
     "shopOrderPlacedCheckEmail": "Ordine effettuato. Controlla l'email per la conferma.",
+    "prepaidCodeOnlyEntry": "Riscatta un codice prepagato",
+    "prepaidCodeOnlyDiscountError": "Qui è possibile riscattare solo codici interamente prepagati.",
     "prepaidCodeEntry": "Hai un codice?",
     "prepaidCodeTitle": "Riscatta un codice",
     "prepaidCodeFieldHint": "Inserisci il tuo codice",

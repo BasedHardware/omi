@@ -15660,6 +15660,12 @@ class AppLocalizationsMk extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Нарачката е направена. Потврдата ќе ја најдете во е-поштата.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Искористи однапред платен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тука може да се искористат само целосно однапред платени кодови.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override

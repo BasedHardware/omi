@@ -4745,6 +4745,8 @@
     "playPaidAppUnavailable": "Indisponível no Android",
     "pageNotAvailableInApp": "Esta página não está disponível no app.",
     "shopOrderPlacedCheckEmail": "Pedido feito. Confira seu e-mail para ver a confirmação.",
+    "prepaidCodeOnlyEntry": "Resgatar um código pré-pago",
+    "prepaidCodeOnlyDiscountError": "Aqui só podem ser resgatados códigos totalmente pagos antecipadamente.",
     "prepaidCodeEntry": "Tem um código?",
     "prepaidCodeTitle": "Resgatar um código",
     "prepaidCodeFieldHint": "Introduza o seu código",

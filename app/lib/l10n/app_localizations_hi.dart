@@ -15578,6 +15578,12 @@ class AppLocalizationsHi extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ऑर्डर हो गया। पुष्टि के लिए अपना ईमेल देखें।';
 
   @override
+  String get prepaidCodeOnlyEntry => 'प्रीपेड कोड इस्तेमाल करें';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'यहाँ केवल पूरी तरह से पहले भुगतान किए गए कोड इस्तेमाल किए जा सकते हैं।';
+
+  @override
   String get prepaidCodeEntry => 'कोड है?';
 
   @override

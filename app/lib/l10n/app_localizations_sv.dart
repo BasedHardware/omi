@@ -15606,6 +15606,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Beställningen är lagd. Bekräftelsen finns i din e-post.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Lös in en förbetald kod';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Endast helt förbetalda koder kan lösas in här.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kod?';
 
   @override

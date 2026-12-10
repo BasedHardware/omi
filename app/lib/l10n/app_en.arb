@@ -19147,6 +19147,14 @@
     "@shopOrderPlacedCheckEmail": {
         "description": "Shown after the in-app store closes once an order is paid"
     },
+    "prepaidCodeOnlyEntry": "Redeem a prepaid code",
+    "@prepaidCodeOnlyEntry": {
+        "description": "Entry and title for the storefront, which accepts fully prepaid codes only, not discount coupons."
+    },
+    "prepaidCodeOnlyDiscountError": "Only fully prepaid codes can be redeemed here.",
+    "@prepaidCodeOnlyDiscountError": {
+        "description": "Storefront rejection of a valid discount coupon; there is no discount-code handoff in this screen."
+    },
     "prepaidCodeEntry": "Have a code?",
     "@prepaidCodeEntry": {
         "description": "Link on the paywall and plans sheet that opens the sheet to redeem a prepaid Omi Pro code"

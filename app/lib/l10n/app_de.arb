@@ -4710,6 +4710,8 @@
     "playPaidAppUnavailable": "Auf Android nicht verfügbar",
     "pageNotAvailableInApp": "Diese Seite ist in der App nicht verfügbar.",
     "shopOrderPlacedCheckEmail": "Bestellung aufgegeben. Die Bestätigung findest du in deinen E-Mails.",
+    "prepaidCodeOnlyEntry": "Einen vorausbezahlten Code einlösen",
+    "prepaidCodeOnlyDiscountError": "Hier können nur vollständig vorausbezahlte Codes eingelöst werden.",
     "prepaidCodeEntry": "Hast du einen Code?",
     "prepaidCodeTitle": "Code einlösen",
     "prepaidCodeFieldHint": "Code eingeben",

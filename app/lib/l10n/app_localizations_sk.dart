@@ -15591,6 +15591,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Objednávka bola odoslaná. Potvrdenie nájdete v e-maile.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Uplatniť predplatený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tu je možné uplatniť iba plne predplatené kódy.';
+
+  @override
   String get prepaidCodeEntry => 'Máte kód?';
 
   @override

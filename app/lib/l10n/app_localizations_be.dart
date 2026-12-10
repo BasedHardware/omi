@@ -15632,6 +15632,12 @@ class AppLocalizationsBe extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Заказ аформлены. Пацвярджэнне прыйдзе на вашу пошту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Актываваць перадаплачаны код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тут можна актываваць толькі цалкам перадаплачаныя коды.';
+
+  @override
   String get prepaidCodeEntry => 'Ёсць код?';
 
   @override

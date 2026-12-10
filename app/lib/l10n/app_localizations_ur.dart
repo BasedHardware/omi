@@ -15609,6 +15609,12 @@ class AppLocalizationsUr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'آرڈر دے دیا گیا۔ تصدیق کے لیے اپنی ای میل دیکھیں۔';
 
   @override
+  String get prepaidCodeOnlyEntry => 'پری پیڈ کوڈ استعمال کریں';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'یہاں صرف مکمل طور پر پیشگی ادا شدہ کوڈ استعمال کیے جا سکتے ہیں۔';
+
+  @override
   String get prepaidCodeEntry => 'کوڈ ہے؟';
 
   @override

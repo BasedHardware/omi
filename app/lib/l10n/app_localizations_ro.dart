@@ -15659,6 +15659,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda a fost plasată. Verifică e-mailul pentru confirmare.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Valorifică un cod preplătit';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aici pot fi valorificate doar codurile plătite integral în avans.';
+
+  @override
   String get prepaidCodeEntry => 'Ai un cod?';
 
   @override

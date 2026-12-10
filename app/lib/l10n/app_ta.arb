@@ -12216,6 +12216,8 @@
     "playPaidAppUnavailable": "Android இல் கிடைக்காது",
     "pageNotAvailableInApp": "இந்தப் பக்கம் ஆப்பில் கிடைக்காது.",
     "shopOrderPlacedCheckEmail": "ஆர்டர் செய்யப்பட்டது. உறுதிப்படுத்தலுக்கு உங்கள் மின்னஞ்சலைப் பாருங்கள்.",
+    "prepaidCodeOnlyEntry": "முன்பணம் செலுத்திய குறியீட்டைப் பயன்படுத்தவும்",
+    "prepaidCodeOnlyDiscountError": "முழுமையாக முன்பணம் செலுத்திய குறியீடுகளை மட்டுமே இங்கே பயன்படுத்த முடியும்.",
     "prepaidCodeEntry": "குறியீடு உள்ளதா?",
     "prepaidCodeTitle": "குறியீட்டைப் பயன்படுத்து",
     "prepaidCodeFieldHint": "உங்கள் குறியீட்டை உள்ளிடவும்",

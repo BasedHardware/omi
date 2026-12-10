@@ -4710,6 +4710,8 @@
     "playPaidAppUnavailable": "Nav pieejams Android",
     "pageNotAvailableInApp": "Šī lapa lietotnē nav pieejama.",
     "shopOrderPlacedCheckEmail": "Pasūtījums veikts. Apstiprinājumu meklējiet e-pastā.",
+    "prepaidCodeOnlyEntry": "Izmantot priekšapmaksas kodu",
+    "prepaidCodeOnlyDiscountError": "Šeit var izmantot tikai pilnībā iepriekš apmaksātus kodus.",
     "prepaidCodeEntry": "Vai jums ir kods?",
     "prepaidCodeTitle": "Izmantot kodu",
     "prepaidCodeFieldHint": "Ievadiet savu kodu",

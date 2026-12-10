@@ -15602,6 +15602,12 @@ class AppLocalizationsMr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ऑर्डर दिली आहे. पुष्टीकरणासाठी तुमचा ईमेल तपासा.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'प्रीपेड कोड वापरा';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'येथे फक्त पूर्ण आगाऊ पैसे भरलेले कोड वापरता येतात.';
+
+  @override
   String get prepaidCodeEntry => 'कोड आहे?';
 
   @override

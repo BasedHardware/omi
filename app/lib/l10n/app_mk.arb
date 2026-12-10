@@ -12216,6 +12216,8 @@
     "playPaidAppUnavailable": "Не е достапно на Android",
     "pageNotAvailableInApp": "Оваа страница не е достапна во апликацијата.",
     "shopOrderPlacedCheckEmail": "Нарачката е направена. Потврдата ќе ја најдете во е-поштата.",
+    "prepaidCodeOnlyEntry": "Искористи однапред платен код",
+    "prepaidCodeOnlyDiscountError": "Тука може да се искористат само целосно однапред платени кодови.",
     "prepaidCodeEntry": "Имате код?",
     "prepaidCodeTitle": "Искористете код",
     "prepaidCodeFieldHint": "Внесете го вашиот код",

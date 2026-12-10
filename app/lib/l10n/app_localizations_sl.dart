@@ -15620,6 +15620,12 @@ class AppLocalizationsSl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Naročilo je oddano. Potrditev boste našli v e-pošti.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Unovči predplačniško kodo';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tukaj je mogoče unovčiti samo v celoti vnaprej plačane kode.';
+
+  @override
   String get prepaidCodeEntry => 'Imate kodo?';
 
   @override

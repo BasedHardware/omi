@@ -15610,6 +15610,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Sipariş verildi. Onay için e-postanızı kontrol edin.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Ön ödemeli kod kullan';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Burada yalnızca tamamı önceden ödenmiş kodlar kullanılabilir.';
+
+  @override
   String get prepaidCodeEntry => 'Kodunuz var mı?';
 
   @override

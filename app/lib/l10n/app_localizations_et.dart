@@ -15589,6 +15589,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Tellimus on esitatud. Kinnituse leiad oma e-postist.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Lunasta ettemakstud kood';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Siin saab lunastada ainult täielikult ettemakstud koode.';
+
+  @override
   String get prepaidCodeEntry => 'Kas sul on kood?';
 
   @override

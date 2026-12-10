@@ -15598,6 +15598,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestillingen er sendt. Sjekk e-posten din for bekreftelsen.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Løs inn en forhåndsbetalt kode';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Bare fullt forhåndsbetalte koder kan løses inn her.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kode?';
 
   @override

@@ -15673,6 +15673,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda feta. Consulta el correu per veure la confirmació.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Bescanvia un codi de prepagament';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí només es poden bescanviar codis pagats íntegrament per avançat.';
+
+  @override
   String get prepaidCodeEntry => 'Tens un codi?';
 
   @override

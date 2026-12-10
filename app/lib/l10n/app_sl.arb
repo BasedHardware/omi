@@ -12216,6 +12216,8 @@
     "playPaidAppUnavailable": "Ni na voljo v Androidu",
     "pageNotAvailableInApp": "Ta stran v aplikaciji ni na voljo.",
     "shopOrderPlacedCheckEmail": "Naročilo je oddano. Potrditev boste našli v e-pošti.",
+    "prepaidCodeOnlyEntry": "Unovči predplačniško kodo",
+    "prepaidCodeOnlyDiscountError": "Tukaj je mogoče unovčiti samo v celoti vnaprej plačane kode.",
     "prepaidCodeEntry": "Imate kodo?",
     "prepaidCodeTitle": "Unovči kodo",
     "prepaidCodeFieldHint": "Vnesite svojo kodo",

@@ -4745,6 +4745,8 @@
     "playPaidAppUnavailable": "Android'de kullanılamaz",
     "pageNotAvailableInApp": "Bu sayfa uygulamada kullanılamıyor.",
     "shopOrderPlacedCheckEmail": "Sipariş verildi. Onay için e-postanızı kontrol edin.",
+    "prepaidCodeOnlyEntry": "Ön ödemeli kod kullan",
+    "prepaidCodeOnlyDiscountError": "Burada yalnızca tamamı önceden ödenmiş kodlar kullanılabilir.",
     "prepaidCodeEntry": "Kodunuz var mı?",
     "prepaidCodeTitle": "Kod kullan",
     "prepaidCodeFieldHint": "Kodunuzu girin",
