@@ -20,6 +20,8 @@ GAP = 8
 # frame. Bound the receiver independently of the ASGI server's message limit.
 MAX_BATCH_BYTES = 512 * 1024
 BATCHES = Counter('omi_listen_edge_batches_total', 'LEP1 batches received', ['kind'])
+VAD_ROTATIONS = Counter('omi_listen_edge_vad_rotations_total', 'Sealed VAD cohort rotations', ['cohort'])
+VAD_SESSION_SECONDS = Counter('omi_listen_edge_vad_session_seconds_total', 'VAD cohort session seconds', ['cohort'])
 VAD_SHADOW = Counter('omi_listen_edge_vad_shadow_windows_total', 'Compared LEP1 VAD windows', ['outcome'])
 
 

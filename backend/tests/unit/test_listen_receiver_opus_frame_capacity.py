@@ -155,3 +155,58 @@ async def test_multi_channel_receiver_decodes_frames_longer_than_twenty_millisec
     await receiver._handle_multi_channel_audio(b'\x01opus-frame-1')
 
     assert decoder.rejected == 0
+
+
+@pytest.mark.anyio
+async def test_lep1_preserves_frame_bytes_timestamps_and_archive_rows(monkeypatch):
+    import struct
+    from unittest.mock import AsyncMock
+
+    from routers.listen import receiver as receiver_module
+
+    raw = [b'opus-packet-a', b'opus-packet-b']
+    pcm = b'\x01\x02' * 160
+    receipts = [1765324800, 1765324801]
+    disconnect = {'type': 'websocket.disconnect', 'code': 1000}
+
+    async def run(messages, *, edge):
+        class Socket(_FramesWebSocket):
+            send_json = AsyncMock()
+
+        ring = _RingBuffer()
+        sends = []
+        socket = Socket([*messages, disconnect])
+        host = _host(socket, 16000, ring, bytearray())
+        host.request.listen_edge = edge
+        host.audio_bytes_send = lambda data, at: sends.append((bytes(data), at))
+        instance = ListenReceiver(host, [], {})
+        instance.opus_decoder = None if edge else _ContractOpusDecoder(160)
+        instance.raw_archive.append = AsyncMock()
+        instance._teardown_body = AsyncMock()
+        timestamps = iter(receipts)
+
+        async def receive():
+            if not edge:
+                # The frame timestamp and activity timestamp read the same
+                # clock throughout processing of this message.
+                monkeypatch.setattr(
+                    receiver_module, 'time', SimpleNamespace(time=lambda: current[0], monotonic=lambda: 0)
+                )
+                current[0] = next(timestamps, receipts[-1])
+            return await _FramesWebSocket.receive(socket)
+
+        current = [receipts[0]]
+        socket.receive = receive
+        await instance.receive_data()
+        return sends, bytes(ring.written), instance.raw_archive.append.await_args_list, host.state.close_code
+
+    frames = b''.join(struct.pack('<qHIH', at * 10**9, len(data), len(pcm), 0) for at, data in zip(receipts, raw))
+    binary = struct.pack('<4sBBIHI', b'LEP1', 1, 0, 0, 2, 16000) + frames + b''.join(raw) + pcm * 2
+    expected = await run([{'bytes': data} for data in raw], edge=False)
+    assert expected[0] == list(zip([pcm, pcm], receipts))
+    assert await run([{'bytes': binary}], edge=True) == expected
+
+    invalid = bytearray(binary)
+    invalid[6] = 1
+    sends, ring, archive, close = await run([{'bytes': bytes(invalid)}], edge=True)
+    assert (sends, ring, archive, close) == ([], b'', [], 1011)

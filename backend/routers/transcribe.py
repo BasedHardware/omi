@@ -18,6 +18,7 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from firebase_admin.auth import InvalidIdTokenError
 
 from models.geolocation import Geolocation, geolocation_from_private_header
+from starlette.responses import Response
 from routers.listen.edge import admits_audio, trusted_peer
 from routers.listen.contracts import CustomSttMode, ListenRequest
 from routers.listen.live_words import run_live_words
@@ -220,7 +221,10 @@ async def listen_handler(
 ) -> None:
     listen_edge = 'x-omi-edge' in websocket.headers
     if listen_edge and (not trusted_peer(websocket) or not admits_audio(codec, sample_rate, channels, custom_stt)):
-        await websocket.close(code=1008)
+        if 'websocket.http.response' in websocket.scope.get('extensions', {}):
+            await websocket.send_denial_response(Response(status_code=403, headers={'X-Omi-Edge-Refused': 'lep1'}))
+        else:
+            await websocket.close(code=1008)
         return
     geolocation = geolocation_from_private_header(websocket.headers.get('x-omi-conversation-geolocation'))
     await _listen(

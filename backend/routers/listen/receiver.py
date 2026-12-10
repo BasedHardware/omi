@@ -23,7 +23,18 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
 from config.listen_background_stt import enabled as background_stt_enabled, selected as background_stt_selected
-from routers.listen.edge import BATCHES, DECODE_FAILED, GAP, TINY, VAD_SHADOW, EdgeProtocolError, decode_batch, enabled
+from routers.listen.edge import (
+    BATCHES,
+    DECODE_FAILED,
+    GAP,
+    TINY,
+    VAD_SESSION_SECONDS,
+    VAD_SHADOW,
+    EdgeProtocolError,
+    admits_audio,
+    decode_batch,
+    enabled,
+)
 from routers.listen.background_stt import BackgroundSTT, redial_suppressed
 from routers.listen.preview_custody import claim_preview_batch_custody, archive_preview_frame
 from config.server_batch import suppress_live as server_batch_suppresses_live
@@ -2675,7 +2686,18 @@ class ListenReceiver(ReplayFilterMixin):
         edge_control = None
         edge_vad_active = False
         shadow = None
-        shadow_enabled = edge and enabled('LISTEN_EDGE_SHADOW_VAD')
+        shadow_enabled = enabled('LISTEN_EDGE_SHADOW_VAD')
+        self.edge_vad_cohort = None
+        cohort_start = time.monotonic()
+        if (
+            shadow_enabled
+            and getattr(self.host, 'server_batch_only', False)
+            and request.sample_rate == 16000
+            and admits_audio(request.codec, request.sample_rate, 1, 'disabled')
+            and not self.host.is_multi_channel
+            and not self.host.use_custom_stt
+        ):
+            self.edge_vad_cohort = 'lep1' if edge else 'direct'
         try:
             while self.host.state.active:
                 frame_timer.stop()
@@ -2687,6 +2709,8 @@ class ListenReceiver(ReplayFilterMixin):
                             {'type': 'edge_control', 'version': 1, 'coalesce_ms': settings[0], 'vad': settings[1]}
                         )
                         edge_control = settings
+                        if not settings[1]:
+                            edge_vad_active = False
                 try:
                     message = await asyncio.wait_for(
                         request.websocket.receive(), timeout=self.host.limits.ws_receive_timeout
@@ -2729,6 +2753,7 @@ class ListenReceiver(ReplayFilterMixin):
                     for edge_frame in batch.frames if batch is not None else (None,):
                         frame_probabilities = ()
                         if edge_frame is not None:
+                            frame_timer.stop()
                             data = edge_frame.raw
                             start_window = edge_pcm_bytes // 1024 * 512
                             edge_pcm_bytes += len(edge_frame.pcm)
@@ -2851,7 +2876,7 @@ class ListenReceiver(ReplayFilterMixin):
                                     self.speech_clock.accept_windows(frame_probabilities, now)
                                 elif not edge_vad_active:
                                     self.speech_clock.accept(decoded, now)
-                                if shadow_enabled and request.sample_rate == 16000:
+                                if edge and shadow_enabled and request.sample_rate == 16000:
                                     if shadow is None:
                                         shadow = SpeechClock(request.sample_rate, opened_at=self._opened_at)
                                     local = []
@@ -2979,6 +3004,8 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         finally:
             frame_timer.stop()
+            if self.edge_vad_cohort is not None:
+                VAD_SESSION_SECONDS.labels(self.edge_vad_cohort).inc(time.monotonic() - cohort_start)
             self.client_closing = True
             if (background_stt := getattr(self, 'background_stt', None)) is not None:
                 background_stt.cancel()
