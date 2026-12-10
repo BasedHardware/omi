@@ -1,0 +1,217 @@
+name: Android internal build
+# The dispatch ref can move before GitHub starts the run. The title carries the
+# requested source SHA for the dispatcher; run.head_sha is the workflow ref.
+run-name: Android internal ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full source commit on main to build and distribute
+        required: true
+        type: string
+
+concurrency:
+  group: android-internal-build-gha
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
+jobs:
+  build:
+    name: Build and publish Android internal
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main' && vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA == 'true'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    env:
+      OMI_RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+      OMI_RELEASE_PLATFORM: android
+      JAVA_TOOL_OPTIONS: '-Xmx8g'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: app
+          persist-credentials: false
+
+      - name: Verify and check out the source pin
+        env:
+          DIRECT_BUILD_ENABLED: ${{ vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA }}
+        run: |
+          [[ "$DIRECT_BUILD_ENABLED" == true ]]
+          [[ "$OMI_RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Checkout loaded the remote main tip and its history. The shared
+          # pin script checks ancestry against that tip before detaching HEAD.
+          bash scripts/checkout_release_source_pin.sh
+          [[ "$(git rev-parse HEAD)" == "$OMI_RELEASE_SOURCE_SHA" ]]
+
+      - name: Free runner disk space
+        run: |
+          # Match the Android compile smoke job's cleanup before Gradle.
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo docker image prune --all --force
+          df -h /
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.5
+          cache: true
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Install Android and store tools
+        timeout-minutes: 12
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y libopus-dev opus-tools
+          python3 -m venv "$RUNNER_TEMP/store-cli"
+          "$RUNNER_TEMP/store-cli/bin/pip" install 'codemagic-cli-tools==0.57.0'
+          echo "$RUNNER_TEMP/store-cli/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare Firebase and production app configuration
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          INSTABUG_API_KEY: ${{ secrets.INSTABUG_API_KEY }}
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
+          GROWTHBOOK_API_KEY: ${{ secrets.GROWTHBOOK_API_KEY }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          INTERCOM_APP_ID: ${{ secrets.INTERCOM_APP_ID }}
+          INTERCOM_ANDROID_API_KEY: ${{ secrets.INTERCOM_ANDROID_API_KEY }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          bash scripts/install_release_firebase_config.sh
+          umask 077
+          : > .dev.env
+          # Keep Codemagic's production profile and auth defaults. The
+          # mobile_beta validation script is for the local device wrapper.
+          printf 'API_BASE_URL=https://api.omi.me/\n' > .env
+          for key in OPENAI_API_KEY INSTABUG_API_KEY ONESIGNAL_APP_ID GROWTHBOOK_API_KEY \
+            GOOGLE_MAPS_API_KEY INTERCOM_APP_ID INTERCOM_ANDROID_API_KEY POSTHOG_API_KEY \
+            GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+            value="${!key}"
+            if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+              echo "::error::Release setting $key must be a nonempty single line."
+              exit 1
+            fi
+            printf '%s=%s\n' "$key" "$value" >> .env
+          done
+
+      - name: Generate Flutter code
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Resolve the version from TestFlight, App Store and Play
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+          APP_ID: '6502156163'
+          PACKAGE_NAME: com.friend.ios
+        run: |
+          for key in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_IDENTIFIER \
+            APP_STORE_CONNECT_PRIVATE_KEY GCLOUD_SERVICE_ACCOUNT_CREDENTIALS; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing release secret $key."
+              exit 1
+            fi
+          done
+          # Keep the four lookups independent. A successful empty store has
+          # meaning, but an API or parse failure must stop version allocation.
+          TF_RAW="$(app-store-connect get-latest-testflight-build-number "$APP_ID" --include-version --json)"
+          AS_RAW="$(app-store-connect get-latest-app-store-build-number "$APP_ID" --include-version --json)"
+          PLAY_RAW="$(google-play get-latest-build-number --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS)"
+          PLAY_BUNDLES_RAW="$(google-play bundles list --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json)"
+          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW
+          STORE_INPUT="$(mktemp)"
+          trap 'rm -f "$STORE_INPUT"' EXIT
+          jq -n '{testflight: {stdout: env.TF_RAW}, app_store: {stdout: env.AS_RAW},
+                  play: {stdout: env.PLAY_RAW}, play_bundles: {stdout: env.PLAY_BUNDLES_RAW}}' > "$STORE_INPUT"
+          PUBSPEC_VERSION="$(awk '/^version:/ { print $2 }' pubspec.yaml)"
+          RELEASE_PLAN="$(python3 scripts/mobile_store_version.py --platform android \
+            --pubspec-version "$PUBSPEC_VERSION" --input "$STORE_INPUT")"
+          BUILD_NAME="$(jq -er '.version' <<<"$RELEASE_PLAN")"
+          BUILD_NUMBER="$(jq -er '.build_number' <<<"$RELEASE_PLAN")"
+          printf 'BUILD_NAME=%s\nBUILD_NUMBER=%s\n' "$BUILD_NAME" "$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Resolved next version: $BUILD_NAME+$BUILD_NUMBER"
+
+      - name: Build and sign the production AAB
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          CM_KEYSTORE_PASSWORD: ${{ secrets.CM_KEYSTORE_PASSWORD }}
+          CM_KEY_ALIAS: ${{ secrets.CM_KEY_ALIAS }}
+          CM_KEY_PASSWORD: ${{ secrets.CM_KEY_PASSWORD }}
+        run: |
+          for key in ANDROID_UPLOAD_KEYSTORE_BASE64 CM_KEYSTORE_PASSWORD CM_KEY_ALIAS CM_KEY_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing release secret $key."
+              exit 1
+            fi
+          done
+          # GitHub sets CI=true. Gradle uses these signing env vars on CI.
+          CM_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/upload-keystore.XXXXXX")"
+          export CM_KEYSTORE_PATH
+          trap 'rm -f "$CM_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$CM_KEYSTORE_PATH"
+          unset ANDROID_UPLOAD_KEYSTORE_BASE64
+          PROVENANCE_ARGS="$(scripts/build_provenance_dart_defines.sh)"
+          mapfile -t provenance <<< "$PROVENANCE_ARGS"
+          flutter build appbundle --release --flavor prod \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" "${provenance[@]}"
+
+      - name: Publish to Google Play internal
+        id: publish
+        env:
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+        run: |
+          python3 scripts/play_internal_publish.py \
+            --bundle-dir build/app/outputs/bundle/prodRelease \
+            --out-dir build/play-internal-publish
+          receipts=(build/play-internal-publish/play-internal-publish-*.json)
+          [[ "${#receipts[@]}" == 1 ]]
+          mode="$(jq -er 'select(.schema == "omi-play-internal-publish/v1" and .track == "internal")
+                          | .mode | select(. == "normal" or . == "held")' "${receipts[0]}")"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # The dispatcher checks these step conclusions on a successful attempt.
+      - name: Record Android internal distribution
+        env:
+          REVIEW_MODE: ${{ steps.publish.outputs.mode }}
+        run: |
+          printf 'android_distribution=published track=internal source_sha=%s version=%s build_number=%s review_mode=%s\n' \
+            "$OMI_RELEASE_SOURCE_SHA" "$BUILD_NAME" "$BUILD_NUMBER" "$REVIEW_MODE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Announce held Play review
+        if: steps.publish.outputs.mode == 'held'
+        run: |
+          echo 'Play accepted the edit in held mode. In Publishing overview, select Send for review to make it available to testers.' >> "$GITHUB_STEP_SUMMARY"

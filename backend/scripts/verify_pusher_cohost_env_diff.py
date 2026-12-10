@@ -75,14 +75,15 @@ _TRANSLATION_LISTEN_ONLY = frozenset(
 # The API domain and the Review routes run on backend-listen. Pusher's
 # pusher/main.py entrypoint does not mount routers/review.py.
 _REVIEW_SURFACE_LISTEN_ONLY = frozenset({'REVIEW_SURFACE_MODE'})
-# Demand policy owns /v4/listen provider handovers and client_state presence.
-# Pusher only receives the adopted transcript/audio; it never selects this lane.
+# Listen owns provider handovers, client_state presence and background pauses.
+# Pusher receives audio and transcripts from the adopted lane.
 _DEMAND_LISTEN_ONLY = frozenset(
     {
         'STT_LIVE_DEMAND_ENABLED',
         'STT_LIVE_DEMAND_PERCENT',
         'STT_LIVE_DEMAND_UID_ALLOWLIST',
         'STT_LIVE_DEMAND_MIN_DWELL_SECONDS',
+        'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT',
     }
 )
 # Only the listen receive loop promotes unexpected local-preview audio.
@@ -118,6 +119,10 @@ _BATCH_PIPELINE_LISTEN_ONLY = frozenset(
         'RECORD_SEAL_REPAIR_FRESH_ENABLED',
         # Only main.py admits native record units; pusher never assigns GPU queue priority.
         'RECORD_INTAKE_AGE_PRIORITY_ENABLED',
+        # The serving controller and worker scheduler own these switches. Pusher runs neither.
+        'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
         'BATCH_INPUT_EXPIRING_ENABLED',
         'RECORD_FRESH_MERGE_ENABLED',
         'RECORD_NOTES_EAGER_ENABLED',
@@ -264,9 +269,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "TWILIO_AUTH_TOKEN",
             "USE_VERTEX_AI",
             "VAD_GATE_MODE",
-            # Plan D D2 shadow: only listen's live sessions mirror frames to listen-edge
-            # (utils/stt/edge_shadow.py); pusher receives no live audio.
-            "EDGE_SHADOW_URL",
             "WAKE_WORD_ADJUDICATION_ENABLED",
             "X_OAUTH_CLIENT_SECRET",
         }
@@ -280,13 +282,20 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # SCA-6184 preserves the epoch on Listen during A4. Pusher does not run the late-sweep reconciler.
+            "FIRESTORE_MIGRATION_EPOCH",
+            # SCA-6392: Pusher leaves these unbound and defaults both behaviors
+            # off at startup pending their scoped admission. Listen keeps its bindings.
+            "BATCH_READY_COUNT_CAP_ENABLED",
+            "DELETION_MARKER_FOUND_CACHE",
             # 2026-11-18 listen chart fold of values listen already served (privateEnv overlay /
             # lead2 f9bdc4). They equal the code defaults, so pusher, which leaves them unset, behaves the same.
             "MEDIA_NOISE_MODE",
             "MEDIA_NOISE_MODE_SERVE_PERCENT",
-            "NOTES_SHORT_CLIP_FLOOR",
             # Prod holds CPU projection off; pusher never constructs Projector.
             "BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED",
+            # Legacy allowance-period behavior is consumed by backend-listen's batch RPCs; pusher does not mount them.
+            "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
             # The unlimited_v2 backfill/import day cap is enforced by listen
@@ -347,6 +356,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "ACCOUNT_DELETION_DISPATCH_MODE",
             "ACCOUNT_DELETION_TASKS_QUEUE",
             # Conversation purge/erasure dispatch runs in main.py's reconciler; pusher never enqueues it.
+            "BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS",
             "CONVERSATION_ERASURE_TASKS_QUEUE",
             "BETA_PROMOTION_TOKEN",
             "DESKTOP_UPDATE_POINTERS_MODE",
@@ -396,11 +406,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "TWILIO_AUTH_TOKEN",
             "USE_VERTEX_AI",
             "VAD_GATE_MODE",
-            # Plan D D2 shadow: only listen's live sessions mirror frames to listen-edge
-            # (utils/stt/edge_shadow.py); pusher receives no live audio. The percent is
-            # the kill switch (0) and is declared in the prod values only.
-            "EDGE_SHADOW_PERCENT",
-            "EDGE_SHADOW_URL",
             "WAKE_WORD_ADJUDICATION_ENABLED",
             "X_OAUTH_CLIENT_SECRET",
         }
@@ -455,6 +460,9 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUSHER_STORAGE_PCM_BUDGET_MB",
             # Late identity retries are scheduled only by prod pusher audio drain.
             "OWNER_IDENTITY_RETRY_COALESCE_ENABLED",
+            # Custody PCM compression stays off on pusher (1 vCPU) until requalified; listen keeps
+            # the code default on. 2026-11-15 pusher codec latency budget; folded back from a live edit.
+            "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED",
             # Pusher alone writes PCM chunk batches (upload_audio_chunks_batch).
             "AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT",
             "REDIS_DB_HOST",

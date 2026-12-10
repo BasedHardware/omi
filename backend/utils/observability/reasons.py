@@ -44,6 +44,7 @@ class ServerBatchSuppressionReason(StrEnum):
     MULTI_CHANNEL = 'multi_channel'
     PHONE_CALL = 'phone_call'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PUSHER_UNAVAILABLE = 'pusher_unavailable'
     CAPTURE_NOT_OWNED = 'capture_not_owned'
     PLATFORM_UNSELECTED = 'platform_unselected'
@@ -539,7 +540,7 @@ class AdmissionHoldReason(StrEnum):
     """Closed reasons a compute-admission lease was held at defer time.
 
     Owner: `utils/batch_pipeline/admission.py`. The literals are that module's
-    fair-use/ceiling/reservation/privacy holds; the spend-gate members mirror
+    fair-use/ceiling/reservation/privacy/intake-missing holds; the spend-gate members mirror
     the refusal subset of `utils.observability.stt_cap_dispatch.DispatchReason`.
     Anything else folds to `unknown` by `reason_label`, never free text.
     """
@@ -554,6 +555,8 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
+    INTAKE_MISSING = 'intake_missing'
 
 
 class WorkOutcome(StrEnum):
@@ -623,6 +626,19 @@ class MonthlyUsageShadowOutcome(StrEnum):
     MISMATCH = 'mismatch'
     RACE = 'race'
     SKIPPED = 'skipped'
+    ERROR = 'error'
+
+
+class SyncPlaybackAudioFilesOutcome(StrEnum):
+    """``omi_sync_playback_audio_files_total{outcome}``: one per batch sync upload projecting its chunks."""
+
+    UNKNOWN = 'unknown'
+    APPLIED = 'applied'
+    UNCHANGED = 'unchanged'
+    DEFERRED = 'deferred'
+    HELD = 'held'
+    GONE = 'gone'
+    NO_CHUNKS = 'no_chunks'
     ERROR = 'error'
 
 
@@ -819,7 +835,6 @@ class LocalPreviewOutcome(StrEnum):
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
-    LIVE_SESSION = 'live_session'
     POLICY_ERROR = 'policy_error'
 
 
@@ -922,6 +937,7 @@ class FallbackReason(StrEnum):
     UNKNOWN = 'unknown'
     INPUT_MISSING = 'input_missing'
     RETAINED_DIGEST_CHANGED = 'retained_digest_changed'
+    REVISION_CHANGED = 'revision_changed'
     INITIALIZATION_FAILED = 'initialization_failed'
     CONNECTION_LOST = 'connection_lost'
     SEND_FAILED = 'send_failed'
@@ -1034,6 +1050,35 @@ def reason_values(enum: type[StrEnum]) -> frozenset[str]:
 def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> str:
     """Normalize and count through the single shared reason telemetry core."""
     return _reason_label(family, value, enum)
+
+
+class SummaryAutoRetryOutcome(StrEnum):
+    """``omi_summary_auto_retry_total{outcome}``: one per automatic summary retry sweep row (SCA-6950)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'
+    SUCCEEDED = 'succeeded'
+    FAILED = 'failed'
+    CAPPED_GLOBAL = 'capped_global'
+    CAPPED_OWNER = 'capped_owner'
+    DEFERRED_BUSY = 'deferred_busy'
+    DEFERRED_CHANGED = 'deferred_changed'
+    SKIPPED_ACCOUNT = 'skipped_account'
+    SKIPPED_AGED = 'skipped_aged'
+    SKIPPED_ALREADY_ATTEMPTED = 'skipped_already_attempted'
+    SKIPPED_BYOK = 'skipped_byok'
+    SKIPPED_CLAIM_REJECTED = 'skipped_claim_rejected'
+    SKIPPED_HISTORICAL = 'skipped_historical'
+    SKIPPED_MISSING = 'skipped_missing'
+    SKIPPED_NO_SPEECH = 'skipped_no_speech'
+    SKIPPED_NOT_DUE = 'skipped_not_due'
+    SKIPPED_NOT_OWNED = 'skipped_not_owned'
+    SKIPPED_NOT_RETRYABLE = 'skipped_not_retryable'
+    SKIPPED_PRIVACY = 'skipped_privacy'
+    SKIPPED_RESOLVED = 'skipped_resolved'
+    SKIPPED_TERMINAL = 'skipped_terminal'
+    SKIPPED_TRANSCRIPTION_PENDING = 'skipped_transcription_pending'
+    ERROR = 'error'
 
 
 class HistoricalSummaryOpenOutcome(StrEnum):
@@ -1176,6 +1221,22 @@ def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
     if staged in _CHAT_STAGED_FAILURE_REASONS:
         return _CHAT_STAGED_FAILURE_REASONS[staged]
     return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
+
+
+class BackgroundSttResumeReason(StrEnum):
+    """``omi_listen_background_stt_resumes_total{reason}``: why a paused Listen vendor socket reopened (SCA-3656)."""
+
+    UNKNOWN = 'unknown'
+    FOREGROUND = 'foreground'
+    FALLBACK = 'fallback'
+
+
+class BackgroundSttResumeOutcome(StrEnum):
+    """``omi_listen_background_stt_resumes_total{outcome}``: result of reopening a paused Listen vendor socket."""
+
+    UNKNOWN = 'unknown'
+    OPENED = 'opened'
+    UNAVAILABLE = 'unavailable'
 
 
 def exception_class_name(value: object) -> str | None:

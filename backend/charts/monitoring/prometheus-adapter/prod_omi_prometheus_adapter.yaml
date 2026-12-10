@@ -14,6 +14,14 @@ resources:
 rules:
   default: false
   external:
+    - seriesQuery: 'omi_diarization_v2_queue_depth{namespace="prod-omi-backend",pod!="",job="diarizer-batch-metrics"}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+      name:
+        as: omi_diarization_v2_queue_depth_max
+      # Scale against the busiest ready batch pod, not the fleet average.
+      metricsQuery: 'max by (namespace) (omi_diarization_v2_queue_depth{<<.LabelMatchers>>,job="diarizer-batch-metrics"} and on (namespace, pod) (kube_pod_status_ready{namespace="prod-omi-backend",condition="true"} == 1))'
     - seriesQuery: 'omi_record_seal_backlog{namespace!="",worker_release!=""}'
       resources:
         overrides:

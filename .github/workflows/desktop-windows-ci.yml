@@ -30,6 +30,7 @@ on:
       - '.github/workflows/desktop-windows-ci.yml'
       - '.github/workflows/desktop_windows_release.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'desktop/windows/**'
@@ -42,6 +43,11 @@ defaults:
   run:
     working-directory: desktop/windows
 
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
@@ -50,6 +56,8 @@ env:
 
 jobs:
   checks:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Typecheck · Lint · Test
     runs-on: ubuntu-latest
     steps:
@@ -80,6 +88,8 @@ jobs:
         run: pnpm test
 
   build-windows:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Windows build smoke
     runs-on: windows-latest
     steps:
@@ -127,6 +137,8 @@ jobs:
           retention-days: 7
 
   build-linux:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Linux package · helper smoke
     runs-on: ubuntu-latest
     # A successful run finishes in ~10 minutes. The budget must also cover

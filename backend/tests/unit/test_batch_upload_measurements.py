@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from pathlib import Path
+import json
 import re
 import subprocess
 import sys
@@ -28,6 +29,11 @@ from tests.unit.test_batch_pipeline_intake import proposal, submit, cohort  # no
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_sync_capture_time_skew import _default_skew, _filename, client  # noqa: F401
 
+SPLIT_METRICS = (
+    'omi_batch_pipeline_upload_hold_duration_seconds',
+    'omi_batch_pipeline_upload_post_release_wait_seconds',
+)
+SPLIT_SERIES = [f'{metric}_{suffix}' for metric in SPLIT_METRICS for suffix in ('bucket', 'count', 'sum')]
 MISMATCH_METRIC = 'omi_batch_pipeline_upload_recovery_label_mismatch_total'
 COMPARISONS_METRIC = 'omi_batch_pipeline_upload_recovery_label_comparisons_total'
 DIRECTIONS = ('fresh_labelled_recovered', 'recovered_labelled_fresh', 'missing')
@@ -156,6 +162,77 @@ def test_hold_age_is_exported_from_sync_with_guard_buckets():
             f'omi_batch_pipeline_upload_hold_age_seconds_bucket{{gate="none",hold_state="fg60",le="{boundary}",recovered="true"}}'.encode()
             in samples
         )
+
+
+@pytest.mark.parametrize(
+    'duration,wait,hold,fresh,expected',
+    [
+        ('300000', '900000', 'bg300', True, (300, 900)),
+        ('0', '86400000', 'bg300', True, (0, 86400)),
+        (None, None, 'bg300', True, (None, None)),
+        ('-1', '86400001', 'bg300', True, (None, None)),
+        ('1.5', '10', 'bg300', True, (None, 0.01)),
+        ('10', '20', 'none', True, (None, None)),
+        ('10', '20', 'bg300', False, (None, None)),
+    ],
+)
+def test_v2_upload_observes_split_timings_only_at_fresh_admission(
+    client, monkeypatch, duration, wait, hold, fresh, expected
+):
+    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
+
+    async def accept(*args, **kwargs):
+        kwargs['evidence'].batch_accepted = fresh
+        return JSONResponse(status_code=202, content={'job_id': 'synthetic'})
+
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    metrics = ('HOLD_AGE', 'HOLD_DURATION', 'POST_RELEASE_WAIT')
+    histograms = [Mock() for _ in metrics]
+    for name, histogram in zip(metrics, histograms):
+        monkeypatch.setattr(sync_upload, name, histogram)
+    headers = {
+        'X-Omi-Upload-Hold': hold,
+        'X-Omi-Upload-Hold-Age-Ms': '1200000',
+        'X-Omi-Upload-Trace': f'sealed={int(router.time.time()) - 60};gate=in_flight',
+    }
+    if duration is not None:
+        headers['X-Omi-Upload-Hold-Duration-Ms'] = duration
+    if wait is not None:
+        headers['X-Omi-Upload-Post-Release-Wait-Ms'] = wait
+    filename = _filename(-60).replace('audio_omi_', 'audio_omimobilebatch001_', 1)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers=headers,
+        files=[('files', (filename, b'\x00' * 32, 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    for histogram, seconds in zip(histograms, (1200 if fresh else None, *expected)):
+        if seconds is None:
+            histogram.labels.assert_not_called()
+        else:
+            histogram.labels.assert_called_once_with(hold, 'false', 'in_flight')
+            histogram.labels.return_value.observe.assert_called_once_with(seconds)
+
+
+def test_split_hold_series_are_declared_and_exported():
+    root = Path(__file__).resolve().parents[2]
+    inventory = json.loads((root / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert set(SPLIT_SERIES) <= set(inventory['declared_metrics'])
+    sync_upload.observe_hold_age(
+        None,
+        'bg300',
+        False,
+        upload_trace=None,
+        received_at=400,
+        hold_duration_ms='300000',
+        post_release_wait_ms='600000',
+    )
+    samples = metrics_response().body
+    for metric in SPLIT_SERIES:
+        assert metric.encode() + b'{' in samples
 
 
 def test_recovery_comparison_is_exported_while_idle():
@@ -414,6 +491,7 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
         'omi_batch_pipeline_upload_hold_age_seconds_bucket',
         'omi_batch_pipeline_upload_hold_age_seconds_sum',
         'omi_batch_pipeline_upload_hold_age_seconds_count',
+        *SPLIT_SERIES,
         MISMATCH_METRIC,
         COMPARISONS_METRIC,
         'omi_batch_pipeline_inter_upload_gap_seconds_bucket',

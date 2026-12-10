@@ -61,8 +61,18 @@ bool walIsSyncable(Wal wal) => switch (wal.syncDisplayState) {
 /// says which conversation the audio belongs to, not that its transcript holds
 /// every second, so these copies are shown as "being checked", never as saved,
 /// and they still upload. Display only; custody and upload never read this.
+///
+/// A recording the server last answered with the record wait ([Wal.recordWaitCopy])
+/// is the same thing without the stamp: the server's own record of that conversation
+/// holds the audio, and it keeps the phone copy out until it can prove nothing is missing.
 bool walIsConversationCopy(Wal wal) =>
-    wal.status == WalStatus.miss && !walIsOnDevice(wal) && (wal.conversationId?.isNotEmpty ?? false);
+    wal.status == WalStatus.miss &&
+    !walIsOnDevice(wal) &&
+    ((wal.conversationId?.isNotEmpty ?? false) || wal.recordWaitCopy);
+
+/// Uploaded recordings still waiting for the server's result ("Uploaded files awaiting results").
+/// A server-held recording ([Wal.serverHeld]) is not waiting for one.
+int uploadsAwaitingResults(Iterable<Wal> uploaded) => uploaded.where((w) => !w.serverHeld).length;
 
 /// Where unsynced audio is sitting right now. Drives the Sync details sheet.
 class SyncPipelineAmounts {

@@ -30,6 +30,7 @@ const (
 	CauseProviderRateLimit queue.Cause = "speech_provider_rate_limit"
 	CauseInput             queue.Cause = "speech_input"
 	CauseUnresolved        queue.Cause = "speech_unresolved"
+	CauseNotSent           queue.Cause = "speech_not_sent"
 	CauseInvalidReply      queue.Cause = "speech_invalid_reply"
 	CauseStoreUnavailable  queue.Cause = "speech_store_unavailable"
 	CauseStoreRejected     queue.Cause = "speech_store_rejected"
@@ -39,7 +40,7 @@ const (
 // Causes lists the causes for a kind that uses this adapter.
 func Causes() []queue.Cause {
 	return []queue.Cause{CauseOwnerKey, CauseOwnerQuota, CauseManagedKey, CauseProviderBudget, CauseProviderRateLimit,
-		CauseInput, CauseUnresolved, CauseInvalidReply, CauseStoreUnavailable, CauseStoreRejected, CauseOwnerDeleting}
+		CauseInput, CauseUnresolved, CauseNotSent, CauseInvalidReply, CauseStoreUnavailable, CauseStoreRejected, CauseOwnerDeleting}
 }
 
 type operationRecord struct {

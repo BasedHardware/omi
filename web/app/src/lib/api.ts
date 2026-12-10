@@ -2095,6 +2095,8 @@ const cancelSubscriptionRefusalDetails = new Set([
   'Your Omi Pro subscription is billed through Google Play. ' +
     'Manage or cancel it in Google Play: https://play.google.com/store/account/subscriptions',
 ]);
+const cancelSubscriptionConflict =
+  'Your subscription changed. Refresh your plan and try again.';
 
 export async function cancelSubscription(): Promise<CancelSubscriptionResponse | null> {
   try {
@@ -2107,6 +2109,13 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    if (
+      error instanceof ApiHttpError &&
+      error.status === 409 &&
+      error.detail === cancelSubscriptionConflict
+    ) {
+      return { status: 'conflict', message: error.detail };
+    }
     if (
       error instanceof ApiHttpError &&
       error.status >= 400 &&

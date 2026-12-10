@@ -342,7 +342,22 @@
     const panel = h('aside', { class: 'day-panel', 'aria-label': 'Day panel' }, h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Loading day panel…')));
     const page = h('div', { class: 'page day' + (store.get('panel', true) ? '' : ' panel-closed') });
     const body = dayBody(ov, route.runId, page);
-    page.append(dayHeader(ov), body.digest, h('div', { class: 'day-grid' }, body.list, panel));
+    page.append(dayHeader(ov));
+    const quality = Object.entries(ov.run.quality || {});
+    if (quality.length) {
+      const highlights = [
+        ['zero_owner_shown_cards', 'zero-owner cards'],
+        ['echo_duplicate_segments_shown', 'segment echoes'],
+        ['action_item_duplicate_pairs', 'duplicate task pairs'],
+        ['memory_duplicate_pairs', 'duplicate memory pairs'],
+      ];
+      page.append(h('details', { class: 'card quality' },
+        h('summary', null, 'Replay quality', highlights.filter(([key]) => key in ov.run.quality)
+          .map(([key, label]) => h('span', { class: 'chip' }, label + ' ', h('b', { class: 'num' }, ov.run.quality[key])))),
+        h('dl', null, quality.map(([key, value]) => h('div', null,
+          h('dt', null, key.replace(/_/g, ' ')), h('dd', { class: 'num' }, value))))));
+    }
+    page.append(body.digest, h('div', { class: 'day-grid' }, body.list, panel));
     loadDayPanel(route.runId, panel);
     return page;
   }

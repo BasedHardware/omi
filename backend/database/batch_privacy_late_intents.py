@@ -10,6 +10,11 @@ from database.batch_account_authority_schema import ACCOUNT_DELETION_COLLECTION,
 COLLECTION = 'batch_privacy_late_sweeps'
 DELAY = timedelta(minutes=10)
 PROTECTION_FIELDS = ('data_protection_level', 'migration_status')
+CONVERSATION_SCOPE_FIELDS = ('record_lane_owner', 'private_cloud_sync_enabled', 'uses_custom_stt')
+ACCOUNT_RECORDING_FIELDS = ('private_cloud_sync_enabled',)
+# The Commit itself certified the scope: the intent goes straight to execution.
+COMMIT_PROOF = 'commit'
+SCOPE_HISTORY_REQUIRED = 'scope_history_required'
 
 
 def _field(write: Write, field: str) -> Value | None:
@@ -77,36 +82,81 @@ def _scopes(write: Write, parts: list[str]) -> list[tuple[str, str]]:
     return []
 
 
+def _write_path(write: Write) -> str:
+    return write.delete or write.update.name or write.transform.document
+
+
+def _commit_proves(write: Write, reason: str, source: str, writers: int) -> bool:
+    """True when this Commit's own write fixes every field the scope decision reads.
+
+    _scopes only emits a scope when the written values deny (absent fields
+    default to allowing values), so the denial is the committed state whenever
+    this is the document's only write in the Commit and no transform rewrites a
+    scope field. A conversation also needs its lane in the write: a masked edit
+    that omits the lane leaves the committed lane unknown here, so the
+    reconciler still proves it, inside the version window.
+    """
+    if reason == 'account_deleted' or writers != 1:
+        return False
+    fields = (
+        CONVERSATION_SCOPE_FIELDS
+        if source
+        else PROTECTION_FIELDS if reason == 'data_protection' else ACCOUNT_RECORDING_FIELDS
+    )
+    if any(t.field_path.split('.', 1)[0].strip('`') in fields for t in write.update_transforms):
+        return False
+    if source:
+        lane = _field(write, 'record_lane_owner')
+        return lane is not None and lane.string_value == 'batch_live_v1'
+    return True
+
+
 def late_sweep_writes(writes) -> list[Write]:
-    scopes = set()
-    for raw in writes:
-        write = Write(raw) if isinstance(raw, dict) else raw
+    parsed = [Write(raw) if isinstance(raw, dict) else raw for raw in writes]
+    writers: dict[str, int] = {}
+    for write in parsed:
+        path = _write_path(write)
+        writers[path] = writers.get(path, 0) + 1
+    scopes: dict[tuple[str, str, str, str], bool] = {}
+    for write in parsed:
         parts = write.update.name.split('/')
         if len(parts) >= 7 and parts[0] == 'projects' and parts[2] == 'databases' and parts[4] == 'documents':
             root, uid = '/'.join(parts[:5]), parts[6]
-            scopes.update((root, uid, reason, source) for reason, source in _scopes(write, parts))
+            for reason, source in _scopes(write, parts):
+                key = (root, uid, reason, source)
+                proven = _commit_proves(write, reason, source, writers[write.update.name])
+                # Two writes owing the same scope keep one intent; it is
+                # certified only if every contributing write proves it.
+                scopes[key] = scopes.get(key, True) and proven
     if not scopes:
         return []
     now = datetime.now(timezone.utc)
-    return [
-        Write(
-            update=Document(
-                name=f'{root}/{COLLECTION}/{uuid4().hex}',
-                fields={
-                    'uid': Value(string_value=uid),
-                    'reason': Value(string_value=reason),
-                    'conversation_id': Value(string_value=source),
-                    ('execute_at' if reason == 'account_deleted' else 'due_at'): Value(
-                        timestamp_value=now + DELAY if reason == 'account_deleted' else now
-                    ),
-                },
-            ),
-            update_transforms=[
-                DocumentTransform.FieldTransform(
-                    field_path='changed_at',
-                    set_to_server_value=DocumentTransform.FieldTransform.ServerValue.REQUEST_TIME,
-                )
-            ],
+    intents = []
+    for (root, uid, reason, source), proven in sorted(scopes.items()):
+        fields = {
+            'uid': Value(string_value=uid),
+            'reason': Value(string_value=reason),
+            'conversation_id': Value(string_value=source),
+        }
+        if reason == 'account_deleted' or proven:
+            # Certified at the authority write (SCA-6348): no history read can
+            # later make this obligation unprovable.
+            fields['execute_at'] = Value(timestamp_value=now + DELAY)
+            if proven:
+                fields['scope_verified'] = Value(boolean_value=True)
+                fields['scope_proof'] = Value(string_value=COMMIT_PROOF)
+        else:
+            fields[SCOPE_HISTORY_REQUIRED] = Value(boolean_value=True)
+            fields['due_at'] = Value(timestamp_value=now)
+        intents.append(
+            Write(
+                update=Document(name=f'{root}/{COLLECTION}/{uuid4().hex}', fields=fields),
+                update_transforms=[
+                    DocumentTransform.FieldTransform(
+                        field_path='changed_at',
+                        set_to_server_value=DocumentTransform.FieldTransform.ServerValue.REQUEST_TIME,
+                    )
+                ],
+            )
         )
-        for root, uid, reason, source in sorted(scopes)
-    ]
+    return intents

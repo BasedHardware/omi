@@ -40,6 +40,7 @@ class WalSyncs implements IWalSync {
   BtDevice? _device;
   String? _firmwareVersion;
   static const _ringProbeInterval = Duration(seconds: 15);
+  static const _deviceListChanged = 'Device recording list changed; refresh and try again';
   Future<bool>? _ringPass;
   Timer? _ringProbe;
   int _ringGeneration = 0;
@@ -141,6 +142,9 @@ class WalSyncs implements IWalSync {
     if (_shouldDrainRing == null || !isRingBufferFirmware(_resolvedFirmware)) return null;
     return usesIndependentRingDrain ? 'on' : 'holdout';
   }
+
+  /// The capture device attached to the drains right now, or null while none is connected.
+  String? get attachedDeviceId => _device?.id;
 
   String? get fleetRingDeviceId => isRingBufferFirmware(_resolvedFirmware) ? _device?.id : null;
 
@@ -357,12 +361,15 @@ class WalSyncs implements IWalSync {
   }
 
   @override
+
+  /// Returns the phone sync's server-cancel answer for an uploaded recording, else null.
   Future deleteWal(Wal wal) async {
-    await _phoneSync.deleteWal(wal);
+    final serverCancel = await _phoneSync.deleteWal(wal);
     await _sdcardSync.deleteWal(wal);
     await _flashPageSync.deleteWal(wal);
     await _storageSync.deleteWal(wal);
     await _ringSync.deleteWal(wal);
+    return serverCancel;
   }
 
   @override
@@ -533,8 +540,11 @@ class WalSyncs implements IWalSync {
       _phoneSync.deleteAllCorruptedWals(onProgress: onProgress);
 
   /// Bounded phone-only drain used while iOS/Android grants background time.
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) =>
-      _phoneSync.syncLiveCaptureOnly(progress: progress);
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) =>
+      _phoneSync.syncLiveCaptureOnly(progress: progress, maxCaptureAge: maxCaptureAge);
 
   @override
   void start() {
@@ -568,6 +578,7 @@ class WalSyncs implements IWalSync {
       'sdcard': allMissing.where((w) => w.storage == WalStorage.sdcard).length,
       'flashPage': allMissing.where((w) => w.storage == WalStorage.flashPage).length,
       'phone': allMissing.where((w) => w.storage == WalStorage.disk || w.storage == WalStorage.mem).length,
+      'onDeviceOnly': allMissing.where((w) => w.onDeviceOnly).length,
     });
 
     if (_isCancelled) return resp;
@@ -730,15 +741,18 @@ class WalSyncs implements IWalSync {
 
   Future<SyncLocalFilesResponse?> _syncOneWal({required Wal wal, IWalSyncProgressListener? progress}) async {
     if (wal.storage == WalStorage.sdcard) {
+      final generation = _ringGeneration;
+      if (wal.fileNum == -1 && _device?.id != wal.device) {
+        throw Exception(_deviceListChanged);
+      }
       progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
       if (wal.fileNum == -1) {
-        final generation = _ringGeneration;
         final active = _ringPass;
-        if (active != null) {
-          final completed = await active;
-          if (generation != _ringGeneration) throw StateError('Ring transfer cancelled');
-          if (completed) return null;
-        }
+        final activeGeneration = _ringPassGeneration;
+        final completed = active != null && await active;
+        if (generation != _ringGeneration) throw StateError('Ring transfer cancelled');
+        // A previous attachment's pass may still be releasing its keep-alive.
+        if (completed && activeGeneration == generation) return null;
         try {
           return await _ringSync.syncWal(wal: wal, progress: progress);
         } finally {
@@ -752,7 +766,7 @@ class WalSyncs implements IWalSync {
         throw StateError('Multi-file storage unavailable on this device');
       }
       if (!_usesLegacySdcard) {
-        throw StateError('Device recording list changed; refresh and try again');
+        throw StateError(_deviceListChanged);
       }
       _sdcardSync.prepareManualRetry();
       return _sdcardSync.syncWal(wal: wal, progress: progress);

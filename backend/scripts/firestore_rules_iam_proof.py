@@ -320,7 +320,16 @@ def fail(name: str, message: str) -> Dict[str, str]:
 
 def build_config(args: argparse.Namespace) -> FirestoreRulesIamProofConfig:
     project = args.project.strip() if args.project else ""
-    database = args.database.strip() if args.database else DEFAULT_DATABASE
+    raw_database = args.database.strip() if args.database else ""
+    if project == "based-hardware":
+        if not raw_database:
+            database = "omi-uc1"
+        elif raw_database == DEFAULT_DATABASE:
+            raise ValueError("based-hardware production Firestore must not target (default); use omi-uc1")
+        else:
+            database = raw_database
+    else:
+        database = raw_database or DEFAULT_DATABASE
     worker_sa = args.worker_sa.strip() if args.worker_sa else default_service_account(DEFAULT_WORKER_SA_NAME, project)
     backend_sa = (
         args.backend_sa.strip() if args.backend_sa else default_service_account(DEFAULT_BACKEND_SA_NAME, project)
@@ -344,7 +353,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         description="Read-only Firestore IAM and deployed Security Rules proof runner for memory vector repair outbox paths."
     )
     parser.add_argument("--project", default="")
-    parser.add_argument("--database", default=DEFAULT_DATABASE)
+    parser.add_argument("--database", default="")
     parser.add_argument("--worker-sa", default="")
     parser.add_argument("--backend-sa", default="")
     parser.add_argument(

@@ -45,6 +45,22 @@ def test_arrival_instant_prefers_terminal_then_sealed_then_finished():
     assert arrival_instant(late) == (T0 + timedelta(minutes=4), 'finished_at+lag')
 
 
+def test_a_device_sync_landing_arrives_at_its_own_landing_however_late():
+    # A synced backlog lands long after its speech; its landing stamp is the arrival, never finished + lag.
+    landed = T0 + timedelta(minutes=50)
+    terminal = (T0 + timedelta(minutes=9)).isoformat()
+    row = rec('s', T0, sync_content_revision=3, terminal_family_at=terminal, v3_speech_landed_at=landed.isoformat())
+    assert arrival_instant(row) == (landed, 'sync_landing')
+    del row['v3_speech_landed_at']
+    row['arrival_at'] = landed.isoformat()
+    assert arrival_instant(row) == (landed, 'sync_landing')
+    # A live capture sync extended is not a device-sync landing: main's order applies.
+    row['sync_live_target'] = True
+    assert arrival_instant(row) == (T0 + timedelta(minutes=9), 'terminal_family_at')
+    # The idealized mode ignores production stamps.
+    assert arrival_instant(row, mode='finish')[1] == 'finished_at+lag'
+
+
 def test_plan_orders_by_instant_and_skips_unusable_rows():
     rows = [
         rec('late', T0 + timedelta(hours=1)),

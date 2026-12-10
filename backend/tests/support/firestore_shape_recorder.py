@@ -372,7 +372,7 @@ class RecordingDocumentReference:
     def get(self, field_paths: Any = None, transaction: Any = None, **kwargs: Any) -> RecordingDocumentSnapshot:
         return RecordingDocumentSnapshot(self, self._client.documents.get(self.path))
 
-    def set(self, data: Any, merge: Any = False, *, timeout: float | None = None) -> Any:
+    def set(self, data: Any, merge: Any = False, *, retry: Any = None, timeout: float | None = None) -> Any:
         return _neutral_write_result()
 
     def create(self, data: Any) -> Any:

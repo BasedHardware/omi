@@ -15,6 +15,8 @@ enum RingDiagnosticEvent {
   readTimeout,
   readStopped,
   readAbort,
+  // A legacy read lost alignment and skipped bytes to find the next record.
+  readResync,
   chunkDurable,
   advanceAttempt,
   advanceResult,
@@ -89,6 +91,7 @@ class RingCustodyDiagnostics {
       bool? granted,
       bool? requestedMuted,
       bool? observedMuted,
+      int? skippedBytes,
       RingDiagnosticReason reason = RingDiagnosticReason.none}) {
     final t = _trace(deviceId);
     final at = _now().millisecondsSinceEpoch;
@@ -110,6 +113,7 @@ class RingCustodyDiagnostics {
       if (granted != null) 'granted': granted,
       if (requestedMuted != null) 'requested_muted': requestedMuted,
       if (observedMuted != null) 'observed_muted': observedMuted,
+      if (skippedBytes != null) 'skipped_bytes': skippedBytes,
     };
     if (event == RingDiagnosticEvent.captureMuteReadback) {
       // A later ring drain or successful retry must not hide the mismatch.

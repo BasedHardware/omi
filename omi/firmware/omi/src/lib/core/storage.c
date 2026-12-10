@@ -421,8 +421,11 @@ static int send_ring_info_response(struct bt_conn *conn)
     return storage_notify(conn, control_notify_buf, STORAGE_INFO_LEN);
 }
 
-static void reset_transfer_state(void)
+static void reset_transfer_state(struct bt_conn *conn)
 {
+    if (transfer_active) {
+        transport_set_bulk_sync(conn, false);
+    }
     transfer_active = false;
     read_begin_sent = false;
     done_pending = false;
@@ -473,23 +476,18 @@ void storage_queue_live_mark(uint64_t ring_id, uint64_t ring_seq, uint16_t live_
     }
 }
 
-void storage_stop_transfer(void)
-{
-    reset_transfer_state();
-}
-
 bool storage_transfer_active(void)
 {
     return transfer_active;
 }
 
-static bool consume_stop_request(void)
+static bool consume_stop_request(struct bt_conn *conn)
 {
     if (!atomic_cas(&stop_requested, 1, 0)) {
         return false;
     }
 
-    storage_stop_transfer();
+    reset_transfer_state(conn);
     return true;
 }
 
@@ -519,6 +517,9 @@ static int start_pending_read(struct bt_conn *conn)
     transfer_start_seq = pending_start_seq;
     current_read_seq = pending_start_seq;
     remaining_packets = requested_packets;
+    if (remaining_packets != 0U) {
+        transport_set_bulk_sync(conn, true);
+    }
     transfer_end_status = 0;
     atomic_set(&sync_confirmed_bytes, 0);
     sync_speed_reset(SYNC_SPEED_MODE_NONE);
@@ -575,7 +576,7 @@ static void storage_exec_cmd(struct bt_conn *conn, const struct storage_cmd *cmd
     }
 
     case CMD_RING_CLEAR: {
-        storage_stop_transfer();
+        reset_transfer_state(conn);
         int ret = sd_ring_clear();
         storage_status_cache_maybe_refresh(true);
         (void) send_ack_retry(conn, ret < 0 ? storage_status_from_error(ret, STORAGE_NOT_READY) : 0);
@@ -662,12 +663,12 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
         return;
     }
 
-    if (consume_stop_request()) {
+    if (consume_stop_request(conn)) {
         return;
     }
 
     if (!storage_bound_epoch_current(bound_epoch)) {
-        storage_stop_transfer();
+        reset_transfer_state(conn);
         return;
     }
 
@@ -679,11 +680,11 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
         int err = storage_notify(conn, control_notify_buf, 13);
         if (err == -ENOMEM) {
             k_yield();
-            consume_stop_request();
+            consume_stop_request(conn);
             return;
         }
         if (err == -EAGAIN) {
-            storage_stop_transfer();
+            reset_transfer_state(conn);
             return;
         }
         if (err) {
@@ -729,10 +730,10 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
     uint32_t bytes_sent = 0;
     while (bytes_sent < bytes_read) {
         if (!storage_bound_epoch_current(bound_epoch)) {
-            storage_stop_transfer();
+            reset_transfer_state(conn);
             return;
         }
-        if (consume_stop_request()) {
+        if (consume_stop_request(conn)) {
             return;
         }
 
@@ -743,7 +744,7 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
         int err = storage_notify_data(conn, data_notify_buf, payload + 1U);
         if (err == -ENOMEM) {
             k_yield();
-            if (consume_stop_request()) {
+            if (consume_stop_request(conn)) {
                 return;
             }
             storage_drain_commands(conn, bound_epoch);
@@ -753,7 +754,7 @@ static void write_to_gatt(struct bt_conn *conn, uint32_t bound_epoch)
             continue;
         }
         if (err == -EAGAIN) {
-            storage_stop_transfer();
+            reset_transfer_state(conn);
             return;
         }
         if (err) {
@@ -886,17 +887,17 @@ static void storage_iteration(void)
         uint32_t epoch = (uint32_t) atomic_get(&custody_epoch);
         struct bt_conn *conn = get_current_connection_ref();
         if (epoch != (uint32_t) atomic_get(&custody_epoch)) {
+            reset_transfer_state(conn);
             if (conn) {
                 bt_conn_unref(conn);
             }
-            storage_stop_transfer();
             k_yield();
             return;
         }
 
         if (epoch != worker_seen_epoch) {
             worker_seen_epoch = epoch;
-            storage_stop_transfer();
+            reset_transfer_state(conn);
             atomic_set(&stop_requested, 0);
             info_requested = 0;
             read_request_pending = 0;
@@ -905,7 +906,7 @@ static void storage_iteration(void)
             storage_status_cache_maybe_refresh(true);
         }
 
-        if (consume_stop_request()) {
+        if (consume_stop_request(conn)) {
             storage_status_cache_maybe_refresh(true);
         }
 
@@ -964,14 +965,14 @@ static void storage_iteration(void)
         if (transfer_active) {
             if (conn == NULL || epoch != (uint32_t) atomic_get(&custody_epoch)) {
                 /* Link dropped mid-sync: stop the transfer; reclaim stays app-owned. */
-                storage_stop_transfer();
+                reset_transfer_state(conn);
             } else if (done_pending) {
                 int err = send_done(conn, transfer_end_status, current_read_seq);
                 if (err == -ENOMEM) {
                     k_yield();
                     storage_drain_commands(conn, epoch);
                 } else {
-                    reset_transfer_state();
+                    reset_transfer_state(conn);
                 }
             } else {
                 write_to_gatt(conn, epoch);

@@ -1,0 +1,110 @@
+// Command batchcompare compares Python and Go batch decision JSONL streams.
+package main
+
+import (
+	"bufio"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
+	"github.com/BasedHardware/omi/backend-go/internal/batchcompare/registry"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stderr))
+}
+
+type config struct {
+	python, goInput, output, commit string
+	whatIf, final, requireBudget    bool
+}
+
+func parseArgs(args []string) (config, bool) {
+	var cfg config
+	flags := flag.NewFlagSet("batchcompare", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&cfg.python, "python", "", "Python decision JSONL")
+	flags.StringVar(&cfg.goInput, "go", "", "Go decision JSONL")
+	flags.StringVar(&cfg.output, "output", "", "new report JSON file")
+	flags.StringVar(&cfg.commit, "commit", "", "full Go implementation commit")
+	flags.BoolVar(&cfg.whatIf, "what-if", false, "evaluate proposed divergence rules")
+	flags.BoolVar(&cfg.final, "final", false, "compare quiet JSON snapshots instead of decisions")
+	flags.BoolVar(&cfg.requireBudget, "require-firestore-budget", false, "require paired Firestore counters in quiet snapshots")
+	err := flags.Parse(args)
+	_, hexErr := hex.DecodeString(cfg.commit)
+	return cfg, err == nil && flags.NArg() == 0 && cfg.python != "" && cfg.goInput != "" &&
+		cfg.output != "" && len(cfg.commit) == 40 && hexErr == nil && strings.ToLower(cfg.commit) == cfg.commit &&
+		(!cfg.requireBudget || cfg.final)
+}
+
+func run(args []string, stderr io.Writer) int {
+	cfg, ok := parseArgs(args)
+	if !ok {
+		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <40hex> [-what-if] [-final [-require-firestore-budget]]")
+	}
+	if cfg.final {
+		return runFinal(cfg, stderr)
+	}
+	python, err := readStream(cfg.python, "python", "")
+	if err != nil {
+		return setupError(stderr, "could not read valid Python decision records")
+	}
+	goRecords, err := readStream(cfg.goInput, "go", cfg.commit)
+	if err != nil {
+		return setupError(stderr, "could not read valid Go decision records for the requested commit")
+	}
+	if len(python) == 0 && len(goRecords) == 0 {
+		return setupError(stderr, "both decision streams are empty")
+	}
+	rules, err := registry.Load(registry.ProposedRules(), cfg.whatIf)
+	if err != nil {
+		return setupError(stderr, "could not load the batch comparison registry")
+	}
+	report := batchcompare.Compare(python, goRecords, rules)
+	if report.InputError {
+		return setupError(stderr, "incompatible decision streams")
+	}
+	if err := writeReport(cfg.output, report); err != nil {
+		return setupError(stderr, "could not create a new report outside Git worktrees")
+	}
+	if report.GateCount > 0 {
+		return 1
+	}
+	return 0
+}
+
+func setupError(stderr io.Writer, message string) int {
+	if _, err := fmt.Fprintln(stderr, message); err != nil {
+		return 2
+	}
+	return 2
+}
+
+func readStream(path, side, commit string) (records []batchcompare.Record, err error) {
+	file, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	return scanStream(file, side, commit)
+}
+
+func scanStream(stream io.Reader, side, commit string) ([]batchcompare.Record, error) {
+	scanner := bufio.NewScanner(stream)
+	scanner.Buffer(make([]byte, 64<<10), 4<<20)
+	var records []batchcompare.Record
+	for scanner.Scan() {
+		record, err := batchcompare.Decode(scanner.Bytes())
+		if err != nil || record.Envelope.Side != side || (commit != "" && record.Envelope.ImplSHA != commit) {
+			return nil, batchcompare.ErrInvalidRecord
+		}
+		records = append(records, record)
+	}
+	return records, scanner.Err()
+}

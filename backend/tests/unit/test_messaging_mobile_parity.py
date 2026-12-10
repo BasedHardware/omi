@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 from tests.unit.test_chat_quota_counting_router import _make_chat_client, _cleanup
 
 
@@ -21,6 +22,9 @@ def environment():
     source = Path(__file__).parents[1] / 'fixtures/messaging/mobile_turn_before.py.txt'
     namespace = dict(vars(service))
     namespace["re"] = re  # The frozen pre-extraction route owns its original regex dependency.
+    namespace["StreamingResponse"] = (
+        StreamingResponse  # The frozen pre-extraction route owns its original response class.
+    )
     namespace["_safe_file_chats"] = service.safe_file_chats
     exec(compile(ast.parse(source.read_text()), str(source), 'exec'), namespace)
     yield router, service, namespace['send_message'], namespace

@@ -83,7 +83,17 @@ def _state(n, uid, date, existing, status, fingerprint=None):
     return result
 
 
-def generate(uid, date_str, start_date_utc, end_date_utc, *, legacy, prepare_delivery=None, user_initiated=False):
+def generate(
+    uid,
+    date_str,
+    start_date_utc,
+    end_date_utc,
+    *,
+    legacy,
+    prepare_delivery=None,
+    user_initiated=False,
+    since_last=False,
+):
     # Imports stay lazy; tests can inject dependencies at the producer seam.
     from utils.other import notifications as n
 
@@ -91,6 +101,10 @@ def generate(uid, date_str, start_date_utc, end_date_utc, *, legacy, prepare_del
         return None, False, 'account_pending_deletion'
 
     if not serving_for(FLAG, uid):
+        if since_last:
+            return legacy(
+                uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=True
+            )
         return legacy(uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery)
     compute_allowed = n.generated_compute_allowed(uid, 'daily_summary')
     if not n.try_acquire_daily_summary_lock(uid, date_str):
@@ -157,6 +171,10 @@ def generate(uid, date_str, start_date_utc, end_date_utc, *, legacy, prepare_del
             end_date_utc,
             memories_learned=n.memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
         )
+        if not payload:
+            # Every card was gated out of the life graph (R-20261026-02): decline, never store an empty recap.
+            _state(n, uid, date_str, existing, 'not_generated', fingerprint)
+            return None, False, n.DAILY_SUMMARY_DECLINE_NOTHING_TO_SUMMARIZE
         # Pending/failed state rows remain retryable; malformed generated content
         # must never replace them (or a previous valid recap) in the store.
         require_daily_summary(payload, uid=uid, operation='v4_generation_candidate')

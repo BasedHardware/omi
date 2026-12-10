@@ -26,9 +26,13 @@ gcpServiceAccount: ""
 namespace: batch_pipeline_prod
 stage: prod
 dataPlaneProject: ""
-# Named Firestore database (SCA-6184 cutover sets omi-uc1). Empty emits nothing: the
-# process stays on (default), and staging keeps its post-render FIRESTORE_DATABASE_ID.
+# Named Firestore database (SCA-6184 cutover sets omi-uc1 in prod). Empty emits nothing: the
+# process stays on (default), and staging keeps its post-render FIRESTORE_DATABASE_ID. Setting it
+# also pins OMI_CUSTOMER_DATA_PROJECT to dataPlaneProject; refused when stage is dev.
 firestoreDatabaseId: ""
+# Database for clients pinned to the production project only (dev's prod data plane). The SCA-6184
+# cutover sets omi-uc1 in dev; dev-local clients keep their own database.
+firestoreDataPlaneDatabaseId: ""
 bucket: ""
 secretName: ""
 # Optional existing namespace-scoped decision-cache credentials. Leave empty
@@ -85,6 +89,8 @@ worker:
   # Post-seal rollback controls, shared with the CPU serving hosts.
   heldDeadLetterEnabled: true
   inputExpiringEnabled: true
+  # SCA-6363 kill switch: false restores the uncapped admissible ready count.
+  readyCountCapEnabled: true
   # Match the serving hosts; prod overrides this below the 120s guard blind window.
   servingMetricsMinRefreshSeconds: 30
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.
@@ -123,6 +129,11 @@ worker:
   # HTTPS policy host and exact OIDC audience; admission remains on CPU hosts.
   apiUrl: ""
   audience: ""
+  # Go Batch compute lease client (SCA-4373). Default off; set goComputeEnabled: "1" (or true) with
+  # private workerd intake URL and OIDC audience to drain GPU-routed Go Batch chunks alongside Python.
+  goComputeEnabled: "0"
+  goComputeUrl: ""
+  goComputeAudience: ""
   batchSize: 8
   # Ship-on pump pipelining (1-4). Set 1 to restore the serial pump.
   pipelineDepth: 2
@@ -281,6 +292,23 @@ t4Fallback:
   # Pump lanes per process on the T4 sibling, independent of worker.pipelineDepth:
   # the slower T4 chain keeps the default 2 so fresh work waits at most one extra chain.
   pipelineDepth: 2
+# SCA-6800 CPU canary: does a worker pod with fewer cores keep its throughput?
+# When on, renders <release>-cpu3 from the same pod template as the primary
+# worker (image, env, secrets, GPU, memory, probes, pool, tolerations) with only
+# its CPU request and limit set to `cpu`, a fixed `replicas` count (no HPA; Helm
+# upgrades reset it), the pod label canary: cpu3, and its own selector and
+# PodMonitoring. The primary drops to mainReplicasWhenEnabled (its HPA floor
+# when autoscaling is on; the ceiling is unchanged) so the fleet size holds.
+# Off in every environment until Release activates it after the SCA-6173
+# operator handoff. Kill switch: enabled false removes the canary and restores
+# the primary's floor.
+cpuCanary:
+  enabled: false
+  replicas: 1
+  # Request and limit alike; fixed at "3" (the name and label say cpu3).
+  cpu: "3"
+  # Required when enabled, e.g. 11 when the primary floor is 12.
+  mainReplicasWhenEnabled: null
 podMonitoring:
   enabled: true
 recordSealRepair:
@@ -343,3 +371,11 @@ recordSealSweeper:
   runtimeEnabled: true
   # Lead can observe one in-cluster plan cycle before the apply train.
   mode: apply
+
+# Temporary queue maintenance. Disable this block when playback is derived on read.
+recordProjectionRebuild:
+  enabled: true
+  imageRepository: ""
+  imageDigest: ""
+  # Turn on for one historical pass after the consumer is serving.
+  sweepEnabled: false

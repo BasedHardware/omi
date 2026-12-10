@@ -386,12 +386,41 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
 
     def test_siri_advisory_narrows_only_pr_events(self):
         advisory = _job_text(_workflow_text(), "desktop-siri-xcode27-advisory")
-        condition = next(line.strip() for line in advisory.splitlines() if line.strip().startswith("if:"))
+        condition = re.search(r"(?ms)^    if:.*?(?=^    [A-Za-z0-9_-]+:|\Z)", advisory)
+        self.assertIsNotNone(condition)
+        condition = condition.group(0)
         self.assertIn("github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true'", condition)
-        self.assertIn("github.event_name != 'pull_request' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true')", condition)
+        self.assertIn("github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true')", condition)
         self.assertIn("should_siri_advisory: ${{ steps.changed.outputs.should_siri_advisory }}", self.jobs["changes"])
         self.assertIn("continue-on-error: true", advisory)
         self.assertNotIn("desktop-siri-xcode27-advisory", self.jobs["desktop-swift"])
+
+    def test_merge_group_diffs_exact_queue_head_and_fails_closed(self):
+        """Queue evidence covers merge_group.base_sha..head_sha, never HEAD^."""
+        workflow = _workflow_text()
+        triggers = workflow.split("concurrency:", 1)[0]
+        self.assertIn("merge_group:", triggers)
+        self.assertIn("types: [checks_requested]", triggers)
+
+        changes = self.jobs["changes"]
+        self.assertIn('elif [ "${{ github.event_name }}" = "merge_group" ]; then', changes)
+        self.assertIn('MERGE_GROUP_BASE_SHA="${{ github.event.merge_group.base_sha }}"', changes)
+        self.assertIn('MERGE_GROUP_HEAD_SHA="${{ github.event.merge_group.head_sha }}"', changes)
+        self.assertIn('if [ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]; then', changes)
+        self.assertIn('scripts/changed-files "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', changes)
+        self.assertIn('echo "diff_base=$DIFF_BASE" >> "$GITHUB_OUTPUT"', changes)
+
+        # Merge groups fall through to github.sha (the group's exact head), so
+        # each group keeps an independent run that nothing cancels.
+        concurrency = workflow.split("jobs:", 1)[0]
+        self.assertIn(
+            "group: desktop-swift-${{ github.event.pull_request.number || github.sha }}",
+            concurrency,
+        )
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            concurrency,
+        )
 
     def test_independent_macos_phases_publish_native_step_outcomes(self):
         """A static failure must not mask the later independent Swift suite."""
@@ -944,6 +973,106 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
 
         self.assertNotIn("xcodebuild -version | head -1", runner)
         self.assertIn("sed -n '1p'", runner)
+
+    # --- checkout recovery -------------------------------------------------
+
+    def _checkout_recovery_gaps(self, job: str) -> list[str]:
+        """Reasons the transient-checkout recovery can fail open."""
+        gaps: list[str] = []
+        checkout = job.split("\n      - name: Checkout code", 1)[-1].split("\n      - name: ", 1)[0]
+        if "id: checkout" not in checkout:
+            gaps.append("the checkout has no id for the recovery to test")
+        if "continue-on-error: true" not in checkout:
+            gaps.append("a corrupt hydration aborts before the recovery can run")
+        marker = "\n      - name: Recover checkout from a corrupt object pack"
+        if marker not in job:
+            return gaps + ["no recovery step retries the hydration"]
+        recovery = job.split(marker, 1)[1].split("\n      - name: ", 1)[0]
+        if "if: steps.checkout.outcome == 'failure'" not in recovery:
+            gaps.append("the recovery is not gated on the failed checkout")
+        if '"$TARGET_SHA"' not in recovery:
+            gaps.append("the recovery cannot fetch the checked-out SHA")
+        if 'git checkout --progress --force "$TARGET_SHA"' not in recovery:
+            gaps.append("the recovery does not re-checkout the SHA")
+        if "git diff --quiet HEAD --" not in recovery:
+            gaps.append("the completeness test discards git diff's status")
+        if "exit 1" not in recovery:
+            gaps.append("an exhausted recovery does not fail the job")
+        return gaps
+
+    def test_partial_checkout_recovery_cannot_fail_open(self):
+        """Run 46986079365 attempt 1: a corrupt blob pack aborted the checkout.
+
+        The commit passed on attempt 2, so the hydration must be retried. The
+        checkout's ``continue-on-error`` is only safe as one half of that pair:
+        a recovery that is ungated, cannot fetch the SHA, or reads a failed
+        ``git diff`` as a clean tree would let a partial tree reach the checks.
+
+        Both macOS lanes must carry the pair. Run 47612773600 kept this
+        workflow's required check red because only the verify lane had it: the
+        release-compile checkout died on a transient fetch error and nothing
+        retried it.
+        """
+        for job_id in MACOS_JOBS:
+            with self.subTest(job=job_id):
+                self.assertEqual(self._checkout_recovery_gaps(self.jobs[job_id]), [])
+
+    def test_adversarial_partial_checkout_recovery_removal_detected(self):
+        """Dropping any half of the recovery pair must be caught in either lane."""
+        for job_id in MACOS_JOBS:
+            job = self.jobs[job_id]
+            self.assertEqual(self._checkout_recovery_gaps(job), [], job_id)
+            for tamper, expected in (
+                ("continue-on-error: true", "continue-on-error: false"),
+                ("if: steps.checkout.outcome == 'failure'", "if: false"),
+                ('"$TARGET_SHA"', '"HEAD"'),
+                ("git diff --quiet HEAD --", "true"),
+                ("git checkout --progress --force", "git checkout --force"),
+            ):
+                with self.subTest(job=job_id, tamper=tamper):
+                    self.assertTrue(self._checkout_recovery_gaps(job.replace(tamper, expected)), tamper)
+
+    def test_gate_failure_names_the_lane_it_gated_on(self):
+        """A red required check must say which macOS lane failed.
+
+        Runs 46986079365 and 48284653489 filed as "Require static contracts and
+        Swift tests" failures with no test named: the gate printed nothing but
+        its own exit status, so the cause (a checkout stall, then a launcher
+        test) only existed in the other job's attempt log. Each verdict branch
+        must route through a helper that names the lane and its observed state,
+        and the gate must still fail closed on a non-matching verdict.
+        """
+        gate = self.jobs["desktop-swift"]
+        self.assertIn("gate_fail() {", gate)
+        for lane, verdict in (
+            ("Desktop Swift Static & Test Contracts", "VERIFY_RESULT"),
+            ("Desktop Swift Release Compile", "RELEASE_RESULT"),
+        ):
+            with self.subTest(lane=lane):
+                self.assertIn(f'gate_fail "{lane}" "${verdict}"', gate)
+        script = gate.split("        run: |\n", 1)[1]
+        script = "\n".join(line[10:] for line in script.splitlines())
+        base = {
+            "FULL_CI": "true",
+            "CHANGES_RESULT": "success",
+            "SHOULD_RUN": "true",
+            "STATIC_REQUIRED": "true",
+            "TESTS_REQUIRED": "true",
+            "COMPILE_REQUIRED": "false",
+            "RELEASE_REQUIRED": "false",
+            "VERIFY_RESULT": "failure",
+            "RELEASE_RESULT": "skipped",
+        }
+        failed = subprocess.run(["bash", "-e", "-c", script], env=os.environ | base, capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Desktop Swift Static & Test Contracts ended 'failure'", failed.stderr)
+        passed = subprocess.run(
+            ["bash", "-e", "-c", script],
+            env=os.environ | base | {"VERIFY_RESULT": "success"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(passed.returncode, 0, passed.stderr)
 
     # --- adversarial: removing any guard must fail -------------------------
 

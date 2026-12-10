@@ -33,11 +33,9 @@ _BATCH_PIPELINE_INDEXES = tuple(
                 for field in ('owner_key', 'merge_pending', 'fresh_capture', 'state', 'capture_at', 'segment_id')
             ),
         ),
-        ('recovery', (_asc('owner_id'), _asc('recovery_state'))),
         ('lease', (_asc('state'), _asc('lease_until'))),
         ('retry', (_asc('state'), _asc('available_at'))),
         ('predecessor', (_asc('next'), _asc('state'))),
-        ('ready_age', (_asc('priority'), _asc('state'), _asc('enqueued_at'))),
         ('retry_age', (_asc('priority'), _asc('retry_started_at'))),
         ('pending_age', (_asc('priority'), _asc('merge_pending'), _asc('enqueued_at'))),
     )
@@ -78,7 +76,7 @@ _BATCH_CONTROL_INDEXES = tuple(
         ),
     )
     for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
-    for priority in (0, 1, 2)
+    for priority in (0, 1, 2, 3)
     for pool in ('batch', 'live')
 )
 

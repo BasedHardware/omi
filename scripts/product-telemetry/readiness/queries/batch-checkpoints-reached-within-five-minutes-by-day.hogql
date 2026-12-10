@@ -1,0 +1,9 @@
+SELECT multiIf(@@timeline_grain@@ = 'month', toDate(toStartOfMonth(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')))), @@timeline_grain@@ = 'week', toDate(toStartOfWeek(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')), 1)), toDate(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')))) AS period,
+    round(100.0 * sum(admitted) / nullIf(sum(batch), 0), 2) AS admitted_pct,
+    round(100.0 * sum(recognized) / nullIf(sum(batch), 0), 2) AS recognized_pct,
+    round(100.0 * sum(ordered) / nullIf(sum(batch), 0), 2) AS ordered_pct,
+    round(100.0 * sum(written) / nullIf(sum(batch), 0), 2) AS written_pct,
+    round(100.0 * sum(batch_both) / nullIf(sum(batch), 0), 2) AS batch_both_pct
+FROM conversation_readiness_daily_stages
+WHERE window_kind = 'day' AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period ORDER BY period LIMIT 500

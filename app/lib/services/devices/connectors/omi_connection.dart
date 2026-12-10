@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:version/version.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -14,6 +15,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -42,6 +44,7 @@ class OmiDeviceConnection extends DeviceConnection {
   Future<void>? _probeFuture;
   bool _custodyProbeResolved = false;
   bool _optInAttempted = false;
+  bool? _supportsCaptureMuteCache;
 
   Future<void> _storageCmdQueue = Future.value();
 
@@ -1373,7 +1376,7 @@ class OmiDeviceConnection extends DeviceConnection {
     // getFeatures() intentionally maps failed reads to legacy capabilities.
     // A privacy mutation must distinguish unsupported firmware from a lost
     // connection, otherwise a failed write can be reported as a successful pause.
-    if (_featuresCharacteristicAbsent()) return;
+    if (_featuresCharacteristicAbsent()) return _onLegacyNoCaptureMute(muted);
     var bytes = <int>[];
     try {
       bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
@@ -1383,12 +1386,15 @@ class OmiDeviceConnection extends DeviceConnection {
     if (bytes.length < 4) {
       // One retry covers a read issued while a reconnect is still settling.
       await Future<void>.delayed(captureMuteRetryDelay);
-      if (_featuresCharacteristicAbsent()) return;
+      if (_featuresCharacteristicAbsent()) return _onLegacyNoCaptureMute(muted);
       bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
     }
     if (bytes.length < 4) throw StateError('Unable to confirm device mute capabilities');
     final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
-    if ((features & OmiFeatures.captureMute) == 0) return;
+    if ((features & OmiFeatures.captureMute) == 0) return _onLegacyNoCaptureMute(muted);
+    _supportsCaptureMuteCache = true;
+    unawaited(LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+        isLegacy: false));
     await transport.writeCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid, [muted ? 1 : 0]);
     final confirmed = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
     final observedMuted = confirmed.length != 1
@@ -1421,6 +1427,52 @@ class OmiDeviceConnection extends DeviceConnection {
     return t is NativeBleTransport &&
         t.servicesDiscovered &&
         !t.hasCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
+  }
+
+  Future<void> _onLegacyNoCaptureMute(bool muted) async {
+    _supportsCaptureMuteCache = false;
+    final writeSeq = lastRingInfo?.writeSeq;
+    await SharedPreferencesUtil.enqueueLegacyPauseUpdate((prefs, currentlyMuted) async {
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(prefs, device.id, isLegacy: true);
+      if (muted) {
+        await LegacyPauseWindowStore.recordPausedStartSeq(prefs, device.id, writeSeq, currentlyMuted: currentlyMuted);
+      } else {
+        await LegacyPauseWindowStore.recordPausedEndSeq(prefs, device.id, writeSeq, currentlyMuted: currentlyMuted);
+      }
+    });
+  }
+
+  @override
+  Future<bool> supportsCaptureMute() async {
+    if (_supportsCaptureMuteCache case final cached?) return cached;
+    if (_featuresCharacteristicAbsent()) {
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+          isLegacy: true);
+      return _supportsCaptureMuteCache = false;
+    }
+    var bytes = <int>[];
+    try {
+      bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
+    } catch (_) {}
+    if (bytes.length < 4) {
+      await Future<void>.delayed(captureMuteRetryDelay);
+      if (_featuresCharacteristicAbsent()) {
+        await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+            isLegacy: true);
+        return _supportsCaptureMuteCache = false;
+      }
+      try {
+        bytes = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
+      } catch (_) {}
+    }
+    if (bytes.length < 4) {
+      return !LegacyPauseWindowStore.isKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id);
+    }
+    final features = ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
+    final supported = (features & OmiFeatures.captureMute) != 0;
+    await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, device.id,
+        isLegacy: !supported);
+    return _supportsCaptureMuteCache = supported;
   }
 
   /// Read the pendant mute flag. Returns null when the characteristic is

@@ -70,7 +70,8 @@ def test_a_named_control_counts_only_when_explicitly_verified(value):
         hold['control_verified'] = value
     assert rc.required_days(contract, BATCH) is None  # fails closed
     hold['control_verified'] = True
-    assert rc.required_days(contract, BATCH) == 8.0
+    # allowance_held is 53 d; plus the 7 d margin the verified floor is the day-60 delete.
+    assert rc.required_days(contract, BATCH) == 60
 
 
 def test_an_unverified_alarm_leaves_the_hold_unbounded():
@@ -87,10 +88,13 @@ def test_an_unverified_alarm_leaves_the_hold_unbounded():
 def test_the_11_01_seven_day_rule_violates_the_floor_once_the_alarm_is_verified():
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True
-    # Longest hold is 1 d (allowance retry, vendor grace, requeue, cleanup) plus 7 d margin.
+    # allowance_held is 53 d plus 7 d margin, so the verified floor is the day-60 delete.
     violations = rc.floor_violations(verified, BATCH, {'rule': [delete(7)]})
-    assert violations == [{'age': 7, 'required': 8.0, 'pending': []}]
-    assert rc.floor_violations(verified, BATCH, {'rule': [delete(30)]}) == []
+    assert violations == [{'age': 7, 'required': 60.0, 'pending': []}]
+    assert rc.floor_violations(verified, BATCH, {'rule': [delete(30)]}) == [
+        {'age': 30, 'required': 60.0, 'pending': []}
+    ]
+    assert rc.floor_violations(verified, BATCH, {'rule': [delete(60)]}) == []
 
 
 def test_a_pending_ruling_is_unbounded_until_ruled():
@@ -98,7 +102,11 @@ def test_a_pending_ruling_is_unbounded_until_ruled():
     pending['holds']['batch_finalization_alarm'].update(ruling='pending', control_verified=True)
     held = rc.floor_violations(pending, BATCH, {'rule': [delete(30)]})
     assert held and held[0]['pending'] == ['batch_finalization_alarm']
-    assert rc.floor_violations(pending, BATCH, {'rule': [delete(30)]}, accept_pending=True) == []
+    # Accepting the alarm ruling does not waive allowance_held: day 30 is still short of day 60.
+    assert rc.floor_violations(pending, BATCH, {'rule': [delete(30)]}, accept_pending=True) == [
+        {'age': 30, 'required': 60.0, 'pending': []}
+    ]
+    assert rc.floor_violations(pending, BATCH, {'rule': [delete(60)]}, accept_pending=True) == []
     longer = copy.deepcopy(CONTRACT)
     longer['holds']['batch_finalization_alarm'].update(days=30, control_verified=True)
     assert rc.floor_violations(longer, BATCH, {'rule': [delete(30)]})  # lengthening a hold needs the bucket first
@@ -215,6 +223,24 @@ def test_canonical_voice_ceiling_forbids_automatic_live_expiry():
     assert rc.ceiling_findings(CONTRACT, bucket, metadata) == ['ceiling_user_content_expiry']
 
 
+def test_allowance_held_is_the_bounded_60_day_staging_contract():
+    hold = CONTRACT['holds']['allowance_held']
+    assert hold['decided_by'] == 'David Zhang'
+    assert hold['ruling'] == 'event:ev-b0911b15627430e5ea3f'
+    assert '01a2571b-6843-7416-bbdf-ac6c5b921941' in hold['note']
+    assert hold['days'] + CONTRACT['margin_days'] == hold['server_expiry_days'] == 60
+    assert hold['terminal_day'] == 59
+    assert 'allowance_held' in CONTRACT['buckets'][BATCH]['holds']
+    # The dev staging ceiling is 30 days, so this production hold stays off that bucket.
+    dev = 'based-hardware-dev-batch-pipeline-staging'
+    assert 'allowance_held' not in CONTRACT['buckets'][dev]['holds']
+    verified = copy.deepcopy(CONTRACT)
+    verified['holds']['batch_finalization_alarm']['control_verified'] = True
+    assert rc.required_days(verified, BATCH) == CONTRACT['batch_staging_delete_age_days']
+    assert rc.floor_violations(verified, BATCH, {'rule': [delete(60)]}) == []
+    assert rc.floor_violations(verified, BATCH, {'rule': [delete(59)]})
+
+
 def test_runtime_lifecycle_matches_the_declared_production_contract():
     from utils.batch_pipeline.input_retention import LIFECYCLE_DAYS, TERMINAL_SECONDS, WARNING_SECONDS
 
@@ -234,7 +260,7 @@ def test_runtime_input_terminal_floor_is_strict_even_with_short_verified_holds(a
 
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True
-    assert rc.required_days(verified, BATCH) == 8
+    assert rc.required_days(verified, BATCH) == 60
     violations = rc.floor_violations(verified, BATCH, {'rule': [delete(age)]}, input_terminal_seconds=TERMINAL_SECONDS)
     assert len(violations) == 1 and violations[0]['strict'] is True
     assert violations[0]['required'] == TERMINAL_SECONDS / 86400

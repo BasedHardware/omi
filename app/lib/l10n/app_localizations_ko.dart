@@ -9,6 +9,13 @@ class AppLocalizationsKo extends AppLocalizations {
   AppLocalizationsKo([String locale = 'ko']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '녹음 신뢰성 보고서 공유';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '누락된 녹음을 조사할 수 있도록 녹음 시각, 업로드 상태 및 기기 상태를 Omi 지원팀에 보냅니다. 보고서에는 오디오나 녹취록이 포함되지 않습니다.';
+
+  @override
   String get sessionExpiredSignInAgain => '세션이 만료되었습니다. 다시 로그인하세요.';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get tapSyncToStart => '동기화를 탭하여 시작하세요';
+
+  @override
+  String get pendantStopQuestionTitle => '펜던트를 착용하지 않게 된 이유는 무엇인가요?';
+
+  @override
+  String get pendantStopReasonUncomfortable => '착용이 불편해서요';
+
+  @override
+  String get pendantStopReasonHabit => '잊어버렸거나 습관이 생기지 않아서요';
+
+  @override
+  String get pendantStopReasonCharging => '충전이 번거로워서요';
+
+  @override
+  String get pendantStopReasonValue => '충분히 유용하지 않아서요';
+
+  @override
+  String get pendantStopReasonDevice => '기기에 문제가 있어서요';
+
+  @override
+  String get pendantStopReasonOther => '기타';
+
+  @override
+  String get pendantStopOptionalNote => '메모 추가 (선택 사항)';
+
+  @override
+  String get pendantStopSendNote => '메모 보내기';
+
+  @override
+  String get pendantStopQuestionThanks => '피드백을 공유해 주셔서 감사합니다';
 
   @override
   String get pendantNotConnected => '펜던트가 연결되지 않았습니다. 동기화하려면 연결하세요.';
@@ -1407,9 +1444,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omi는 무료예요. 받아쓰기 제공업체에 직접 비용을 내시면 돼요.';
-
-  @override
-  String get freeMinutesMonth => '월 300분 무료 포함. ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -8246,6 +8280,14 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '무료 체험은 $date까지입니다. 그 전에는 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String get keepMyTrial => '체험 유지';
+
+  @override
   String get ifYouCancel => '취소하면:';
 
   @override
@@ -8899,6 +8941,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncStatusWaiting => '동기화 대기 중';
 
   @override
+  String get syncStatusAutoUploadOff => '자동 업로드 꺼짐';
+
+  @override
+  String get autoUploadOffCustomStt => '직접 설정한 전사 제공자를 사용 중이어서 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
+
+  @override
+  String get autoUploadOffAutoSync => '‘자동 동기화’가 꺼져 있어 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
+
+  @override
   String get syncStatusRetrying => '처리하지 못함 — 다시 시도 중';
 
   @override
@@ -9017,7 +9068,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncCardThrottlePaused => '동기화가 잠시 일시 중지되었습니다 — 자동으로 다시 시작됩니다';
 
   @override
-  String get syncCardBackendBusy => 'Omi 서버가 혼잡합니다 — 용량이 확보되는 대로 녹음이 동기화됩니다';
+  String get syncCardBackendBusy => '지금은 업로드가 일시중지됨';
+
+  @override
+  String get syncCardPausedOnPhone => '오디오가 이 휴대폰에 저장되어 있습니다.';
 
   @override
   String get unableToDetermineFirmwareVersion => '현재 펌웨어 버전을 확인할 수 없습니다';
@@ -11746,6 +11800,19 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi 업데이트';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version 버전이 준비되었습니다';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 준비 완료';
+  }
+
+  @override
   String get updateAvailableTitle => '업데이트 가능';
 
   @override
@@ -13118,9 +13185,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectAnAgent => '에이전트 연결';
 
   @override
-  String get connectAnAgentSubtitle => 'Claude, ChatGPT, Codex 등 모든 에이전트용 설정 프롬프트 받기';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return '$amount 분량의 오디오 동기화 중';
   }
@@ -13168,7 +13232,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncDetailsAudioFiles => '오디오 파일';
 
   @override
-  String get syncDetailsServerJobs => '서버 작업 (완료 / 전체)';
+  String get syncDetailsUploadedFilesAwaitingResults => '업로드 후 결과를 기다리는 파일';
 
   @override
   String get syncDetailsCopy => '지원팀용 상세 정보 복사';
@@ -13354,27 +13418,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get activityAttentionSemantics => '활동, 주의 필요';
 
   @override
-  String get connectAgentHeadline => 'ChatGPT와 AI 에이전트에서 Omi 메모리를 사용하세요';
-
-  @override
-  String get connectAgentIntro => '한 번만 연결하세요. 그다음 대화, 추억, 작업에 대해 물어보세요.';
-
-  @override
-  String get connectAgentOneTap => '한 번 탭';
-
-  @override
-  String get connectAgentComputerAgents => '자체 컴퓨터가 있는 에이전트';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle => '프롬프트 하나만 복사하세요. Omi가 그 에이전트 전용 키를 만들어 안전하게 보냅니다.';
-
-  @override
-  String get connectAgentOtherAgent => '기타 에이전트';
-
-  @override
-  String get connectAgentKeyActive => '키 활성';
-
-  @override
   String connectAgentLastUsed(String time) {
     return '마지막 사용: $time';
   }
@@ -13392,25 +13435,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT 연결';
 
   @override
-  String get connectChatGptSubtitle => '약 30초면 됩니다. ChatGPT 안에서 승인하면 휴대폰과 컴퓨터 모두에서 작동합니다.';
-
-  @override
   String get connectChatGptStepOpen => 'ChatGPT에서 Omi를 엽니다';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT가 Omi 앱 페이지로 바로 열립니다.';
 
   @override
   String get connectChatGptStepApprove => '\'연결\'을 탭한 다음 Omi에 로그인하세요';
 
   @override
-  String get connectChatGptStepApproveBody => '여기에서 사용하는 것과 같은 계정을 사용하세요.';
-
-  @override
   String get connectChatGptStepReturn => 'Omi로 돌아오세요';
-
-  @override
-  String get connectChatGptStepReturnBody => '연결은 자동으로 확인됩니다.';
 
   @override
   String get openChatGpt => 'ChatGPT 열기';
@@ -13448,24 +13479,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return '프롬프트 하나만 붙여넣으세요. $name이(가) 자체 컴퓨터에 Omi를 설정합니다.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => '프롬프트 하나만 붙여넣으세요. 에이전트가 자체 컴퓨터에 Omi를 설정합니다.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '\'$name\' 키가 생성됨';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      '프롬프트에는 키 자체가 아니라 일회용 링크가 들어 있습니다. 한 번만 열리며 1시간 후 만료됩니다. 키는 여기에서 언제든지 취소할 수 있습니다.';
-
-  @override
-  String get connectAgentPreparing => '키와 보안 링크를 만드는 중…';
 
   @override
   String get connectAgentPrepareFailed => '키를 만들지 못했습니다. 연결을 확인하고 다시 시도하세요.';
@@ -13474,16 +13490,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get copyPrompt => '프롬프트 복사';
 
   @override
-  String get connectAgentNewLink => '링크가 만료되었나요? 새로 만들기';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name 연결됨';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name에 Omi 키가 있습니다. 접근을 차단하려면 키를 취소하세요. 언제든지 다시 연결할 수 있습니다.';
   }
 
   @override
@@ -13497,40 +13505,10 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => '이 대화에 대해 묻기';
-
-  @override
-  String get askAboutConversationSubtitle => '질문이 준비된 상태로 ChatGPT를 엽니다. Omi를 통해 대화를 찾아보므로 대화록을 붙여넣을 필요가 없습니다.';
-
-  @override
-  String get askYourQuestion => '질문';
-
-  @override
-  String get askSuggestFollowUp => '이 대화를 바탕으로 후속 이메일 초안을 작성해 줘.';
-
-  @override
-  String get askSuggestCommitments => '이 대화에서 내가 무엇을 하기로 약속했지?';
-
-  @override
-  String get askSuggestDoc => '이 대화를 짧은 문서로 정리해 줘.';
-
-  @override
-  String get askInChatGpt => 'ChatGPT에 묻기';
-
-  @override
-  String get copyForAnyApp => '다른 앱용으로 복사';
-
-  @override
-  String get askConnectChatGptFirst => 'ChatGPT를 한 번 연결하면 대화에 대해 물어볼 수 있습니다.';
-
-  @override
   String get reconnect => '다시 연결';
 
   @override
   String get chatGptNeedsReconnect => '더 많은 액세스 권한이 필요합니다. 다시 연결하여 해결하세요.';
-
-  @override
-  String get connectAgentWaiting => '에이전트가 키를 사용하기를 기다리는 중';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -15019,6 +14997,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan을 다시 이용하려면 카드를 업데이트하세요';
   }
@@ -15448,6 +15429,22 @@ class AppLocalizationsKo extends AppLocalizations {
   String get firmwareSyncRecordingsFirstMessage => '일부 녹음이 아직 기기에 남아 있습니다. 휴대폰으로의 동기화가 완료되면 업데이트를 시작해 주세요.';
 
   @override
+  String get deleteFromServerTitle => '모든 곳에서 삭제할까요?';
+
+  @override
+  String get deleteFromServerMessage =>
+      '이 녹음은 업로드되었지만 아직 텍스트로 변환되지 않았습니다. 삭제하면 Omi 서버에 있는 사본도 영구적으로 지워지므로 텍스트로 변환되지 않습니다. 이 작업은 되돌릴 수 없습니다.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => '이미 텍스트로 변환되었습니다. 제거하려면 해당 대화를 삭제하세요.';
+
+  @override
+  String get deletedRecordingWillBeProcessed => '이 녹음은 계속 처리됩니다. 대화가 표시되면 삭제할 수 있습니다.';
+
+  @override
+  String get deleteRecordingKeepsConversation => '여기서 삭제하면 휴대전화의 사본이 제거됩니다. 이미 텍스트로 변환된 녹음의 대화는 유지됩니다.';
+
+  @override
   String get batteryRestartToRefresh => '새로고침하려면 Omi를 다시 시작하세요';
 
   @override
@@ -15608,6 +15605,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pairingConnected => '연결됨';
+
+  @override
+  String get pairingClosedCheckLight => '불이 꺼져 있나요? 버튼을 한 번 눌러 켜세요.';
+
+  @override
+  String get pairingClosedCheckCharge => '그래도 불이 없나요? 몇 분간 충전하세요.';
+
+  @override
+  String get pairingClosedCheckNear => '기기를 휴대전화 가까이에 두고 다시 시도하세요.';
 
   @override
   String get pairingPickerClosed => '페어링 창이 닫혔습니다.';
@@ -15917,25 +15923,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectClaudeTitle => 'Claude 연결';
 
   @override
-  String get connectClaudeSubtitle => '약 1분이면 됩니다. Claude에 Omi를 한 번 추가하면 휴대폰과 컴퓨터에서 모두 사용할 수 있습니다.';
-
-  @override
   String get connectClaudeStepCopy => 'Omi 서버 링크를 복사합니다';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Claude가 열릴 때 링크가 클립보드에 복사되어 있습니다.';
 
   @override
   String get connectClaudeStepAdd => '맞춤 커넥터에 붙여넣기';
 
   @override
-  String get connectClaudeStepAddBody => 'Claude에서 맞춤 커넥터 추가 화면이 열립니다. 이름을 Omi로 지정하고 링크를 붙여넣으세요.';
-
-  @override
   String get connectClaudeStepApprove => '추가를 누른 다음 연결을 누르고 Omi에 로그인하세요';
-
-  @override
-  String get connectClaudeStepApproveBody => '여기서 사용하는 계정으로 로그인한 다음 앱으로 돌아오세요. 연결은 자동으로 확인됩니다.';
 
   @override
   String get connectClaudeOpen => '링크 복사 후 Claude 열기';
@@ -15950,32 +15944,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude에서 더 이상 Omi의 기억, 대화, 작업을 읽을 수 없습니다.';
 
   @override
-  String get connectAiPromptTitle => '이미 사용 중인 AI에 Omi 연결하기';
-
-  @override
-  String get connectAiPromptSubtitle => '한 번 연결하면 대화, 기억, 작업에 대해 물어볼 수 있습니다.';
-
-  @override
-  String get connectAiPromptChatGptDetail => '한 번 탭';
-
-  @override
-  String get connectAiPromptClaudeDetail => '약 1분';
-
-  @override
-  String get connectAiPromptNoAiTools => 'AI 도구를 사용하지 않아요';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Claude에서 OAuth 클라이언트 ID를 요청하면 $clientId를 입력하고 클라이언트 시크릿은 비워 두세요.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return '설정 › $destination에서 언제든지 연결할 수 있습니다.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor 등';
 
   @override
   String get connectAiPromptGearHint => '설정에서 언제든지 ChatGPT, Claude 또는 에이전트를 연결할 수 있습니다.';
@@ -16313,4 +16284,617 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.';
+
+  @override
+  String get pairingDeviceStillConnecting => '연결 중입니다 · 휴대폰 가까이에 두세요';
+
+  @override
+  String get pairingDeviceTapToRetry => '탭하여 다시 시도';
+
+  @override
+  String get pairingStopConnecting => '연결 중지';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '근처에 없음($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => '녹음 시간';
+
+  @override
+  String get recapRecordedExplainer => '이 리캡의 대화에서 녹음된 음성입니다.';
+
+  @override
+  String get recapScreenTimeTitle => '스크린 타임';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac용 Omi에서 제공. 5분 이상의 휴식은 포함되지 않습니다.';
+
+  @override
+  String get recapNoMemories => '이 리캡에 새로운 기억이 없습니다.';
+
+  @override
+  String get recapNoTasks => '이 리캡에 새로운 작업이 없습니다.';
+
+  @override
+  String get newOwnerOfferTitle => '잠깐만요';
+
+  @override
+  String get newOwnerOfferSubtitle => '신규 오너 전용 1회 한정 가격으로 Omi Pro 첫해를 시작하세요.';
+
+  @override
+  String get newOwnerOfferPeriod => '첫해';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return '이후 $regular/년. 언제든 해지할 수 있어요.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return '$date에 혜택 종료';
+  }
+
+  @override
+  String get newOwnerOfferCta => '혜택 받기';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '오늘 결제 금액: $price. 설정 > 플랜 및 사용량에서 해지하지 않으면 $regular/년으로 자동 갱신돼요.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro 첫해 $price, $date까지';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '신규 오너 가격 마지막 날';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro 첫해 $price 혜택이 $date에 종료돼요';
+  }
+
+  @override
+  String get connectAgentAdd => '에이전트 추가';
+
+  @override
+  String get connectAgentAddTitle => '에이전트 추가';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, 내 어시스턴트…';
+
+  @override
+  String get connectAgentAddNameEmpty => '에이전트 이름을 입력하세요.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max자 이내로 입력하세요.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)”이 포함되지 않은 이름을 사용하세요.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '$name라는 이름의 에이전트를 이미 연결했습니다. 대신 목록에서 열어 주세요.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote => '키가 복사되었습니다. 에이전트의 시크릿 볼트에만 붙여넣고, 그다음 클립보드를 지워 주세요.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => '키 자체를 복사할까요?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return '이 키를 가진 사람은 취소할 때까지 Omi의 기억과 대화를 읽을 수 있습니다. $name의 시크릿 볼트에만 붙여넣고, 채팅에는 절대 붙여넣지 마세요.';
+  }
+
+  @override
+  String get connectAgentCopyKey => '키 복사';
+
+  @override
+  String get connectAgentKeyWhat => '키';
+
+  @override
+  String get connectAgentYourAgents => '다른 에이전트';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name의 연결을 끊을까요?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => '프롬프트를 Muse에 붙여넣기';
+
+  @override
+  String get connectMuseStepClientId => 'Omi 클라이언트 ID 입력';
+
+  @override
+  String get connectMuseStepApprove => '링크를 열고 Omi에 로그인';
+
+  @override
+  String get connectMuseCopyClientId => '클라이언트 ID 복사';
+
+  @override
+  String get connectMuseClientIdWhat => '클라이언트 ID';
+
+  @override
+  String get homeAgentCardTitle => '이미 사용 중인 AI 도구를 Omi에 연결하세요';
+
+  @override
+  String get onboardingAiToolsTitle => '어떤 AI를 사용하나요?';
+
+  @override
+  String get onboardingAiToolsOther => '기타';
+
+  @override
+  String get connectAgentAgents => '에이전트';
+
+  @override
+  String get connectAgentWaitingToConnect => '연결 대기 중';
+
+  @override
+  String get connectAgentLinkOnce => '이 링크는 1회만 사용할 수 있으며 1시간 후 만료됩니다.';
+
+  @override
+  String get connectAgentNewLinkShort => '새 링크';
+
+  @override
+  String get onboardingAiToolsNone => 'AI 도구를 사용하지 않음';
+
+  @override
+  String get onboardingAiToolsPick => 'Omi에 연결하려면 하나를 선택하세요.';
+
+  @override
+  String get deviceLinkNotConnected => '연결 안 됨';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time부터 연결 안 됨';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device이(가) 근처에 없습니다';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => '가까이 가져오거나 충전 상태를 확인해 주세요';
+
+  @override
+  String get yourDaysTitle => '나의 날들';
+
+  @override
+  String get yourDaysPreviousWeek => '지난주';
+
+  @override
+  String get yourDaysNextWeek => '다음 주';
+
+  @override
+  String get yourDaysPreviousMonth => '지난달';
+
+  @override
+  String get yourDaysNextMonth => '다음 달';
+
+  @override
+  String get yourDaysLoadFailed => '나의 날들을 불러올 수 없습니다';
+
+  @override
+  String get yourDaysCountsPartial => '이 집계에는 일부 대화가 누락되었을 수 있습니다';
+
+  @override
+  String get yourDaysAskAboutWeek => '이번 주에 대해 물어보기';
+
+  @override
+  String get yourDaysTodaySoFar => '오늘 지금까지';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return '오늘 밤 $time에 요약';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => '아직 요약 없음';
+
+  @override
+  String get yourDaysWriteRecap => '요약 작성';
+
+  @override
+  String get yourDaysWriting => '작성 중…';
+
+  @override
+  String get yourDaysNothingRecorded => '기록된 내용 없음';
+
+  @override
+  String get yourDaysLight => '적음';
+
+  @override
+  String get yourDaysBusy => '많음';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count일',
+      one: '1일',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => '이 날들 요약하기';
+
+  @override
+  String get yourDaysAsk => '이 날들에 대해 물어보기';
+
+  @override
+  String get yourDaysSeeConversations => '대화 보기';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return '나의 날들($range)을 요약해 줘: 무슨 일이 있었는지, 무엇을 결정했는지, 무엇이 아직 남아 있는지.';
+  }
+
+  @override
+  String get activityLogTitle => '활동 로그';
+
+  @override
+  String get activityLogChangesTitle => 'Omi가 변경한 사항';
+
+  @override
+  String get activityLogHistoryTitle => '처리 기록';
+
+  @override
+  String get activityLogHistoryEmpty => '표시할 내용 없음';
+
+  @override
+  String get activityLogAllChanges => '모든 변경 사항';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count명의 사람을 정리했습니다',
+      one: '1명의 사람을 정리했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '기억 $count개를 업데이트했습니다',
+      one: '기억 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '작업 $count개를 업데이트했습니다',
+      one: '작업 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '철자 $count개를 수정했습니다',
+      one: '철자 1개를 수정했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '대화 $count개를 업데이트했습니다',
+      one: '대화 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '변경 $count개를 수행했습니다',
+      one: '변경 1개를 수행했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return '녹음 · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream이 $count명의 사람을 정리했습니다',
+      one: 'Dream이 1명의 사람을 정리했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream이 $count개의 변경을 수행했습니다',
+      one: 'Dream이 1개의 변경을 수행했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대전화에만 있는 녹음 $count개',
+      one: '이 휴대전화에만 있는 녹음 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date까지 전송';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => '탭하여 다시 시도';
+
+  @override
+  String get phoneOnlyRecordingPaused => '녹음 일시 중지됨';
+
+  @override
+  String get phoneOnlySheetTitle => '이 휴대전화에만 있음';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi는 60일 이내의 오디오를 텍스트로 변환할 수 있습니다.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count일 남음',
+      one: '1일 남음',
+      zero: '마지막 날',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => '모두 변환하기';
+
+  @override
+  String get phoneOnlyTranscribeBoth => '둘 다 변환하기';
+
+  @override
+  String get phoneOnlyRemindLater => '3일 후에 알림';
+
+  @override
+  String get phoneOnlySaveAudio => '오디오 저장';
+
+  @override
+  String get phoneOnlySaveAll => '모두 저장';
+
+  @override
+  String get phoneOnlySaveFailed => '오디오 저장에 실패했습니다.';
+
+  @override
+  String get phoneOnlyTooOld => '전사하기에 너무 오래되었습니다';
+
+  @override
+  String get yourDaysAskWeekDraft => '이번 주를 요약해 주세요';
+
+  @override
+  String get yourDaysAskDaysDraft => '이 날짜들을 요약해 주세요';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '외 $count건',
+      one: '외 1건',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectAgentIntroTitle => 'Omi를 내 AI 에이전트에 연결하기';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => '내 AI에 기억을 더하세요';
+
+  @override
+  String get onboardingAgentExample1 => '프리야가 목요일까지 할보르센 청구서를 달래요. 초안을 만들까요?';
+
+  @override
+  String get onboardingAgentExample2 => '마커스가 화요일 10시에 가격을 논의하자고 해요. 초대를 보낼까요?';
+
+  @override
+  String get onboardingAgentExample3 => '데이나는 온보딩을 개선해야 계약을 갱신한대요. 답장 초안을 쓸까요?';
+
+  @override
+  String get onboardingAgentExample4 => '레나가 워크숍 장소가 애슈빌로 바뀌었대요. 호텔을 다시 예약할까요?';
+
+  @override
+  String get onboardingAgentExample5 => '준은 애크미와 통화하기 전에 보안 설문지가 필요해요. 작성할까요?';
+
+  @override
+  String get onboardingAgentExample6 => '이네스 말로는 이사회가 매출 대신 고객 이탈 수치를 원한대요. 자료를 다시 만들까요?';
+
+  @override
+  String get onboardingAgentExample7 => '톰이 1:1 미팅을 수요일로 옮겼어요. 그 전에 로드맵 초안이 필요하대요.';
+
+  @override
+  String get onboardingAgentExample8 => '켄지가 14일까지 면접 후보를 5명으로 줄여 달래요. 추려 볼까요?';
+
+  @override
+  String get onboardingAgentExample9 => '통화 뒤에 벤에게 시범 도입 가격을 답해 주기로 했어요. 답장 초안을 쓸까요?';
+
+  @override
+  String get onboardingAgentExample10 => '로사 팀은 월요일 검토 전에 마이그레이션 계획서가 필요해요.';
+
+  @override
+  String get onboardingAgentExample11 => '미아 생일은 토요일이에요. 미아가 말한 파란 재킷을 찾아볼까요?';
+
+  @override
+  String get onboardingAgentExample12 => '할머니가 6월에 90세가 되세요. 그 주에 전화하도록 알려 드릴까요?';
+
+  @override
+  String get onboardingAgentExample13 => '조나가 생일 선물로 빨간 로봇 조립 키트를 원한대요. 찾아볼까요?';
+
+  @override
+  String get onboardingAgentExample14 => '게이코 발표회는 목요일 저녁 6시예요. 같은 시간에 잡힌 통화를 옮길까요?';
+
+  @override
+  String get onboardingAgentExample15 => '라비의 자매가 금요일에 와요. 네 명이 먹을 저녁 메뉴를 추천할까요?';
+
+  @override
+  String get onboardingAgentExample16 => '기념일은 14일이에요. 마렌이 턴테이블을 갖고 싶다고 했죠.';
+
+  @override
+  String get onboardingAgentExample17 => '하나가 사워도우 발효종 만드는 법을 물었어요. 보내 드릴까요?';
+
+  @override
+  String get onboardingAgentExample18 => '어머니가 4월에 예순이 되세요. 교토 여행 계획을 짜 볼까요?';
+
+  @override
+  String get onboardingAgentExample19 => '누르에게 이드 때 찍은 사진을 보내 주기로 했어요. 지금 공유할까요?';
+
+  @override
+  String get onboardingAgentExample20 => '데브가 금요일 9시 40분에 도착해요. 데리러 가는 일정을 추가할까요?';
+
+  @override
+  String get onboardingAgentExample21 => '배관공이 화요일 8시에서 12시 사이에 와요. 그날 오전을 비워 둘까요?';
+
+  @override
+  String get onboardingAgentExample22 => '정비사가 3월까지 브레이크를 교체해야 하고 640달러가 든대요. 알림을 설정할까요?';
+
+  @override
+  String get onboardingAgentExample23 => '오카포르 선생님이 월요일까지 현장학습 신청서를 내래요. 알려 드릴까요?';
+
+  @override
+  String get onboardingAgentExample24 => '집주인이 2월 1일부터 월세를 1,850달러로 올린대요. 통보 날짜를 확인할까요?';
+
+  @override
+  String get onboardingAgentExample25 => '달걀과 귀리 우유가 떨어졌다고 했어요. 둘 다 목록에 추가할까요?';
+
+  @override
+  String get onboardingAgentExample26 => '담당자가 여권이 5월에 만료된대요. 갱신 절차를 시작할까요?';
+
+  @override
+  String get onboardingAgentExample27 => '피아노 수업이 매주 목요일 오후 4시 15분으로 바뀌어요. 마야 픽업 시간도 옮길까요?';
+
+  @override
+  String get onboardingAgentExample28 => '수의사가 비스킷의 예방 접종은 3월 3일이래요. 예약할까요?';
+
+  @override
+  String get onboardingAgentExample29 => '허가 사무소는 금요일마다 오후 4시에 닫아요. 목요일에 갈까요?';
+
+  @override
+  String get onboardingAgentExample30 => '회계사가 1월 31일까지 영수증을 달래요. 모아 둘 폴더를 만들까요?';
+
+  @override
+  String get onboardingAgentExample31 => '포르투갈어를 배우고 싶다고 했어요. 매일 10분씩 시간을 잡을까요?';
+
+  @override
+  String get onboardingAgentExample32 => '5번가 라멘집이 동네에서 제일 맛있다고 했죠. 저장해 뒀어요.';
+
+  @override
+  String get onboardingAgentExample33 => '이번 주에 마라톤 얘기를 세 번 했어요. 훈련 계획을 짜 볼까요?';
+
+  @override
+  String get onboardingAgentExample34 => '세 사람이 교토에 관한 같은 책을 추천했어요. 읽을 책 목록에 추가했어요.';
+
+  @override
+  String get onboardingAgentExample35 => '아버지께 다시 전화하기로 했어요. 일요일에 20분을 비워 둘까요?';
+
+  @override
+  String get onboardingAgentExample36 => '걸어서 집에 오다 떠올린 로비의 작은 도서관 아이디어를 저장했어요.';
+
+  @override
+  String get onboardingAgentExample37 => '목요일에 마야에게 일자리 얘기를 물어볼 거라고 했어요. 물어볼 내용을 정리할까요?';
+
+  @override
+  String get onboardingAgentExample38 => '강의의 핵심 세 가지와 직접 한 질문을 정리했어요. 볼까요?';
+
+  @override
+  String get onboardingAgentExample39 => '저녁에 리스본에 간 해가 2018년이 아니라 2019년이라고 했죠. 확인해 볼까요?';
+
+  @override
+  String get onboardingAgentExample40 => '산책 중에 젠에게 레시피를 보내 주기로 했어요. 지금 보낼까요?';
+
+  @override
+  String get onboardingAgentExample41 => '따님이 달에 대해 세 번 물었어요. 아이가 이해하기 쉽게 답을 만들어 볼까요?';
+
+  @override
+  String get onboardingAgentExample42 => '시공업자를 “밴 타는 분”이라고 불렀죠. 전화번호를 찾아 드릴까요?';
+
+  @override
+  String get onboardingAgentExample43 => '복도에서 “목요일에 예산을 다시 보자”고 했어요. 캘린더에 추가할까요?';
+
+  @override
+  String get onboardingAgentExample44 => '토요일 5km 달리기, 예정대로 뛸까요? 6시 30분에 알려 드릴까요?';
+
+  @override
+  String get onboardingAgentExample45 => '아나에게 베를린 여행이 취소됐다고 했어요. 호텔 가예약을 취소할까요?';
+
+  @override
+  String get onboardingAgentExample46 => '태국 식당이 10시에 닫는다고 했죠. 지금 9시 40분인데 미리 전화할까요?';
+
+  @override
+  String get onboardingAgentExample47 => '바질이 시들고 있다고 했어요. 물 줄 때를 알려 드릴까요?';
+
+  @override
+  String get homeListeningHintMessage => '평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi와 함께하는 첫날';
+
+  @override
+  String get homeSampleConversationLabel => '샘플';
+
+  @override
+  String get homeSampleConversationSummary =>
+      '치과에서 목요일 스케일링 예약을 옮겨야 한다고 합니다. 금요일 10시를 제안했고, 수요일까지 다시 전화하면 잡아 두겠다고 했습니다.';
+
+  @override
+  String get homeSampleConversationTask => '수요일까지 치과에 전화해서 금요일 10시 확정하기';
+
+  @override
+  String get homeSampleConversationLine1 => '안녕하세요, 치과입니다. 목요일 스케일링 예약을 옮겨야 할 것 같아요.';
+
+  @override
+  String get homeSampleConversationLine2 => '금요일은 괜찮을 수도 있어요. 확인하고 다시 전화드릴게요.';
+
+  @override
+  String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 }

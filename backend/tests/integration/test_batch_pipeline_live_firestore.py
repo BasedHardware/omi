@@ -25,6 +25,11 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, Priority
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def record_protocol_ready(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+
+
 def native(lane, *, status='completed', private=True, custom=False):
     lane.payload['speech_spans'] = [{'start': 0.0, 'end': 4.0}]
     content, segment = record_identity(lane.uid, 'live-record')

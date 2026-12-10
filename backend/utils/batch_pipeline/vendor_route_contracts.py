@@ -589,8 +589,6 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     # slice B
     'BATCH_VENDOR_ROUTING_ENABLED': ('B', 'ops_kill, on unless false; false serves BUILTIN_TABLE to everyone'),
     'BATCH_VENDOR_ROUTING_PERCENT': ('B', 'cohort percent of VENDOR_ROUTING_COHORT; default 0'),
-    'BATCH_VENDOR_ROUTING_UID_ALLOWLIST': ('B', 'cohort allowlist; default empty'),
-    'BATCH_VENDOR_ROUTING_SHADOW_PERCENT': ('B', 'decisions computed and counted, routing unchanged; default 0'),
     'BATCH_VENDOR_ROUTE_TABLE': ('B', 'runtime RouteTable payload; unset serves BUILTIN_TABLE'),
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
     'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
@@ -628,6 +626,7 @@ METRIC_GPU_OVERFLOW_ACTIVE: Final = 'omi_batch_pipeline_vendor_gpu_overflow_acti
 METRIC_GPU_BACKLOG_AGE: Final = 'omi_batch_pipeline_vendor_gpu_backlog_age_seconds'  # B (overflow)
 METRIC_ATTEMPTS: Final = 'omi_batch_pipeline_vendor_attempts_total'  # {provider, outcome}  D
 METRIC_ATTEMPT_AUDIO: Final = 'omi_batch_pipeline_vendor_attempt_audio_seconds_total'  # {provider, outcome}  D
+METRIC_ATTEMPT_AUDIO_BY_BUCKET: Final = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
 METRIC_FAILOVERS: Final = 'omi_batch_pipeline_vendor_failovers_total'  # {from_route, to_route}  D
 METRIC_LATE_RESULTS: Final = 'omi_batch_pipeline_vendor_late_results_total'  # {provider, outcome}  D
 METRIC_PAID_INTENT_VIOLATIONS: Final = 'omi_batch_pipeline_vendor_paid_intent_violations_total'  # {provider}  D

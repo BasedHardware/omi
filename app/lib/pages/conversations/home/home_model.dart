@@ -19,18 +19,6 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation;
 
-/// How long an in-progress state may run before its row says it is taking longer than usual.
-/// Server work has no client timeout; the row only stops claiming that all is well.
-class HomeDeadlines {
-  const HomeDeadlines._();
-
-  /// A conversation transcribing or writing its summary.
-  static const conversationStep = Duration(minutes: 15);
-
-  /// A recording saved on this phone that the server accepted and is still processing.
-  static const savedProcessing = Duration(minutes: 30);
-}
-
 /// The capture the live row stands for.
 enum HomeLiveKind {
   /// A streaming capture (pendant or phone) the server already shows as a conversation.
@@ -144,6 +132,7 @@ class HomeInputs {
     this.defaultView = true,
     this.live,
     this.streaming = false,
+    this.preferLocalCapture = false,
     this.callActive = false,
     this.listeningSuppressed = false,
     this.finishing,
@@ -164,6 +153,7 @@ class HomeInputs {
   /// The server's conversation in progress (already excluding one the reader removed).
   final ServerConversation? live;
   final bool streaming;
+  final bool preferLocalCapture;
   final bool callActive;
 
   /// Right after End, until speech or a new conversation brings the live row back.
@@ -225,20 +215,6 @@ ConversationTileState? homeTileState(ServerConversation c) {
     null => null,
   };
 }
-
-/// Whether a conversation step has run past [HomeDeadlines.conversationStep].
-bool conversationStepOverdue(ServerConversation c, DateTime now) {
-  final state = homeTileState(c);
-  if (state != ConversationTileState.transcribing && state != ConversationTileState.writing) return false;
-  final since = c.finishedAt ?? c.createdAt;
-  return now.difference(since) > HomeDeadlines.conversationStep;
-}
-
-/// Whether a saved recording the server accepted has been processing past its deadline.
-bool savedProcessingOverdue(LocalRecording r, DateTime now) =>
-    r.state == LocalRecordingState.processing &&
-    r.uploadedAt != null &&
-    now.difference(r.uploadedAt!) > HomeDeadlines.savedProcessing;
 
 HomeModel buildHome(HomeInputs i) {
   final today = homeDay(i.now);
@@ -304,7 +280,7 @@ HomeModel buildHome(HomeInputs i) {
 
   if (i.defaultView) {
     final kind = homeLiveKind(
-      live: i.live,
+      live: i.preferLocalCapture && i.streaming ? null : i.live,
       streaming: i.streaming,
       callActive: i.callActive,
       listeningSuppressed: i.listeningSuppressed,

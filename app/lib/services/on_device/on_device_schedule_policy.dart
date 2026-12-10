@@ -31,6 +31,9 @@ enum OnDeviceRunReason {
 
   /// The app is open and the user chose on-device transcription for drained pendant audio.
   foreground,
+
+  /// The phone is hot enough that the OS is throttling it; decoding waits until it cools.
+  phoneTooHot,
 }
 
 /// What the policy sees. Pure data: no clocks, plugins or prefs are read inside the policy.
@@ -45,6 +48,7 @@ class OnDeviceRunInputs {
     this.lastRunAt,
     this.transcribeNowRequested = false,
     this.isForeground = false,
+    this.isHot = false,
   });
 
   final OnDeviceSchedule schedule;
@@ -67,6 +71,9 @@ class OnDeviceRunInputs {
   /// The app is in the foreground with drained pendant audio queued; runs on battery above
   /// [OnDeviceSchedulePolicy.minBatteryPercent], whatever the schedule.
   final bool isForeground;
+
+  /// The platform reports serious thermal pressure (see [PhonePowerState.isHot]).
+  final bool isHot;
 }
 
 @immutable
@@ -98,7 +105,10 @@ class OnDeviceRunDecision {
 
 /// Decides whether on-device transcription should run now.
 ///
-/// A charger always wins: on power, every schedule runs. On battery, "While charging" waits,
+/// Heat comes first: while the phone reports serious thermal pressure nothing runs on its own,
+/// charger or not, because charging plus decoding is the hottest case. Transcribe Now is the
+/// reader's explicit choice and still runs. Otherwise a charger wins: on power, every schedule
+/// runs. On battery, "While charging" waits,
 /// "Every few hours" runs once per [interval] above [minBatteryPercent], and "As you talk" runs
 /// above [minBatteryPercent]. Transcribe Now runs on battery down to [criticalBatteryPercent].
 /// An unknown battery level is treated as enough: the platform, not the policy, protects a dying
@@ -117,6 +127,9 @@ class OnDeviceSchedulePolicy {
   OnDeviceRunDecision decide(OnDeviceRunInputs inputs) {
     if (inputs.pendingAudio <= Duration.zero) {
       return const OnDeviceRunDecision.wait(OnDeviceRunReason.nothingPending);
+    }
+    if (inputs.isHot && !inputs.transcribeNowRequested) {
+      return const OnDeviceRunDecision.wait(OnDeviceRunReason.phoneTooHot);
     }
     if (inputs.isCharging) {
       return OnDeviceRunDecision.run(

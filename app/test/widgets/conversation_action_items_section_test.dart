@@ -198,8 +198,8 @@ void main() {
       // One RichText per searchable text with matches: owner + context.
       final highlighted = find.byWidgetPredicate((w) => w is RichText && hasHighlightSpan(w, null));
       expect(highlighted, findsNWidgets(2));
-      // The current result carries the warning background that marks it active.
-      final currentSpans = find.byWidgetPredicate((w) => w is RichText && hasHighlightSpan(w, OmiColors.warning));
+      // The current result carries the highlight background that marks it active.
+      final currentSpans = find.byWidgetPredicate((w) => w is RichText && hasHighlightSpan(w, OmiColors.highlight));
       expect(currentSpans, findsOneWidget);
 
       // The section ignores results that belong to the note above it: when the
@@ -207,7 +207,7 @@ void main() {
       // their own matches but none is marked as the tab's current result.
       await pumpSearching(tester, items, 'eddie', 0, 99);
       expect(find.byWidgetPredicate((w) => w is RichText && hasHighlightSpan(w, null)), findsNWidgets(2));
-      expect(find.byWidgetPredicate((w) => w is RichText && hasHighlightSpan(w, OmiColors.warning)), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is RichText && hasHighlightSpan(w, OmiColors.highlight)), findsNothing);
     });
   });
 

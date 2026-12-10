@@ -102,7 +102,6 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(intake, 'outbox_for', lambda kind: outbox)
 
     # The language probe: the self gate is out of the cohort, the vendor answers Japanese. Funding says yes.
-    monkeypatch.setattr(batch_language.language_gate, 'enforced_for', lambda *_: False)
     monkeypatch.setattr(batch_language, 'language_gate_shadow_enabled', lambda: False)
     self_gate = Mock(return_value=None)
     monkeypatch.setattr(batch_language.language_gate, 'self_detect', self_gate)
@@ -143,7 +142,7 @@ def world(tmp_path, monkeypatch):
                 'private_cloud_sync_enabled': False,
                 'language': language,
                 'transcription_preferences': {'single_language_mode': False},
-                'live_stt_language_sessions': profile,
+                'live_stt_language_sessions_v2': profile,
             }
         )
         conversation_id = None

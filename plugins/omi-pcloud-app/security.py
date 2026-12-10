@@ -1,51 +1,57 @@
 """Verify backend-issued, account-bound grants; UID hints never authorize."""
 
-import hashlib
-import json
 import os
 
 import jwt
 from fastapi import HTTPException, Request
 
-ISSUER = 'omi-plugin-transport/v1'
+from plugin_transport_wire import (
+    DELIVERY_HEADER,
+    canonical_payload,
+    check_delivery,
+    check_launch,
+    decode_token,
+    single_header,
+    verify_keyring,
+)
 
 
-def signing_key() -> str:
-    key = os.getenv('OMI_PLUGIN_SIGNING_KEY', '')
-    if len(key.encode()) < 32 or not os.getenv('OMI_PLUGIN_APP_ID'):
-        raise ValueError('Configure OMI_PLUGIN_APP_ID and a 32-byte OMI_PLUGIN_SIGNING_KEY')
-    return key
+def verification_config():
+    app_id = os.getenv('OMI_PLUGIN_APP_ID', '').strip()
+    try:
+        if not app_id:
+            raise ValueError('Missing plugin app ID')
+        return app_id, verify_keyring(os.getenv('OMI_PLUGIN_VERIFY_KEYS', ''))
+    except ValueError:
+        raise HTTPException(status_code=503, detail='pCloud transport authentication is unavailable') from None
 
 
 def verify(token: str, scope: str) -> dict:
+    app_id, keys = verification_config()
     try:
-        claims = jwt.decode(
-            token,
-            signing_key(),
-            algorithms=['HS256'],
-            audience=os.environ['OMI_PLUGIN_APP_ID'],
-            issuer=ISSUER,
-            options={'require': ['exp', 'iat', 'sub', 'jti', 'scope']},
-        )
-        if claims['scope'] != scope or not isinstance(claims['sub'], str) or not claims['sub']:
-            raise ValueError('Wrong scope')
-        return claims
-    except ValueError:
-        raise HTTPException(status_code=401, detail='Open pCloud settings again from your signed-in Omi app.')
-    except jwt.PyJWTError:
+        return decode_token(token, app_id, scope, keys)
+    except (ValueError, jwt.PyJWTError):
         raise HTTPException(
             status_code=401, detail='This connection link is invalid or expired. Open it again from Omi.'
-        )
+        ) from None
+
+
+def verify_launch(request: Request, token: str, uid: str, scope: str) -> dict:
+    claims = verify(token, scope)
+    try:
+        check_launch(request, token, uid, claims)
+    except ValueError:
+        raise HTTPException(status_code=401, detail='The grant does not match this pCloud settings URL') from None
+    return claims
 
 
 def verify_delivery(request: Request, payload: dict, uid: str) -> dict:
-    claims = verify(request.headers.get('X-Omi-Plugin-Authorization', ''), 'delivery')
-    canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode()
-    if (
-        claims['sub'] != uid
-        or claims.get('path') != request.url.path
-        or claims.get('method') != 'POST'
-        or claims.get('sha256') != hashlib.sha256(canonical).hexdigest()
-    ):
-        raise HTTPException(status_code=401, detail='The backup delivery identity or content did not match.')
+    try:
+        token = single_header(request, DELIVERY_HEADER)
+        if not token:
+            raise ValueError('Missing delivery credential')
+        claims = verify(token, 'delivery')
+        check_delivery(request, claims, uid, canonical_payload(payload))
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(status_code=401, detail='The backup delivery identity or content did not match.') from None
     return claims
