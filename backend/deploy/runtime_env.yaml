@@ -6727,6 +6727,21 @@ environments:
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
               category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_WRITER:
+              value: enabled
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
+              value: open
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
+              value: '120'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
+              value: '0'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
+              value: allowlist_only
+              category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7330,6 +7345,21 @@ environments:
               category: config
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_WRITER:
+              value: enabled
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
+              value: open
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
+              value: '120'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
+              value: '0'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
+              value: allowlist_only
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
