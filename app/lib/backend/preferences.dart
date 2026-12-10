@@ -30,6 +30,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
@@ -554,6 +555,9 @@ class SharedPreferencesUtil {
     if (value.isEmpty || !_mirrorNativeAuthToken) {
       await prefs.remove(_nativeAuthTokenPrefsKey);
     } else {
+      // Android renews the mirror natively while Flutter is gone, so a starting
+      // engine can hold an older token than the one already stored.
+      if (idTokenOutlives(prefs.getString(_nativeAuthTokenPrefsKey) ?? '', value)) return;
       await prefs.setString(_nativeAuthTokenPrefsKey, value);
     }
   }
