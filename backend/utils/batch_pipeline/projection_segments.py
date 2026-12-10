@@ -4,6 +4,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from config.batch_conversation_speakers import vendor_speaker_authority
 from config.policy import ProjectionPolicy
+from utils.batch_pipeline.contracts import projection_speech_spans
 from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.stt.pre_recorded import postprocess_words
 
@@ -61,3 +62,10 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
                 'batch_abstention' if abstained else 'batch_vendor' if vendor_turns else 'batch_pyannote'
             )
     return segments
+
+
+def projection_strict_spans(item, payload):
+    """Return strict-VAD speech spans on the unit word clock when recovered audio carries them."""
+    if payload.get('recovery_version') == 1 and not payload.get('speech_spans_source') and payload.get('speech_spans'):
+        return projection_speech_spans(payload, item.duration_seconds)
+    return ()

@@ -121,8 +121,10 @@ class SonioxProviderClock:
         if not self._association_lost:
             self._association_lost = True
             self._gate.association_lost.labels(mode=self.mode).inc()
+            # An association-loss marker, not a provider hop: keep it out of the live-session failover series
+            # that the fallback-leg alert reads (it never emits `recovered`). association_lost above is its counter.
             record_fallback(
-                component='stt_live_session',
+                component='other',
                 from_mode='soniox',
                 to_mode='soniox',
                 reason='other',

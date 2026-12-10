@@ -37,9 +37,13 @@ extension _WalJobCompletion on LocalWalSyncImpl {
       });
     }
 
+    // A deleted recording's job is asked to cancel first; while that is unanswered its
+    // remaining rows wait (never acknowledged or re-uploaded under a job being cancelled).
+    final cancelling = (await _drainServerCancels(generation)).pending;
+    if (!_isCurrent(generation)) return resp;
     final byJob = <String, List<Wal>>{};
     for (final w in _indexInventory.uploaded) {
-      if (_activeWals.containsIdentity(w) && w.jobId != null && w.jobId!.isNotEmpty) {
+      if (_activeWals.containsIdentity(w) && w.jobId != null && w.jobId!.isNotEmpty && !cancelling.contains(w.jobId)) {
         byJob.putIfAbsent(w.jobId!, () => []).add(w);
       }
     }
@@ -50,14 +54,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
     // Off, no waiter exists and `receipts` is never passed: every job is polled.
     final longPoll = ReliabilityExperiments.enabled('receipt_long_poll');
     final waited = longPoll ? receipts : null;
-    // Experiment receipt_finished_note: the server's wait reads a job only once it knows the job
-    // finished, so a lost note, a failure or a job that never finishes would never be heard of.
-    // A job the wait covers is therefore also polled here once it is a minute old, at most once a
-    // minute. Off: a job the wait covers is never polled here.
-    final backstop = longPoll && ReliabilityExperiments.enabled('receipt_finished_note');
+    // A lost note or wake is recovered by polling a waiting job once it is at least a minute old.
     bool polledHere(String id) =>
-        _receiptWaiter?.handles(id) != true ||
-        (backstop && nowSecs - (uploadedAt[id] ?? 0) >= ReceiptWaiter.backstop.inSeconds);
+        _receiptWaiter?.handles(id) != true || (nowSecs - (uploadedAt[id] ?? 0) >= ReceiptWaiter.backstop.inSeconds);
     final ids = waited != null
         ? waited.keys.where(byJob.containsKey)
         : _jobPoller.dueForPass(
@@ -76,7 +75,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
       for (final (watchedId, members, fetch) in fetched) {
         if (!fetch.pollAdmitted) continue;
         polledJobs++;
-        if (backstop && waited == null && _receiptWaiter?.handles(watchedId) == true) {
+        if (longPoll && waited == null && _receiptWaiter?.handles(watchedId) == true) {
           // Keeps a longer server hint: defer only ever moves a deadline later.
           _jobPoller.defer(watchedId, ReceiptWaiter.backstop.inMilliseconds);
         }
@@ -164,8 +163,15 @@ extension _WalJobCompletion on LocalWalSyncImpl {
               // Parked behind the monthly allowance: keep when it will process for the UI.
               final heldUntil =
                   s.reasonCode == 'allowance_held' && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
+              // Held for good on the server: the phone keeps its copy and this handle, and the
+              // recording stops reading as waiting. Any other pending answer clears the mark.
+              final serverHeld = s.serverHeld;
               for (final w in members) {
                 if (!_stillUploadedUnder(w, jobId)) continue;
+                if (w.serverHeld != serverHeld) {
+                  w.serverHeld = serverHeld;
+                  changed = true;
+                }
                 if (nowSecs - w.jobPendingConfirmedAt >= 60) {
                   w.jobPendingConfirmedAt = nowSecs;
                   changed = true;
@@ -181,6 +187,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 'memberWalIds': memberWalIds,
                 'outcome': 'non_terminal',
                 'serverStatus': s.status,
+                if (s.reasonCode != null) 'reasonCode': s.reasonCode,
                 'processedSegments': s.processedSegments,
                 'totalSegments': s.totalSegments,
               });

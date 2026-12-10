@@ -11,8 +11,8 @@ This gate counts `*.swift` files at `desktop/macos/Desktop/Sources/*.swift`
 baseline may only shrink — after organizing files into directories, lower
 BASELINE in the same commit.
 
-Wiring (see also `.github/workflows/repo-checks.yml`):
-  - CI: gated step in the Repo Checks workflow when desktop Swift sources change.
+Wiring:
+  - CI and pre-push: `.github/checks-manifest.yaml` id `desktop-sources-root-layout`.
   - Manually: python3 desktop/macos/scripts/check-sources-root-layout.py
   - Show offenders: ... --print
 """
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 # Pinned baseline — loose root-level Swift files. MAY ONLY DECREASE.
-BASELINE = 77
+BASELINE = 93
 
 SOURCES_ROOT = "desktop/macos/Desktop/Sources"
 

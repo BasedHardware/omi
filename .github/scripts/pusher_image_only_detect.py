@@ -20,7 +20,7 @@ import sys
 
 UNCERTAIN_AFTER_WRITE = "UNCERTAIN_AFTER_WRITE"
 FINAL = {"PASS", "HOLD", "REVERSED"}
-BASELINE = "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f"
+BASELINE_IMAGE = re.compile(r"gcr\.io/based-hardware/pusher@sha256:[a-f0-9]{64}")
 NAMESPACE = "prod-omi-backend"
 TARGET = "prod-omi-pusher"
 RUNBOOK = "backend/docs/runbooks/pusher-image-preservation-proposal.md"
@@ -100,7 +100,7 @@ def page(outcome: dict) -> str:
         return f"REVERSED, promote did not complete. {details}. See the run summary."
     return (
         f"HOLD, no further patch. {details}. Restore only per the runbook Manual recovery after a HOLD: "
-        "confirm the Deployment UID, if it already specifies the pinned baseline digest do not patch, otherwise "
+        "confirm the Deployment UID and receipt prior_image digest, if it already specifies that digest do not patch, otherwise "
         "rollout undo --to-revision of the revision verified to hold that digest, never an unpinned undo. "
         "See the run summary."
     )
@@ -121,6 +121,10 @@ def summary(outcome: dict) -> str:
     lines += [f"- `{key}`: `{outcome[key]}`" for key in SUMMARY_FIELDS if key in outcome]
     if held:
         uid = outcome.get("deployment_uid_before", "unknown")
+        prior = outcome.get("prior_image")
+        if not isinstance(prior, str) or not BASELINE_IMAGE.fullmatch(prior):
+            lines += ["", "The receipt has no verified rollback image. Stop and reconcile with Release before any restore."]
+            return "\n".join(lines)
         image = "{.spec.template.spec.containers[?(@.name==\"pusher\")].image}{\"\\n\"}"
         lines += [
             "",
@@ -130,7 +134,7 @@ def summary(outcome: dict) -> str:
             "```sh",
             f"# 1. Stop and escalate unless this prints the receipt's deployment_uid_before: {uid}",
             f"kubectl -n {NAMESPACE} get deployment {TARGET} -o jsonpath='{{.metadata.uid}}{{\"\\n\"}}'",
-            f"# 2. If this prints the pinned baseline {BASELINE},",
+            f"# 2. If this prints the receipt's prior_image {prior},",
             "#    do not patch: skip to step 4.",
             f"kubectl -n {NAMESPACE} get deployment {TARGET} -o jsonpath='{image}'",
             "# 3. Otherwise pick the revision N whose pusher image reads that baseline digest, and restore only it:",

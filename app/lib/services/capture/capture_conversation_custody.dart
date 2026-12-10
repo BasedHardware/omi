@@ -14,8 +14,8 @@ class _ConversationClose {
     required this.segmentArrivals,
     required this.needsRepair,
     required this.customStt,
+    required this.onDeviceLiveStt,
     required this.snapshot,
-    this.untagged = false,
   });
 
   final dynamic phone;
@@ -25,14 +25,7 @@ class _ConversationClose {
   final int epoch, windowRevision, sessionStartSeconds;
   final String? recordingId;
   final Map<String, int> segmentArrivals;
-  final bool needsRepair, customStt;
-
-  /// Reliability experiment one_capture_transport: pendant audio of this window was kept off a
-  /// batch-only socket, so the server's recording row does not hold all of it. Its safety copies are
-  /// not tagged with that row: an untagged copy is an ordinary upload, a tagged one waits for audio
-  /// that never comes. A window that also sent audio (the mode changed on a renewal) is untagged
-  /// whole: the sent part uploads a second time, none is left waiting.
-  final bool untagged;
+  final bool needsRepair, customStt, onDeviceLiveStt;
   final Future<ConversationWalSnapshot?> snapshot;
   final Completer<String?> decision = Completer<String?>();
   late final Future<void> stamped;
@@ -92,8 +85,9 @@ extension _CaptureConversationCustody on CaptureController {
       segmentArrivals: Map.unmodifiable(_segmentArrivals),
       needsRepair: _sessionTransportInterrupted,
       customStt: _socket?.customSttMode ?? _lastPublishedSocketCustomStt,
+      onDeviceLiveStt:
+          _socket != null ? (_transcribingOnPhone || _transcribingOnPhoneAtCap) : _lastPublishedSocketOnDeviceLiveStt,
       snapshot: snapshot,
-      untagged: _windowWithheldAudio,
     );
     _admittedConversationCloses.add(close);
     final predecessor = _pendingFinalizeAndStamp;
@@ -103,7 +97,7 @@ extension _CaptureConversationCustody on CaptureController {
         final cut = await snapshot;
         if (predecessor != null) await predecessor;
         final id = await close.decision.future;
-        if (id == null || start <= 0 || close.untagged || !_closeStoreIsCurrent(close)) return;
+        if (id == null || start <= 0 || !_closeStoreIsCurrent(close)) return;
         if (phone is LocalWalSyncImpl) {
           if (cut != null) await phone.stampConversationSnapshot(cut, id);
         } else {
@@ -130,6 +124,7 @@ extension _CaptureConversationCustody on CaptureController {
         recordingState != RecordingState.error &&
         recordingState != RecordingState.initialising;
     _sessionTransportInterrupted = false;
+    _liveWindowRolledAt = continuing ? _now() : null;
     // Reset and rearm before notifying; selectors must never observe a transient null window.
     _resetStateVariables(rearmLive: continuing);
     if (!continuing) _clearSessionLocation();
@@ -181,7 +176,10 @@ extension _CaptureConversationCustody on CaptureController {
     final close = admitted.evidenceAuthority == null ? admitted : await admitted.evidenceAuthority;
     if (close == null) return;
     await _confirmSessionTranscript(close.sessionStartSeconds, saved, close.segmentArrivals,
-        close: close, needsRepair: close.needsRepair, allowTranscriptCoverageFallback: close.customStt);
+        close: close,
+        needsRepair: close.needsRepair,
+        allowTranscriptCoverageFallback: close.customStt,
+        allowOnDeviceLiveCoverage: close.onDeviceLiveStt);
   }
 
   Future<void> _confirmMissingConversation(_ConversationClose admitted, String id) async {
@@ -221,6 +219,7 @@ extension _CaptureConversationCustody on CaptureController {
     required _ConversationClose close,
     bool needsRepair = false,
     bool allowTranscriptCoverageFallback = false,
+    bool allowOnDeviceLiveCoverage = false,
   }) {
     List<(int, int)>? spans;
     int? origin;
@@ -243,17 +242,31 @@ extension _CaptureConversationCustody on CaptureController {
         // segments arrived; without any, use the server's start, or this session's when the row has
         // none.
         final startedAt = conversation.startedAt;
-        final anchor =
-            transcriptStartOnDevice([for (final segment in valid) (segment.id, segment.end)], segmentArrivals) ??
-                (startedAt != null
-                    ? startedAt.millisecondsSinceEpoch ~/ 1000
-                    : (sessionStartSeconds > 0 ? sessionStartSeconds : null));
+        final liveAnchor =
+            transcriptStartOnDevice([for (final segment in valid) (segment.id, segment.end)], segmentArrivals);
+        final hasValidatedPhoneAnchor = liveAnchor != null && liveAnchor > 0;
+        final anchor = hasValidatedPhoneAnchor
+            ? liveAnchor
+            : (startedAt != null
+                ? startedAt.millisecondsSinceEpoch ~/ 1000
+                : (sessionStartSeconds > 0 ? sessionStartSeconds : null));
         if (anchor == null || anchor <= 0) {
           failClosedReason = 'anchor_unavailable';
         } else {
           origin = anchor;
           spans = [for (final segment in valid) (anchor + segment.start.floor(), anchor + segment.end.ceil())];
         }
+        final exactSpans =
+            origin == null ? null : [for (final segment in valid) (origin + segment.start, origin + segment.end)];
+        return _confirmSessionWalsRetained(sessionStartSeconds, conversation.id,
+            close: close,
+            transcriptSpans: spans,
+            exactTranscriptSpans: exactSpans,
+            conversationStartSeconds: origin,
+            failClosedReason: failClosedReason,
+            allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,
+            allowOnDeviceLiveCoverage: allowOnDeviceLiveCoverage,
+            hasValidatedPhoneAnchor: hasValidatedPhoneAnchor);
       }
     }
     return _confirmSessionWalsRetained(sessionStartSeconds, conversation.id,
@@ -261,7 +274,8 @@ extension _CaptureConversationCustody on CaptureController {
         transcriptSpans: spans,
         conversationStartSeconds: origin,
         failClosedReason: failClosedReason,
-        allowTranscriptCoverageFallback: allowTranscriptCoverageFallback);
+        allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,
+        allowOnDeviceLiveCoverage: allowOnDeviceLiveCoverage);
   }
 
   Future<void> _confirmSessionWalsRetained(
@@ -269,9 +283,12 @@ extension _CaptureConversationCustody on CaptureController {
     String conversationId, {
     required _ConversationClose close,
     List<(int, int)>? transcriptSpans,
+    List<(double, double)>? exactTranscriptSpans,
     int? conversationStartSeconds,
     String? failClosedReason,
     bool allowTranscriptCoverageFallback = false,
+    bool allowOnDeviceLiveCoverage = false,
+    bool hasValidatedPhoneAnchor = false,
   }) async {
     final phone = close.phone;
     await close.stamped;
@@ -282,9 +299,12 @@ extension _CaptureConversationCustody on CaptureController {
       try {
         final outcome = await phone.confirmSessionTranscription(sessionStartSeconds, conversationId,
             transcriptSpans: transcriptSpans,
+            exactTranscriptSpans: exactTranscriptSpans,
             conversationStartSeconds: conversationStartSeconds,
             failClosedReason: failClosedReason,
-            allowTranscriptCoverageFallback: allowTranscriptCoverageFallback);
+            allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,
+            allowOnDeviceLiveCoverage: allowOnDeviceLiveCoverage,
+            hasValidatedPhoneAnchor: hasValidatedPhoneAnchor);
         kept = outcome.kept;
       } catch (e) {
         Logger.debug('_confirmSessionWalsRetained error: $e');

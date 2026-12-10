@@ -1,6 +1,7 @@
 module.exports = {
   type: 'custom',
   test: {
+    params: { uid: '{{bundle.authData.uid}}' },
     headers: {
       'X-UID': '{{bundle.authData.uid}}',
       Authorization: 'Bearer {{bundle.authData.token}}',
@@ -20,7 +21,7 @@ module.exports = {
     },
     {
       helpText:
-        'Integration token provisioned alongside the Secret Key in the Omi App under Explore > Apps > Zapier > Integration Instructions. Required once the backend enables authenticated Zapier endpoints.',
+        'Copy the Integration Token from the Zapier setup page in Omi after connecting or generating a token.',
       computed: false,
       key: 'token',
       required: false,

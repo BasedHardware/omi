@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.conversations.processing_trigger import ProcessingTrigger
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
@@ -16,6 +17,11 @@ LIVE_TITLE_STATE = 'v3_live_title_state'
 # Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
 # its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
 END_RECORD = 'v3_end_record'
+# With it: the instant of that End's last live word, kept until stored speech has reached it. The landing
+# that reaches it owes the row one summary pass on the whole stored transcript (end_record.caught_up).
+END_WORDS_UNTIL = 'v3_end_words_until'
+# Only capture times from the bounded live tail. Remove them when every expected speech interval lands.
+END_WORD_TIMES = 'v3_end_word_times'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
 SETTLE_UNTIL_FIELD = 'v3_settle_until'
@@ -260,6 +266,9 @@ def created_eligible(row):
         and not row.get('discarded')
         and not row.get('is_locked')
         and not row.get('home_hidden')
+        # A conversation under the Home word minimum never fanned out; listed on Home
+        # (CONVERSATIONS_V3_HOME_LIST_SHORT) it still does not.
+        and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and not row.get('backfilled')
         and not row.get('terminal_no_derived_effects')
         and row.get('data_protection_level') != 'private'

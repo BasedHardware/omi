@@ -1,9 +1,11 @@
 """C8 provider-STT stage on the real admission, intent and merge transactions (synthetic only)."""
 
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import provider_stt_admission
 
 import json
 import logging
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,9 +19,9 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from routers import batch_provider_stt
 from utils.batch_pipeline.intake import stranded_adopter
 from testing.pipeline_sim.store import CustomerData, SimStore
-from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
-from utils.batch_pipeline import provider_stt
+from utils.batch_pipeline import provider_stt, vendor_route_metrics
 from unittest.mock import Mock
 
 from config.batch_pipeline import allowance_hold_retry_seconds
@@ -30,6 +32,7 @@ from utils.batch_pipeline.provider_stt import ABANDON_SECONDS, RUNNING, Provider
 from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute, resolve_route
 from utils.batch_pipeline.recovery_disposition import RecoveryFailure
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
+from utils.observability.reasons import VendorAttemptOutcome
 
 OWNER = 'synthetic-owner'
 # Traces of the C8 simulation configs (testing/pipeline_sim/trace.py GOLDEN_CONFIGS).
@@ -97,9 +100,9 @@ class Artifacts:
         self.results[uri] = payload
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'gs://synthetic/results/{item.segment_id}/{token}.enc'
-        return uri if uri in self.results else None
+        return (uri, self.load_result(item, uri)) if uri in self.results else None
 
     def load_result(self, item, uri):
         return self.results[uri]
@@ -261,8 +264,6 @@ def test_one_paid_call_then_result_ready_and_merge_in_capture_order(world, monke
     lease = gpu.pull(150.0)[0]
     assert lease.item.segment_id == 'g1'
     store.run(lambda tx: tx.put('jobs', 'g1', {**tx.get('jobs', 'g1'), 'compute_admission_token': lease.token}))
-    from utils.batch_pipeline.contracts import WorkResult
-
     assert gpu.complete(WorkResult('g1', 'gs://synthetic/results/g1'), lease.token, 151.0)
     merge = OrderedMerge(store)
     assert merge.commit_next(OWNER, 152.0) is None
@@ -293,10 +294,13 @@ def test_one_paid_call_then_result_ready_and_merge_in_capture_order(world, monke
 
 def test_byok_unit_is_never_re_held_by_the_keyless_funding_check(world, monkeypatch):
     _, store = world
-    admit(monkeypatch, store, [item('p1', 10)], 'content-p', SttRoute('provider', 'byok', 'modulate', 'ja'))
+    unit = item('p1', 10)
+    admit(monkeypatch, store, [unit], 'content-p', SttRoute('provider', 'byok', 'soniox', 'tr'))
     artifacts, vendor = Artifacts(), Vendor()
+    before = _bucket_audio('soniox', 'modulate_tail', 'byok')
     assert stage(store, artifacts, vendor, allowed=lambda *_: False).run('p1').reason == 'processed'
     assert vendor.calls == 1
+    assert _bucket_audio('soniox', 'modulate_tail', 'byok') == before + unit.duration_seconds
 
 
 def test_unfunded_owner_is_deferred_without_download_or_spend(world, monkeypatch):
@@ -643,8 +647,10 @@ def test_failover_intent_keeps_prior_vad_if_next_inspection_is_missing_or_lower(
 def test_kill_switch_off_keeps_vendor_failure_terminal(world, monkeypatch, error, expected):
     monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'false')
     _, store = world
-    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    unit = item('p1', 10)
+    admit(monkeypatch, store, [unit], 'content-p', JA)
     artifacts, vendor = Artifacts(), Vendor(error)
+    before = _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language')
     outcome = stage(store, artifacts, vendor).run('p1')
     assert (outcome.outcome, outcome.reason, outcome.provider_reason) == ('done', 'processed', 'provider_failed')
     row = job(store, 'p1')
@@ -654,6 +660,7 @@ def test_kill_switch_off_keeps_vendor_failure_terminal(world, monkeypatch, error
     # Held VAD evidence from the CPU Silero inspection (SPEECH: 0.5s), as quarantine recovery records it.
     assert row['measured_held_vad_speech_seconds'] == 2.5
     assert vendor.calls == 1
+    assert _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language') == before + unit.duration_seconds
 
 
 def test_silence_settles_without_a_vendor_call(world, monkeypatch):
@@ -1054,7 +1061,7 @@ def dark_intake(world, monkeypatch):
     monkeypatch.setattr(
         intake, 'provider_config', lambda: SimpleNamespace(pool_kind='dedicated_batch', max_unit_seconds=600)
     )
-    monkeypatch.setattr(intake, 'decode_units', lambda paths, max_seconds: (u for u in [unit]))
+    monkeypatch.setattr(intake_support, 'decode_units', lambda paths, max_seconds: (u for u in [unit]))
     contexts = []
     monkeypatch.setattr(intake, 'with_context', lambda wav, context: contexts.append(context) or wav)
     monkeypatch.setattr(
@@ -1103,6 +1110,106 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
     response = await dark_intake.intake.accept_upload(**UPLOAD)
     assert response.status_code == 409 and json.loads(response.body)['job_id'] == 'legacy-1'
     assert dark_intake.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [True, False])
+@pytest.mark.parametrize(
+    'mode_name,vendor_table,service',
+    [('DRAINING', True, 'soniox'), ('DRAINING', False, 'modulate'), ('ON', True, 'modulate')],
+)
+async def test_guarded_sync_units_use_provider_before_gpu_admission(
+    dark_intake, monkeypatch, enabled, mode_name, vendor_table, service
+):
+    from types import SimpleNamespace
+
+    from utils.stt import batch_language
+    from utils.batch_pipeline import route_selection
+    from utils.batch_pipeline.vendor_route_contracts import AlwaysHealthy
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    intake, store = dark_intake.intake, dark_intake.store
+    dark_intake.mode['value'] = LegacySyncMode[mode_name]
+    monkeypatch.setenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', str(enabled).lower())
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv(
+        'BATCH_VENDOR_ROUTE_TABLE',
+        (Path(__file__).parents[2] / 'deploy/batch-pipeline/vendor_route_table.prod.json').read_text(),
+    )
+    monkeypatch.setattr(route_selection, 'vendor_routing_percent', lambda _: 100)
+    monkeypatch.setattr(route_selection, '_health', AlwaysHealthy())
+    monkeypatch.setattr(intake, 'resolve_batch_policy', lambda _: POLICY)
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
+    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'true')
+    dark_intake.user.update(language='en', live_stt_language_sessions_v2=[{'ja': 12, 'en': 10}] * 2)
+
+    def authorize(_store, _seed, *, snapshots):
+        snapshots['user'] = dark_intake.user
+        target = {'language': 'en'}
+        if mode_name == 'ON':
+            target['record_lane_owner'] = 'batch_sync_v1'
+        snapshots['conversations'] = {'conv-1': target}
+        return SimpleNamespace(generation=0, level='standard')
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    decisions = {
+        b'english': batch_language.LanguageDecision('en', 0.99, 'audio_lid', 5),
+        b'japanese': batch_language.LanguageDecision('ja', 0.99, 'audio_lid', 5),
+        b'unknown': batch_language.LanguageDecision('und', 0.0, 'unavailable'),
+    }
+
+    def classify(language, wav, **kwargs):
+        assert language == 'multi'
+        return decisions[wav]
+
+    def decode(_):
+        capture_at = time.time() - 60
+        for index, wav in enumerate(decisions):
+            yield SimpleNamespace(capture_at=capture_at + index * 5, duration_seconds=5.0, wav=wav)
+
+    def admit_real(store, items, binding, now, **kwargs):
+        # The fixture stubs the encrypted staging store. Exercise the real admission transaction.
+        return batch_pipeline_intake.admit(store, items, binding, now, **{**kwargs, 'require_artifacts': False})
+
+    outbox = Outbox()
+    outbox.wake = lambda row_id, token: dark_intake.woken.append((row_id, token))
+    monkeypatch.setattr(intake, 'outbox_for', lambda _: outbox)
+    monkeypatch.setattr(intake, 'admit', admit_real)
+    monkeypatch.setattr(batch_language, 'resolve_language', classify)
+
+    response = await intake.accept_upload(
+        **{**UPLOAD, 'conversation_id': 'conv-1'}, decode=decode, vendor_table=vendor_table
+    )
+    assert response.status_code == 202
+    receipt = store.get('content', f'{OWNER}/content')
+    ids = store.get('intakes', receipt['job_id'])['segment_ids']
+    rows = [job(store, segment_id) for segment_id in ids]
+    assert [row['state'] for row in rows] == (['ready', PENDING, PENDING] if enabled else ['ready'] * 3)
+    assert [row['requires_compute_admission'] for row in rows] == [True, not enabled, not enabled]
+    if not enabled:
+        assert outbox.enqueued == [] and dark_intake.woken == []
+        return
+    assert [row['policy']['provider_service'] for row in rows] == ['none', service, service]
+    assert [row['stt_route']['language'] for row in rows[1:]] == ['ja', 'und']
+    assert [entry[0] for entry in outbox.enqueued] == ids[1:]
+    assert [entry[0] for entry in dark_intake.woken] == ids[1:]
+    now = rows[0]['enqueued_at'] + 1
+    gpu = Scheduler(store)
+    (lease,) = gpu.pull(now, limit=4)
+    assert lease.item.segment_id == ids[0]
+    store.run(lambda tx: tx.put('jobs', ids[0], {**tx.get('jobs', ids[0]), 'compute_admission_token': lease.token}))
+    assert gpu.complete(WorkResult(ids[0], 'gs://synthetic/results/english'), lease.token, now)
+
+    artifacts, vendor = Artifacts(), Vendor()
+    provider = stage(store, artifacts, vendor, now=now)
+    for segment_id in ids[1:]:
+        assert provider.run(segment_id).reason == 'processed'
+        assert job(store, segment_id)['state'] == 'result_ready'
+    assert vendor.calls == 2
+    assert {result['words_provider'] for result in artifacts.results.values()} == {service}
+    merge = OrderedMerge(store)
+    assert [merge.commit_next(OWNER, now)['segment_id'] for _ in ids] == ids
 
 
 @pytest.mark.asyncio
@@ -1535,8 +1642,8 @@ def test_a_reconciled_saved_result_counts_overflow_spend(world, monkeypatch, rou
     assert _overflow_spent() - before == (unit.duration_seconds if counts else 0)
 
 
-@pytest.mark.parametrize('route,counts', [(EN_OVERFLOW, True), (JA, False)])
-def test_an_abandoned_billed_intent_counts_overflow_spend(world, monkeypatch, route, counts):
+@pytest.mark.parametrize('route,bucket,counts', [(EN_OVERFLOW, 'en', True), (JA, 'eval_unsupported', False)])
+def test_an_abandoned_billed_intent_counts_overflow_spend(world, monkeypatch, route, bucket, counts):
     _, store = world
     unit = item('p1', 10)
     admit(monkeypatch, store, [unit], 'content-p', route)
@@ -1544,8 +1651,10 @@ def test_an_abandoned_billed_intent_counts_overflow_spend(world, monkeypatch, ro
     artifacts.fail_persist = True
     stage(store, artifacts, vendor).run('p1')
     before = _overflow_spent()
+    before_bucket = _bucket_audio('modulate', bucket, route.provider_reason)
     stage(store, artifacts, vendor, now=200.0 + ABANDON_SECONDS + 1).run('p1')
     assert _overflow_spent() - before == (unit.duration_seconds if counts else 0)
+    assert _bucket_audio('modulate', bucket, route.provider_reason) == before_bucket + unit.duration_seconds
 
 
 def test_an_abandoned_silent_intent_never_counts_overflow_spend(world, monkeypatch):
@@ -1679,6 +1788,13 @@ def _sample(name, labels):
     return value or 0.0
 
 
+def _bucket_audio(provider, language_bucket, provider_reason):
+    return _sample(
+        'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total',
+        {'provider': provider, 'language_bucket': language_bucket, 'provider_reason': provider_reason},
+    )
+
+
 def test_a_speech_unit_intent_is_not_marked_vendor_skipped(world, monkeypatch):
     _, store = world
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
@@ -1694,8 +1810,13 @@ def test_an_abandoned_skipped_intent_settles_as_silence_without_billing(world, m
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
     artifacts, vendor = Artifacts(), Vendor()
     health = _real_health(lambda: 200.0)
+    attempt = Mock(wraps=vendor_route_metrics.attempt)
+    monkeypatch.setattr(vendor_route_metrics, 'attempt', attempt)
+    before = _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language')
     outcome = _silent_abandon(store, artifacts, vendor, health, 'p1', 200.0)
     assert outcome.reason == 'processed' and vendor.calls == 0
+    attempt.assert_called_once_with('modulate', VendorAttemptOutcome.SILENCE, 0.0, route=JA)
+    assert _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language') == before
     row = job(store, 'p1')
     assert row['state'] == 'result_ready'
     outcomes = [a.get('outcome') for a in row.get('provider_attempts') or []]

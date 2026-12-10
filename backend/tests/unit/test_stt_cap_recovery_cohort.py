@@ -124,7 +124,11 @@ async def test_redrive_skips_excluded_owners_but_keeps_custody_maintenance(admis
     held = SimpleNamespace(id='hold', reference=SimpleNamespace(path=f'users/{admission.uid}/stt_cap_holds/hold'))
     monkeypatch.setattr(redrive.store, 'fleet_snapshot', lambda: {})
     monkeypatch.setattr(redrive, 'publish_fleet', Mock())
-    monkeypatch.setattr(redrive.store, 'discover', lambda kind, **_: [choice] if kind == 'choices' else [held])
+    # Paid-first discovery classifies the cohort inline; the page still holds the owner's choice.
+    monkeypatch.setattr(redrive.store, 'discover', lambda kind, **_: [held] if kind != 'choices' else [])
+    monkeypatch.setattr(redrive.store, 'choices_cursor', lambda firestore_client=None: None)
+    monkeypatch.setattr(redrive.store, 'page', lambda kind, after=None, limit=None, firestore_client=None: [choice])
+    monkeypatch.setattr(redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: None)
     seal, cleanup = Mock(return_value=True), Mock()
     monkeypatch.setattr(redrive.live_cap_staging, 'seal', seal)
     monkeypatch.setattr(redrive.live_cap_staging, 'cleanup', cleanup)

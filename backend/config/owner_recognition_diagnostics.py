@@ -22,6 +22,9 @@ PROOF_REASONS = frozenset('''no_job no_result job_owner_mismatch job_unit_mismat
     manifest_unvalidated no_proven_window uncovered_window global_manifest_ambiguity stale_generation
     read_budget other'''.split())
 
+GATES = frozenset(('global_disabled', 'skip_automatic_non_claimed', 'final_record_bypass', 'batch_authoritative'))
+STAGES = frozenset(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'))
+
 REASONS = frozenset('''other enqueued no_prints unplaced queue_full already_labeled already_mapped missing_speaker
     no_pcm window_outside_buffer segment_shorter_than_minimum no_fresh_audio window_shorter_than_minimum
     stale_generation rejected manual_decision voice_capacity embedding_budget authority_unavailable rejector_tail_reserved
@@ -34,17 +37,35 @@ REASONS = frozenset('''other enqueued no_prints unplaced queue_full already_labe
     blob_missing blob_read_failed blob_decode_failed read_budget decoded_duration_mismatch decoded_overlap
     decoded_coverage_hole embedding_failed resolved partial budget max_embeddings diarizer_unavailable
     capacity_full no_clip clip_too_short chunk_boundary invalid_vector missing_vector failed no_embeddings unaligned_audio
-    voice socket both'''.split()) | PROOF_REASONS
-COUNTS = frozenset('''enqueued attempted successful failed comparisons owner_comparisons published scores_generated
+    voice socket both'''.split()) | PROOF_REASONS | GATES
+COUNTS = frozenset(
+    '''enqueued attempted successful failed comparisons owner_comparisons published scores_generated
     pending_queue pending_tasks eligible short segments embeddable pending cache_hits new_embeddings valid_vectors
     clip_skips embed_failures excluded_id excluded_speaker requested invalid_vectors missing_vectors stale clips
-    profile_failures owner_profile_available scores_present budget_voice budget_socket budget_both'''.split())
-DURATIONS = frozenset(('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage'))
+    profile_failures owner_profile_available scores_present budget_voice budget_socket budget_both
+    expected_count actual_count effective_attempt_cap qualified_owner_matches scopes_count recording_id_mismatch'''.split()
+)
+DURATIONS = frozenset(('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage')) | STAGES
 IDS = ('uid', 'conversation', 'socket', 'recording', 'scope')
 ENUMS = frozenset(('reason', 'stop', 'status', 'pass', 'scores'))
 ENUM_VALUES = REASONS | frozenset(
     ('first', 'late', 'capture', 'unavailable', 'absent', 'present', 'none', 'complete', 'done')
 )
+CATEGORIES = {
+    'gate': GATES,
+    'claim_state': {'claimed', 'stale', 'terminal', 'exhausted', 'early'},
+    'audio_store': {'conversation_id', 'recording_id'},
+    'inventory_mode': {'strict', 'per_window'},
+    'inventory_predicate': {
+        'bounds_invalid',
+        'timestamp_diff',
+        'span_presence_mismatch',
+        'endpoint_diff',
+        'unreconciled_extent',
+    },
+    'stop_stage': STAGES,
+    'stop_reason': ENUM_VALUES,
+}
 
 
 def identifier(value):
@@ -67,6 +88,10 @@ def summary(value: Any) -> dict[str, Any]:
     for key in ENUMS:
         if isinstance(value.get(key), str) and value[key] in ENUM_VALUES:
             result[key] = value[key]
+    for key, allowed in CATEGORIES.items():
+        category = value.get(key)
+        if isinstance(category, str) and category in allowed:
+            result[key] = category
     reasons = value.get('reasons')
     if isinstance(reasons, Mapping):
         result['reasons'] = {

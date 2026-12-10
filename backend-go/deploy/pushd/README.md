@@ -1,0 +1,33 @@
+# pushd Deployment
+
+The chart renders nothing by default. With `enabled: true` it renders a Deployment of the
+published workerd image's `/pushd` binary at `replicas: 0`, its KSA and a PodMonitoring, and
+**no Service**: nothing can route a socket to it. The release is `<env>-omi-pushd` in
+`<env>-omi-backend`.
+
+Defaults are the shadow load step of [the rollout](../../cmd/pushd/README.md#rollout):
+`PUSHD_MODE=shadow` (every port counts and drops; no egress) and `PUSHD_SETTINGS=fixed`
+(no Redis or Firestore reads). `PUSHD_DEV_WEBHOOKS` is never rendered, so live delivery
+cannot be switched on from values. `serve` is refused by the binary while any port has no
+production adapter.
+
+- **Probes**: readiness `/ready` (503 once draining), liveness `/health`, both on the one
+  HTTP port that also serves `/metrics` and the WebSocket.
+- **Drain**: the preStop hook runs `/pushd drain`, which POSTs `/__internal/drain` over
+  loopback (the image has no curl), so readiness fails before SIGTERM. On SIGTERM open
+  sockets get `shutdownGraceSeconds`, are closed 1012, and their queues and finalizations
+  get `drainTimeoutSeconds` and `finalizeTimeoutSeconds`. `terminationGracePeriodSeconds`
+  is their sum plus 20 s (the binary's 15 s margin and the hook).
+- **Resources**: requests 250m / 128 Mi, limit 512 Mi, from the measured 34 KiB heap per
+  live socket (1000 sockets ≈ 34 MiB) plus the runtime; the limit covers audio-app users,
+  whose optional audio may buffer up to 8 MiB per socket. The shadow load test confirms or
+  replaces these numbers before a canary.
+- **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
+  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and
+  `firestoreServiceAccount` (a read-only Firestore identity). Each socket then costs the
+  reads listed in `internal/adapters/pushdsettings/README.md`; state the read budget on the
+  issue before enabling it.
+
+Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
+replicas, shadow mode, the absent Service, credential isolation, image pinning, drain and
+termination grace, and the environment guards.

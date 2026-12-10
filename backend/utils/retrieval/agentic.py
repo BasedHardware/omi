@@ -38,6 +38,7 @@ from models.chat import Message, ChatSession, PageContext
 from utils.retrieval.tools import (
     get_conversations_tool,
     search_conversations_tool,
+    get_daily_recaps_tool,
     get_memories_tool,
     search_memories_tool,
     get_action_items_tool,
@@ -251,6 +252,7 @@ AGENT_EMPTY_ANSWER_MESSAGE = "I wasn't able to put a response together for that.
 CORE_TOOLS = [
     get_conversations_tool,
     search_conversations_tool,
+    get_daily_recaps_tool,
     get_memories_tool,
     search_memories_tool,
     get_action_items_tool,
@@ -308,6 +310,7 @@ def get_tool_display_name(tool_name: str, tool_obj: Optional[Any] = None) -> str
         'web_search': 'Searching the web',
         'get_conversations_tool': 'Searching conversations',
         'search_conversations_tool': 'Searching conversations',
+        'get_daily_recaps_tool': 'Reading daily recaps',
         'get_memories_tool': 'Searching memories',
         'search_memories_tool': 'Searching memories',
         'traverse_knowledge_graph_tool': 'Traversing knowledge graph',
@@ -1563,9 +1566,11 @@ async def execute_agentic_chat_stream(
             # mutate the shared prompt-cache prefix.
             core_tools = list(CORE_TOOLS)
             from config.demand_processing import tool_enabled
+            from config.chat_daily_recaps import tool_enabled as recaps_tool_enabled
 
-            if not tool_enabled():
-                core_tools = [tool for tool in core_tools if tool.name != 'process_recent_conversations']
+            withheld = {'process_recent_conversations'} if not tool_enabled() else set()
+            withheld |= set() if recaps_tool_enabled() else {'get_daily_recaps_tool'}
+            core_tools = [tool for tool in core_tools if tool.name not in withheld]
 
             # Dynamic app tools — exposed directly on the OpenAI/Luna chat-agent lane
             app_tools = []

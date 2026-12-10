@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.enrichment.retry_reason import expected_retry_reason
 from fastapi.responses import JSONResponse
 
@@ -284,17 +285,18 @@ async def run_listen_finalization_job(
 
         try:
             trigger = trigger_for_finalization_job(job)
-            disposition = await finalize_persisted_conversation(
-                job['uid'],
-                job['conversation_id'],
-                finalization_job_id=job_id,
-                dispatch_generation=dispatch_generation,
-                lease_epoch=claimed_lease_epoch,
-                trigger=trigger,
-                background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
-                final_attempt=max(task_retry_count, failed_attempts)
-                >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
-            )
+            with finalization_notes_operation(job_id, job.get('notes_gateway_protocol'), job.get('created_at')):
+                disposition = await finalize_persisted_conversation(
+                    job['uid'],
+                    job['conversation_id'],
+                    finalization_job_id=job_id,
+                    dispatch_generation=dispatch_generation,
+                    lease_epoch=claimed_lease_epoch,
+                    trigger=trigger,
+                    background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
+                    final_attempt=max(task_retry_count, failed_attempts)
+                    >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+                )
         except ConversationFinalizationError as error:
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before

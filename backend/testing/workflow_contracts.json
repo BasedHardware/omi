@@ -44,6 +44,40 @@
   },
   "workflows": [
     {
+      "id": "people_generation_writer_inventory",
+      "risk": "high",
+      "sources": [
+        "backend/docs/people-generation-writers.json"
+      ],
+      "tests": [
+        "tests/unit/test_people_generation_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every new or changed People generation scope requires a matching reviewed fingerprint"
+      ]
+    },
+    {
+      "id": "stuck_sync_private_watchlist",
+      "risk": "high",
+      "sources": [
+        "backend/scripts/stuck_sync_watchlist.py",
+        "backend/docs/metrics/stuck-sync/basis.json"
+      ],
+      "tests": [
+        "tests/unit/test_stuck_sync_watchlist.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "only the private confirmed-account watchlist is assessed; unmapped and incomplete evidence stays unknown",
+        "the producer performs at most six bounded Firestore reads per account, 160 attempts, 960 read operations, one pass per UTC day, and 15 minutes",
+        "production access requires the ro-prod identity and a fresh SCA-4936 same-work receipt-to-finalization preflight",
+        "read failures, stale clocks, and mismatched work scopes never become healthy zeroes or recovery observations",
+        "the SCA-6005 recovery output contains only positive same-work completions after case serving and is stored privately with mode 0600",
+        "UIDs appear only in the private positive-recovery contract; aggregate files and stdout contain no UID"
+      ]
+    },
+    {
       "id": "home_health_review_and_repair",
       "risk": "high",
       "sources": [
@@ -172,7 +206,6 @@
       "sources": [
         "backend/utils/memory/legacy_backfill.py",
         "backend/utils/memory/legacy_backfill_support.py",
-        "backend/utils/memory/legacy_backfill_inventory.py",
         "backend/scripts/backfill_legacy_memories.py"
       ],
       "tests": [
@@ -199,8 +232,7 @@
         "backend/utils/memory/canonical_memory_adapter.py"
       ],
       "tests": [
-        "tests/unit/test_ws_j_delete_privacy.py",
-        "tests/unit/test_canonical_kg_promotion.py"
+        "tests/unit/test_ws_j_delete_privacy.py"
       ],
       "checks": [
         "no_large_tuple_results"
@@ -653,6 +685,7 @@
         "backend/scripts/render_gke_backend_config.py"
       ],
       "tests": [
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_runtime_env_sources.py",
         "tests/unit/test_render_backend_runtime_env.py",
         "tests/unit/test_render_gke_backend_config.py",
@@ -742,6 +775,7 @@
         "tests/unit/test_cloud_run_traffic_snapshot.py",
         "tests/unit/test_stage_split_image.py",
         "tests/unit/test_split_release_controls.py",
+        "tests/unit/test_plugins_rollout_guard.py",
         "tests/unit/test_integration_canary_workflow.py",
         "tests/unit/test_deploy_status_report.py",
         "tests/unit/test_backend_runtime_env_validator.py",
@@ -806,6 +840,7 @@
         "tests/unit/test_verify_pusher_live_alert_route.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_pusher_static_capability_admission.py",
+        "tests/unit/test_gke_operator_setting_persistence.py",
         "tests/unit/test_verify_pusher_cohost_env_diff.py"
       ],
       "checks": [],
@@ -876,7 +911,10 @@
       "sources": [
         ".gitignore",
         ".github/actions/detect-changes/**",
+        ".github/actions/ci-tier/**",
+        ".github/workflows/backend-hermetic-e2e.yml",
         ".github/workflows/backend-checks.yml",
+        ".github/workflows/mobile-app-checks.yml",
         ".github/workflows/backend-unit-tests.yml",
         ".github/workflows/desktop-checks.yml",
         ".github/workflows/desktop-swift-ci.yml",
@@ -886,11 +924,13 @@
         "scripts/pre-push",
         "scripts/pre-push-singleflight",
         "backend/runtime_images.json",
+        "backend/scripts/prepare_backend_unit_shards.sh",
         "backend/scripts/select_backend_unit_tests.py"
       ],
       "tests": [
         "tests/unit/test_changed_files_script.py",
-        "tests/unit/test_workflow_contracts.py"
+        "tests/unit/test_workflow_contracts.py",
+        "tests/unit/test_backend_unit_sharding.py"
       ],
       "checks": [],
       "invariants": [
@@ -949,9 +989,14 @@
       "risk": "high",
       "sources": [
         ".github/workflows/grafana_dashboard_provisioning.yml",
+        ".github/workflows/grafana_sca6845_alert_recovery.yml",
+        "backend/scripts/provision_sca6845_alerts.py",
         "backend/scripts/provision_grafana_dashboards.py",
         "backend/scripts/provision_monitoring_alerts.py",
         "backend/scripts/restore_soniox_alert.py",
+        "backend/scripts/provision_page_alarms.py",
+        "backend/scripts/provision_retry_cap_alert.py",
+        "backend/scripts/provision_batch_idle_backlog.py",
         "backend/scripts/verify_gmp_frontend_render.py",
         "backend/charts/monitoring/gmp/**",
         "backend/scripts/monitoring_gmp_shadow.py",
@@ -964,7 +1009,11 @@
         "tests/unit/test_provision_grafana_dashboards.py",
         "tests/unit/test_provision_monitoring_alerts.py",
         "tests/unit/test_restore_soniox_alert.py",
+        "tests/unit/test_provision_page_alarms.py",
+        "tests/unit/test_provision_retry_cap_alert.py",
+        "tests/unit/test_provision_batch_idle_backlog.py",
         "tests/unit/test_grafana_soniox_workflow.py",
+        "tests/unit/test_provision_sca6845_alerts.py",
         "tests/unit/test_monitoring_gmp_frontend.py",
         "tests/unit/test_monitoring_datasource_health.py",
         "tests/unit/test_cloud_run_metrics_egress_workflow.py",
@@ -974,6 +1023,9 @@
       "invariants": [
         "production alert changes require explicit prod dispatch with the production Environment secret; dashboard JSON applies to prod on push from the no-reviewer grafana-dashboards-prod environment",
         "soniox-alert dispatch skips every dashboard step, writes only omi-batch-soniox-daily-hours after read-only receiver and canary checks, and captures a source-bound inverse that verifies restored definition or absence",
+        "capture-retry-cap-shadow apply requires a full source SHA reachable from the main dispatch commit; dry run, preimage and single-rule apply execute code from the dispatch commit and read alert definitions from the pinned source, validation refuses a pinned definition that differs from the dispatch commit's, and the merged definition gate, pre-write artifact and zero-non-target-change readback still apply",
+        "capture-retry-cap-shadow restore verifies a completed main dispatch and binds the preimage to that run ID and the pinned source SHA recorded by the original apply",
+        "batch-idle-backlog applies exactly two reviewed rules from a qualified pinned source after recording previews and preimages, restores only the captured run, and verifies both targets and the non-target baseline at prepare for apply and at the start of restore for rollback",
         "alert upserts retain unknown live rules, preserve provenance, back up before writes, and verify complete definitions",
         "dashboard imports preserve folders and authenticated requests never follow redirects",
         "GMP addition preserves local sources, HPA routing, recording rules and the history warmup pin",
@@ -1108,6 +1160,7 @@
         ".github/workflows/desktop_backend_prod.yml"
       ],
       "tests": [
+        "tests/unit/test_dev_finops_deploy_contract.py",
         "tests/unit/test_render_backend_runtime_env.py",
         "tests/unit/test_tts_deploy_contract.py"
       ],
@@ -1184,6 +1237,30 @@
       "checks": [],
       "invariants": [
         "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "finops_deploy_contracts",
+      "risk": "medium",
+      "sources": [
+        ".github/workflows/desktop_backend_prod.yml",
+        ".github/workflows/desktop_backend_auto_dev.yml",
+        ".github/actions/deploy-backend-stack/action.yml",
+        ".github/actions/deploy-projection-pump/action.yml",
+        ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
+        ".github/workflows/gcp_backend_pusher.yml",
+        ".github/workflows/grafana_dashboard_provisioning.yml",
+        ".github/workflows/gcp_cloud_run_metrics_egress.yml",
+        "backend/deploy/staging/deploy.sh"
+      ],
+      "tests": [
+        "tests/unit/test_dev_finops_deploy_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every Cloud Run service GMP sidecar attachment uses --config-env rather than minting Secret Manager versions",
+        "non-prod Cloud Run deploy paths preserve request-based CPU throttling",
+        "active workflows do not target retired dev monitoring host monitor.omiapi.com"
       ]
     }
   ]

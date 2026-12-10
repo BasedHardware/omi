@@ -1,0 +1,4 @@
+{
+  "about": "Accepted cross-plane Go runtime wiring violations (backend/scripts/go_runtime_contract.py). New violations fail CI, and an entry that no longer occurs fails too: the PR that fixes a gap deletes its entry. Keys and tracking issues only, never values, UIDs or service-account emails.",
+  "gaps": []
+}

@@ -94,9 +94,9 @@ def test_prod_services_gateway_and_hpa_cannot_reach_shadow():
     for key in ('nodeSelector', 'tolerations', 'affinity'):
         assert canary_pod[key] == prod_pod[key]
     assert container['resources'] == prod_pod['containers'][0]['resources']
-    # Production route, HPA cap, monitoring and fallback remain intact.
+    # Production route, HPA cap, monitoring and one-replica deployment remain intact.
     assert next(o for o in prod if o['kind'] == 'HorizontalPodAutoscaler')['spec']['maxReplicas'] == 5
-    assert len([o for o in prod if o['kind'] == 'Deployment']) == 2
+    assert len([o for o in prod if o['kind'] == 'Deployment']) == 1
     assert next(o for o in prod if o['kind'] == 'BackendConfig')
 
 

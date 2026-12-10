@@ -2095,6 +2095,8 @@ const cancelSubscriptionRefusalDetails = new Set([
   'Your Omi Pro subscription is billed through Google Play. ' +
     'Manage or cancel it in Google Play: https://play.google.com/store/account/subscriptions',
 ]);
+const cancelSubscriptionConflict =
+  'Your subscription changed. Refresh your plan and try again.';
 
 export async function cancelSubscription(): Promise<CancelSubscriptionResponse | null> {
   try {
@@ -2107,6 +2109,13 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    if (
+      error instanceof ApiHttpError &&
+      error.status === 409 &&
+      error.detail === cancelSubscriptionConflict
+    ) {
+      return { status: 'conflict', message: error.detail };
+    }
     if (
       error instanceof ApiHttpError &&
       error.status >= 400 &&
@@ -2595,16 +2604,20 @@ const INTEGRATION_DEFINITIONS: Array<{
 /**
  * Get individual integration connection status (like mobile app)
  */
-async function getIntegrationStatus(appKey: string): Promise<{ connected: boolean }> {
-  try {
-    const response = await fetchWithAuth<{
-      connected: boolean;
-      app_key: string;
-    }>(`/v1/integrations/${appKey}`);
-    return { connected: response.connected ?? false };
-  } catch {
-    return { connected: false };
-  }
+async function getIntegrationStatus(
+  appKey: string,
+): Promise<{ connected: boolean; available: boolean }> {
+  const response = await fetchWithAuth<{
+    connected: boolean;
+    app_key: string;
+    available?: boolean | null;
+  }>(`/v1/integrations/${appKey}`);
+  // Older servers omit availability; only an explicit false prevents connection.
+  // Failed reads must reach the caller's error state, not invent an available row.
+  return {
+    connected: response.connected ?? false,
+    available: response.available !== false,
+  };
 }
 
 /**
@@ -2621,7 +2634,7 @@ export async function getIntegrations(): Promise<Integration[]> {
       description: def.description,
       icon: def.logo,
       connected: status.connected,
-      coming_soon: def.coming_soon,
+      coming_soon: Boolean(def.coming_soon) || !status.available,
     };
   });
 

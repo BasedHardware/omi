@@ -2,12 +2,15 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. Parking deletes nothing, but the staged
-input still sits in the 60-day staging bucket. A hold that is still unreleased at
-day 59 enters the `input_expiring` backstop described in
-[held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop);
-under David's 2026-12-01 ruling the idle backlog lane releases it long before then. A
-previous sticky hold without a current decision never qualifies. Provider-STT,
+policy snapshot and obligation remains when the job enters the hold. Unclaimed
+free-tier staged audio still parked after rollover has 60-day server retention,
+measured from staging. At day 59 the backstop moves the held job to
+`dead/input_expiring` ahead of the day-60 GCS staging lifecycle deletion.
+David Zhang authorized that 60-day server retention on 2026-12-08
+(`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
+`01a2571b-6843-7416-bbdf-ac6c5b921941`). Mobile UI copy is SCA-7497.
+See [held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop).
+A previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
 
@@ -281,6 +284,119 @@ reads on SCA-2173 and retain count-only output. These reserves cover the new
 parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
+
+## Month rollover does not release held audio (SCA-6157)
+
+David, 2026-12-01: over-allowance audio stays parked until the owner chooses
+to process it. `BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` (on unless `off`,
+backend controller) makes a generation change whose period-free `authority`
+digest is unchanged, i.e. only the UTC usage month rolled over, an
+acknowledgement without a release pass. Plan, grant, paid-coverage and
+support-credit changes alter `authority` and still release. The generation
+digest itself is unchanged, so deploying this causes no re-offer wave.
+
+An owner row acknowledged before `authority` was stored is matched by its
+generation instead. If the stored generation equals the generation that
+today's authority produced in one of the previous three UTC months
+(`ROLLOVER_LOOKBACK_MONTHS`), only the month changed and the hold stands.
+
+A miss is ambiguous. It is decided by the owner's current record, not by how
+old the row is:
+
+- **Plain free** (`plain_free`): the stored plan is `basic` or `free`, and
+  there is no grant or support-credit field at all. The owner stays held and
+  is counted as `legacy_free_held`. For such an owner, a changed generation can
+  only fund the monthly free allowance, which the 2026-12-01 policy does not
+  spend on held audio.
+- **Anything else** (a paid plan, or any grant or credit field, even an expired
+  or disabled one): the owner keeps the legacy release and is counted as
+  `legacy_generation_unmatched`. Paid, grant and credit releases are never
+  withheld.
+
+Rows with no stored generation at all (an owner parked for the first time) are
+a `first_check` and behave as before. Every visit, with the switch on or off,
+stores `authority`. That clears the legacy condition for the next rollover.
+Free held stock therefore does not depend on how many active rows still lack
+`authority`. That number can stay above zero: a capped owner batch, a draining
+owner, a lost claim or a failed entitlement read all skip a visit.
+
+Coordinated B+D activation is unchanged. It still requires all reader roles
+serving, Pipeline's custody-recovery and DEEP-throughput sign-off, and the
+SCA-2173 cost record. Once this change serves on every reader role, free held
+stock no longer depends on the counts-only missing-`authority` sweep. Pipeline
+decides whether that sweep remains an activation gate.
+
+Pre-activation evidence (switch `off`, from GMP):
+
+- Every reader role serves a revision containing this change.
+- `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[24h]))`
+  is non-empty. This shows the controller is visiting owners. With the switch
+  off, a rollover would show as `rollover_reoffered`.
+
+Post-activation readback, for the first rollover after the switch is on:
+
+- `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[6h]))`
+  after 00:00Z on the 1st:
+  - `rollover_held` should roughly equal the active owner count.
+  - `rollover_reoffered` must be 0.
+  - `legacy_free_held` counts plain free legacy rows held.
+  - `legacy_generation_unmatched` counts paid, grant or credit legacy rows
+    released; it should be small.
+  - `first_check` counts owners whose first acknowledged check fell after
+    00:00Z. These keep the existing release rule, because a first check
+    legitimately releases same-month work, for example after a transient
+    allowance failure. Its count is the remaining free exposure.
+- `omi_batch_allowance_held_units` sampled at 1-minute resolution from 23:30Z
+  to 02:00Z. Compare the minimum after 00:00Z with the value at 23:55Z. A
+  maximum over the window can hide a drop. Expect no ready-unit surge.
+
+Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
+at 20 owners per 30 seconds, with extra time for retries and existing drains.
+
+Rollback sets the switch `off` on backend-integration. The next rollover then
+re-offers as before.
+
+David Zhang authorized 60-day server retention on 2026-12-08 for unclaimed
+free-tier `allowance_held` audio still parked after rollover
+(`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
+`01a2571b-6843-7416-bbdf-ac6c5b921941`). A plain usage-month rollover does not
+release the hold. An authority change (plan, grant, paid coverage, or support
+credit) still does. At day 59 the job enters `dead/input_expiring`. Under David
+Zhang's 2026-12-09 ruling (`event:ev-aaef4ec48f9f24cb584b`), the prod GCS
+staging bucket replaces the whole-bucket day-60 Delete with day-60
+`SetStorageClass: COLDLINE` (`STANDARD`/`REGIONAL`, `sizeAboveBytes: 131072`,
+`soft_delete: 0` intact) so held `#27639` speech and legal holds never silently
+auto-delete while explicit privacy erasure remains immediate. The phone retains
+its local copy through #26970. Once #27016 is serving and enabled, idle workers
+drain closed-month held audio when spare capacity exists. Mobile UI copy that
+states this retention is SCA-7497, tracked separately so this backend change
+is not held for UI approval. The staged-input age warning at 51 days and the
+day-59 terminal backstop shipped in #26512. The production retention contract
+names this cohort as the `allowance_held` hold: 53 days plus the 7-day margin
+matches the 60-day Coldline boundary (and would still floor any future Delete).
+Watch `omi_batch_allowance_held_units` between rollovers.
+
+## Idle processing of closed capture months
+
+Install the priority-3 control and staging-age indexes before rolling the
+backend. The backend owns admission, projection, first-open policy and the
+release leader. Roll workers after the backend, with the rollover hold, idle
+backlog and idle promotion switches set to `off`. Release coordinates
+activation after Pipeline design approval and the Firestore cost owner's
+authorization for the rollover stock.
+
+After ten minutes of UTC rollover skew protection, the leader can move 25 held units per owner to BACKLOG when fresh plus recent demand is below 64, deep demand is below 32 and BACKLOG depth is below 5,000. A pull with spare capacity can start at most eight idle leases after the ordinary queues have been checked. A flight of BACKLOG leases uses the deep-flight timer.
+
+The usage ledger preserves a sealed legacy billing month and otherwise
+attributes idle speech to its closed capture month. The previous closed UTC
+month is the fallback when both capture and staging clocks are invalid. The
+retention promotion counter records that case with reason `invalid_clocks`. An
+invalid staging clock with a valid current-month capture stays held and is
+counted. The independent day-45 retention guard checks every ten minutes.
+
+The default LLM mode is `title_emoji_full_on_open`. Change `BATCH_IDLE_BACKLOG_LLM_MODE` to `deterministic`, `title_emoji`, or `full` for newly created projections. Existing projections retain their mode. Set `BATCH_IDLE_BACKLOG_OPEN_EXEMPT=off` to restore the ordinary funding check at first open.
+
+Set `BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED=off` on backend and workers to stop release and idle pulls. Promotion continues unless `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`. Before reverting the code, disable both switches, allow outstanding leases to settle and run `python scripts/batch_idle_backlog_repark.py --stage prod` from the backend. For the pre-deploy day-45 count, use `--day45-census held` and `--day45-census backlog`. Give both legs the same private `--checkpoint PATH`. Each invocation reads at most 100 projected metadata documents and outputs cumulative counts for that leg. Stop each leg at `done`, or stop both at `day_limit` or a failed page. Each checkpoint limits the whole run to 20,000 pages per UTC day. Age is relative to census start; the changing membership describes the scan window. The default prints a bounded ready-page count and the pre-December held count. With operator approval, repeat with `--apply` until the ring is empty.
 
 ## Legacy (pre-December) stock (SCA-6157, December 2026)
 

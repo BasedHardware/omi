@@ -18,6 +18,13 @@ import pytest
 import yaml
 
 from scripts.alert_backtest import metric_names, prometheus
+from scripts.redis_pager_route import (
+    QUEUE_PAGE_INSTANCES,
+    QUEUE_OWNER_UIDS,
+    QUEUE_OWNER_RECEIVER,
+    QUEUE_PAGE_RECEIVER,
+    QUEUE_TARGET,
+)
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
 from tests.unit.test_record_seal_cluster_repair_deploy import documents as repair_documents
 from utils.conversations.v3 import metrics as v3_metrics
@@ -194,10 +201,12 @@ def _alert_rules() -> list[dict[str, Any]]:
     return loaded
 
 
-def test_lifecycle_alerts_share_existing_egress_trigger_and_gate_import():
-    workflow = (REPO / '.github/workflows/gcp_cloud_run_metrics_egress.yml').read_text()
-    assert "'backend/charts/monitoring/alerts/resilience.json'" in workflow
-    assert "'backend/charts/monitoring/live-alert-gate.json'" in workflow
+def test_lifecycle_alerts_share_manual_egress_dispatch_and_gate_import():
+    # The workflow no longer auto-triggers on alert-source changes (development monitoring is
+    # retired); the gated import below is reached through a manual production dispatch.
+    workflow_text = (REPO / '.github/workflows/gcp_cloud_run_metrics_egress.yml').read_text()
+    workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
+    assert 'push' not in workflow['on'] and 'workflow_dispatch' in workflow['on']
     rules = json.loads((MONITORING / 'alerts/resilience.json').read_text())
     lifecycle = {rule['uid']: rule for rule in rules if rule['annotations'].get('evidence_date') == '2026-11-04'}
     assert len(lifecycle) == 19
@@ -342,6 +351,7 @@ CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_chat_search_tool_outcomes_total/',
     'prometheus.googleapis.com/omi_client_app_startup_duration_seconds/',
     'prometheus.googleapis.com/omi_client_events_total/',
+    'prometheus.googleapis.com/omi_client_device_signal_',
     'prometheus.googleapis.com/omi_client_journey_accepted_total/',
     'prometheus.googleapis.com/omi_client_journey_duration_seconds/',
     'prometheus.googleapis.com/omi_client_journey_issues_total/',
@@ -640,6 +650,11 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
         labels = rule.get('labels') or {}
         receiver = (rule.get('notification_settings') or {}).get('receiver')
         expected_receiver = REDIS_PAGER_RECEIVER if uid == REDIS_PAGER_UID else default_receiver
+        if uid in QUEUE_PAGE_INSTANCES:
+            expected_receiver = QUEUE_PAGE_RECEIVER
+            assert labels.get('paging_target') == QUEUE_TARGET, uid
+        elif uid in QUEUE_OWNER_UIDS:
+            expected_receiver = QUEUE_OWNER_RECEIVER
         assert receiver == expected_receiver, f"{uid}: unexpected receiver {receiver!r}"
         if uid == REDIS_PAGER_UID:
             assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
@@ -681,6 +696,10 @@ def test_every_alert_rule_declares_tier_owner_and_audience():
         if uid == REDIS_PAGER_UID:
             assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
             assert labels['tier'] == labels.get('audience') == 'agent', uid
+            assert settings.get('mute_time_intervals', []) == [], uid
+        elif uid in QUEUE_OWNER_UIDS:
+            assert labels['tier'] == labels.get('audience') == 'agent', uid
+            assert settings.get('receiver') == QUEUE_OWNER_RECEIVER, uid
             assert settings.get('mute_time_intervals', []) == [], uid
         elif labels['tier'] == 'page':
             assert labels.get('audience') == 'human', uid

@@ -66,6 +66,7 @@ HELPER_KILL_SWITCHES = {
     'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
     'PUSHER_RECORD_SEAL_WAKE_ENABLED',
     'RECORD_FRESH_MERGE_ENABLED',
+    'RECORD_INTAKE_EXTENDED_FRESH_ENABLED',
     'RECORD_NOTES_EAGER_ENABLED',
     'RECORD_FOLLOWUP_WAKE_ENABLED',
     'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
@@ -81,6 +82,7 @@ HELPER_KILL_SWITCHES = {
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
+    'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
@@ -225,8 +227,13 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
+        'BATCH_IDLE_BACKLOG_OPEN_EXEMPT',
+        'BATCH_IDLE_BACKLOG_LLM_MODE',
         'BATCH_HELD_DEAD_LETTER_ENABLED',
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
+        'BATCH_SCAN_PARKING',
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
@@ -237,6 +244,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED',
         'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED',
         'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED',
+        'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED',
         'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED',
         'BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED',
         'BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED',
@@ -343,6 +351,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2027-01-15'
+        elif name == 'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Churn'
+            assert entry['review_by'] == '2027-01-15'
         elif name in {
             'SUMMARY_PROJECTION_DEBT_ENABLED',
             'HOME_EMPTY_OUTPUT_NOISE',
@@ -359,6 +370,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
             assert entry['review_by'] == '2026-12-15'
+        elif name == 'RECORD_INTAKE_EXTENDED_FRESH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-09'
         elif name.startswith('RECORD_'):
             assert entry['owner'] == 'q12-post-seal'
             assert entry['review_by'] == '2026-12-14'

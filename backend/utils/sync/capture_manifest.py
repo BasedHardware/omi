@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from config.record_wal_packet_diff import packet_diff_mode
 from database.redis_db import r as redis_client
 from utils.sync.content_id import sync_content_id_from_claims
 
@@ -166,7 +167,9 @@ _COVERAGE_TICKET = re.compile(r'([0-9]{10})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0
 
 
 def _coverage_signature(uid: str, device: str, target: str, content_id: str, fields: str) -> str:
-    payload = json.dumps(['wal-coverage-wait-v1', uid, device, target, content_id, fields], separators=(',', ':'))
+    # A still-valid PCM ticket must not prevent a fresh upload after enforcement starts.
+    version = 'wal-coverage-wait-packet-v1' if packet_diff_mode(uid) == 'enforce' else 'wal-coverage-wait-v1'
+    payload = json.dumps([version, uid, device, target, content_id, fields], separators=(',', ':'))
     return hmac.new(_secret(), payload.encode(), hashlib.sha256).hexdigest()
 
 

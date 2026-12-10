@@ -19,6 +19,7 @@ class FakeAgentBackend {
   FakeAgentBackend({
     this.chatGptConnected = false,
     this.claudeConnected = false,
+    this.museConnected = false,
     Map<String, DateTime?> keys = const {},
     this.failLoad = false,
     this.chatGptScopes,
@@ -37,6 +38,9 @@ class FakeAgentBackend {
 
   /// A Claude custom connector, granted through Claude's metadata-document client id.
   bool claudeConnected;
+
+  /// Muse signed in with the meta-muse client id.
+  bool museConnected;
   bool failLoad;
 
   /// Scopes on the ChatGPT grant; null leaves them off the record.
@@ -44,10 +48,25 @@ class FakeAgentBackend {
 
   /// When set, the zkr link is held until it completes.
   Completer<void>? holdShare;
+
+  /// When set, a new key is made at once but returned only when this completes.
+  Completer<void>? holdCreate;
   final Map<String, McpApiKey> keys;
   final created = <String>[];
   final revokedKeys = <String>[];
   final revokedGrants = <String>[];
+
+  /// The agent used [id] at [when], as the server records on its first authenticated call.
+  void useKey(String id, DateTime when) {
+    final key = keys[id]!;
+    keys[id] = McpApiKey.fromJson({
+      'id': key.id,
+      'name': key.name,
+      'key_prefix': key.keyPrefix,
+      'created_at': key.createdAt.toUtc().toIso8601String(),
+      'last_used_at': when.toUtc().toIso8601String(),
+    });
+  }
 
   AgentConnectService service() => AgentConnectService(
         apiBase: 'https://api.omi.me/',
@@ -67,23 +86,28 @@ class FakeAgentBackend {
                 'status': 'active',
                 'client_id': 'https://claude.ai/oauth/mcp-oauth-client-metadata',
               },
+            if (museConnected) {'id': 'grant-muse', 'status': 'active', 'client_id': 'meta-muse'},
           ]);
         },
         revokeGrant: (id) async {
           revokedGrants.add(id);
           if (id == 'grant-chatgpt') chatGptConnected = false;
           if (id == 'grant-claude') claudeConnected = false;
+          if (id == 'grant-muse') museConnected = false;
         },
         loadKeys: () async => keys.values.toList(),
         createKey: (name) async {
           created.add(name);
           final id = 'key-new-${created.length}';
+          // Each new key is a minute newer than the last, as on the server.
+          final createdAt = DateTime.utc(2026, 10, 16, 12, created.length).toIso8601String();
           keys[id] = McpApiKey.fromJson({
             'id': id,
             'name': name,
             'key_prefix': 'omi_mcp_ab',
-            'created_at': '2026-10-16T12:00:00Z',
+            'created_at': createdAt,
           });
+          await holdCreate?.future;
           return McpApiKeyCreated.fromJson({
             'id': id,
             'name': name,
@@ -130,6 +154,13 @@ Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
+}
+
+/// A phone-width screen tall enough that every row of Connect an Agent is built and tappable.
+void useTallViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(390, 1800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
 }
 
 void usePhoneViewport(WidgetTester tester) {

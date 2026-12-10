@@ -60,7 +60,12 @@ def test_workload_service_labels_render_and_are_exported(helm, stage, chart, suf
         assert {'from': 'service_name', 'to': 'service_name'} in monitor['spec']['targetLabels']['fromPod']
     jobs = [doc for doc in docs if doc['kind'] == 'CronJob']
     if chart == 'batch-pipeline-worker' and stage == 'prod':
-        assert {j['metadata']['name'] for j in jobs} == {'record-seal-repair', 'record-seal-sweeper'}
+        assert {j['metadata']['name'] for j in jobs} == {
+            'record-seal-repair',
+            'record-seal-sweeper',
+            'record-projection-consume',
+            'record-projection-census',
+        }
         for job in jobs:
             labels = job['spec']['jobTemplate']['spec']['template']['metadata']['labels']
             assert labels['service_name'] == job['metadata']['name']
@@ -70,40 +75,6 @@ def test_workload_service_labels_render_and_are_exported(helm, stage, chart, suf
         assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'false'
     else:
         assert not jobs
-
-
-def test_sync_backfill_pilot_service_label_is_exported(helm):
-    result = subprocess.run(
-        [
-            helm,
-            'template',
-            'synthetic',
-            str(CHARTS / 'sync-backfill-worker'),
-            '--set-string',
-            'image.repository=synthetic',
-            '--set-string',
-            'image.digest=sha256:' + 'a' * 64,
-            '--set-string',
-            'runtimeSecret=synthetic',
-            '--set-string',
-            'serviceAccount.gcpEmail=worker@synthetic.invalid',
-            '--set-string',
-            'worker.apiUrl=https://synthetic.run.app',
-            '--set-string',
-            'worker.audience=https://synthetic.run.app',
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-    )
-    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
-    deployment = next(doc for doc in docs if doc['kind'] == 'Deployment')
-    labels = deployment['spec']['template']['metadata']['labels']
-    assert labels['service_name'] == 'sync-backfill-worker'
-    monitor = next(doc for doc in docs if doc['kind'] == 'PodMonitoring')
-    assert monitor['spec']['selector']['matchLabels'].items() <= labels.items()
-    assert {'from': 'service_name', 'to': 'service_name'} in monitor['spec']['targetLabels']['fromPod']
 
 
 @pytest.mark.parametrize('labels', [None, {}])

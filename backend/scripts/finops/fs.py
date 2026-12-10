@@ -7,17 +7,28 @@ so a long pull never dies on a 60-minute token expiry and no token is written to
 import json, os, ssl, sys, time, urllib.request, urllib.error, hashlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+
 import auth_http  # noqa: E402
 
 if os.environ.get("FINOPS_AUTH") == "cloudrun":
     import cloudrun as gcpauth  # noqa: E402
+
+    PROJECT = gcpauth.firestore_project()
 else:
     import gcpauth  # noqa: E402
 
-PROJECT = gcpauth.PROJECT
+    PROJECT = gcpauth.PROJECT
 TOKEN = gcpauth.TOKEN
 
-BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents"
+try:
+    DATABASE = resolve_database_id(PROJECT)
+except ValueError as error:
+    raise SystemExit(str(error)) from error
+if PROJECT == PROD_PROJECT and DATABASE != PROD_DATABASE:
+    raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
+BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/{DATABASE}/documents"
 
 
 def token(force=False):

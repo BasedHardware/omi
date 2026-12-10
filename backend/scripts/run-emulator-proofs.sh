@@ -70,6 +70,8 @@ run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_llm_gateway_idempotency_firestore.py
+run_proof "Stripe invoice grace (entitlement and account-deletion races)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_stripe_void_entitlement_emulator.py
 run_proof "record nojob seal (synthetic cleanup ownership)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_record_seal_nojob_emulator.py
 run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
@@ -90,6 +92,13 @@ run_proof "destructive gate contention (same-kind block / stale takeover fence)"
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
+  # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
+  # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
+  # pass stops before its next call, and the account ends with the documents main writes when the End's pass
+  # plans the same recordings itself. No stretch is put to the model twice. About 25 s.
+  run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
   # The quiet replay proof clears its jobs between scenarios.
   run_proof "quiet replay (durable successor, stale wake and retirement)" \
     env GOOGLE_CLOUD_PROJECT=demo-quiet-replay GCLOUD_PROJECT=demo-quiet-replay FIREBASE_PROJECT_ID=demo-quiet-replay \
@@ -128,9 +137,9 @@ run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switc
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_unchanged_writes_firestore.py
 # The regression guards only. The full cost matrix (the 1,976- and 1,645-row shapes) runs locally with
 # V3_CLOSURE_COST_REPORT set; see the test module docstring.
-run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement)" \
+run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement, Home visibility on first contact)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_closure_cost_firestore.py \
-  -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows"
+  -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows or first_contact"
 # Two accounts in one database, one admitted to outline_keep_stored: the same stories, everything stored
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
@@ -176,12 +185,15 @@ run_proof "job-store conformance (fenced pulls, projection scan fallback, custod
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_store_conformance.py \
   tests/integration/test_recovery_custody_conformance.py
 
-run_proof "allowance parking migration (owner concurrency, retry pacing, privacy and replay)" \
+run_proof "allowance parking (migration, month rollover and closed-month idle drain)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k migration
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k 'migration or pl1003 or pl1004'
 run_proof "allowance-held recording release and transcript delivery" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_pipeline_live_firestore.py::test_allowance_held_recording_releases_and_publishes_one_transcript
+run_proof "sealed capture-end handoff (replay, concurrent edits and privacy)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_batch_pipeline_live_firestore.py::test_capture_end_hands_sealed_native_audio_to_batch_once
 
 # Daily parity: real claims/settlement on old Firestore and new Postgres.
 # CI requires sim + emulator; local/staging qualification must require all.

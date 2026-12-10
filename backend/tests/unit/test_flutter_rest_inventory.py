@@ -50,9 +50,6 @@ BASE_URL_ROOTS = {'/v1/dev', '/v1/mcp'}
 # Known gaps already tracked with a follow-up owner. Add here ONLY with a note
 # naming the tracking PR/issue, exactly like the desktop inventories.
 KNOWN_MISSING_ROUTES: Set[str] = {
-    # fdcdc5f6bd3 (pocket onboarding arm) calls this from app/lib/backend/http/api/conversations.dart,
-    # but no backend route exists yet. Owner: the pocket onboarding author; add the route or drop the call.
-    '/v1/onboarding/seed-conversation',
     # Phone-first held audio (SCA-6157 C) shipped the Flutter call site ahead of
     # its backend half. Owner: PR #27005, which adds the route, its response
     # model and the regenerated app-client spec; remove this entry when it lands.

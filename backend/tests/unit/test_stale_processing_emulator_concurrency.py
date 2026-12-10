@@ -32,6 +32,7 @@ import pytest
 from database import conversation_finalization_jobs as jobs_db
 from database import recording_sessions as recording_sessions_db
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from services.conversation_finalization import reconcile_stale_processing_conversations
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from firebase_admin import firestore
@@ -64,6 +65,43 @@ def _cleanup_conversation(uid: str, cid: str):
 def _cleanup_recording_session(uid: str, recording_session_id: str):
     client = _client()
     client.collection('users').document(uid).collection('recording_sessions').document(recording_session_id).delete()
+
+
+def test_idle_first_open_crash_is_rearmed_by_stale_sweep_for_next_explicit_open():
+    uid = 'test-idle-crash'
+    cid = 'idle-first-open'
+    client = _client()
+    ref = client.collection('users').document(uid).collection('conversations').document(cid)
+    opened_at = datetime.now(timezone.utc) - jobs_db.get_stale_processing_orphan_after() - timedelta(minutes=5)
+    _cleanup_cursor()
+    ref.set(
+        {
+            'status': 'completed',
+            'deferred': True,
+            'idle_backlog': dict(
+                mode='title_emoji_full_on_open', opened_at=None, conversation_id=cid, title_attempted=True
+            ),
+        }
+    )
+    try:
+        assert jobs_db.reacquire_deferred_processing(
+            uid, cid, admitted_at=opened_at, idle_first_open=True, firestore_client=client
+        )
+        # The worker renewed once, then crashed before saving enrichment.
+        ref.update({'processing_admitted_at': opened_at + timedelta(minutes=1)})
+        assert reconcile_stale_processing_conversations(firestore_client=client)['completed'] == 1
+        recovered = ref.get().to_dict()
+        assert recovered['status'] == 'completed' and recovered['deferred'] is True
+        assert recovered['idle_backlog']['opened_at'] is None
+        assert recovered['idle_backlog']['title_attempted'] is True
+        assert not jobs_db.reacquire_deferred_processing(uid, cid, firestore_client=client)
+        assert jobs_db.reacquire_deferred_processing(uid, cid, idle_first_open=True, firestore_client=client)
+        reopened = ref.get().to_dict()
+        assert reopened['status'] == 'processing' and reopened['deferred'] is False
+        assert reopened['idle_backlog']['opened_at'] > opened_at
+    finally:
+        ref.delete()
+        _cleanup_cursor()
 
 
 def test_recording_session_creation_and_recovery_sweep_race_is_serializable():

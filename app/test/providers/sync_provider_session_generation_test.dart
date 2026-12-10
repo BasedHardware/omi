@@ -133,7 +133,8 @@ void main() {
     expect(provider.syncState.isIdle, isTrue);
     expect(provider.syncState.hasError, isFalse);
     expect(provider.syncState.isCompleted, isFalse);
-    expect(provider.offlineServerProcessingCounts.total, 0);
+    expect(provider.uploadedWals, isEmpty);
+    expect(provider.offlineServerProcessingSeconds, (doneSeconds: 0, totalSeconds: 0, tracked: false));
   });
 
   test('clearUserData mid-refreshWals discards the hung list', () async {

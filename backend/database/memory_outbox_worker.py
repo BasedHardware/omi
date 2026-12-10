@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow import record_queue_rows
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -265,6 +266,7 @@ def run_canonical_memory_outbox_worker_tick(
             patch={
                 "status": MemoryOutboxStatus.delivered.value,
                 "delivered_at": observed_now,
+                "expires_at": observed_now + timedelta(days=7),
                 "updated_at": observed_now,
                 "settled_reason": outcome.settled_reason,
                 "side_effect_action": outcome.side_effect_action,
@@ -275,6 +277,7 @@ def run_canonical_memory_outbox_worker_tick(
             },
         )
         if not delivered:
+            record_queue_rows("memory_outbox", "noop")
             summary["ack_failed_count"] += 1
             summary["errors"].append(
                 {
@@ -778,6 +781,7 @@ def _settle_failure(
         patch["dead_letter_reason"] = decision.reason
 
     acknowledged = _ack_leased_event(db_client=db_client, lease=lease, patch=patch)
+    record_queue_rows("memory_outbox", "parked" if acknowledged and decision.terminal else "noop")
     if not acknowledged:
         summary["ack_failed_count"] += 1
         summary["errors"].append(
@@ -807,19 +811,20 @@ def _ack_leased_event(
     patch: Dict[str, Any],
 ) -> bool:
     try:
-        return bool(
-            _run_transaction(
-                db_client,
-                _ack_event_transaction,
-                db_client,
-                lease.path,
-                lease.worker_id,
-                lease.lease_epoch,
-                patch,
-            )
+        applied, created_at = _run_transaction(
+            db_client,
+            _ack_event_transaction,
+            db_client,
+            lease.path,
+            lease.worker_id,
+            lease.lease_epoch,
+            patch,
         )
     except Exception:
         return False
+    if applied and patch.get("status") == MemoryOutboxStatus.delivered.value:
+        record_queue_rows("memory_outbox", "done", accepted_at=created_at)
+    return applied
 
 
 def _ack_event_transaction(
@@ -829,20 +834,21 @@ def _ack_event_transaction(
     worker_id: str,
     lease_epoch: int,
     patch: Dict[str, Any],
-) -> bool:
+) -> tuple[bool, datetime | None]:
     ref = db_client.document(path)
     snapshot = ref.get(transaction=transaction)
     if not getattr(snapshot, "exists", False):
-        return False
+        return False, None
     raw = _snapshot_dict(snapshot)
     if (
         _enum_value(raw.get("status")) != MemoryOutboxStatus.processing.value
         or raw.get("lease_owner") != worker_id
         or _safe_nonnegative_int(raw.get("lease_epoch")) != lease_epoch
     ):
-        return False
+        return False, None
     transaction.update(ref, dict(patch))
-    return True
+    # The event ID belongs to one canonical operation. Retries change available_at.
+    return True, getattr(snapshot, "create_time", None)
 
 
 def _run_transaction(db_client: Any, callback: Callable[..., Any], *args: Any) -> Any:

@@ -1,0 +1,764 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/message_event.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/conversations/home/home_live_rows.dart';
+import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/pages/home/widgets/battery_info_widget.dart';
+import 'package:omi/pages/home/widgets/device_glyph.dart';
+import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/home_provider.dart';
+import 'package:omi/pages/episodes/finish_capture.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
+import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/sockets/local_stt_failure.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/device.dart';
+import 'package:omi/utils/enums.dart';
+
+import '../../helpers/sfpro_font_fixtures.dart';
+
+/// SCA-6403: the phone mic's one Start (the sheet behind a disconnected or unpaired device pill), the
+/// pill that stands for it while it records, and the shared Finish, the one operation that stops it. With `--dart-define=PHONE_MIC_RENDER_OUTPUT=<dir>` it also writes
+/// the PNGs used as PR evidence.
+
+/// The header pill's device states: [paired] null for no pendant at all; [connectedDevice] set when
+/// a test brings the pendant back.
+class _FakeDevice extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
+  _FakeDevice({this.paired});
+  final BtDevice? paired;
+  @override
+  BtDevice? connectedDevice;
+  @override
+  BtDevice? get pairedDevice => paired;
+  @override
+  bool isConnecting = false;
+  @override
+  int displayBatteryLevel = -1;
+
+  /// The sheet's Connect: shows as connecting until its attempt ends (two seconds, or [hang] until
+  /// a test completes it).
+  int userReconnects = 0;
+  Completer<void>? hang;
+  @override
+  Future<void> reconnectSavedDeviceFromUser(String trigger) async {
+    userReconnects++;
+    isConnecting = true;
+    notifyListeners();
+    await (hang?.future ?? Future<void>.delayed(const Duration(seconds: 2)));
+    isConnecting = false;
+    notifyListeners();
+  }
+
+  @override
+  bool get isCharging => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Only what the sheet, the pill, the live row and Finish read; the real provider needs the capture stack.
+class _FakeCapture extends ChangeNotifier implements CaptureProvider {
+  @override
+  bool canStartPhoneMic = true;
+  bool _starting = false;
+  @override
+  bool get showPhoneMicStart => _starting || canStartPhoneMic;
+  @override
+  DateTime? liveCaptureStartedAt;
+  @override
+  String? liveCaptureSource;
+  @override
+  RecordingState recordingState = RecordingState.stop;
+  @override
+  bool isPaused = false;
+  @override
+  bool isCallActive = false;
+  @override
+  bool pendantCaptureVerified = false;
+  @override
+  bool pendantCaptureActionRequired = false;
+  @override
+  bool liveWordsShown = false;
+  @override
+  LivePreviewController? livePreview;
+  @override
+  BtDevice? recordingDevice;
+  @override
+  bool transcriptServiceReady = true;
+  @override
+  int segmentsPhotosVersion = 0;
+  @override
+  List<TranscriptSegment> segments = [];
+  @override
+  List<ConversationPhoto> photos = [];
+  @override
+  String? topConversationId;
+  @override
+  Duration? customSttBufferingDuration;
+  @override
+  LocalSttFailure? localSttFailure;
+  @override
+  MessageServiceStatusEvent? terminalTranscriptionFailure;
+  @override
+  String? verifiedLiveServerRecordingId;
+  @override
+  ({String id, DateTime at, int previewWords, int previewSession})? lastServerClose;
+  @override
+  ({DateTime at, int previewWords, int previewSession})? lastClientFinish;
+
+  Completer<void>? startGate;
+  Object? startError;
+  Object? finishError;
+  InProgressProcessOutcome? finishAnswer;
+  String? finishedLiveId;
+  int starts = 0;
+  int stops = 0;
+  int finishes = 0;
+
+  @override
+  Future<void> startPhoneMic() async {
+    starts++;
+    _starting = true;
+    canStartPhoneMic = false;
+    notifyListeners();
+    final gate = startGate;
+    try {
+      if (gate != null) await gate.future;
+      if (startError != null) {
+        canStartPhoneMic = true;
+        throw startError!;
+      }
+    } finally {
+      _starting = false;
+    }
+    liveCaptureSource = 'phone';
+    recordingState = RecordingState.record;
+    notifyListeners();
+  }
+
+  /// UI never stops the phone on its own: the Finish does (SCA-6403). Counted so tests can say so.
+  @override
+  Future<void> stopPhoneMic() async => stops++;
+
+  @override
+  void Function(bool)? beginHomeRowEndTap({String? conversationId}) => null;
+  @override
+  void noteClientFinish() {}
+  @override
+  bool hasClosedServerRecording(String id) => false;
+  @override
+  Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
+    finishes++;
+    finishedLiveId = liveConversationId;
+    // The real Finish stops the phone and seals its tail whatever the server answers.
+    if (liveCaptureSource == 'phone') liveCaptureSource = null;
+    if (finishError != null) throw finishError!;
+    return finishAnswer ?? (throw FinishMadeNoRequest());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<void> _loadFonts() async {
+  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+  for (final family in manifest) {
+    final loader = FontLoader(family['family'] as String);
+    for (final font in family['fonts'] as List) {
+      loader.addFont(rootBundle.load(font['asset'] as String));
+    }
+    await loader.load();
+  }
+  for (final family in [
+    '.SF UI Text',
+    '.SF UI Display',
+    '.SF Pro Text',
+    '.SF Pro Display',
+    'SF Pro Display',
+    'CupertinoSystemText',
+    'CupertinoSystemDisplay',
+    'FlutterTest',
+    'Roboto'
+  ]) {
+    final loader = FontLoader(family);
+    for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
+      loader.addFont(sfProFont('SFPRODISPLAY$font.OTF'));
+    }
+    await loader.load();
+  }
+}
+
+/// The test engine has no system font: text with no family (the toast) names SF Pro here.
+ThemeData _evidenceTheme([Brightness brightness = Brightness.dark]) {
+  final theme = buildOmiTheme(brightness: brightness);
+  final toast = theme.snackBarTheme.contentTextStyle ?? theme.textTheme.bodyMedium ?? const TextStyle();
+  return theme.copyWith(
+    snackBarTheme: theme.snackBarTheme.copyWith(
+      contentTextStyle: toast.copyWith(fontFamily: 'SF Pro Display', color: toast.color ?? Colors.white),
+    ),
+  );
+}
+
+TranscriptSegment _segment() => TranscriptSegment(
+      id: 's1',
+      text: 'Synthetic words for the test.',
+      speaker: 'SPEAKER_00',
+      isUser: true,
+      personId: null,
+      start: 0,
+      end: 2,
+      translations: [],
+    );
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(_loadFonts);
+  const output = String.fromEnvironment('PHONE_MIC_RENDER_OUTPUT');
+  final boundary = GlobalKey();
+
+  Future<void> shoot(WidgetTester tester, String name) async {
+    expect(tester.takeException(), isNull, reason: '$name rendered with an exception');
+    if (output.isNotEmpty) {
+      await tester.runAsync(() async {
+        final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await render.toImage(pixelRatio: 3);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        await Directory(output).create(recursive: true);
+        await File('$output/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
+      });
+    }
+  }
+
+  /// A bare test page; the Finish tests mount only a context.
+  Future<void> pump(WidgetTester tester, _FakeCapture capture, {required Widget body}) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    tester.view.physicalSize = const Size(393, 240);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    await tester.pumpWidget(ChangeNotifierProvider<CaptureProvider>.value(
+      value: capture,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: body),
+      ),
+    ));
+    await tester.pump();
+  }
+
+  /// Home's header as the app draws it (the device pill on the left), above the live row Home
+  /// shows while the phone records. [paired] null is a user with no pendant.
+  Future<void> pumpHeader(WidgetTester tester, _FakeCapture capture,
+      {BtDevice? paired, double height = 520, Brightness brightness = Brightness.dark}) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    tester.view.physicalSize = Size(393, height);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    OmiColors.active = OmiColors.forBrightness(brightness);
+    addTearDown(() => OmiColors.active = OmiColors.forBrightness(Brightness.dark));
+    await tester.pumpWidget(RepaintBoundary(
+      key: boundary,
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+          ChangeNotifierProvider<DeviceProvider>.value(value: _FakeDevice(paired: paired)),
+          ChangeNotifierProvider(create: (_) => HomeProvider()),
+        ],
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: _evidenceTheme(brightness),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            backgroundColor: OmiColors.surface0,
+            appBar: AppBar(
+              backgroundColor: OmiColors.surface0,
+              automaticallyImplyLeading: false,
+              // The test engine has no system font; the pill's unnamed family resolves to SF Pro here.
+              title: const DefaultTextStyle(
+                style: TextStyle(fontFamily: 'SF Pro Display'),
+                child: Align(alignment: Alignment.centerLeft, child: BatteryInfoWidget()),
+              ),
+            ),
+            body: ListenableBuilder(
+              listenable: capture,
+              builder: (context, _) => Column(children: [
+                if (capture.liveCaptureSource != null) const HomeLiveRowView(row: HomeLiveRow(HomeLiveKind.capture)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    // Asset images decode off the fake clock: load the pendant glyph before any screenshot.
+    {
+      final glyph = AssetImage(paired != null
+          ? DeviceUtils.getDeviceImagePath(
+              deviceType: paired.type, modelNumber: paired.modelNumber, deviceName: paired.name)
+          : Assets.images.logoTransparent.path);
+      await tester.runAsync(() => precacheImage(glyph, tester.element(find.byType(BatteryInfoWidget))));
+      await tester.pump();
+    }
+  }
+
+  final omi = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  final pill = find.byType(BatteryInfoWidget);
+  final sheet = find.byKey(const Key('phone_mic_sheet'));
+  final record = find.byKey(const Key('phone_mic_sheet_start'));
+
+  Future<void> openSheet(WidgetTester tester) async {
+    await tester.tap(pill);
+    await tester.pumpAndSettle();
+  }
+
+  _FakeDevice device(WidgetTester tester) => tester.element(pill).read<DeviceProvider>() as _FakeDevice;
+  final connect = find.byKey(const Key('phone_mic_sheet_reconnect'));
+  final title = find.byKey(const Key('phone_mic_sheet_title'));
+  final status = find.byKey(const Key('phone_mic_sheet_status'));
+  String textOf(WidgetTester tester, Finder f) => tester.widget<Text>(f).data!;
+  bool glyphAway(WidgetTester tester, Finder within) =>
+      tester.widget<DeviceGlyph>(find.descendant(of: within, matching: find.byType(DeviceGlyph))).away;
+
+  /// The sheet's spinners never settle: tap, then wait out the sheet's arrival.
+  Future<void> openBusySheet(WidgetTester tester) async {
+    await tester.tap(pill);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+
+  group('The header pill', () {
+    testWidgets('away: the greyed pendant and "Not connected", no slash and no ring', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi);
+      expect(find.descendant(of: pill, matching: find.text('Not connected')), findsOneWidget);
+      expect(find.text('Disconnected'), findsNothing);
+      expect(glyphAway(tester, pill), isTrue);
+      expect(find.descendant(of: pill, matching: find.byType(OmiActivityRing)), findsNothing);
+      expect(find.descendant(of: pill, matching: find.byType(CustomPaint)), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('connected: full colour and the battery, no ring around the pendant', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi);
+      device(tester)
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('82%')), findsOneWidget);
+      expect(glyphAway(tester, pill), isFalse);
+      expect(find.descendant(of: pill, matching: find.byType(OmiActivityRing)), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('every pill state stays one line at the largest text size', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi);
+      tester.platformDispatcher.textScaleFactorTestValue = 3.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      void oneLine(String state) {
+        expect(tester.takeException(), isNull, reason: state);
+        final texts = tester.widgetList<Text>(find.descendant(of: pill, matching: find.byType(Text)));
+        expect(texts, isNotEmpty, reason: state);
+        for (final text in texts) {
+          expect(text.maxLines, 1, reason: '$state: "${text.data}"');
+          expect(text.softWrap, isFalse, reason: '$state: "${text.data}"');
+        }
+        // 36pt pill inside a 44pt target: never taller, so never two rows.
+        expect(tester.getSize(pill).height, lessThanOrEqualTo(44), reason: state);
+      }
+
+      await tester.pump();
+      oneLine('away');
+      device(tester)
+        ..isConnecting = true
+        ..notifyListeners();
+      await tester.pump();
+      oneLine('connecting');
+      device(tester)
+        ..isConnecting = false
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      oneLine('connected');
+      device(tester)
+        ..connectedDevice = null
+        ..notifyListeners();
+      capture
+        ..liveCaptureSource = 'phone'
+        ..recordingState = RecordingState.record
+        ..liveCaptureStartedAt = DateTime.now().subtract(const Duration(minutes: 12))
+        ..notifyListeners();
+      await tester.pump();
+      oneLine('phone recording');
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  group('Start: the device pill\'s sheet', () {
+    tearDown(() => LiveRunningLength.now = () => DateTime.now());
+
+    testWidgets('a disconnected pendant opens the device card: image, name, one status, Connect, then the phone',
+        (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi, height: 620);
+      // Home itself offers nothing: the pill is the one way in.
+      expect(find.text('Record with Phone Mic'), findsNothing);
+      await openSheet(tester);
+      expect(sheet, findsOneWidget);
+      expect(find.text('Device Not Connected'), findsNothing);
+      expect(textOf(tester, title), 'Omi');
+      expect(textOf(tester, status), 'Not connected');
+      expect(glyphAway(tester, sheet), isTrue);
+      expect(find.descendant(of: connect, matching: find.text('Connect')), findsOneWidget);
+      expect(find.descendant(of: record, matching: find.text('Record with Phone Mic')), findsOneWidget);
+      // The phone is the quiet line under Connect, and nothing spins around the pendant.
+      expect(tester.getTopLeft(connect).dy, lessThan(tester.getTopLeft(record).dy));
+      expect(find.descendant(of: sheet, matching: find.byType(OmiActivityRing)), findsNothing);
+      await shoot(tester, '001-mobile-ios-disconnected-pill-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the status says since when, from the moment the app saw the link drop', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await SharedPreferencesUtil().saveString('uid', 'u1');
+      PendantAbsence.instance.observeAbsence('u1');
+      await openSheet(tester);
+      expect(textOf(tester, status), startsWith('Not connected since '));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('Connect waits on itself, then the image fills and the sheet closes when the pendant is back',
+        (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(textOf(tester, status), 'Connecting…');
+      expect(find.descendant(of: connect, matching: find.byType(OmiSpinner)), findsOneWidget);
+      expect(sheet, findsOneWidget);
+      // The pill under the sheet says the same thing.
+      expect(device(tester).userReconnects, 1);
+      expect(find.descendant(of: pill, matching: find.text('Connecting…')), findsOneWidget);
+      // Let the spinner draw its arc before the evidence frame.
+      await tester.pump(const Duration(milliseconds: 350));
+      await shoot(tester, '006-mobile-ios-reconnecting-phone-mic-sheet');
+
+      device(tester)
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      expect(glyphAway(tester, sheet), isFalse);
+      await tester.pump(const Duration(milliseconds: 300));
+      await shoot(tester, '008-mobile-ios-back-phone-mic-sheet');
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      await tester.pump(PhoneMicSheet.minimumWait);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('an attempt that ends without the pendant says it is not nearby, with Try Again', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      expect(textOf(tester, title), "Omi isn't nearby");
+      expect(textOf(tester, status), "Bring it close, or check that it's charged");
+      expect(find.descendant(of: connect, matching: find.text('Try Again')), findsOneWidget);
+      expect(record, findsOneWidget);
+      await shoot(tester, '009-mobile-ios-not-nearby-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('an attempt still running past the deadline ends the card in Try Again, which joins it',
+        (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      device(tester).hang = Completer<void>();
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      await tester.pump(PhoneMicSheet.attemptTimeout);
+      await tester.pumpAndSettle();
+      // The transport is still trying (the pill says so), but the card has given its verdict.
+      expect(device(tester).isConnecting, isTrue);
+      expect(textOf(tester, title), "Omi isn't nearby");
+      expect(find.descendant(of: connect, matching: find.text('Try Again')), findsOneWidget);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(textOf(tester, status), 'Connecting…');
+      expect(device(tester).userReconnects, 2);
+      device(tester).hang!.complete();
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the pendant reads its status to a screen reader, and opens Device Settings', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      await openSheet(tester);
+      expect(find.semantics.byLabel('Omi, Not connected, Device Settings'), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a reconnect the app runs on its own shows as Connecting, and Connect returns when it ends',
+        (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620);
+      device(tester)
+        ..isConnecting = true
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('Connecting…')), findsOneWidget);
+      await openBusySheet(tester);
+      expect(textOf(tester, status), 'Connecting…');
+      expect(find.descendant(of: connect, matching: find.byType(OmiSpinner)), findsOneWidget);
+      device(tester)
+        ..isConnecting = false
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(textOf(tester, status), 'Not connected');
+      expect(find.descendant(of: connect, matching: find.text('Connect')), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the sheet reads the same in light mode', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, height: 620, brightness: Brightness.light);
+      await openSheet(tester);
+      expect(sheet, findsOneWidget);
+      await shoot(tester, '007-mobile-ios-light-disconnected-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('with no pendant at all, Connect opens Record with Phone Mic, then Connect Device', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture);
+      expect(find.text('Connect'), findsOneWidget);
+      await openSheet(tester);
+      expect(record, findsOneWidget);
+      expect(find.byKey(const Key('phone_mic_sheet_connect')), findsOneWidget);
+      expect(connect, findsNothing);
+      expect(find.byKey(const Key('phone_mic_sheet_settings')), findsNothing);
+      expect(tester.getTopLeft(record).dy,
+          lessThan(tester.getTopLeft(find.byKey(const Key('phone_mic_sheet_connect'))).dy));
+      await shoot(tester, '002-mobile-ios-no-device-pill-phone-mic-sheet');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the sheet is offered only while the capture layer says the phone may start', (tester) async {
+      final capture = _FakeCapture()..canStartPhoneMic = false;
+      late BuildContext ctx;
+      await pump(tester, capture, body: Builder(builder: (context) {
+        ctx = context;
+        return const SizedBox.shrink();
+      }));
+      // Kill switch, call or another owner: the pill goes to the device page as it always did.
+      expect(phoneMicSheetAvailable(ctx), isFalse);
+      capture
+        ..canStartPhoneMic = true
+        ..notifyListeners();
+      expect(phoneMicSheetAvailable(ctx), isTrue);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('Record starts once, closes the sheet, and the pill becomes Phone with its running length',
+        (tester) async {
+      final start = DateTime(2026, 12, 3, 9, 41);
+      LiveRunningLength.now = () => start.add(const Duration(seconds: 42));
+      final capture = _FakeCapture()
+        ..startGate = Completer<void>()
+        ..liveCaptureStartedAt = start;
+      await pumpHeader(tester, capture, paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(record);
+      await tester.pump();
+      // A second tap while starting does nothing; the button shows its wait.
+      expect(find.descendant(of: record, matching: find.byType(OmiSpinner)), findsOneWidget);
+      await tester.tap(record, warnIfMissed: false);
+      await tester.pump();
+      expect(capture.starts, 1);
+      expect(sheet, findsOneWidget);
+
+      capture.startGate!.complete();
+      // The live row breathes, so nothing settles: wait out the sheet's close instead.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(sheet, findsNothing);
+      expect(find.byKey(const Key('phone_mic_recording_pill')), findsOneWidget);
+      expect(find.text('Not connected'), findsNothing);
+      expect(find.text('Phone'), findsWidgets);
+      expect(find.text('0:42'), findsOneWidget);
+      expect(find.semantics.byLabel('Listening, Phone'), findsOneWidget);
+      expect(find.byKey(const Key('home_live_row')), findsOneWidget);
+      // Evidence: just the header and the live row under it.
+      tester.view.physicalSize = const Size(393, 200);
+      await tester.pump();
+      await shoot(tester, '003-mobile-ios-phone-mic-recording-pill');
+
+      // Paused: the same pill, its dot grey.
+      capture
+        ..isPaused = true
+        ..notifyListeners();
+      await tester.pump();
+      final dot = tester.widget<Icon>(
+          find.descendant(of: find.byKey(const Key('phone_mic_recording_pill')), matching: find.byType(Icon)));
+      expect(dot.color, OmiColors.textTertiary);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the sheet withdraws Record when the capture layer withdraws the phone', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, paired: omi, height: 620);
+      await openSheet(tester);
+      expect(record, findsOneWidget);
+      capture
+        ..canStartPhoneMic = false
+        ..notifyListeners();
+      await tester.pump();
+      expect(record, findsNothing);
+      expect(connect, findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a Start that fails closes the sheet and says so with Try Again, which starts again', (tester) async {
+      final capture = _FakeCapture()..startError = StateError('mic failed');
+      await pumpHeader(tester, capture, paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(find.textContaining('Something went wrong'), findsOneWidget);
+      expect(find.text('Try Again'), findsOneWidget);
+      await shoot(tester, '004-mobile-ios-phone-mic-start-failed');
+
+      capture.startError = null;
+      await tester.tap(find.text('Try Again'));
+      await tester.pump();
+      await tester.pump();
+      expect(capture.starts, 2);
+      expect(find.byKey(const Key('phone_mic_recording_pill')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a denied microphone says so with Open Settings, not Try Again', (tester) async {
+      final capture = _FakeCapture()..startError = const MicrophonePermissionDenied();
+      await pumpHeader(tester, capture, paired: omi, height: 620);
+      await openSheet(tester);
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(find.text('Allow the microphone to record.'), findsOneWidget);
+      expect(find.text('Open Settings'), findsOneWidget);
+      expect(find.text('Try Again'), findsNothing);
+      await shoot(tester, '005-mobile-ios-phone-mic-permission-denied');
+      await tester.pump(const Duration(seconds: 10));
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  group('Finish is the phone mic\'s one stop', () {
+    Future<FinishOutcome> finish(WidgetTester tester, _FakeCapture capture) async {
+      late BuildContext ctx;
+      await pump(tester, capture, body: Builder(builder: (context) {
+        ctx = context;
+        return const SizedBox.shrink();
+      }));
+      FinishOutcome? outcome;
+      unawaited(finishLiveCapture(ctx, capture).then((o) => outcome = o));
+      await tester.pump();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+      return outcome!;
+    }
+
+    testWidgets('a phone-mic Finish with zero words still sends the Finish, once', (tester) async {
+      final capture = _FakeCapture()
+        ..liveCaptureSource = 'phone'
+        ..canStartPhoneMic = false;
+      final outcome = await finish(tester, capture);
+      // No request made: saved for later, as the existing contract says.
+      expect(outcome, isA<FinishSavedForLater>());
+      expect(capture.finishes, 1);
+      expect(capture.stops, 0);
+      expect(capture.liveCaptureSource, isNull);
+    });
+
+    testWidgets('a failed phone-mic Finish reports failed and never stops the phone a second way', (tester) async {
+      final capture = _FakeCapture()
+        ..liveCaptureSource = 'phone'
+        ..segments = [_segment()]
+        ..finishError = const MicrophoneCustodyUnconfirmed('failed to persist audio');
+      final outcome = await finish(tester, capture);
+      expect((outcome as FinishFailed).reason, FinishFailure.custodyUnconfirmed);
+      expect(capture.finishes, 1);
+      expect(capture.stops, 0);
+      expect(capture.starts, 0);
+    });
+
+    testWidgets('a pendant Finish with nothing heard is unchanged: no request, nothing new', (tester) async {
+      final capture = _FakeCapture()..liveCaptureSource = 'omi';
+      final outcome = await finish(tester, capture);
+      expect(outcome, isA<FinishNothingNew>());
+      expect(capture.finishes, 0);
+      expect(capture.stops, 0);
+    });
+
+    test('detail End on a phone capture is one Finish that names the conversation', () async {
+      final capture = _FakeCapture()
+        ..liveCaptureSource = 'phone'
+        ..finishAnswer = const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
+      final outcome = await finishPhoneCapture(capture, liveConversationId: 'live-1');
+      expect(outcome, isA<FinishNothingNew>());
+      expect(capture.finishes, 1);
+      expect(capture.finishedLiveId, 'live-1');
+      expect(capture.stops, 0);
+    });
+
+    test('detail End: no request is saved for later, a failure is failed', () async {
+      final saved = _FakeCapture()..liveCaptureSource = 'phone';
+      expect(await finishPhoneCapture(saved, liveConversationId: 'live-1'), isA<FinishSavedForLater>());
+      final failed = _FakeCapture()
+        ..liveCaptureSource = 'phone'
+        ..finishError = const MicrophoneCustodyUnconfirmed('failed to persist audio');
+      final outcome = await finishPhoneCapture(failed, liveConversationId: 'live-1');
+      expect((outcome as FinishFailed).reason, FinishFailure.custodyUnconfirmed);
+      expect(failed.finishes, 1);
+      expect(failed.starts, 0);
+    });
+  });
+}

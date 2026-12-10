@@ -130,6 +130,7 @@ def test_every_serving_read_is_in_the_executable_parity_census():
         'quarantine_fenced',
         'cancel_fenced_recovery',
         'defer_privacy_blocked_record',
+        'defer_privacy_blocked_overflow',
     }
     assert STORE_QUERIES == _public(firestore_store.FirestoreStore) - mutations - {'client'}
     assert TRANSACTION_QUERIES == _public(firestore_store.FirestoreTransaction) - {

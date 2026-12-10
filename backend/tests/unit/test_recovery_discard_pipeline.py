@@ -22,6 +22,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
 )
 from utils import encryption
 from utils.conversations import finalizer, lifecycle, transcribing_hold
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import raw_transcript_bytes
 from utils.conversations.terminal_relevance import valid_decision
 
@@ -89,7 +90,7 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(pc.redis_db, 'get_user_preferred_app', lambda uid: None)
     monkeypatch.setattr(pc, 'conversation_known_spellings', lambda *_: '')
     monkeypatch.setattr(pc, 'has_structural_wake_word_marker', lambda text: False)
-    monkeypatch.setattr(pc, '_calendar_overlap_retains_conversation', lambda *args: False)
+    monkeypatch.setattr(pc, 'calendar_overlap_retains_conversation', lambda *args: False)
     monkeypatch.setattr(pc, 'conversation_transcripts_for_llm', lambda *args: ('', '', {}))
     # Restored rows may attempt structuring; a minimum must still terminalize
     # visibly, rather than persisting an incoherent discard/keep combination.
@@ -545,6 +546,26 @@ def test_decode_status_is_opt_in_and_not_written(pipeline):
     assert checked['_recovery_transcript_decoded'] is True
     assert checked['transcript_segments'] == []
     assert '_recovery_transcript_decoded' not in pipeline.store.rows[CONVERSATION_PATH]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('sealed_native', [False, True], ids=['ordinary', 'sealed-native'])
+async def test_capture_end_strictly_decodes_only_sealed_native_candidates(pipeline, monkeypatch, sealed_native):
+    _seed(
+        pipeline,
+        record_lane_owner='batch_live_v1' if sealed_native else None,
+        record_audio_closed=sealed_native,
+        private_cloud_sync_enabled=True,
+    )
+    monkeypatch.setattr(finalizer, 'reserve_recording', lambda *_: None)
+
+    disposition, data, conversation = await finalizer._load_admitted_conversation(
+        UID, CID, JOB, 1, 1, ProcessingTrigger.CAPTURE_END
+    )
+
+    assert disposition is None
+    assert conversation.transcript_segments == []
+    assert data.get('_recovery_transcript_decoded') is (True if sealed_native else None)
 
 
 @pytest.mark.asyncio

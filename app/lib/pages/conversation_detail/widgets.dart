@@ -31,6 +31,8 @@ import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/omi_map_preview.dart';
 import 'maps_util.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 /// The detail page's length label: the same rule and format as the conversation list row
 /// ([ServerConversation.getDurationInSeconds], [OmiDuration.compact]), so both always agree.
@@ -573,17 +575,15 @@ class GetAppsWidgets extends StatelessWidget {
               // until then this month's minutes can process this conversation now (§4, by conversation).
               final capturedAt = conversation.startedAt ?? conversation.createdAt;
               final started = heldFreeProcessingStarted(capturedAt, clock.now());
-              final date = heldFreeDateLabel(OmiDateFormat.of(context).localeName, heldFreeProcessingDate(capturedAt));
               if (!started && usage != null && usage.hasAllowanceLeft) {
-                // The body offers "…or upgrade": a free plan that can see plans gets the button.
                 final plan = usage.subscription?.subscription.plan;
                 final canUpgrade = upgradeMinutes != null ||
                     (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
                 return SliverToBoxAdapter(
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: l.summaryTranscriptionPendingTitle,
-                    body: l.heldConversationBody(date),
+                    title: l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
                     actionLabel: l.processNow,
                     onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
                     secondaryLabel: canUpgrade ? l.upgrade : null,
@@ -591,13 +591,19 @@ class GetAppsWidgets extends StatelessWidget {
                   ),
                 );
               }
+              final offersUpgrade = !started && upgradeMinutes != null;
               return SliverToBoxAdapter(
-                child: _SummaryWaitingNotice(
-                  key: const Key('conversation_detail_held_recording'),
-                  title: l.summaryTranscriptionPendingTitle,
-                  body: started ? l.cloudHeldAudioProcessing : l.cloudHeldAudioStatus(date),
-                  actionLabel: started || upgradeMinutes == null ? null : l.upgrade,
-                  onAction: started || upgradeMinutes == null ? null : upgrade,
+                child: AllowanceBlockObservation(
+                  key: ValueKey(conversation.id),
+                  subscription: offersUpgrade ? usage?.subscription : null,
+                  source: AllowanceBlockShownSource.heldRecordingDetail,
+                  child: _SummaryWaitingNotice(
+                    key: const Key('conversation_detail_held_recording'),
+                    title: started ? l.cloudHeldAudioProcessing : l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
+                    actionLabel: offersUpgrade ? l.heldAudioUpgradeToProcess : null,
+                    onAction: offersUpgrade ? upgrade : null,
+                  ),
                 ),
               );
             }

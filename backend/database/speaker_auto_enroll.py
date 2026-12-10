@@ -5,14 +5,23 @@ import logging
 from typing import Any
 from uuid import uuid4
 
+from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.batch_go_privacy import (
+    in_privacy_scope,
+    legacy_projection_enabled,
+    project_legacy_authority,
+    push_owner_privacy,
+)
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.batch_account_authority_schema import ACCOUNT_FIELD_GROUPS, SPEAKER_PRIVACY_VERSION, USER_COLLECTION
 from database.people_generation import bump_people_generation
 from database._client import get_firestore_client
 from database import _client, speaker_profile_authority, recurring_voices, transcript_pointer
 from database.legal_holds import external_write_fence
+from utils.observability.fallback import record_fallback
 from utils.speakers import auto_enroll as policy
 from utils.stt.voiceprints import usable_person_voiceprint
 
@@ -205,6 +214,7 @@ def update_privacy(uid: str, updates: dict, *, firestore_client: Any = None, ope
         client = _client.get_data_plane_firestore_client() if enabled else get_firestore_client()
     stable_id = operation_id or uuid4().hex
     user = client.collection('users').document(uid)
+    changes_cloud_sync = 'private_cloud_sync_enabled' in updates
 
     @firestore.transactional
     def commit(transaction):
@@ -244,6 +254,12 @@ def update_privacy(uid: str, updates: dict, *, firestore_client: Any = None, ope
                 )
                 if not result.applied:
                     return not policy.retained(owner) and recurring_voices.INDEX in owner
+            elif (
+                changes_cloud_sync
+                and legacy_projection_enabled()
+                and in_privacy_scope(uid, client=client, transaction=transaction)
+            ):
+                project_legacy_authority(transaction, client, user, owner, patch, None if owner else False)
             if recurring is not None and owner:
                 recurring_voices.write_profiles(transaction, user, owner, recurring)
             for ref in people:
@@ -258,7 +274,10 @@ def update_privacy(uid: str, updates: dict, *, firestore_client: Any = None, ope
                     transaction.set(user, patch)
             return not policy.retained(following) and recurring_voices.INDEX in owner
 
-    if _client.run_transactional(client, commit):
+    scrub = _client.run_transactional(client, commit)
+    if changes_cloud_sync:
+        push_owner_privacy(client, uid)
+    if scrub:
         from database.recurring_voice_privacy import scrub_transcripts
 
         scrub_transcripts(uid, firestore_client=client)
@@ -271,11 +290,15 @@ def retract_conversation(uid: str, conversation_id: str, *, firestore_client: An
     source = user.collection('conversations').document(conversation_id)
 
     @firestore.transactional
-    def commit(transaction):
+    def commit(transaction, *, use_tombstone: bool = False) -> bool:
         with external_write_fence(uid, transaction=transaction, firestore_client=client):
             row = source.get(transaction=transaction).to_dict()
             if not row:
-                return
+                return True
+            if use_tombstone:
+                tombstone = user.collection('deleted_conversations').document(conversation_id)
+                if not tombstone.get(transaction=transaction).exists:
+                    return False
             owner_snapshot = user.get(transaction=transaction)
             owner = owner_snapshot.to_dict() or {}
             source_ids = {conversation_id, *(row.get('sync_merged_from') or [])}
@@ -301,10 +324,29 @@ def retract_conversation(uid: str, conversation_id: str, *, firestore_client: An
                 transaction.update(
                     user, policy.authority_after(owner, {ref.id: change[policy.POOL_FIELD] for ref, change in changes})
                 )
-            # Even a source without published contributions must fence in-flight work.
-            transaction.update(source, {'deleted': True, OWNER_INDEX: []})
+            # Publication also reads the tombstone in its transaction. When that
+            # fence already exists, the size recovery can leave the source for
+            # the hard-delete cascade without rewriting it here.
+            if not use_tombstone:
+                transaction.update(source, {'deleted': True, OWNER_INDEX: []})
+            return True
 
-    _client.run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
+        try:
+            _client.run_transactional(client, commit)
+        except InvalidArgument as error:
+            if not _client.is_document_size_limit_error(error):
+                raise
+            if not _client.run_transactional(client, commit, use_tombstone=True):
+                raise
+            record_fallback(
+                component='speaker_learning',
+                from_mode='source_update',
+                to_mode='deletion_tombstone',
+                reason='document_size_limit',
+                outcome='recovered',
+                log=logger,
+            )
 
 
 def revoke_person(uid: str, person_id: str, *, firestore_client: Any = None) -> None:

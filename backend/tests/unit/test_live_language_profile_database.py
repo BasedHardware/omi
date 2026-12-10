@@ -46,3 +46,19 @@ def test_read_returns_only_valid_counts():
     reference = SimpleNamespace(get=lambda *_: snapshot)
     client = SimpleNamespace(collection=lambda *_: SimpleNamespace(document=lambda *_: reference))
     assert get_live_language_sessions('u', firestore_client=client) == [{'pt': 7}, {'en': 3}]
+
+
+def test_old_and_new_field_writers_are_isolated():
+    from database.live_language_profile import _CACHE
+
+    legacy = 'live_stt_language_sessions'
+    assert _CACHE.version == 2
+    row = {legacy: [{'ja': 33}]}
+    snapshot = SimpleNamespace(exists=True, to_dict=lambda: row.copy())
+    ref = SimpleNamespace(get=lambda *args, **kwargs: snapshot)
+    client = SimpleNamespace(collection=lambda *_: SimpleNamespace(document=lambda *_: ref))
+    transaction = SimpleNamespace(update=lambda _, changes: row.update(changes))
+    assert get_live_language_sessions('u', firestore_client=client) == []
+    assert _append_transaction.to_wrap(transaction, ref, {'en': 12})
+    row[legacy].append({'ja': 33})
+    assert get_live_language_sessions('u', firestore_client=client) == [{'en': 12}]

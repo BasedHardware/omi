@@ -1,3 +1,4 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -420,7 +421,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           key: const Key('firmware_update_contact_support'),
           label: context.l10n.contactSupportAction,
           expand: true,
-          onPressed: () => IntercomManager.instance.intercom.displayMessenger(),
+          onPressed: () => openSupportMessenger(context),
         ),
       ],
     );
@@ -498,10 +499,13 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       !canStartFirmwareUpdate(batteryLevel: provider.batteryLevel, isCharging: provider.isCharging);
 
   String? _batteryWarning() {
-    final (batteryLevel, isCharging) = context.select<DeviceProvider, (int, bool)>(
-      (provider) => (provider.batteryLevel, provider.isCharging),
+    final (batteryLevel, isCharging, readingHidden) = context.select<DeviceProvider, (int, bool, bool)>(
+      (provider) => (provider.batteryLevel, provider.isCharging, provider.batteryHideReason != null),
     );
     if (canStartFirmwareUpdate(batteryLevel: batteryLevel, isCharging: isCharging)) return null;
+    // The gate keeps the raw reading (a real near-empty pendant must not start an update), but a
+    // number the rest of the app withholds as unbelievable is not quoted back here.
+    if (readingHidden) return context.l10n.firmwareBatteryNeedsCharger;
     return batteryLevel < 0
         ? context.l10n.firmwareBatteryUnavailable
         : context.l10n.firmwareBatteryTooLow(batteryLevel);
