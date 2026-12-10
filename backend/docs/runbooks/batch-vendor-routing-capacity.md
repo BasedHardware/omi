@@ -410,6 +410,11 @@ reads saturated from a 10-minute backlog and stops below 5 minutes.
   writes the provider route admission-time vendor starts wrote
   (`provider_reason` none or byok), bumps the owner revision and arms the
   provider-stt outbox row.
+  It also writes the merge class provider admission writes for the same
+  upload (`fresh_capture` within a day of capture, with `late_upload` past
+  ten minutes), because the ordered merge holds a provider row that is not
+  fresh. A unit that would not be fresh on the vendor route does not move
+  while that hold applies: it loses its stamp and stays on the GPU.
 - **Pacing.** At most one pass every 5 s fleet-wide (Redis token), triggered by
   every provider-stt delivery and by the `enrichment-maintenance` sweep (every
   2 min, the bootstrap). A pass reads 3 indexed queries of at most 40 rows when

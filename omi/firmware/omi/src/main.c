@@ -1,15 +1,16 @@
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/shell/shell.h>
 
+#include "battery.h"
 #include "lib/core/button.h"
 #include "lib/core/codec.h"
 #include "lib/core/config.h"
 #include "lib/core/feedback.h"
 #include "lib/core/haptic.h"
 #include "lib/core/led.h"
-#include "lib/core/lib/battery/battery.h"
 #include "lib/core/mic.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
 #include "lib/core/monitor.h"
@@ -40,7 +41,6 @@ LOG_MODULE_REGISTER(main, CONFIG_LOG_DEFAULT_LEVEL);
 extern uint8_t battery_percentage;
 #endif
 bool is_connected = false;
-bool is_charging = false;
 bool is_off = false;
 bool blink_toggle = false;
 
@@ -80,10 +80,15 @@ void set_led_state()
         return;
     }
 
+    bool charging_light = false;
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    charging_light = battery_charging_active() || battery_charge_complete();
+#endif
+
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     // If RTC not synced, blink red to warn user to connect phone app
     if (!rtc_is_valid()) {
-        set_led_green(is_charging);
+        set_led_green(charging_light);
         set_led_blue(!blink_toggle && is_connected);
         set_led_red(blink_toggle);
         blink_toggle = !blink_toggle;
@@ -95,7 +100,7 @@ void set_led_state()
     bool blue = false;
     bool red = false;
 
-    if (is_charging) {
+    if (charging_light) {
 #ifdef CONFIG_OMI_ENABLE_BATTERY
         // Solid green if battery is full (>= BATTERY_FULL_THRESHOLD_PERCENT)
         if (battery_percentage >= BATTERY_FULL_THRESHOLD_PERCENT) {
@@ -157,6 +162,30 @@ int main(void)
         safe_mode_run();
         return 0;
     }
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    ret = battery_init();
+    if (ret) {
+        LOG_ERR("Battery init failed (%d)", ret);
+        return ret;
+    }
+    if (battery_boot_critical()) {
+        printk("Critical battery at startup; entering System OFF\n");
+        /* GPIO-only shutdown. No app services, sensor I2C, NVS or haptic. */
+        battery_prepare_system_off();
+        app_sd_power_off_electrical();
+        lsm6dsl_power_off();
+        const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_NODELABEL(usr_btn), gpios);
+        (void) gpio_pin_configure_dt(&button, GPIO_INPUT);
+        /* A held wake button arms on release. If arming fails, keep the
+         * loads quiet and retry; the dock remains able to charge the cell. */
+        for (;;) {
+            watchdog_feed();
+            (void) dock_wake_enter_system_off(gpio_pin_get_dt(&button) > 0);
+            k_msleep(100);
+        }
+    }
+    LOG_INF("Battery initialized");
+#endif
     int setting_ret = app_settings_init();
     safe_mode_settings_ready(setting_ret);
     if (!setting_ret) {
@@ -234,24 +263,6 @@ int main(void)
         error_settings();
         app_settings_save_dim_ratio(30);
     }
-
-    // Initialize battery
-#ifdef CONFIG_OMI_ENABLE_BATTERY
-    ret = battery_init();
-    if (ret) {
-        LOG_ERR("Battery init failed (err %d)", ret);
-        error_battery_init();
-        return ret;
-    }
-
-    ret = battery_charge_start();
-    if (ret) {
-        LOG_ERR("Battery failed to start (err %d)", ret);
-        error_battery_charge();
-        return ret;
-    }
-    LOG_INF("Battery initialized");
-#endif
 
     // Initialize button
 #ifdef CONFIG_OMI_ENABLE_BUTTON

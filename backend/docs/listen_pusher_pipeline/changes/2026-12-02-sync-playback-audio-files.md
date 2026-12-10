@@ -25,7 +25,7 @@ that file. A chunk group that grows under a later part gets a new file id, and w
 play twice.
 
 **Consequence.** A sync recording that carries `audio_files` is kept as a donor by sync redirect custody
-(`audio_or_deletion_custody`, see `2026-11-20-v3-sync-redirect-custody.md`), as live and legacy sync
+(`audio_or_deletion_custody`, see the 2026-11-20 v3 sync redirect custody note, now pruned, in git history), as live and legacy sync
 recordings already are.
 
 **Cold repair.** `utils/record_projection_rebuild.py` now wakes v3 after a successful rebuild and before it

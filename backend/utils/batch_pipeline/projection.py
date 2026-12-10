@@ -704,6 +704,7 @@ class Projector:
         serial lookup would have run, for the span the words predict. Returns
         (span, future), or None when the span cannot be predicted.
         """
+        from database.firestore_read_origin import carry_read_origin
         from utils.executors import db_executor
 
         try:
@@ -712,7 +713,7 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                conversations_db.get_closest_conversation_to_timestamps, binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
             )
         except Exception:
             return None
@@ -1441,8 +1442,7 @@ class Projector:
             output = io.BytesIO()
             sliced.export(output, format='wav')
             audio = output.getvalue()
-        # Deliberately share the legacy audio persistence and partial-overlap
-        # policy; its stable chunk timestamps make replay an overwrite.
+        # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
 
         store_intake_audio(
@@ -1454,6 +1454,7 @@ class Projector:
             receipt['incoming_segment_count'],
             True,
             canonical,
+            retry_on=projection_exception_transient,
         )
         from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 

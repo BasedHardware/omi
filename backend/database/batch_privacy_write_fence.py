@@ -50,7 +50,7 @@ from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
 from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
-from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope
+from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope, known_dirty_receipts
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
 
 # Protobuf builds this class dynamically; the installed module has no typed declaration.
@@ -267,7 +267,7 @@ def augment_commit(
     # produced by the Home hook. The unchanged path still returns the original.
     writes = [Write(write) for write in request.get('writes') or ()] if isinstance(request, dict) else request.writes
     count = len(writes)
-    home_writes = augment_home_writes(writes)
+    home_writes = augment_home_writes(writes, known_dirty_receipts(request))
     tokens = authority_tokens(writes)
     if invalidations is not None:
         invalidations.update(tokens)

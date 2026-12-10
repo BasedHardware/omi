@@ -1,0 +1,4 @@
+{
+  "change": "The sample conversation title on Home now shows in full at the largest text size, including in languages with longer titles.",
+  "platforms": ["ios"]
+}

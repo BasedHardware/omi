@@ -3791,24 +3791,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "onboarding_figma_sync.yml/publish": {
-      "budget_p50_minutes": 5,
-      "display_name": "publish",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
-      "reusable": null,
-      "runner": "macos",
-      "runner_counts": {
-        "macos": 1
-      },
-      "runs_on": "macos-15"
-    },
     "openapi-contract.yml/openapi-contract": {
       "budget_p50_minutes": 3,
       "display_name": "Public Developer API contract",
@@ -7135,7 +7117,7 @@
     "grafana_dashboard_provisioning.yml": {
       "name": "Provision Grafana dashboards",
       "owner": "CI maintainers",
-      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment. SCA-2116 adds a five-rule alert-only apply and artifact-backed restore using the existing prod lock and approval. Dev monitoring retired; manual provision job is prod-only (main pushes still run validate and provision-prod-ops-dashboards for monitor.omi.me). SCA-7377 adds a SHA-pinned one-rule apply and artifact-backed restore in that same job.",
+      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment. SCA-2116 adds a five-rule alert-only apply and artifact-backed restore using the existing prod lock and approval. Dev monitoring retired; manual provision job is prod-only (main pushes still run validate and provision-prod-ops-dashboards for monitor.omi.me). SCA-7377 adds a SHA-pinned one-rule apply and artifact-backed restore in that same job. SCA-7584 fetches blob-filtered history only for retry-cap apply validation and checks out only the pinned rule data for the scoped write in the existing prod job. SCA-7614 refuses a retry-cap apply whose pinned definition differs from the dispatch commit's.",
       "triggers": {
         "push": {
           "branches": [
@@ -7446,14 +7428,6 @@
             }
           }
         }
-      }
-    },
-    "onboarding_figma_sync.yml": {
-      "name": "Sync macOS onboarding to Figma source",
-      "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
-      "triggers": {
-        "workflow_dispatch": ""
       }
     },
     "openapi-contract.yml": {

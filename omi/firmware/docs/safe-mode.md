@@ -99,9 +99,16 @@ SDK. `include/zephyr/device.h` places marked entries in `.z_deferred_init`, and
 | --- | --- |
 | `i2c2` | nrfx I2C, before its sensor children (when enabled) |
 | `pdm0`, `i2s0` | nrfx DMIC and I2S (enabled instances only) |
-| `adc` | nrfx SAADC, before battery application startup |
+| `adc` | nrfx SAADC, initialized separately for the normal-boot 3.50 V cutoff before the other deferred devices |
+| `lsm6dsl_en_pin` | IMU rail, before its sensor and only on normal boot |
 | `lsm6ds3tr_c` | LSM6DSL IMU/sensor (when enabled) |
 | `sdhc0`, `sdhc0/mmc` | SPI SD host (including the CMD12 replacement), then SDMMC disk registration |
+
+After recovery arbitration, three off-dock terminal readings below 3.50 V
+return the normal boot to System OFF before haptic, SD initialization or BLE.
+Critical shutdown disconnects the IMU bus and drives its rail low. User
+power-off keeps the existing IMU clock for elapsed time. SAFE continues to
+operate independently of the ADC so a failing ADC cannot prevent recovery.
 
 The software Opus codec has no Zephyr device init; it already starts only in
 normal application code. T5838, haptic and battery application initialization

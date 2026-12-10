@@ -53,6 +53,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import batch_pipeline_purge, conversation_batch_purge_jobs as batch_purge_jobs, legal_holds
 from database.firestore_write_probe import suspend_committed_write_count
 from utils import cloud_tasks
@@ -77,7 +78,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, owner_language
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -147,17 +148,18 @@ def redacted_cause(error):
 
     Never the raw message: Firestore names the document path (owner and conversation ids).
     """
+    detail = getattr(error, 'detail', '')  # kinds and counts the conflict itself supplied, never ids
     cause = getattr(error, '__cause__', None)
     if cause is None:
-        return '-'
+        return detail or '-'
     text = str(cause)
     # Pure string checks on store's size markers (no store call): this runs on the event loop.
     big = store.DOCUMENT_TOO_LARGE in text or all(m in text for m in store.PROPERTY_TOO_LARGE)
     kind = 'document' if big else 'request' if store.REQUEST_TOO_LARGE in text else None
     if not kind:
-        return type(cause).__name__
-    sizes = ','.join(re.findall(r'\(?(\d+) bytes', text)) or '-'
-    return f'{type(cause).__name__} limit={kind} bytes={sizes}'
+        return ' '.join(filter(None, (type(cause).__name__, detail)))
+    sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
+    return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 
 async def _drain_blocked(uid, reason, lane=handoff.BACKGROUND):
@@ -525,6 +527,24 @@ def size_error_document(error):
     text = str(error) if error is not None else ''
     match = _SIZE_ERROR_DOCUMENT.search(text) if store.DOCUMENT_TOO_LARGE in text else None
     return match.group(1) if match else None
+
+
+def _size_detail(error, recordings, existing, rows):
+    """What a size park may log about the rejected document (#27655): who refused it, the builder's own
+    estimate before the write was sent or Firestore, and what the document is to the commit. No ids."""
+    by = 'estimate' if ESTIMATE_MARK in str(error) else 'firestore'
+    doc = size_error_document(error)
+    planned = next((row for row in rows if row['id'] == doc), None)
+    if doc in recordings:
+        source = recordings[doc]
+        what = f"recording pending={bool(source.get('v3_pending'))} claims={len(source.get('claims') or [])}"
+    elif planned is not None:
+        prior = existing.get(doc)
+        state = 'new' if prior is None else 'unlocked' if planner.is_unlocked(prior) else 'locked'
+        what = f"row_{state} sources={len(planned.get('v3_recording_ids') or [])}"
+    else:
+        what = 'unnamed' if doc is None else 'other'
+    return f'by={by} doc={what}'
 
 
 def _size_quarantine(reason, pending_limit, page, commit, oversized):
@@ -1246,13 +1266,7 @@ async def _plan_projection(
                     tail_only
                     or complete
                     or not custom_timing
-                    and planner.late_rewrite(
-                        previous_words=before,
-                        new_words=unseen_words,
-                        ended_at=prior['finished_at'],
-                        now=now,
-                        rewrites=prior.get('v3_rewrites', 0),
-                    )
+                    and late_absorb.late_rewrite(**late_absorb.rewrite_inputs(prior, before, unseen_words), now=now)
                 )
             )
             if rewrite:
@@ -1315,7 +1329,7 @@ async def _plan_projection(
                 else:
                     row.pop('v3_process_retry_after', None)
                 uncounted = tail_only or complete
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not uncounted)
+                late_absorb.count_rewrite(row, prior, counted=rewrite and not uncounted, words=before + new_words)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
@@ -2097,6 +2111,7 @@ def _commit(
             conflict = Conflict('document_too_large')
             # What the rejected commit wrote, for the size quarantine's attribution.
             conflict.size_commit = (recordings, existing, rows)
+            conflict.detail = _size_detail(error, recordings, existing, rows)
             raise conflict from error
         if kind == 'request':
             raise Conflict('request_too_large') from error

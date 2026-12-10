@@ -242,6 +242,7 @@ environments:
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'false'}
           STT_LIVE_DEMAND_PERCENT: {value: '0', category: rollout}
+          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: ''}
           STT_LIVE_DEMAND_MIN_DWELL_SECONDS: {value: '15', category: rollout}
           STT_FAILOVER_RECOVERY_ENABLED: {category: rollout, value: 'false'}
@@ -3231,6 +3232,7 @@ environments:
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'true'}
           STT_LIVE_DEMAND_PERCENT: {value: '0', category: rollout}
+          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           STT_LIVE_DEMAND_MIN_DWELL_SECONDS: {value: '15', category: rollout}
           STT_FAILOVER_RECOVERY_ENABLED: {category: rollout, value: 'true'}
@@ -4268,7 +4270,7 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
-            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4603,6 +4605,8 @@ environments:
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
@@ -4978,7 +4982,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
-            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -5664,7 +5668,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
-            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6321,7 +6325,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
-            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6578,6 +6582,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6928,7 +6934,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
-            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -7184,6 +7190,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -7570,7 +7578,7 @@ environments:
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

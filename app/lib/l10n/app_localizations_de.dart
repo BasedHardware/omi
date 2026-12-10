@@ -15962,7 +15962,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Immer noch kein Licht? Lade es ein paar Minuten auf.';
 
   @override
-  String get pairingClosedCheckNear => 'Halte Omi neben dein Smartphone und versuche es erneut.';
+  String get pairingClosedCheckNear => 'Halte dein Gerät neben dein Smartphone und versuche es erneut.';
 
   @override
   String get pairingPickerClosed => 'Das Kopplungsfenster wurde geschlossen.';
@@ -16151,7 +16151,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get homeLockedSubtitle => 'Sicher aufbewahrt · zum Lesen freischalten';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sicher aufbewahrt, bis sich Ihr Limit zurücksetzt';
+  String get homeLockedSubtitleNoPlans => 'Sicher aufbewahrt · Upgrade zur Verarbeitung';
 
   @override
   String get homeTakingLonger => 'Dauert länger als gewöhnlich';
@@ -16557,6 +16557,18 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Wartet auf Verarbeitung';
+
+  @override
+  String get heldAudioWaitingStatus => 'Wartet auf Verarbeitung';
+
+  @override
+  String get heldAudioKeptNotice => 'Auf Ihrem Telefon gespeichert. Unsere Server behalten sie 60 Tage.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Zum sofortigen Verarbeiten upgraden';
+
+  @override
   String get cloudHeldAudioBody =>
       '„Jetzt verarbeiten“ nutzt die Minuten dieses Monats, beginnend mit den neuesten Aufnahmen.';
 
@@ -16580,16 +16592,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nichts wartet auf die Verarbeitung';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Wartet auf die Erneuerung deiner Minuten';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Wird nach dem $date kostenlos verarbeitet';
   }
 
   @override

@@ -115,6 +115,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        notifications._RUN_LOCK_RETRY_DELAY_SECONDS = 0
         yield notifications, notification_db, redis_db
 
 
@@ -224,8 +225,10 @@ def test_start_cron_job_runs_and_releases_same_token() -> None:
 
 def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
     with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
 
-        def acquire(_token: str, ttl: int = 55 * 60) -> bool:
+        def acquire(token: str, ttl: int = 55 * 60) -> bool:
+            attempts.append(token)
             raise RuntimeError('redis down')
 
         released: list[str] = []
@@ -236,10 +239,37 @@ def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
         with caplog.at_level(logging.WARNING):
             asyncio.run(notifications.start_cron_job())
 
+        assert len(attempts) == 2
         assert calls == ['summary']
         assert released == []
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
         assert 'redis down' in caplog.text
+
+
+def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:
+    """#27749: a rollout's Redis client spike must not cost the tick its run lock."""
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
+
+        def acquire(token: str, ttl: int = 55 * 60) -> bool:
+            attempts.append(token)
+            if len(attempts) == 1:
+                raise RuntimeError('max number of clients reached')
+            return True
+
+        released: list[str] = []
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        calls = _install_send_spies(notifications)
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert calls == ['daily', 'summary']
+        assert released == [attempts[0]]
+        assert 'notifications_job_run_lock_acquire_retry' in caplog.text
+        assert 'notifications_job_run_lock_acquire_failed' not in caplog.text
 
 
 def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:

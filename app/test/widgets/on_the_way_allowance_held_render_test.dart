@@ -94,7 +94,7 @@ Future<void> _loadFonts() async {
 void main() {
   setUpAll(_loadFonts);
 
-  testWidgets('allowance-held uploads: waiting for minutes, with the way out', (tester) async {
+  testWidgets('allowance-held uploads: waiting for processing, with the way out', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -125,9 +125,14 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    // SCA-6157 C (contract v5): held audio processes free after the minutes renew on the 1st.
-    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
-    expect(find.text('Processes free after Dec 1'), findsNWidgets(2));
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
+        findsOneWidget);
+    // Title plus two waiting day rows; no date is promised.
+    expect(find.text('Waiting to process'), findsNWidgets(3));
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     if (_evidence.isNotEmpty) {
       await tester.runAsync(() async {
         final render = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;

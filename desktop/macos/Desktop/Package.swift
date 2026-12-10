@@ -128,15 +128,15 @@ let package = Package(
       resources: [
         .process("GoogleService-Info.plist"),
         // Bundles everything under Resources/ (incl. *_logo.png brand marks,
-        // signin_bg.png, provider-native VoicePhrases/*.wav, Resources/Fonts/*.ttf —
+        // provider-native VoicePhrases/*.wav, Resources/Fonts/*.ttf —
         // Geist / Geist Mono — and
         // Resources/Fonts/*.otf — Open Runde, the glass display face — and
         // Resources/Sounds/*.m4a, the generated onboarding cinematic audio,
         // Resources/three-doors.html, the onboarding ask-demo page, and
         // Resources/ProductKnowledge/, the shipped desktop product guide).
-        // SwiftPM caches the resource manifest. Editing this file after adding
-        // resources forces incremental builds to re-scan Resources/ and bundle
-        // the restored Resources/permissions.gif for the Screen Recording tutorial.
+        // SwiftPM caches the resource manifest. Editing this file after adding or
+        // removing resources forces incremental builds to re-scan Resources/, so
+        // removed media stops shipping and permissions.gif stays bundled.
         .process("Resources"),
       ],
       swiftSettings: [

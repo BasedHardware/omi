@@ -51,6 +51,30 @@ settle_shadow_fetch_bytes = Counter(
 settle_shadow_seconds = Counter(
     'omi_record_wal_settle_shadow_seconds_total', 'Wall seconds spent in the settle-proof shadow'
 )
+# Packet-hash diff verdicts (SCA-5807). Named under omi_record_wal_handoff_ so the
+# restricted backend-sync scrape profile keeps them with the other handoff series.
+packet_diff = Counter(
+    'omi_record_wal_handoff_packet_diff_total',
+    'Packet-hash diff verdicts on fresh strict-path coverage checks, by mode and closed state (or skipped_busy)',
+    ['mode', 'state'],
+)
+packet_diff_audio_seconds = Counter(
+    'omi_record_wal_handoff_packet_diff_audio_seconds_total',
+    'Uploaded WAL audio seconds the packet-hash diff found matched or unmatched in live custody',
+    ['mode', 'outcome'],
+)
+# Shadow evidence for removing the decoded-PCM check: what it answered beside each verdict.
+packet_diff_pcm = Counter(
+    'omi_record_wal_handoff_packet_diff_pcm_total',
+    'Decoded-PCM coverage answer beside each packet-hash diff verdict',
+    ['state', 'pcm'],
+)
+packet_diff_seconds = Counter(
+    'omi_record_wal_handoff_packet_diff_seconds_total', 'Wall seconds spent in the packet-hash diff'
+)
+packet_diff_fetch_bytes = Counter(
+    'omi_record_wal_handoff_packet_diff_fetch_bytes_total', 'Live manifest bytes fetched by the packet-hash diff'
+)
 age = _SampleGauge('omi_record_wal_handoff_oldest_age_seconds', 'Age of oldest unsettled original')
 sampled_at = Gauge('omi_record_wal_handoff_sampled_at_seconds', 'Last successful durable backlog sample')
 sample_errors = Counter('omi_record_wal_handoff_sample_errors_total', 'Unavailable durable backlog samples')

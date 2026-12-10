@@ -63,7 +63,7 @@ shape_flags() {
   case "$1" in
     backend)
       memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-staging")" || return 1
-      echo "--concurrency=40 --cpu=2 --memory=$memory --timeout=3600 --ingress=all"
+      echo "--concurrency=20 --cpu=2 --memory=$memory --timeout=3600 --ingress=all"
       ;;
     backend-sync)
       memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-sync-staging")" || return 1
