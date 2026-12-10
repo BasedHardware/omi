@@ -340,3 +340,8 @@ batch:
   - backend/utils/sync/record_token_lease.py
   - backend/utils/sync/recovery_source.py
   - backend/utils/sync/source_reuse_decode.py
+folders:
+  - backend/routers/folders.py
+  - backend/database/folders.py
+  - backend/database/ports/folders.py
+  - backend/models/folder.py

@@ -105,11 +105,14 @@ func isCall(t ast.Expr, alias string) bool {
 func holdsCall(t ast.Expr, alias string) bool {
 	found := false
 	ast.Inspect(t, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.FuncType, *ast.InterfaceType:
+		if _, isFunc := n.(*ast.FuncType); isFunc {
 			return false
-		case *ast.SelectorExpr:
-			found = found || isCall(node, alias)
+		}
+		if _, isInterface := n.(*ast.InterfaceType); isInterface {
+			return false
+		}
+		if sel, isSelector := n.(*ast.SelectorExpr); isSelector {
+			found = found || isCall(sel, alias)
 			return false
 		}
 		return !found

@@ -52,35 +52,38 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if flags.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: mountgen [-check] <binary directory>")
-		return 2
+		return say(stderr, 2, "usage: mountgen [-check] <binary directory>")
 	}
 	dir := flags.Arg(0)
 	want, err := generate(dir)
 	if err != nil {
-		fmt.Fprintln(stderr, "mountgen:", err)
-		return 1
+		return say(stderr, 1, "mountgen: "+err.Error())
 	}
 	path := filepath.Join(dir, generated)
 	have, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintln(stderr, "mountgen:", err)
-		return 1
+		return say(stderr, 1, "mountgen: "+err.Error())
 	}
 	if bytes.Equal(have, want) {
 		return 0
 	}
 	if *check {
-		fmt.Fprintf(stderr, "mountgen: %s is stale: it does not list exactly the mount_*.go files present. "+
-			"Only the integration lane regenerates it (go run ./tools/mountgen %s); a unit lane never commits it\n", path, dir)
-		return 1
+		return say(stderr, 1, fmt.Sprintf("mountgen: %s is stale: it does not list exactly the mount_*.go files present. "+
+			"Only the integration lane regenerates it (go run ./tools/mountgen %s); a unit lane never commits it", path, dir))
 	}
 	if err := replace(path, want); err != nil {
-		fmt.Fprintln(stderr, "mountgen:", err)
+		return say(stderr, 1, "mountgen: "+err.Error())
+	}
+	return say(stdout, 0, "mountgen: wrote "+path)
+}
+
+// say writes one line and returns code. A line that cannot be written turns success into
+// failure: a caller that could not be told the outcome must not read one from the status.
+func say(w io.Writer, code int, line string) int {
+	if _, err := io.WriteString(w, line+"\n"); err != nil && code == 0 {
 		return 1
 	}
-	fmt.Fprintf(stdout, "mountgen: wrote %s\n", path)
-	return 0
+	return code
 }
 
 // unit is one mount file's contribution to the list.
