@@ -202,6 +202,12 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    that the dead-letter alerts have been provisioned and see their sources.
    Before setting `bpp_late_erasure_execute` above `0`, require the
    [paired zero-stock gate](#paired-zero-stock-gate).
+   SCA-6348 opens it in steps: first `10` (a stable 10% of owners) with
+   `BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS=account_deleted` on every
+   reconciler and purge-consumer host, then `100` on David's decision. A
+   share below `100` leaves the delayed conversation purge and operator
+   migration re-drives closed. Rollback is `0` on the same hosts; completed
+   erasures cannot be undone.
 4. When execution is verified, set `bpp_tokenless_write_shadow=0` on the
    scoped integration canary and enable the approved
    `bpp_tokenless_write_cache` cohort with `bpp_tokenless_write_audit=100`.

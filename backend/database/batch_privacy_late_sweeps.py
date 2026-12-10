@@ -624,7 +624,9 @@ def _run(client, event, now, origin=None):
     if origin is None and 'execute_at' not in data:
         _reschedule(event, {'due_at': firestore.DELETE_FIELD, 'execute_at': max(now, changed_at + DELAY)})
         return 'queued'
-    if not lever_enabled(EXECUTE_LEVER, uid):
+    # The owner share admits only the live sweep; an operator re-drive (origin) stays 100-only,
+    # since it runs outside the reconciler's reason restriction.
+    if not lever_enabled(EXECUTE_LEVER, uid if origin is None else None):
         return 'paused'
     if changed_at + DELAY > now:
         if origin is None:

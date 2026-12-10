@@ -98,6 +98,16 @@ def test_account_wipe_runs_without_metadata(monkeypatch):
     assert late_sweeps._run(MagicMock(), event, COPIED) == 'paused'
 
 
+def test_operator_re_drive_stays_closed_below_full_share(monkeypatch):
+    # SCA-6348 review F1: a re-drive (origin) runs outside the reason restriction, so the owner
+    # share must not admit it; only 100 opens it, as before the ramp.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":99}')
+    origin = MagicMock(commit_time=COPIED - timedelta(days=1))
+    for n in range(50):
+        event = _event('recording_policy', execute_at=COPIED, scope_verified=True, uid=f'owner-{n}')
+        assert late_sweeps._run(MagicMock(), event, COPIED, origin) == 'paused'
+
+
 def test_migration_epoch_dead_letters_on_the_first_attempt(monkeypatch):
     metric = late_sweeps.POST_WINDOW_DEAD_LETTERS.labels('migration_epoch')
     before = metric._value.get()
