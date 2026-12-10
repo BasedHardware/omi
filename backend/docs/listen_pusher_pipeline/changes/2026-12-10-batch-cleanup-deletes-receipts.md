@@ -22,8 +22,10 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
 - **Throughput.** A pass may hand pace x seconds since its last pass (at most 60 s) rows, reads pages of up to
   500 rows, runs object deletes 48 at a time on `storage_executor` (one attempt, 10 s bound each, on one shared
   storage client), and deletes rows in batches of up to 500.
-- **Time bound.** A pass starts no row after 20 s; with the in-flight rows' own bound and the last batch commit
-  it ends within about 35 s, so the rest of `Serving._maintain` still runs every tick.
+- **Time bound.** A pass starts no object delete after 20 s, nor once its lease has less than 20 s left (a
+  worker that reaches a row later leaves it for the next pass, `outcome=late`). An object delete is one 10 s
+  attempt and each row commit 5 s, so every delete a pass makes ends within 20 s of its last start: the pass
+  ends within about 40 s, and before its lease can lapse.
 - **Moving lower bound.** The scan never starts at the head of `cleanup_after`: Firestore keeps the index
   entries of deleted rows for the database's version retention (7 days with point-in-time recovery on
   `omi-uc1`), and a scan from the head would step over every row cleanup deleted in that time. A pass resumes
@@ -33,9 +35,15 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
   leader or a restarted process resumes there. When that list is full, the bound stays before the first row
   it could not take, so the next pass reads that row again (`outcome=overflow`).
 - **One deleter.** Cleanup runs in the serving maintenance pass only while this process holds the strict,
-  fail-closed lease `artifact_cleanup` (60 s TTL, longer than a pass), also for an explicit
-  `POST /v2/batch-pipeline/reconcile` and when the advisory maintenance lease is off or failing open; the
-  lease is checked again before every page. One pass at a time per process.
+  fail-closed lease `artifact_cleanup` (60 s TTL, renewed each tick once less than half is left), also for an
+  explicit `POST /v2/batch-pipeline/reconcile` and when the advisory maintenance lease is off or failing open.
+  One pass at a time per process. A pass runs under the lease token it started with and checks the lease again
+  before every page. Another replica takes the lease only after it lapses, and the old holder's deletes end
+  20 s before that, so two passes never run at once. The new holder's first pass counts 20 s of pace, which
+  that gap covers, so the fleet stays within the pace across a handover. The checkpoint write reads the lease
+  row in the same transaction and is refused unless holder and token still match and it has not lapsed, so a
+  stale pass (one that stalled past its lease) publishes neither its bound nor its retry list. It drops its
+  in-memory scan, and a process that leads again with a new token reloads the checkpoint first.
 - **Coalescing.** Reattaching an already completed original no longer dates `cleanup_after` before the
   clock, so no writer puts a row behind the bound.
 

@@ -162,6 +162,12 @@ class LeaderLease:
             return True
         return self.token is not None and self._expires_at is not None and self.clock() < self._expires_at
 
+    def seconds_left(self) -> float:
+        """Seconds until the last acquired lease lapses by this process's clock; 0 when it holds none."""
+        if self.token is None or self._expires_at is None:
+            return 0.0
+        return max(0.0, self._expires_at - self.clock())
+
     def guard(self) -> LeaseGuard:
         """Immutable token for a strict scan, never the mutable next acquisition."""
         if self.role not in STRICT_ROLES or self.token is None:

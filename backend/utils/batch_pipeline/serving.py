@@ -59,7 +59,7 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
-from utils.batch_pipeline.retention import cleanup_completed_artifacts
+from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
 from utils.sync import reprocess
 
@@ -602,7 +602,7 @@ class Serving:
                 if self.cleanup_leader is None:
                     self.cleanup(self.store, datetime.now(timezone.utc))
                 elif self.cleanup_leader.acquire():
-                    self.cleanup(self.store, datetime.now(timezone.utc), leads=self.cleanup_leader.is_current_holder)
+                    self.cleanup(self.store, datetime.now(timezone.utc), lease=self.cleanup_leader)
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_cleanup outcome=retry exception_type=%s', type(error).__name__
@@ -722,8 +722,9 @@ def _serving_for_stage(stage: str) -> Serving:
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
         leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
         legacy_metrics_leader=LeaderLease(store, SERVING_LEGACY_METRICS, ttl_seconds=60),
-        # A cleanup pass ends within about 35 s, inside this TTL, so a handover never overlaps two passes.
-        cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=60),
+        # A cleanup pass's deletes end before this lease can lapse, and a new holder takes it only after it
+        # lapses, so two passes never overlap (retention.CLEANUP_LEASE_MARGIN_SECONDS).
+        cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=CLEANUP_LEASE_TTL_SECONDS),
     )
 
 

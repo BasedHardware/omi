@@ -1057,7 +1057,7 @@ def test_artifact_cleanup_runs_on_one_instance_even_for_explicit_reconcile(monke
     first, second = instances
     first.cleanup.assert_called_once()
     second.cleanup.assert_not_called()
-    assert first.cleanup.call_args.kwargs['leads']() is True
+    assert first.cleanup.call_args.kwargs['lease'].is_current_holder() is True
 
 
 def test_periodic_maintenance_runs_on_one_serving_instance_per_lease():

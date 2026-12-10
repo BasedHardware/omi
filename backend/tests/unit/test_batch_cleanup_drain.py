@@ -1,13 +1,16 @@
 """SCA-8001: cleanup deletes receipt and object together, at a set pace, from a moving lower bound."""
 
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
 
 from config import reliability_experiments
 from utils.batch_pipeline import retention
+from utils.batch_pipeline.leader import ARTIFACT_CLEANUP, LeaderLease
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
 OWNER = 'synthetic'
@@ -61,7 +64,7 @@ class Reference:
         self.table, self.key = table, key
         self.fail_deletes = 0
 
-    def delete(self):
+    def delete(self, timeout=None):
         if self.fail_deletes:
             self.fail_deletes -= 1
             raise RuntimeError('row delete unavailable')
@@ -78,7 +81,7 @@ class Batch:
     def delete(self, reference):
         self.refs.append(reference)
 
-    def commit(self):
+    def commit(self, timeout=None):
         if self.client.fail_batches:
             self.client.fail_batches -= 1
             raise RuntimeError('batch unavailable')
@@ -221,15 +224,24 @@ def test_a_pass_stops_at_its_row_budget_and_resumes_after_its_last_row(table):
     assert len(table.live) == 400
 
 
-def test_the_tick_deadline_stops_handing_rows(table):
+def test_the_tick_deadline_stops_handing_rows(table, monkeypatch):
     for n in range(50):
         table.add(f'row-{n:03}', NOW - timedelta(hours=10) + timedelta(seconds=n))
-    ticks = iter([0.0] + [1.0] * 10 + [retention.CLEANUP_TICK_SECONDS + 1] * 1000)
+    ticks = [0.0]
+
+    class OneSecondARow:
+        def submit(self, fn, *args):
+            future = Future()
+            future.set_result(fn(*args))
+            ticks[0] += 1
+            return future
+
+    monkeypatch.setattr(retention, 'storage_executor', OneSecondARow())
     store = Store(table)
     deleted = retention.cleanup_completed_artifacts(
-        store, NOW, delete_uri=deleter(table), pace=100, clock=lambda: next(ticks)
+        store, NOW, delete_uri=deleter(table), pace=100, clock=lambda: ticks[0]
     )
-    assert 0 < deleted < 50
+    assert deleted == int(retention.CLEANUP_TICK_SECONDS)  # rows started at 0..19 s
     assert retention.CLEANUP.after[1] == f'row-{deleted - 1:03}'
     assert len(table.live) == 50 - deleted
 
@@ -258,10 +270,130 @@ def test_rows_left_due_past_the_retry_bound_keep_the_scan_before_them(table, mon
     assert table.calls[0]['after'] == (NOW - timedelta(hours=2) + timedelta(seconds=2), 'a-stuck-2')
 
 
+class Wall:
+    """The lease's wall clock, moved by hand."""
+
+    def __init__(self):
+        self.now = 1_800_000_000.0
+
+    def __call__(self):
+        return self.now
+
+
+def lease(store, wall, holder):
+    return LeaderLease(
+        store, ARTIFACT_CLEANUP, ttl_seconds=retention.CLEANUP_LEASE_TTL_SECONDS, holder=holder, clock=wall
+    )
+
+
 def test_a_pass_without_the_cleanup_lease_reads_and_deletes_nothing(table):
     table.add('due', NOW - timedelta(hours=2))
-    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), leads=lambda: False) == 0
+    store, wall = Store(table), Wall()
+    assert lease(store, wall, 'other').acquire()
+    mine = lease(store, wall, 'mine')
+    assert not mine.acquire()
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=mine) == 0
     assert table.calls == [] and 'due' in table.live
+
+
+def test_the_lease_covers_every_delete_a_pass_starts():
+    margin = retention.CLEANUP_LEASE_MARGIN_SECONDS
+    # An object delete in flight, the row commit and one fallback row delete end inside the margin.
+    assert margin >= retention.CLEANUP_OBJECT_TIMEOUT_SECONDS + 2 * retention.CLEANUP_COMMIT_TIMEOUT_SECONDS
+    # A new holder can start only after the lease lapses, at least the margin after the old holder's last
+    # object delete started; its first pass counts no more than that gap, so the two never exceed the pace.
+    assert margin >= retention.CLEANUP_FIRST_WINDOW_SECONDS
+    # The holder renews whenever less than half the TTL is left, so every pass has time to start rows.
+    assert retention.CLEANUP_LEASE_TTL_SECONDS / 2 > margin
+
+
+def test_a_pass_starts_no_delete_it_could_not_finish_inside_the_lease(table):
+    table.add('due', NOW - timedelta(hours=2))
+    store, wall = Store(table), Wall()
+    mine = lease(store, wall, 'mine')
+    assert mine.acquire()
+    wall.now += retention.CLEANUP_LEASE_TTL_SECONDS - retention.CLEANUP_LEASE_MARGIN_SECONDS + 1
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=mine) == 0
+    assert table.calls == [] and 'due' in table.live
+    assert mine.acquire()  # renewed: the next tick's pass runs
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=mine) == 1
+
+
+def test_a_stale_pass_publishes_neither_its_bound_nor_its_retry_list(table):
+    for n in range(3):
+        table.add(f'a-{n}', NOW - timedelta(hours=3) + timedelta(seconds=n))
+    store, wall = Store(table), Wall()
+    old, new = lease(store, wall, 'old'), lease(store, wall, 'new')
+    assert old.acquire()
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=old) == 3
+    published = dict(store.control[('control', retention.CLEANUP_CHECKPOINT)])
+
+    for n in range(3):
+        table.add(f'b-{n}', NOW - timedelta(hours=2) + timedelta(seconds=n))
+    stalled = threading.Lock()
+    clean = deleter(table)
+
+    def stall(owner, uri):
+        if uri.endswith('b-1#1'):
+            raise RuntimeError('object delete unavailable')  # stays due: the stale pass lists it for retry
+        with stalled:
+            if not new.is_current_holder():
+                wall.now += retention.CLEANUP_LEASE_TTL_SECONDS + 1  # the process stalls past its lease
+                assert new.acquire()  # and another holder takes over
+        return clean(owner, uri)
+
+    retention.CLEANUP.last_started = None
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=stall, lease=old)
+    assert store.control[('control', retention.CLEANUP_CHECKPOINT)] == published
+    assert not retention.CLEANUP.loaded and retention.CLEANUP.retry == []
+
+    # The new holder resumes from the published checkpoint, not from the stale pass's memory.
+    table.calls.clear()
+    retention.CLEANUP.last_started = None
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=new)
+    assert table.calls[0]['after'] is None
+    assert table.calls[0]['floor'] == datetime.fromtimestamp(published['floor'], timezone.utc)
+
+
+def test_a_process_that_leads_again_reloads_the_checkpoint_first(table):
+    table.add('a', NOW - timedelta(hours=3))
+    store, wall = Store(table), Wall()
+    mine = lease(store, wall, 'mine')
+    assert mine.acquire()
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=mine) == 1
+    # Meanwhile another holder led and moved the checkpoint.
+    wall.now += retention.CLEANUP_LEASE_TTL_SECONDS + 1
+    assert lease(store, wall, 'other').acquire()
+    moved = (NOW - timedelta(minutes=30)).timestamp()
+    store.control[('control', retention.CLEANUP_CHECKPOINT)] = {'floor': moved, 'retry': [], 'updated_at': 0}
+    wall.now += retention.CLEANUP_LEASE_TTL_SECONDS + 1
+    assert mine.acquire()  # a new term, with a new token
+    table.calls.clear()
+    retention.CLEANUP.last_started = None
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), lease=mine)
+    assert table.calls[0] == {'after': None, 'floor': datetime.fromtimestamp(moved, timezone.utc), 'limit': 500}
+
+
+def test_rows_a_busy_executor_reaches_after_the_start_deadline_are_read_again(table, monkeypatch):
+    for n in range(4):
+        table.add(f'row-{n}', NOW - timedelta(hours=3) + timedelta(seconds=n))
+    ticks = [0.0]
+
+    class Busy:
+        def submit(self, fn, *args):
+            ticks[0] += 6  # each row waits 6 s for a worker
+            future = Future()
+            future.set_result(fn(*args))
+            return future
+
+    monkeypatch.setattr(retention, 'storage_executor', Busy())
+    store = Store(table)
+    clock = lambda: ticks[0]
+    # Start deadline 20 s: rows submitted at 0, 6 and 12 run; the row submitted at 18 reaches a worker at 24.
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=clock) == 3
+    assert set(table.live) == {'row-3'} and retention.CLEANUP.retry == []
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=clock) == 1
+    assert table.calls[-1]['after'][1] == 'row-2'
 
 
 def test_legacy_switch_returns_to_one_hundred_rows_a_pass(table, monkeypatch):
