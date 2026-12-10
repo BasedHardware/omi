@@ -316,6 +316,44 @@ void main() {
     expect(calls.where((call) => call.method == 'displayMessenger'), hasLength(1));
   });
 
+  for (final failedLookup in ['isUserLoggedIn', 'fetchLoggedInUserAttributes']) {
+    for (final signedIn in [false, true]) {
+      test('failed $failedLookup cannot open support when signedIn=$signedIn', () async {
+        if (!signedIn) {
+          gateway.user = null;
+          auth.handleAuthUserChanged(null);
+          SharedPreferencesUtil().uid = '';
+        }
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+            (call) async {
+          calls.add(call);
+          if (call.method == failedLookup) throw PlatformException(code: 'identity_lookup_failed');
+          if (call.method == 'isUserLoggedIn') return true;
+          return null;
+        });
+        await expectLater(manager.displayMessenger(), throwsA(isA<PlatformException>()));
+        expect(calls.where((call) => call.method == 'displayMessenger' || call.method == 'updateUser'), isEmpty);
+      });
+    }
+  }
+
+  test('an identified SDK user from an earlier launch is cleared before anonymous support', () async {
+    statefulNative();
+    nativeUser = 'previous-owner';
+    gateway.user = null;
+    auth.handleAuthUserChanged(null);
+    SharedPreferencesUtil().uid = '';
+    await manager.displayMessenger();
+    expect(calls.map((call) => call.method), [
+      'isUserLoggedIn',
+      'fetchLoggedInUserAttributes',
+      'logout',
+      'loginUnidentifiedUser',
+      'displayMessenger',
+    ]);
+    expect(nativeUser, '');
+  });
+
   test('signing out of an identified account still logs it out before anonymous support', () async {
     statefulNative();
     await manager.syncCurrentUser();
