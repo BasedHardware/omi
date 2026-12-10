@@ -243,6 +243,7 @@ def _vertex_pt() -> dict[str, Any]:
         'dream_location': DREAM_LOCATION,
         'anchors': [{'model': model, 'lane_id': lane} for model, lane in ptr.DESKTOP_TEXT_LANES.items()],
         'reservation_models': sorted(reservations.RESERVATIONS),
+        'pin_models': sorted(ptr.COMPANY_PAID_VERTEX_TEXT_MODELS),
         'default_inactive_lane': 'desktop_other',
         'inactive_destinations': [
             {'lane': lane, 'action': action.kind} for lane, action in sorted(reservations.INACTIVE_DESTINATIONS.items())
