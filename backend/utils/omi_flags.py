@@ -259,3 +259,17 @@ def resolve_surface(
         # Released phones read both names from this snapshot, including at fractional rollouts.
         resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved
+
+
+def superwall_reserves(uid: str, platform: str | None) -> bool:
+    """True when the Superwall paywalls rule takes ``uid`` on the phone that asked (``X-App-Platform``).
+
+    A request that names its platform gets the rule's platform limit, so an iOS-only rule leaves an
+    Android reader to the other paywall tests. A request with no platform falls back to the
+    platform-blind reservation (``in_superwall_paywall_layer``), so nobody is in both experiments.
+    """
+    platform = platform.strip().lower() if isinstance(platform, str) and platform.strip() else None
+    if platform is None:
+        return in_superwall_paywall_layer(uid)
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(rule, uid, platform).enabled)
