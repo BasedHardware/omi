@@ -27,9 +27,9 @@ const (
 	drainTime             = 10 * time.Second
 )
 
-// MessagingCleanup is the hourly messaging retention cleanup: the Go form of
+// messagingCleanup is the hourly messaging retention cleanup: the Go form of
 // `python -m utils.messaging.maintenance`.
-func (subcommands) MessagingCleanup() subcommand {
+func messagingCleanup() subcommand {
 	return subcommand{
 		name:    "messaging-cleanup",
 		summary: "delete expired link proofs, silent unknown identities, old completed inbox rows and expired waitlist entries",

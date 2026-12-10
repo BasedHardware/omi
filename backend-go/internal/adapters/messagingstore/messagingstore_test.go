@@ -3,6 +3,7 @@ package messagingstore_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -47,18 +48,14 @@ func seedProof(t *testing.T, b docstoretest.Bench, id, owner string, expires tim
 func seedIdentity(t *testing.T, b docstoretest.Bench, id string, lastInbound time.Time, extra map[string]any) {
 	t.Helper()
 	fields := map[string]any{"channel": "loopback", "provider": "fake", "active": false, "last_inbound_at": lastInbound}
-	for name, value := range extra {
-		fields[name] = value
-	}
+	maps.Copy(fields, extra)
 	seed(t, b, "channel_identities/"+id, fields)
 }
 
 func seedRow(t *testing.T, b docstoretest.Bench, identity, id, status string, extra map[string]any) {
 	t.Helper()
 	fields := map[string]any{"status": status, "created_at": cutoff.Add(-time.Hour), "channel": "loopback", "provider": "fake"}
-	for name, value := range extra {
-		fields[name] = value
-	}
+	maps.Copy(fields, extra)
 	seed(t, b, "channel_identities/"+identity+"/inbox/"+id, fields)
 }
 

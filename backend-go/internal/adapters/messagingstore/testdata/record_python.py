@@ -112,9 +112,13 @@ def main():
     host = os.environ.get('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith('127.0.0.1:'):
         sys.exit('record_python.py: FIRESTORE_EMULATOR_HOST must be a 127.0.0.1 emulator; refusing to run')
-    for name in ('GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_CONFIG', 'GCLOUD_PROJECT'):
+    for name in ('GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_CONFIG'):
         if os.environ.get(name):
             sys.exit(f'record_python.py: unset {name} first; this recorder never uses credentials')
+    # The emulator wrapper exports its own demo project. Any other project name is refused.
+    for name in ('GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT'):
+        if not os.environ.get(name, 'demo-').startswith('demo-'):
+            sys.exit(f'record_python.py: {name} names a real project; this recorder only uses demo projects')
     # Importing database.messaging imports utils.encryption, which wants a key. No vector reads an
     # encrypted field; this synthetic value only satisfies the import.
     os.environ.setdefault('ENCRYPTION_SECRET', 'synthetic-test-only-not-a-secret-0123456789abcdef')

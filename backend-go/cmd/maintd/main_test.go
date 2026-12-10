@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -34,10 +35,7 @@ func validEnv() map[string]string {
 }
 
 func with(base map[string]string, key, value string) map[string]string {
-	out := map[string]string{}
-	for k, v := range base {
-		out[k] = v
-	}
+	out := maps.Clone(base)
 	out[key] = value
 	return out
 }

@@ -4,8 +4,8 @@
 //
 // It is the one-shot form of a scheduled job: a platform scheduler starts the process once
 // per tick; the process admits that tick's job, works it to a terminal state and exits 0
-// when the job succeeded and non-zero otherwise. Each subcommand lives in its own file and
-// is a method on subcommands, so a new job adds a file and edits no list.
+// when the job succeeded and non-zero otherwise. Each subcommand lives in its own file; a
+// new job adds its file and one line in registry.
 package main
 
 import (
@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -49,21 +48,10 @@ type deps struct {
 	log    *slog.Logger
 }
 
-// subcommands is the registry. Every exported method with no arguments that returns a
-// subcommand is one; registry finds them, so there is no list to edit.
-type subcommands struct{}
-
+// registry lists every job. A new job adds its file and one line here.
 func registry() []subcommand {
-	holder := reflect.ValueOf(subcommands{})
-	var found []subcommand
-	for i := range holder.NumMethod() {
-		out := holder.Method(i).Call(nil)
-		if len(out) != 1 {
-			continue
-		}
-		if entry, ok := out[0].Interface().(subcommand); ok {
-			found = append(found, entry)
-		}
+	found := []subcommand{
+		messagingCleanup(),
 	}
 	slices.SortFunc(found, func(a, b subcommand) int { return strings.Compare(a.name, b.name) })
 	return found

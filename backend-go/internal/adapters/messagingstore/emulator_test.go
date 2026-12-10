@@ -3,6 +3,7 @@ package messagingstore_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -47,16 +48,6 @@ func (e emulatorTree) InTree(ctx context.Context, root docstore.Ref, fn func(mes
 // the path in braces.
 func pathOf(ref docstore.Ref) string {
 	return strings.Trim(fmt.Sprint(ref), "{}")
-}
-
-func refOf(tb testing.TB, path string) docstore.Ref {
-	tb.Helper()
-	parts := strings.Split(path, "/")
-	ref, err := docstore.Doc(parts[0], parts[1], parts[2:]...)
-	if err != nil {
-		tb.Fatalf("path %q: %v", path, err)
-	}
-	return ref
 }
 
 type rawTree struct {
@@ -121,9 +112,7 @@ func (t rawTree) Update(fields map[string]any) error {
 	if !exists {
 		return docstore.ErrMissing
 	}
-	for name, value := range fields {
-		current[name] = value
-	}
+	maps.Copy(current, fields)
 	_, err = t.bench.Raw.Doc(t.root).Set(t.read(), current)
 	return err
 }

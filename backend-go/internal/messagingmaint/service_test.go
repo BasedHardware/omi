@@ -56,7 +56,7 @@ type memory struct {
 }
 
 func newMemory(rows ...row) *memory {
-	return &memory{rows: rows, scans: map[messagingmaint.Pass]int{}, failures: map[messagingmaint.Pass][]error{}}
+	return &memory{rows: rows, scans: make(map[messagingmaint.Pass]int), failures: make(map[messagingmaint.Pass][]error)}
 }
 
 func (m *memory) enter() func() {
@@ -268,13 +268,13 @@ func TestEachPassRemovesWhatItsRuleAllowsAndCountsWhatItKeeps(t *testing.T) {
 	succeeded(t, job)
 	want := map[messagingmaint.Pass]messagingmaint.Tally{
 		messagingmaint.PassProofs: {Examined: 3, Removed: 1, Exhausted: true, OldestKept: testNow.Add(-2 * time.Hour),
-			Kept: map[messagingmaint.Disposition]int{messagingmaint.KeptMalformed: 1, messagingmaint.KeptOwnerDeleting: 1}},
+			Kept: kept(messagingmaint.KeptMalformed, messagingmaint.KeptOwnerDeleting)},
 		messagingmaint.PassIdentities: {Examined: 3, Removed: 1, Exhausted: true, OldestKept: testCutoff.Add(-3 * time.Hour),
-			Kept: map[messagingmaint.Disposition]int{messagingmaint.KeptRunning: 1, messagingmaint.KeptLinked: 1}},
+			Kept: kept(messagingmaint.KeptRunning, messagingmaint.KeptLinked)},
 		messagingmaint.PassInbox: {Examined: 2, Removed: 1, Exhausted: true, OldestKept: testCutoff.Add(-2 * time.Hour),
-			Kept: map[messagingmaint.Disposition]int{messagingmaint.KeptForeign: 1}},
+			Kept: kept(messagingmaint.KeptForeign)},
 		messagingmaint.PassWaitlist: {Examined: 2, Removed: 1, Exhausted: true, OldestKept: testNow.Add(-time.Hour),
-			Kept: map[messagingmaint.Disposition]int{messagingmaint.KeptOwnerDeleting: 1}},
+			Kept: kept(messagingmaint.KeptOwnerDeleting)},
 	}
 	for pass, expected := range want {
 		got := receipt.Passes[pass]
@@ -438,16 +438,14 @@ func TestTwoRunnersOneTickSweepOnce(t *testing.T) {
 	var admitted sync.WaitGroup
 	keys := make([]string, 2)
 	for runner := range 2 {
-		admitted.Add(1)
-		go func() {
-			defer admitted.Done()
+		admitted.Go(func() {
 			job, err := b.service.Admit(context.Background(), tick)
 			if err != nil {
 				t.Errorf("runner %d admit: %v", runner, err)
 				return
 			}
 			keys[runner] = job.Key
-		}()
+		})
 	}
 	admitted.Wait()
 	if keys[0] != keys[1] || keys[0] != messagingmaint.Key(tick) {

@@ -130,13 +130,13 @@ func candidate(pass messagingmaint.Pass, row docstore.ScanRow) messagingmaint.Ca
 	switch pass {
 	case messagingmaint.PassProofs:
 		c.At = timeOf(row.Fields[fieldExpiresAt])
-		c.Owner, _ = row.Fields[fieldOwner].(string)
+		c.Owner = textOf(row.Fields[fieldOwner])
 	case messagingmaint.PassIdentities:
 		c.At = timeOf(row.Fields[fieldLastInbound])
 		c.Active, c.Linked = truthy(row.Fields[fieldActive]), truthy(row.Fields[fieldOwner])
 	case messagingmaint.PassInbox:
 		c.At = timeOf(row.Fields[fieldDoneAt])
-		c.Status, _ = row.Fields[fieldStatus].(string)
+		c.Status = textOf(row.Fields[fieldStatus])
 	case messagingmaint.PassWaitlist:
 		c.At = timeOf(row.Fields[fieldExpiresAt])
 	}
@@ -148,14 +148,14 @@ func (s Store) Remove(ctx context.Context, g queue.Guarded, c messagingmaint.Can
 	if err := g.Err(); err != nil {
 		return "", err
 	}
-	ref, err := refOf(c.Path)
-	if err != nil {
+	ref, ok := refOf(c.Path)
+	if !ok {
 		return messagingmaint.KeptMalformed, nil
 	}
 	switch c.Pass {
 	case messagingmaint.PassProofs:
-		mirror, mirrorErr := docstore.Doc("users", c.Owner, proofsCollection, lastSegment(c.Path))
-		if mirrorErr != nil {
+		mirror, usable := docOf("users", c.Owner, proofsCollection, lastSegment(c.Path))
+		if !usable {
 			return messagingmaint.KeptMalformed, nil
 		}
 		return s.fencedDelete(ctx, c.Owner, ref, mirror)
@@ -211,13 +211,21 @@ func classify(err error) error {
 	}
 }
 
-// refOf turns a stored relative path into a document reference.
-func refOf(path string) (docstore.Ref, error) {
+// refOf turns a stored relative path into a document reference, and reports false for a
+// path that names no document: an odd number of segments, or an empty or dotted one.
+func refOf(path string) (docstore.Ref, bool) {
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 {
-		return docstore.Ref{}, docstore.ErrPath
+		return docstore.Ref{}, false
 	}
-	return docstore.Doc(parts[0], parts[1], parts[2:]...)
+	return docOf(parts[0], parts[1], parts[2:]...)
+}
+
+// docOf builds a reference from segments, and reports false when a segment cannot be one
+// (empty, dotted or holding a slash), so an id never addresses another document.
+func docOf(collection, id string, more ...string) (docstore.Ref, bool) {
+	ref, err := docstore.Doc(collection, id, more...)
+	return ref, err == nil
 }
 
 func lastSegment(path string) string {
@@ -226,8 +234,18 @@ func lastSegment(path string) string {
 
 // timeOf returns a stored timestamp, or zero for a missing field or another type.
 func timeOf(value any) time.Time {
-	at, _ := value.(time.Time)
-	return at
+	if at, ok := value.(time.Time); ok {
+		return at
+	}
+	return time.Time{}
+}
+
+// textOf returns a stored string, or "" for a missing field or another type.
+func textOf(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return ""
 }
 
 // truthy mirrors Python's truthiness for the stored flag and owner fields. A value of a

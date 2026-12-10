@@ -126,7 +126,7 @@ func purgePage(tree Tree, root docstore.Ref) (purgeStep, error) {
 	if !exists {
 		return purgeGone, nil
 	}
-	if marked, _ := fields[fieldPending].(bool); !marked {
+	if marked, ok := fields[fieldPending].(bool); !ok || !marked {
 		return purgeUnmarked, nil
 	}
 	below, err := tree.Descendants(treePage)
@@ -170,11 +170,11 @@ func (s Store) deleteInboxRow(ctx context.Context, path string, row docstore.Ref
 	if len(parts) != 4 || parts[0] != identitiesCollection || parts[2] != inboxCollection {
 		return messagingmaint.KeptForeign, nil
 	}
-	root, err := docstore.Doc(parts[0], parts[1])
-	if err != nil {
+	root, ok := docOf(parts[0], parts[1])
+	if !ok {
 		return messagingmaint.KeptMalformed, nil
 	}
-	err = s.Unowned.InTree(ctx, root, func(tree Tree) error { return tree.Delete(row) })
+	err := s.Unowned.InTree(ctx, root, func(tree Tree) error { return tree.Delete(row) })
 	if err != nil {
 		return "", classify(err)
 	}

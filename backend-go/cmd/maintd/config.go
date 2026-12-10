@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,19 +96,10 @@ func firestoreDatabase(lookup lookupEnv, project, emulator string) (string, erro
 		}
 		return "", nil
 	}
-	if project != prodProject || !contains(prodDatabases(), database) {
+	if project != prodProject || !slices.Contains(prodDatabases(), database) {
 		return "", configError(keyFirestoreDatabase + " names a database this project does not have")
 	}
 	return database, nil
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func validDatabaseURL(raw string) bool {

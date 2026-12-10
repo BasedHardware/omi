@@ -144,7 +144,10 @@ func replay(t *testing.T, v vector) outcome {
 	}
 	seedCutoff := v.Now.Add(-time.Duration(days) * 24 * time.Hour)
 	for _, document := range v.Given {
-		fields, _ := decode(map[string]any(document.Fields), v.Now, seedCutoff).(map[string]any)
+		fields, isMap := decode(document.Fields, v.Now, seedCutoff).(map[string]any)
+		if !isMap {
+			t.Fatalf("vector document %s has no field map", document.Path)
+		}
 		seed(t, b, document.Path, fields)
 	}
 	retention, err := retentionOf(v)
