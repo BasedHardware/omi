@@ -17188,4 +17188,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
+
+  @override
+  String get captureCheckSttKey => 'API anahtarını kontrol edin';
+
+  @override
+  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
+
+  @override
+  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
 }

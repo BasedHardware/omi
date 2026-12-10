@@ -17172,4 +17172,13 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
+
+  @override
+  String get captureCheckSttKey => 'Sjekk API-nøkkelen';
+
+  @override
+  String get captureSttAudioRefused => 'Noe lyd er ikke transkribert';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen er varm, pauser';
 }

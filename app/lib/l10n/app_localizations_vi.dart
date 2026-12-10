@@ -17174,4 +17174,13 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }

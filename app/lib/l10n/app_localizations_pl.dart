@@ -17226,4 +17226,13 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
+
+  @override
+  String get captureCheckSttKey => 'Sprawdź klucz API';
+
+  @override
+  String get captureSttAudioRefused => 'Część audio bez transkrypcji';
+
+  @override
+  String get capturePhoneWarm => 'Telefon się grzeje, pauza';
 }

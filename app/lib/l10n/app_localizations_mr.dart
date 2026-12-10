@@ -17176,4 +17176,13 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.';
+
+  @override
+  String get captureCheckSttKey => 'API की तपासा';
+
+  @override
+  String get captureSttAudioRefused => 'काही ऑडिओचे प्रतिलेखन झाले नाही';
+
+  @override
+  String get capturePhoneWarm => 'फोन गरम, विराम';
 }
