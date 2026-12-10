@@ -30,10 +30,15 @@ from config import sync_owner_cancel
 from database import legal_holds
 from database.support_actions import ActionContext, ActionRecord, digest
 from database.sync_cap_holds import PROTOCOL as HOLD_PROTOCOL
+from database.sync_ledger import sync_content_reference
 from utils.batch_pipeline import owner_cancel
 from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
 from utils.sync import cap_hold
-from utils.sync.owner_cancel_legacy import FirestoreLegacyStore, is_legacy_handle
+from utils.sync.owner_cancel_legacy import (
+    FirestoreLegacyStore,
+    LEDGER_STATUS as OWNER_CANCELLED_STATUS,
+    is_legacy_handle,
+)
 from utils.sync.stage import collection_name, current_stage
 
 # One account's legacy held uploads; a capped listing never authorizes ``all_legacy``.
@@ -140,7 +145,47 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     return {'uid': args.uid, **listing}
 
 
-def _selected(args: argparse.Namespace, listing: dict[str, Any]) -> list[dict[str, Any]]:
+def _resumable_ledger_row(store: Any, uid: str, job_id: str) -> dict[str, Any] | None:
+    """Point-read one legacy ledger row by job_id to detect a fenced cancel whose erasure is pending."""
+
+    if not is_legacy_handle(job_id):
+        return None
+    find_content = getattr(store, 'find_content', None)
+    if not callable(find_content):
+        return None
+    content_id = find_content(uid, job_id)
+    if not isinstance(content_id, str) or not content_id:
+        return None
+    snapshot = sync_content_reference(store.client, uid, content_id).get()
+    return (snapshot.to_dict() or {}) if snapshot.exists else None
+
+
+def _resumable_upload(store: Any, uid: str, job_id: str) -> dict[str, Any] | None:
+    """An ``owner_cancelled`` legacy upload whose erasure failed partway through and can be resumed."""
+
+    row = _resumable_ledger_row(store, uid, job_id)
+    if not row:
+        return None
+    if (
+        row.get('dispatch_protocol') != HOLD_PROTOCOL
+        or row.get('job_id') != job_id
+        or row.get('status') != OWNER_CANCELLED_STATUS
+        or row.get('owner_cancel_erased_at') is not None
+    ):
+        return None
+    hold_ids = sorted({hold for hold in row.get('cap_hold_ids') or () if isinstance(hold, str) and hold})
+    holds = _hold_rows(store.client, uid, hold_ids)
+    return {
+        'job_id': job_id,
+        'holds': len(hold_ids),
+        'holds_present': sum(1 for hold in holds if hold),
+        'held_seconds': int(sum(cap_hold.remaining_seconds(hold) for hold in holds if hold)),
+        'created_at': row.get('created_at'),
+        'erasure_pending': True,
+    }
+
+
+def _selected(args: argparse.Namespace, listing: dict[str, Any], *, store: Any) -> list[dict[str, Any]]:
     by_job = {upload['job_id']: upload for upload in listing['uploads']}
     if args.all_legacy:
         if args.job_ids:
@@ -152,6 +197,11 @@ def _selected(args: argparse.Namespace, listing: dict[str, Any]) -> list[dict[st
         job_ids = sorted(set(args.job_ids or ()))
         if not job_ids:
             raise HeldUploadError('job_ids or all_legacy is required')
+        for job_id in job_ids:
+            if job_id not in by_job:
+                resumable = _resumable_upload(store, args.uid, job_id)
+                if resumable is not None:
+                    by_job[job_id] = resumable
         unknown = [job_id for job_id in job_ids if job_id not in by_job]
         if unknown:
             raise HeldUploadError(f'{len(unknown)} job id(s) are not legacy held uploads of this account')
@@ -169,8 +219,9 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     if ctx.apply and not (getattr(args, 'approval_id', None) or '').strip():
         raise HeldUploadError('approval_id is required to cancel held uploads')
     _assert_no_legal_hold(args.uid)
+    store = _legacy_store()
     listing = held_uploads(args.uid)
-    selected = _selected(args, listing)
+    selected = _selected(args, listing, store=store)
     plan = [
         {'job_id': upload['job_id'], 'holds': upload['holds'], 'held_seconds': upload['held_seconds']}
         for upload in selected
@@ -186,7 +237,7 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         return {'uid': args.uid, 'dry_run': True, 'would_cancel': plan, **record.summary}
     if not sync_owner_cancel.enabled():
         raise HeldUploadError('owner cancellation is switched off (SYNC_JOB_OWNER_CANCEL_ENABLED); nothing was changed')
-    store, eraser, now = _legacy_store(), _eraser(), _now()
+    eraser, now = _eraser(), _now()
     results = []
     # The owner's own cancel path: the account gate refuses while a legal hold or another wipe is running.
     with legal_holds.destructive_operation_gate(

@@ -853,3 +853,44 @@ def test_held_upload_cancel_respects_the_owner_cancel_kill_switch(api, held):
     response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
     assert response.status_code == 409
     assert held.cancelled == []
+
+
+def test_held_upload_cancel_resumes_owner_cancelled_row_with_pending_erasure(api, held, monkeypatch):
+    resumable_row = {
+        'job_id': 'job-retry',
+        'dispatch_protocol': 'stt_cap_hold_v1',
+        'status': 'owner_cancelled',
+        'cap_hold_ids': ['h1'],
+        'owner_cancel_erased_at': None,
+    }
+    monkeypatch.setattr(
+        held_uploads,
+        '_resumable_ledger_row',
+        lambda store, uid, job_id: resumable_row if job_id == 'job-retry' else None,
+    )
+    body = {'job_ids': ['job-retry'], 'apply': True, 'approval_id': 'APR-RETRY'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert [row['job_id'] for row in result['results']] == ['job-retry']
+    assert result['cancelled'] == 1 and result['erasure_pending'] == 0
+    assert held.cancelled == [(UID, 'job-retry', 'eraser', 1000.0)]
+
+
+def test_held_upload_cancel_refuses_owner_cancelled_row_already_erased(api, held, monkeypatch):
+    erased_row = {
+        'job_id': 'job-done',
+        'dispatch_protocol': 'stt_cap_hold_v1',
+        'status': 'owner_cancelled',
+        'cap_hold_ids': ['h1'],
+        'owner_cancel_erased_at': 999.0,
+    }
+    monkeypatch.setattr(
+        held_uploads,
+        '_resumable_ledger_row',
+        lambda store, uid, job_id: erased_row if job_id == 'job-done' else None,
+    )
+    body = {'job_ids': ['job-done'], 'apply': True, 'approval_id': 'APR-RETRY'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 409
+    assert held.cancelled == []

@@ -84,9 +84,11 @@ operator CLI needs and nothing more:
 - Firebase Auth user lookup by email (`roles/firebaseauth.viewer`).
 - Storage read on the private-cloud-sync and recordings buckets, and object
   create on `based-hardware-privacy-exports` (DSAR export, retention check).
-- Object metadata update (`storage.objects.update`) on
-  `based-hardware-batch-pipeline-staging` (legal-hold temporary holds), and the
-  object delete rights the owner cancel's eraser already uses (held-upload cancel).
+- Object list, read, and metadata update (`storage.objects.list`,
+  `storage.objects.get`, `storage.objects.update`) on
+  `based-hardware-batch-pipeline-staging` (scanning owner staging prefixes and
+  setting/clearing legal-hold temporary holds), and the object delete rights the
+  owner cancel's eraser already uses (held-upload cancel).
 - `roles/iam.serviceAccountTokenCreator` on itself, so DSAR export can sign the
   V4 URL through IAM `signBlob`. No JSON key is ever created.
 - `roles/secretmanager.secretAccessor` on the `ENCRYPTION_SECRET` secret only.
