@@ -1,0 +1,64 @@
+# The listen edge image (RFC go-listend §7 PR2). It links libopus and onnxruntime through
+# cgo, so it is built apart from Dockerfile, whose static workerd image stays cgo-free.
+#
+# The build context is the repository root, so the image carries the same VAD model file
+# Python loads (backend/utils/stt/assets/silero_vad.onnx, pinned by silero.ModelSHA256):
+#
+#   docker build -f backend-go/Dockerfile.listend --target test .   # cgo parity tests, benchmarks
+#   docker build -f backend-go/Dockerfile.listend .                 # the image; needs cmd/listend
+#
+# cgo does not cross-compile here: build each platform natively (or under emulation). The
+# architecture comes from dpkg, so the classic builder and BuildKit behave the same.
+
+FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS deps
+# onnxruntime matches the Python listen image's (backend/requirements.txt onnxruntime==1.19.0).
+# The checksums are of Microsoft's release tarballs for v1.19.0.
+ARG ORT_VERSION=1.19.0
+ARG ORT_SHA256_AMD64=8627cae49b51544ed15bb70c8ecf25b187f22a301c99c1ced5f4f3af5c36b44c
+ARG ORT_SHA256_ARM64=5e1c92c63086564997e1a99f4e4ca7fad023cc34995d092f90d9cf5131629a00
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libopus-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) ort="linux-x64"; sum="$ORT_SHA256_AMD64" ;; \
+      arm64) ort="linux-aarch64"; sum="$ORT_SHA256_ARM64" ;; \
+      *) echo "no onnxruntime release for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    dir="onnxruntime-${ort}-${ORT_VERSION}"; \
+    curl -fsSL -o /tmp/ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${dir}.tgz"; \
+    echo "${sum}  /tmp/ort.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/ort.tgz -C /tmp; \
+    cp -a "/tmp/${dir}/include/." /usr/local/include/; \
+    cp -a "/tmp/${dir}/lib/libonnxruntime.so" "/tmp/${dir}/lib/libonnxruntime.so.1" \
+      "/tmp/${dir}/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/; \
+    rm -rf /tmp/ort.tgz "/tmp/${dir}"; \
+    ldconfig
+ENV GOTOOLCHAIN=local CGO_ENABLED=1 GOFLAGS=-tags=libopus,onnxruntime
+WORKDIR /src/backend-go
+COPY backend-go/go.mod backend-go/go.sum ./
+RUN go mod download
+COPY backend/utils/stt/assets/silero_vad.onnx /opt/silero/silero_vad.onnx
+COPY backend-go/internal ./internal
+
+# The cgo adapters' tests against the real libraries, then their benchmarks (ns/window).
+# opusdec joins once its fixtures are generated against the libopus this image ships.
+FROM deps AS test
+ENV SILERO_VAD_MODEL=/opt/silero/silero_vad.onnx
+RUN go vet ./internal/adapters/silero/ \
+    && go test -race -count=1 -v ./internal/adapters/silero/ \
+    && go test -run '^$' -bench . -benchmem -count=3 ./internal/adapters/silero/
+
+FROM deps AS build
+COPY backend-go/cmd/listend ./cmd/listend
+RUN go build -mod=readonly -trimpath -o /listend ./cmd/listend \
+    && mkdir /runtime-libs \
+    && cp -L "/usr/lib/$(gcc -dumpmachine)/libopus.so.0" /usr/local/lib/libonnxruntime.so.1 /runtime-libs/
+
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+COPY --from=build /runtime-libs/ /usr/local/lib/
+ENV LD_LIBRARY_PATH=/usr/local/lib
+COPY --from=deps /opt/silero/silero_vad.onnx /opt/silero/silero_vad.onnx
+COPY --from=build /listend /listend
+USER 65532:65532
+ENTRYPOINT ["/listend"]

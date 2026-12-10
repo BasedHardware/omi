@@ -1,0 +1,10 @@
+# BuildKit reads this for Dockerfile.listend instead of the repository's .dockerignore. The
+# context is the repository root; send only what the image builds from.
+**
+!backend-go/go.mod
+!backend-go/go.sum
+!backend-go/internal/
+!backend-go/internal/**
+!backend-go/cmd/listend/
+!backend-go/cmd/listend/**
+!backend/utils/stt/assets/silero_vad.onnx
