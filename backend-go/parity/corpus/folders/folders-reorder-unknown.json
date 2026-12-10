@@ -1,0 +1,128 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-reorder-unknown",
+ "rules": [
+  "folders.reorder",
+  "F5"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1/folders/folder-a": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-a"
+     },
+     "name": {
+      "stringValue": "Folder folder-a"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "0"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-1/folders/folder-b": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-b"
+     },
+     "name": {
+      "stringValue": "Folder folder-b"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "1"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/folders/reorder",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "folder_ids": [
+    "folder-b",
+    "folder-ghost",
+    "folder-a",
+    "folder-gone"
+   ]
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

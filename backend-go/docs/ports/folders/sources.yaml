@@ -1,0 +1,19 @@
+# Exact repo-relative Python paths the folders unit ports, for the port-drift hook.
+# Read at origin/main e9e08bd04a0. A change to one of these means the Go unit and its
+# corpus must be re-checked against Python.
+unit: folders
+python_commit: e9e08bd04a0830f85bf77a0f7e02686989cde551
+sources:
+  - backend/routers/folders.py
+  - backend/database/folders.py
+  - backend/database/ports/folders.py
+  - backend/models/folder.py
+# Read to decide, not ported here. A change to one of these can change this unit's behaviour.
+depends_on:
+  - backend/database/document_ids.py            # system folder ids
+  - backend/utils/conversations/layer.py        # read_product: a recording is "not found"
+  - backend/database/conversations.py           # get_conversation; folder_id / folder_user_set preservation
+  - backend/models/conversation.py              # ConversationMutationResponse, Conversation (Views port)
+  - backend/utils/conversations/render.py       # redact_conversations_for_list (Views port)
+  - backend/utils/conversations/transcribing_hold.py  # project (Views port)
+  - backend/utils/other/endpoints.py            # get_current_user_uid and the deletion gate

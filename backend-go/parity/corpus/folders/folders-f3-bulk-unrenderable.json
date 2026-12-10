@@ -1,0 +1,235 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-f3-bulk-unrenderable",
+ "rules": [
+  "F3"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1/folders/folder-a": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-a"
+     },
+     "name": {
+      "stringValue": "Folder folder-a"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "0"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-1/folders/folder-b": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-b"
+     },
+     "name": {
+      "stringValue": "Folder folder-b"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "1"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-1/folders/folder-t": {
+    "fields": {
+     "id": {
+      "stringValue": "folder-t"
+     },
+     "name": {
+      "stringValue": "Folder folder-t"
+     },
+     "description": {
+      "nullValue": null
+     },
+     "color": {
+      "stringValue": "#6B7280"
+     },
+     "icon": {
+      "stringValue": "📁"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "2"
+     },
+     "is_default": {
+      "booleanValue": false
+     },
+     "is_system": {
+      "booleanValue": false
+     },
+     "category_mapping": {
+      "nullValue": null
+     },
+     "conversation_count": {
+      "integerValue": "0"
+     },
+     "revision": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-1/conversations/conv-sealed": {
+    "fields": {
+     "id": {
+      "stringValue": "conv-sealed"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "started_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "finished_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "language": {
+      "stringValue": "en"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "title": {
+         "stringValue": "Synthetic conv-sealed"
+        },
+        "overview": {
+         "stringValue": "A synthetic overview."
+        },
+        "emoji": {
+         "stringValue": "🧠"
+        },
+        "category": {
+         "stringValue": "work"
+        },
+        "action_items": {
+         "arrayValue": {
+          "values": []
+         }
+        },
+        "events": {
+         "arrayValue": {
+          "values": []
+         }
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "stringValue": "synthetic-not-a-ciphertext"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "folder_id": {
+      "stringValue": "folder-a"
+     },
+     "data_protection_level": {
+      "stringValue": "enhanced"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/folders/folder-t/conversations/bulk-move",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "conversation_ids": [
+    "conv-sealed"
+   ]
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
