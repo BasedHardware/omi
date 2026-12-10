@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -25,11 +24,8 @@ func envOf(values map[string]string) lookupEnv {
 // ledgers and invoices are units apid has never heard of.
 func ledgersMount(b *builder) (apix.Unit, error) {
 	_, _ = b.Env("LEDGERS_BUCKET")
-	limit, _ := b.Env("LEDGERS_PAGE_LIMIT")
+	_, _ = b.Env("LEDGERS_PAGE_LIMIT")
 	_, _ = b.Env("LEDGERS_BUCKET") // A key read twice is listed once.
-	if limit == "" {
-		limit = "50"
-	}
 	return apix.Unit{Name: "ledgers", Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v1/ledgers/{ledger_id}", Policy: apix.Policy{
 			Auth: []apix.AuthClass{apix.AuthAdminKeyUID, apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
@@ -64,7 +60,7 @@ func TestMountListIsFresh(t *testing.T) {
 func TestPrintEnvListsEveryKeyAUnitReads(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	list := []mount{{name: "invoices", build: invoicesMount}, {name: "ledgers", build: ledgersMount}}
 	if err := printOnly(b, list, &out, true, false); err != nil {
 		t.Fatal(err)
@@ -99,7 +95,7 @@ func sortedStrings(lines []string) bool {
 
 func TestAKeyReadAfterMountingIsTheProcessesOwn(t *testing.T) {
 	t.Parallel()
-	b := newBuilder(envOf(map[string]string{"LEDGERS_PAGE_LIMIT": "9"}), clock.System{}, quiet())
+	b := newBuilder(envOf(map[string]string{"LEDGERS_PAGE_LIMIT": "9"}), quiet())
 	if _, err := b.mountAll([]mount{{name: "ledgers", build: ledgersMount}}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +114,7 @@ func TestAKeyReadAfterMountingIsTheProcessesOwn(t *testing.T) {
 func TestPrintRoutesListsEveryMountedRouteWithItsPolicy(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	if err := printOnly(b, []mount{{name: "ledgers", build: ledgersMount}}, &out, false, true); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +135,7 @@ func TestAPrintRunNeedsNoEnvironmentAndOpensNothing(t *testing.T) {
 	if !strings.Contains(out.String(), "apid\tFIRESTORE_PROJECT\n") {
 		t.Fatalf("the process's own keys are missing:\n%s", out.String())
 	}
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	if err := printOnly(b, []mount{{name: "invoices", build: invoicesMount}}, io.Discard, true, true); err != nil {
 		t.Fatalf("a mount function saw an open dependency or failed: %v", err)
 	}
@@ -148,7 +144,7 @@ func TestAPrintRunNeedsNoEnvironmentAndOpensNothing(t *testing.T) {
 func TestAUnitThatDoesNotMountIsReportedAndTheOthersStillPrint(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	broken := func(b *builder) (apix.Unit, error) {
 		_, _ = b.Env("PAYOUTS_ACCOUNT")
 		return apix.Unit{}, errors.New("PAYOUTS_ACCOUNT is required")
@@ -168,7 +164,7 @@ func TestAUnitThatDoesNotMountIsReportedAndTheOthersStillPrint(t *testing.T) {
 
 func TestUnitsMountOnceEachUnderDistinctNames(t *testing.T) {
 	t.Parallel()
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	nameless := func(*builder) (apix.Unit, error) { return apix.Unit{}, nil }
 	units, err := b.mountAll([]mount{
 		{name: "ledgers", build: ledgersMount}, {name: "ledgerscopy", build: ledgersMount}, {name: "nameless", build: nameless},

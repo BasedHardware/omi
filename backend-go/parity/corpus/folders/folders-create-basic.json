@@ -1,0 +1,38 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-create-basic",
+ "rules": [
+  "folders.create"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {},
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/folders",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "name": "Trips",
+   "description": "Travel plans",
+   "color": "#FF0000",
+   "icon": "✈️"
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
