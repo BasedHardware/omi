@@ -531,6 +531,33 @@ def test_http_retries_acknowledge_only_the_applied_offer(client, monkeypatch, gr
 
 
 @pytest.mark.parametrize(
+    'path,group,reason',
+    [
+        (FLOW, 'monthly_trial', 'other'),
+        (FLOW, 'monthly_trial', 'too_expensive'),
+        (FLOW, 'paid_yearly', 'too_expensive'),
+        (STAY, 'paid_monthly', None),
+    ],
+)
+def test_http_accept_preserves_cancellation_during_claim(client, monkeypatch, path, group, reason):
+    sub = _sub() if group == 'paid_monthly' else _sub(group)
+    if group == 'paid_monthly':
+        sub.update(status='active', trial_end=None)
+    fake = _FakeStripe(monkeypatch, sub)
+
+    def cancel_during_claim(*args, **kw):
+        response = client.delete(CANCEL)
+        assert response.status_code == 200
+        assert fake.subs['sub_1']['cancel_at_period_end'] is True
+        return fake.cus_modify(*args, **kw)
+
+    monkeypatch.setattr(cfo.stripe.Customer, 'modify', cancel_during_claim)
+    assert client.post(path, json={'reason': reason}).status_code == 200
+    assert fake.subs['sub_1']['cancel_at_period_end'] is True
+    assert [write['cancel_at_period_end'] for write in fake.sub_writes if 'cancel_at_period_end' in write] == [True]
+
+
+@pytest.mark.parametrize(
     'ref,customer',
     [
         (None, _customer()),

@@ -359,7 +359,8 @@ def terms_for(subscription_id: Optional[str], reason: Optional[str]) -> tuple[Op
 
 def apply_params(sub: Any, terms: Terms) -> dict:
     """The one Stripe write for this offer. Never charges now: every change bills at the next invoice."""
-    params: dict = {'cancel_at_period_end': False, 'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer}}
+    # A cancellation can land after eligibility was read. This write only owns the offer terms.
+    params: dict = {'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer}}
     if terms.offer == TRIAL_EXTENSION:
         params.update(trial_end=terms.trial_end, proration_behavior='none')
     elif terms.offer == FIRST_YEAR:

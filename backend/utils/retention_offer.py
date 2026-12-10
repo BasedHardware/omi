@@ -189,18 +189,17 @@ def accept(subscription_id: str) -> RetentionOffer:
             offer_redemption.claim(customer_id, subscription_id, offer_redemption.STAY_CLAIM)
         _ensure_coupon()
         offer_redemption.hold_lock(customer_id, token)
-        _apply(subscription_id)
+        _apply(subscription_id, clear_cancellation=bool(_get(sub, 'cancel_at_period_end') or _get(sub, 'cancel_at')))
         return offer
     finally:
         offer_redemption.release_lock(customer_id, token)
 
 
-def _apply(subscription_id: str) -> None:
+def _apply(subscription_id: str, *, clear_cancellation: bool) -> None:
     """Discount the subscription and keep it renewing, at most once per subscription.
 
     The key is fixed per subscription, so a worker that resumes after its lease expired sends
-    the same key and parameters as the request that already redeemed: Stripe replays that
-    result instead of executing again, and a cancellation made since then stays intact. A
+    the same key as the original request. Only clear a cancellation the original read saw. A
     failure is never retried blind: the subscription is re-read, and a discount that landed
     counts as success. A cached failure leaves nothing applied; the reader can retry later.
     """
@@ -208,7 +207,7 @@ def _apply(subscription_id: str) -> None:
         stripe.Subscription.modify(
             subscription_id,
             discounts=[{'coupon': COUPON_ID}],
-            cancel_at_period_end=False,
+            **({'cancel_at_period_end': False} if clear_cancellation else {}),
             metadata={offer_redemption.STAY_APPLIED: '1'},
             idempotency_key=f'retention-apply-{subscription_id}',
         )
