@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "Fredag skulle kunna funka. Jag kollar och ringer tillbaka.",
     "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.",
     "captureCheckSttKey": "Kontrollera API-nyckeln",
-    "captureCheckSttKeyDetail": "Din anpassade tal-till-text-tjänst har avvisat API-nyckeln eller adressen. Omi sparar ditt ljud på den här telefonen och försöker igen varje minut. Kontrollera nyckeln och adressen i Inställningar › Transkription.",
     "captureSttAudioRefused": "En del ljud har inte transkriberats",
-    "captureSttAudioRefusedDetail": "Din anpassade tal-till-text-tjänst nekade en del av den här inspelningen, så den delen får ingen transkription i realtid. Omi fortsätter spela in och skickar nästa del som vanligt.",
-    "capturePhoneWarm": "Telefonen är varm, pausar",
-    "capturePhoneWarmDetail": "Din telefon är varm, så Omi pausar transkriptionen på enheten i några minuter för att telefonen ska svalna. Ditt ljud sparas och transkriberas när det kan fortsätta."
+    "capturePhoneWarm": "Telefonen är varm, pausar"
 }

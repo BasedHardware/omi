@@ -17204,20 +17204,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get captureCheckSttKey => 'Sprawdź klucz API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Twoja niestandardowa usługa zamiany mowy na tekst odrzuciła klucz API lub adres. Omi przechowuje Twoje audio na tym telefonie i ponawia próbę co minutę. Sprawdź klucz i adres w sekcji Ustawienia › Transkrypcja.';
-
-  @override
   String get captureSttAudioRefused => 'Część audio bez transkrypcji';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Twoja niestandardowa usługa zamiany mowy na tekst odrzuciła część tego nagrania, więc ta część nie ma transkrypcji na żywo. Omi nagrywa dalej i wysyła kolejną część jak zwykle.';
-
-  @override
   String get capturePhoneWarm => 'Telefon się grzeje, pauza';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Twój telefon jest ciepły, więc Omi wstrzymuje na kilka minut transkrypcję na urządzeniu, aby telefon mógł ostygnąć. Twoje audio jest zachowywane i zostanie przetranskrybowane, gdy będzie można kontynuować.';
 }

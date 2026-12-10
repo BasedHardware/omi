@@ -17146,20 +17146,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get captureCheckSttKey => 'Kontrolli API-võtit';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Teie kohandatud transkriptsiooniteenus lükkas tagasi selle API-võtme või aadressi. Omi salvestab teie audio sellesse telefonisse ja proovib iga minuti järel uuesti. Kontrollige võtit ja aadressi jaotises Seaded › Transkriptsioon.';
-
-  @override
   String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Teie kohandatud transkriptsiooniteenus lükkas tagasi osa sellest salvestisest, mistõttu sellel osal puudub reaalajas transkriptsioon. Omi jätkab salvestamist ja saadab järgmise osa nagu tavaliselt.';
-
-  @override
   String get capturePhoneWarm => 'Telefon on soe, paus';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Teie telefon on soe, mistõttu Omi peatab seadmesisese transkriptsiooni mõneks minutiks, et telefon jahtuks. Teie heli säilitatakse ja transkriptsioon tehakse, kui jätkamine on jälle võimalik.';
 }

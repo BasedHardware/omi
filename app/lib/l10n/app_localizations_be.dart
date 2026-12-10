@@ -17189,20 +17189,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get captureCheckSttKey => 'Праверка API-ключа';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Ваша ўласная служба пераўтварэння маўлення ў тэкст адхіліла свой API-ключ або адрас. Omi захоўвае ваш аўдыё на гэтым тэлефоне і спрабуе яшчэ раз кожную хвіліну. Праверце ключ і адрас у раздзеле Параметры › Транскрыпцыя.';
-
-  @override
   String get captureSttAudioRefused => 'Частка аўдыё без транскрыпцыі';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Ваша ўласная служба пераўтварэння маўлення ў тэкст адхіліла частку гэтага запісу, таму гэтая частка не мае транскрыпцыі ў рэальным часе. Omi працягвае запіс і дасылае наступную частку як звычайна.';
-
-  @override
   String get capturePhoneWarm => 'Тэлефон нагрэўся, паўза';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Ваш тэлефон нагрэўся, таму Omi на некалькі хвілін прыпыняе транскрыпцыю на прыладзе, каб тэлефон астыў. Аўдыё захоўваецца, і транскрыпцыя будзе выканана, як толькі можна будзе працягнуць.';
 }

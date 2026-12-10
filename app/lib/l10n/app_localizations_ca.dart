@@ -17245,20 +17245,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get captureCheckSttKey => 'Comproveu la clau API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'El vostre servei personalitzat de veu a text ha rebutjat la clau API o l\'adreça. Omi guarda l\'àudio en aquest telèfon i ho torna a provar cada minut. Comproveu la clau i l\'adreça a Configuració › Transcripció.';
-
-  @override
   String get captureSttAudioRefused => 'Part de l\'àudio sense transcriure';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'El vostre servei personalitzat de veu a text ha rebutjat una part d\'aquesta gravació, de manera que aquesta part no té transcripció en directe. Omi continua gravant i envia la part següent com sempre.';
-
-  @override
   String get capturePhoneWarm => 'Telèfon calent, en pausa';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'El telèfon està calent, així que Omi posa en pausa la transcripció al dispositiu durant uns minuts perquè es refredi. El vostre àudio es conserva i es transcriurà quan es pugui continuar.';
 }

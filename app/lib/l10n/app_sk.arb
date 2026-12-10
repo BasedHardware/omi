@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
     "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.",
     "captureCheckSttKey": "Skontrolujte kľúč API",
-    "captureCheckSttKeyDetail": "Vaša vlastná služba prevodu reči na text odmietla kľúč API alebo adresu. Omi uchováva váš zvuk v tomto telefóne a skúša to znova každú minútu. Skontrolujte kľúč a adresu v časti Nastavenia › Prepis.",
     "captureSttAudioRefused": "Časť zvuku nebola prepísaná",
-    "captureSttAudioRefusedDetail": "Vaša vlastná služba prevodu reči na text odmietla časť tejto nahrávky, takže táto časť nemá prepis v reálnom čase. Omi pokračuje v nahrávaní a posiela ďalšiu časť ako zvyčajne.",
-    "capturePhoneWarm": "Telefón sa zahrieva, pauza",
-    "capturePhoneWarmDetail": "Váš telefón sa zahrial, preto Omi na niekoľko minút pozastaví prepis v zariadení, aby telefón mohol vychladnúť. Váš zvuk sa uchováva a prepíše sa, keď bude možné pokračovať."
+    "capturePhoneWarm": "Telefón sa zahrieva, pauza"
 }

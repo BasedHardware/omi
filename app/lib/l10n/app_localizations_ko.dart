@@ -16902,20 +16902,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get captureCheckSttKey => 'API 키 확인';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      '사용자 지정 음성 인식 서비스가 API 키 또는 주소를 거부했습니다. Omi는 오디오를 이 휴대전화에 보관하며 1분마다 다시 시도합니다. 설정 › 녹취록에서 키와 주소를 확인해 주세요.';
-
-  @override
   String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      '사용자 지정 음성 인식 서비스가 이 녹음의 일부를 거부하여 해당 부분은 실시간 녹취록이 없습니다. Omi는 녹음을 계속하며 다음 부분은 평소와 같이 전송합니다.';
-
-  @override
   String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      '휴대전화가 뜨거워서 Omi가 몇 분 동안 온디바이스 녹취를 일시 중지하고 기기가 식기를 기다립니다. 오디오는 보관되며, 계속할 수 있게 되면 녹취됩니다.';
 }

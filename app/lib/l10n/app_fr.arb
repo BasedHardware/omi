@@ -5174,9 +5174,6 @@
     "homeSampleConversationLine2": "Vendredi pourrait aller. Je vérifie et je vous rappelle.",
     "homeSampleConversationLine3": "D'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.",
     "captureCheckSttKey": "Vérifier la clé API",
-    "captureCheckSttKeyDetail": "Votre service de transcription vocale personnalisé a refusé sa clé API ou son adresse. Omi conserve votre audio sur ce téléphone et réessaie chaque minute. Vérifiez la clé et l'adresse dans Paramètres › Transcription.",
     "captureSttAudioRefused": "Partie de l'audio non transcrite",
-    "captureSttAudioRefusedDetail": "Votre service de transcription vocale personnalisé a refusé une partie de cet enregistrement, qui n'a donc pas de transcription en direct. Omi continue d'enregistrer et envoie la partie suivante comme d'habitude.",
-    "capturePhoneWarm": "Téléphone chaud, en pause",
-    "capturePhoneWarmDetail": "Votre téléphone est chaud, alors Omi met en pause la transcription sur l'appareil pendant quelques minutes pour le laisser refroidir. Votre audio est conservé et sera transcrit dès que cela pourra reprendre."
+    "capturePhoneWarm": "Téléphone chaud, en pause"
 }

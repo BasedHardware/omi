@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "Reede võiks sobida. Vaatan järele ja helistan tagasi.",
     "homeSampleConversationLine3": "Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.",
     "captureCheckSttKey": "Kontrolli API-võtit",
-    "captureCheckSttKeyDetail": "Teie kohandatud transkriptsiooniteenus lükkas tagasi selle API-võtme või aadressi. Omi salvestab teie audio sellesse telefonisse ja proovib iga minuti järel uuesti. Kontrollige võtit ja aadressi jaotises Seaded › Transkriptsioon.",
     "captureSttAudioRefused": "Osa helist jäi transkriptsioonita",
-    "captureSttAudioRefusedDetail": "Teie kohandatud transkriptsiooniteenus lükkas tagasi osa sellest salvestisest, mistõttu sellel osal puudub reaalajas transkriptsioon. Omi jätkab salvestamist ja saadab järgmise osa nagu tavaliselt.",
-    "capturePhoneWarm": "Telefon on soe, paus",
-    "capturePhoneWarmDetail": "Teie telefon on soe, mistõttu Omi peatab seadmesisese transkriptsiooni mõneks minutiks, et telefon jahtuks. Teie heli säilitatakse ja transkriptsioon tehakse, kui jätkamine on jälle võimalik."
+    "capturePhoneWarm": "Telefon on soe, paus"
 }

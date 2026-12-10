@@ -16892,19 +16892,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get captureCheckSttKey => 'APIキーを確認してください';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'カスタム文字起こしサービスがAPIキーまたはアドレスを拒否しました。Omiは音声をこの端末に保存し、1分ごとに再試行します。設定 › 文字起こしでキーとアドレスを確認してください。';
-
-  @override
   String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'カスタム文字起こしサービスがこの録音の一部を拒否したため、その部分のリアルタイム文字起こしはありません。Omiは録音を続け、次の部分は通常どおり送信します。';
-
-  @override
   String get capturePhoneWarm => '端末が高温のため一時停止中';
-
-  @override
-  String get capturePhoneWarmDetail => '端末が熱を持っているため、Omiは数分間端末内文字起こしを一時停止して端末を冷まします。音声は保存されており、再開できしだい文字起こしされます。';
 }

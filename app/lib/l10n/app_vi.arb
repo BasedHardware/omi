@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "Thứ Sáu có thể được. Để tôi xem rồi gọi lại.",
     "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.",
     "captureCheckSttKey": "Kiểm tra khóa API",
-    "captureCheckSttKeyDetail": "Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối khóa API hoặc địa chỉ của nó. Omi giữ âm thanh của bạn trên điện thoại này và thử lại mỗi phút. Kiểm tra khóa và địa chỉ trong Cài đặt › Phiên âm.",
     "captureSttAudioRefused": "Một phần âm thanh chưa được phiên âm",
-    "captureSttAudioRefusedDetail": "Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối một phần bản ghi âm này, nên phần đó chưa có bản chép lời trực tiếp. Omi vẫn tiếp tục ghi âm và gửi phần tiếp theo như bình thường.",
-    "capturePhoneWarm": "Điện thoại nóng, tạm dừng",
-    "capturePhoneWarmDetail": "Điện thoại của bạn đang nóng nên Omi tạm dừng phiên âm trên thiết bị vài phút để máy nguội bớt. Âm thanh của bạn vẫn được lưu và sẽ được phiên âm khi có thể tiếp tục."
+    "capturePhoneWarm": "Điện thoại nóng, tạm dừng"
 }

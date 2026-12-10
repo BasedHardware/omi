@@ -17147,20 +17147,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get captureCheckSttKey => 'Tjek API-nøgle';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Din brugerdefinerede tale-til-tekst-tjeneste har afvist sin API-nøgle eller adresse. Omi gemmer din lyd på denne telefon og prøver igen hvert minut. Tjek nøglen og adressen under Indstillinger › Transskription.';
-
-  @override
   String get captureSttAudioRefused => 'Noget lyd er ikke transskriberet';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Din brugerdefinerede tale-til-tekst-tjeneste har afvist en del af denne optagelse, så den del har ingen udskrift i realtid. Omi fortsætter optagelsen og sender den næste del som sædvanlig.';
-
-  @override
   String get capturePhoneWarm => 'Telefon varm, holder pause';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Din telefon er varm, så Omi sætter transskriptionen på enheden på pause i et par minutter, så den kan køle af. Din lyd gemmes og transskriberes, når den kan fortsætte.';
 }

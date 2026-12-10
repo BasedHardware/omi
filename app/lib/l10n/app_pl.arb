@@ -5174,9 +5174,6 @@
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
     "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
     "captureCheckSttKey": "Sprawdź klucz API",
-    "captureCheckSttKeyDetail": "Twoja niestandardowa usługa zamiany mowy na tekst odrzuciła klucz API lub adres. Omi przechowuje Twoje audio na tym telefonie i ponawia próbę co minutę. Sprawdź klucz i adres w sekcji Ustawienia › Transkrypcja.",
     "captureSttAudioRefused": "Część audio bez transkrypcji",
-    "captureSttAudioRefusedDetail": "Twoja niestandardowa usługa zamiany mowy na tekst odrzuciła część tego nagrania, więc ta część nie ma transkrypcji na żywo. Omi nagrywa dalej i wysyła kolejną część jak zwykle.",
-    "capturePhoneWarm": "Telefon się grzeje, pauza",
-    "capturePhoneWarmDetail": "Twój telefon jest ciepły, więc Omi wstrzymuje na kilka minut transkrypcję na urządzeniu, aby telefon mógł ostygnąć. Twoje audio jest zachowywane i zostanie przetranskrybowane, gdy będzie można kontynuować."
+    "capturePhoneWarm": "Telefon się grzeje, pauza"
 }

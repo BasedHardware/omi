@@ -17144,20 +17144,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get captureCheckSttKey => 'بررسی کلید API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'سرویس سفارشی تبدیل گفتگو به متن شما کلید API یا آدرس خودش را نپذیرفت. Omi صدای شما را روی همین گوشی نگه می‌دارد و هر دقیقه دوباره تلاش می‌کند. کلید و آدرس را در تنظیمات › رونویسی بررسی کنید.';
-
-  @override
   String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'سرویس سفارشی تبدیل گفتگو به متن شما بخشی از این ضبط را رد کرد، بنابراین آن بخش متن زنده ندارد. Omi به ضبط ادامه می‌دهد و بخش بعدی را مثل همیشه می‌فرستد.';
-
-  @override
   String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'گوشی شما گرم است، بنابراین Omi برای چند دقیقه رونویسی روی دستگاه را متوقف می‌کند تا خنک شود. صدای شما نگه داشته می‌شود و به محض اینکه بتوان ادامه داد، رونویسی می‌شود.';
 }

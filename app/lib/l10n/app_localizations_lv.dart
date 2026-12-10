@@ -17186,20 +17186,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja API atslēgu vai adresi. Omi saglabā jūsu audio šajā tālrunī un mēģina vēlreiz katru minūti. Pārbaudiet atslēgu un adresi sadaļā Iestatījumi › Transkripcija.';
-
-  @override
   String get captureSttAudioRefused => 'Daļa audio netranskribēta';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja daļu no šī ieraksta, tāpēc šai daļai nav transkripcijas reāllaikā. Omi turpina ierakstīt un nākamo daļu sūta kā parasti.';
-
-  @override
   String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Jūsu tālrunis ir sakarsts, tāpēc Omi uz dažām minūtēm pauzē transkribēšanu ierīcē, lai tālrunis atdziest. Jūsu audio tiek saglabāts un tiks transkribēts, tiklīdz varēs turpināt.';
 }

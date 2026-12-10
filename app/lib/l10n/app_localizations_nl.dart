@@ -17203,20 +17203,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get captureCheckSttKey => 'API-sleutel controleren';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Je aangepaste spraak-naar-tekstdienst heeft de API-sleutel of het adres afgewezen. Omi bewaart je audio op deze telefoon en probeert het elke minuut opnieuw. Controleer de sleutel en het adres in Instellingen › Transcriptie.';
-
-  @override
   String get captureSttAudioRefused => 'Deel van de audio niet getranscribeerd';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Je aangepaste spraak-naar-tekstdienst heeft een deel van deze opname geweigerd, dus dat deel heeft geen live transcript. Omi blijft opnemen en stuurt het volgende deel zoals gewoonlijk.';
-
-  @override
   String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Je telefoon is warm, daarom pauzeert Omi de transcriptie op het toestel een paar minuten zodat het kan afkoelen. Je audio wordt bewaard en getranscribeerd zodra het weer verder kan.';
 }

@@ -17018,20 +17018,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get captureCheckSttKey => 'בדוק מפתח API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'שירות התמלול המותאם אישית שלך דחה את מפתח ה-API או הכתובת שלו. Omi שומר את האודיו שלך בטלפון הזה ומנסה שוב כל דקה. בדוק את המפתח והכתובת בהגדרות › תמלול.';
-
-  @override
   String get captureSttAudioRefused => 'חלק מהאודיו לא מתומלל';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'שירות התמלול המותאם אישית שלך דחה חלק מההקלטה הזו, ולכן לחלק זה אין תמלול חי. Omi ממשיך להקליט ושולח את החלק הבא כרגיל.';
-
-  @override
   String get capturePhoneWarm => 'הטלפון חם, מושהה';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'הטלפון שלך חם, ולכן Omi משהה את התמלול במכשיר לכמה דקות כדי שייתקרר. האודיו שלך נשמר ויועבר לתמלול ברגע שאפשר להמשיך.';
 }

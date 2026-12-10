@@ -16866,17 +16866,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureCheckSttKey => '请检查 API 密钥';
 
   @override
-  String get captureCheckSttKeyDetail => '您的自定义语音转文字服务拒绝了其 API 密钥或地址。Omi 会将您的音频保留在此手机上，并每分钟重试一次。请在“设置 › 转写”中检查密钥和地址。';
-
-  @override
   String get captureSttAudioRefused => '部分音频未转写';
 
   @override
-  String get captureSttAudioRefusedDetail => '您的自定义语音转文字服务拒绝了本次录音的一部分，因此该部分没有实时文字记录。Omi 会继续录音并照常发送下一部分。';
-
-  @override
   String get capturePhoneWarm => '手机发热，已暂停';
-
-  @override
-  String get capturePhoneWarmDetail => '您的手机发热，因此 Omi 会暂停设备上的转写几分钟，让手机降温。您的音频会保留，待可以继续时会进行转写。';
 }

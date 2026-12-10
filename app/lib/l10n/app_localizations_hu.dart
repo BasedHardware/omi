@@ -17212,20 +17212,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get captureCheckSttKey => 'API-kulcs ellenőrzése';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Az egyéni beszédfelismerő szolgáltatásod elutasította az API-kulcsát vagy a címét. Az Omi a hangodat ezen a telefonon tárolja, és percenként újra megpróbálja. A kulcsot és a címet a Beállítások › Átirat menüben ellenőrizheted.';
-
-  @override
   String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Az egyéni beszédfelismerő szolgáltatásod elutasította a felvétel egy részét, így annak a résznek nincs élő átirata. Az Omi folytatja a felvételt, és a következő részt a szokásos módon küldi el.';
-
-  @override
   String get capturePhoneWarm => 'Telefon meleg, szünet';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'A telefonod meleg, ezért az Omi néhány percre szünetelteti az eszközön zajló átiratot, hogy kihűljön. A hangod megmarad, és amint folytatni lehet, átirat készül róla.';
 }

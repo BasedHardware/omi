@@ -143,14 +143,11 @@ CaptureCardCopy captureCardCopy(
       return CaptureCardCopy(l10n.offline,
           detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.captureCustomSttUnreachableDetail);
     case CaptureDisplayState.checkSttKey:
-      return CaptureCardCopy(l10n.captureCheckSttKey,
-          detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.captureCheckSttKeyDetail);
+      return CaptureCardCopy(l10n.captureCheckSttKey, detail: l10n.captureAudioSavedTranscribesLater);
     case CaptureDisplayState.sttAudioRefused:
-      return CaptureCardCopy(l10n.captureSttAudioRefused,
-          detail: l10n.captureStillRecording, explanation: l10n.captureSttAudioRefusedDetail);
+      return CaptureCardCopy(l10n.captureSttAudioRefused, detail: l10n.captureStillRecording);
     case CaptureDisplayState.phoneWarm:
-      return CaptureCardCopy(l10n.capturePhoneWarm,
-          detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.capturePhoneWarmDetail);
+      return CaptureCardCopy(l10n.capturePhoneWarm, detail: l10n.captureAudioSavedTranscribesLater);
     case CaptureDisplayState.transcriptionUnavailable:
       return CaptureCardCopy(l10n.captureNotTranscribing,
           detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.transcriptionUnavailableRecordingContinues);

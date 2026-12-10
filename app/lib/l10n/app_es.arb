@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "El viernes me podría ir bien. Lo miro y les vuelvo a llamar.",
     "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.",
     "captureCheckSttKey": "Comprobar clave de API",
-    "captureCheckSttKeyDetail": "Tu servicio personalizado de voz a texto rechazó su clave de API o su dirección. Omi guarda tu audio en este teléfono y lo intenta de nuevo cada minuto. Revisa la clave y la dirección en Configuración › Transcripción.",
     "captureSttAudioRefused": "Parte del audio sin transcribir",
-    "captureSttAudioRefusedDetail": "Tu servicio personalizado de voz a texto rechazó una parte de esta grabación, por lo que esa parte no tiene transcripción en vivo. Omi sigue grabando y envía la siguiente parte como siempre.",
-    "capturePhoneWarm": "Teléfono caliente, en pausa",
-    "capturePhoneWarmDetail": "Tu teléfono está caliente, así que Omi pausa la transcripción en el dispositivo durante unos minutos para que se enfríe. Tu audio se conserva y se transcribirá en cuanto pueda continuar."
+    "capturePhoneWarm": "Teléfono caliente, en pausa"
 }

@@ -12645,9 +12645,6 @@
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
     "captureCheckSttKey": "Provjerite API ključ",
-    "captureCheckSttKeyDetail": "Vaša prilagođena usluga za pretvaranje govora u tekst odbila je svoj API ključ ili adresu. Omi čuva vaš audio na ovom telefonu i pokušava ponovo svaki minut. Provjerite ključ i adresu u odjeljku Postavke › Transkripcija.",
     "captureSttAudioRefused": "Dio audija nije prepisan",
-    "captureSttAudioRefusedDetail": "Vaša prilagođena usluga za pretvaranje govora u tekst odbila je dio ovog snimanja, tako da taj dio nema prepis u realnom vremenu. Omi nastavlja sa snimanjem i šalje sljedeći dio kao i obično.",
-    "capturePhoneWarm": "Telefon topao, pauza",
-    "capturePhoneWarmDetail": "Vaš telefon je topao, pa Omi pauzira transkripciju na uređaju nekoliko minuta da se ohladi. Vaš audio se čuva i prepisat će se kad može nastaviti."
+    "capturePhoneWarm": "Telefon topao, pauza"
 }

@@ -17177,20 +17177,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get captureCheckSttKey => 'Preverite ključ API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Vaša storitev pretvorbe govora v besedilo je zavrnila ključ API ali naslov. Omi shranjuje vaš zvok na tem telefonu in poskuša znova vsako minuto. Preverite ključ in naslov v razdelku Nastavitve › Prepis.';
-
-  @override
   String get captureSttAudioRefused => 'Del zvoka ni prepisan';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Vaša storitev pretvorbe govora v besedilo je zavrnila del tega posnetka, zato ta del nima prepisa v živo. Omi nadaljuje s snemanjem in pošilja naslednji del kot običajno.';
-
-  @override
   String get capturePhoneWarm => 'Telefon se segreva, premor';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Vaš telefon se je segrel, zato Omi za nekaj minut začasno ustavi prepis v napravi, da se telefon ohladi. Vaš zvok je shranjen in bo prepisan, ko bo mogoče nadaljevati.';
 }

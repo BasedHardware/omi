@@ -17222,20 +17222,8 @@ class AppLocalizationsMk extends AppLocalizations {
   String get captureCheckSttKey => 'Проверете го API клучот';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Вашиот прилагоден сервис за препознавање говор го одби API клучот или адресата. Omi го чува вашиот аудио на овој телефон и се обидува повторно секоја минута. Проверете го клучот и адресата во Поставки › Транскрипт.';
-
-  @override
   String get captureSttAudioRefused => 'Дел од аудиото не е транскрибиран';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Вашиот прилагоден сервис за препознавање говор одби дел од ова снимање, па тој дел нема транскрипт во живо. Omi продолжува да снима и го испраќа следниот дел како обично.';
-
-  @override
   String get capturePhoneWarm => 'Телефонот е загреан, пауза';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Телефонот ви е загреан, па Omi неколку минути ја паузира транскрипцијата на уредот за да се олади. Вашиот аудио е зачуван и ќе се транскрибра штом ќе може да продолжи.';
 }

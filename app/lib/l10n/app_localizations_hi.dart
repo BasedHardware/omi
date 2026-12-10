@@ -17132,20 +17132,8 @@ class AppLocalizationsHi extends AppLocalizations {
   String get captureCheckSttKey => 'API कुंजी जांचें';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'आपकी कस्टम स्पीच-टू-टेक्स्ट सेवा ने उसकी API कुंजी या पते को अस्वीकार कर दिया है। Omi आपका ऑडियो इसी फ़ोन पर सुरक्षित रखता है और हर मिनट फिर से कोशिश करता है। कुंजी और पता सेटिंग्स › प्रतिलेखन में जांचें।';
-
-  @override
   String get captureSttAudioRefused => 'कुछ ऑडियो का प्रतिलेख नहीं बना';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'आपकी कस्टम स्पीच-टू-टेक्स्ट सेवा ने इस रिकॉर्डिंग के कुछ हिस्से को अस्वीकार कर दिया, इसलिए उस हिस्से का लाइव प्रतिलेख नहीं है। Omi रिकॉर्डिंग जारी रखता है और अगला हिस्सा पहले की तरह भेजता है।';
-
-  @override
   String get capturePhoneWarm => 'फ़ोन गर्म, रुका हुआ';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'आपका फ़ोन गर्म है, इसलिए Omi कुछ मिनट के लिए डिवाइस पर प्रतिलेखन रोक देता है ताकि वह ठंडा हो जाए। आपका ऑडियो सुरक्षित है और जैसे ही जारी रखना संभव होगा, उसका प्रतिलेख बन जाएगा।';
 }

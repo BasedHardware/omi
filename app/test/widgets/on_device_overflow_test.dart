@@ -655,6 +655,35 @@ void main() {
       await tester.scrollUntilVisible(find.byKey(const Key('on_device_settings_remove')), 200);
       expect(find.byKey(const Key('on_device_settings_remove')), findsOneWidget);
     });
+
+    testWidgets('without the opt-in, Remove waits while kept audio is waiting', (tester) async {
+      await _pump(
+        tester,
+        OnDeviceSettingsView(
+          controller: phoneFirst(),
+          usage: null,
+          showSaveUsage: false,
+          pendingSeconds: 600,
+          pendingBytes: 1024,
+          plansSheetAvailable: false,
+          onGetMoreUsage: () {},
+        ),
+        page: true,
+      );
+      expect(find.byKey(const Key('on_device_settings_when')), findsOneWidget);
+      expect(find.byKey(const Key('on_device_settings_remove')), findsNothing);
+    });
+
+    testWidgets('picking a schedule without the storefront never turns the opt-in on', (tester) async {
+      final controller = phoneFirst();
+      await _pump(tester, OnDeviceSchedulePage(controller: controller), page: true);
+      await _tap(tester, find.byKey(const Key('on_device_schedule_every_few_hours')));
+      await tester.pump();
+      await _tap(tester, find.byKey(const Key('on_device_schedule_done')));
+      await tester.pumpAndSettle();
+      expect(controller.settings.schedule, OnDeviceSchedule.everyFewHours);
+      expect(controller.settings.enabled, isFalse);
+    });
   });
 
   group('engine detection', () {

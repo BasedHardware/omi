@@ -17213,20 +17213,8 @@ class AppLocalizationsBg extends AppLocalizations {
   String get captureCheckSttKey => 'Проверка на API ключа';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Вашата персонализирана услуга за преобразуване на реч в текст отхвърли собствения си API ключ или адрес. Omi запазва аудиото ви на този телефон и опитва отново всяка минута. Проверете ключа и адреса в Настройки › Транскрипция.';
-
-  @override
   String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Вашата персонализирана услуга за преобразуване на реч в текст отхвърли част от този запис, така че тази част няма транскрипт в реално време. Omi продължава записа и изпраща следващата част както обикновено.';
-
-  @override
   String get capturePhoneWarm => 'Телефонът е топъл, пауза';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Вашият телефон е топъл, затова Omi временно спира транскрипцията на устройството за няколко минути, за да се охлади. Аудиото се запазва и ще бъде транскрибирано, когато може да продължи.';
 }

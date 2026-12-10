@@ -281,7 +281,9 @@ class OnDeviceSettingsView extends StatelessWidget {
                     title: l10n.onDeviceAudioWaiting,
                     value: onDeviceSizeLabel(l10n, pendingBytes),
                   ),
-                  if (status.isInstalled && showModelRows)
+                  // Without the opt-in, kept audio waiting here sends the runner straight back to
+                  // downloading the model, so Remove waits until that audio is transcribed.
+                  if (status.isInstalled && showModelRows && (optIn || pendingSeconds == 0))
                     OmiSettingsRow(
                       key: const Key('on_device_settings_remove'),
                       leading: const Icon(Icons.delete_outline),

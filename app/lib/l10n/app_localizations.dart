@@ -30021,35 +30021,17 @@ abstract class AppLocalizations {
   /// **'Check API key'**
   String get captureCheckSttKey;
 
-  /// Explanation sheet behind the 'Check API key' status on the Home live card. 'Settings › Transcription' names the app's settings path; keep the › separator.
-  ///
-  /// In en, this message translates to:
-  /// **'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.'**
-  String get captureCheckSttKeyDetail;
-
   /// Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues.
   ///
   /// In en, this message translates to:
   /// **'Some audio not transcribed'**
   String get captureSttAudioRefused;
 
-  /// Explanation sheet behind the 'Some audio not transcribed' status on the Home live card.
-  ///
-  /// In en, this message translates to:
-  /// **'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.'**
-  String get captureSttAudioRefusedDetail;
-
   /// Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept.
   ///
   /// In en, this message translates to:
   /// **'Phone warm, pausing'**
   String get capturePhoneWarm;
-
-  /// Explanation sheet behind the 'Phone warm, pausing' status on the Home live card.
-  ///
-  /// In en, this message translates to:
-  /// **'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.'**
-  String get capturePhoneWarmDetail;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

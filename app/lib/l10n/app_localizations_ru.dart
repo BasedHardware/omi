@@ -17203,20 +17203,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get captureCheckSttKey => 'Проверьте API-ключ';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Ваш пользовательский сервис распознавания речи отклонил API-ключ или адрес. Omi сохраняет аудио на этом телефоне и повторяет попытку каждую минуту. Проверьте ключ и адрес в разделе Настройки › Расшифровка.';
-
-  @override
   String get captureSttAudioRefused => 'Часть аудио не расшифрована';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Ваш пользовательский сервис распознавания речи отклонил часть этой записи, поэтому у этой части нет расшифровки в реальном времени. Omi продолжает запись и отправляет следующую часть как обычно.';
-
-  @override
   String get capturePhoneWarm => 'Телефон нагрелся, пауза';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Ваш телефон нагрелся, поэтому Omi приостанавливает расшифровку на устройстве на несколько минут, чтобы телефон остыл. Ваше аудио сохраняется и будет расшифровано, когда можно будет продолжить.';
 }

@@ -17139,20 +17139,8 @@ class AppLocalizationsBn extends AppLocalizations {
   String get captureCheckSttKey => 'API কী পরীক্ষা করুন';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'আপনার কাস্টম স্পিচ-টু-টেক্সট পরিষেবা তার API কী বা ঠিকানা প্রত্যাখ্যান করেছে। Omi আপনার অডিও এই ফোনে রাখে এবং প্রতি মিনিটে আবার চেষ্টা করে। সেটিংস › প্রতিলিপি অংশে কী ও ঠিকানা পরীক্ষা করুন।';
-
-  @override
   String get captureSttAudioRefused => 'কিছু অডিও প্রতিলিপি হয়নি';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'আপনার কাস্টম স্পিচ-টু-টেক্সট পরিষেবা এই রেকর্ডিংয়ের কিছু অংশ প্রত্যাখ্যান করেছে, তাই সেই অংশের কোনো লাইভ প্রতিলিপি নেই। Omi রেকর্ডিং চালিয়ে যায় এবং পরের অংশ যথারীতি পাঠায়।';
-
-  @override
   String get capturePhoneWarm => 'ফোন গরম, বিরতি';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'আপনার ফোন গরম হয়েছে, তাই Omi কয়েক মিনিটের জন্য ডিভাইসে প্রতিলিপি বন্ধ রাখে যাতে ফোন ঠান্ডা হয়। আপনার অডিও সংরক্ষিত থাকে এবং প্রতিলিপি আবার চালু হলে হয়ে যাবে।';
 }

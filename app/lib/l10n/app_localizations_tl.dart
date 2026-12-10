@@ -17296,20 +17296,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get captureCheckSttKey => 'Suriin ang API key';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Tinanggihan ng iyong custom speech-to-text service ang API key o address nito. Pinapanatili ng Omi ang iyong audio sa phone na ito at sinusubukang muli tuwing isang minuto. Suriin ang key at address sa Mga Setting › Transcription.';
-
-  @override
   String get captureSttAudioRefused => 'May audio na hindi na-transcribe';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Tinanggihan ng iyong custom speech-to-text service ang isang bahagi ng pag-record na ito, kaya walang live transcript ang bahaging iyon. Magpapatuloy ang Omi sa pag-record at ipapadala ang susunod na bahagi gaya ng dati.';
-
-  @override
   String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Mainit ang iyong phone, kaya pansamantalang ipinapahinga ng Omi ang transcription sa device nang ilang minuto para lumamig ito. Nakatago ang iyong audio at ito ay i-transcribe kapag maaari nang magpatuloy.';
 }

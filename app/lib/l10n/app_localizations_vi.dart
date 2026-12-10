@@ -17152,20 +17152,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get captureCheckSttKey => 'Kiểm tra khóa API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối khóa API hoặc địa chỉ của nó. Omi giữ âm thanh của bạn trên điện thoại này và thử lại mỗi phút. Kiểm tra khóa và địa chỉ trong Cài đặt › Phiên âm.';
-
-  @override
   String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối một phần bản ghi âm này, nên phần đó chưa có bản chép lời trực tiếp. Omi vẫn tiếp tục ghi âm và gửi phần tiếp theo như bình thường.';
-
-  @override
   String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Điện thoại của bạn đang nóng nên Omi tạm dừng phiên âm trên thiết bị vài phút để máy nguội bớt. Âm thanh của bạn vẫn được lưu và sẽ được phiên âm khi có thể tiếp tục.';
 }

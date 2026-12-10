@@ -17226,20 +17226,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get captureCheckSttKey => 'Verifică cheia API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Serviciul tău personalizat de conversie a vorbirii în text a respins cheia API sau adresa. Omi îți păstrează înregistrarea audio pe acest telefon și reîncearcă în fiecare minut. Verifică cheia și adresa în Setări › Transcriere.';
-
-  @override
   String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Serviciul tău personalizat de conversie a vorbirii în text a respins o parte din această înregistrare, deci acea parte nu are transcriere în timp real. Omi continuă înregistrarea și trimite partea următoare ca de obicei.';
-
-  @override
   String get capturePhoneWarm => 'Telefon cald, pauză';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Telefonul tău este cald, așa că Omi întrerupe pentru câteva minute transcrierea pe dispozitiv, pentru ca telefonul să se răcească. Înregistrarea audio este păstrată și va fi transcrisă când va putea continua.';
 }

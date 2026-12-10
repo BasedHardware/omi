@@ -17163,20 +17163,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get captureCheckSttKey => 'Kontrollera API-nyckeln';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Din anpassade tal-till-text-tjänst har avvisat API-nyckeln eller adressen. Omi sparar ditt ljud på den här telefonen och försöker igen varje minut. Kontrollera nyckeln och adressen i Inställningar › Transkription.';
-
-  @override
   String get captureSttAudioRefused => 'En del ljud har inte transkriberats';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Din anpassade tal-till-text-tjänst nekade en del av den här inspelningen, så den delen får ingen transkription i realtid. Omi fortsätter spela in och skickar nästa del som vanligt.';
-
-  @override
   String get capturePhoneWarm => 'Telefonen är varm, pausar';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Din telefon är varm, så Omi pausar transkriptionen på enheten i några minuter för att telefonen ska svalna. Ditt ljud sparas och transkriberas när det kan fortsätta.';
 }

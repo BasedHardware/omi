@@ -17065,20 +17065,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get captureCheckSttKey => 'ตรวจสอบ API key';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'บริการถอดเสียงเป็นข้อความแบบกำหนดเองของคุณปฏิเสธ API key หรือที่อยู่ Omi จะเก็บเสียงของคุณไว้ในโทรศัพท์เครื่องนี้และลองใหม่ทุกนาที ตรวจสอบ key และที่อยู่ได้ที่ การตั้งค่า › การถอดความ';
-
-  @override
   String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'บริการถอดเสียงเป็นข้อความแบบกำหนดเองของคุณปฏิเสธเสียงบางส่วนของการบันทึกนี้ ทำให้ส่วนนั้นไม่มีบทถอดความแบบเรียลไทม์ Omi จะบันทึกต่อไปและส่งส่วนถัดไปตามปกติ';
-
-  @override
   String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'โทรศัพท์ของคุณร้อน Omi จึงหยุดการถอดความบนอุปกรณ์ชั่วคราวสองสามนาทีเพื่อให้เครื่องเย็นลง เสียงของคุณจะถูกเก็บไว้และถอดความเมื่อดำเนินการต่อได้';
 }

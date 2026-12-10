@@ -17166,20 +17166,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get captureCheckSttKey => 'API anahtarını kontrol edin';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Özel konuşmayı metne dönüştürme hizmetiniz API anahtarını veya adresini reddetti. Omi, sesinizi bu telefonda saklıyor ve her dakika yeniden deniyor. Anahtarı ve adresi Ayarlar › Transkripsiyon bölümünden kontrol edin.';
-
-  @override
   String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Özel konuşmayı metne dönüştürme hizmetiniz bu kaydın bir bölümünü reddettiği için o bölümün canlı transkripti yok. Omi kaydetmeye devam ediyor ve bir sonraki bölümü her zamanki gibi gönderiyor.';
-
-  @override
   String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Telefonunuz ısındığı için Omi, cihaz üzerindeki transkripsiyonu telefon soğusun diye birkaç dakika duraklatıyor. Sesiniz saklanıyor ve işlem devam edebildiğinde transkript ediliyor.';
 }

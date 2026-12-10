@@ -17199,20 +17199,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get captureCheckSttKey => 'Provjeri API ključ';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Tvoja prilagođena usluga pretvorbe govora u tekst odbila je svoj API ključ ili adresu. Omi čuva tvoj audio na ovom telefonu i pokušava ponovno svake minute. Provjeri ključ i adresu u Postavkama › Transkripcija.';
-
-  @override
   String get captureSttAudioRefused => 'Dio audia nije transkribiran';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Tvoja prilagođena usluga pretvorbe govora u tekst odbila je dio ovog snimanja, pa taj dio nema transkripciju u stvarnom vremenu. Omi nastavlja sa snimanjem i šalje sljedeći dio kao i obično.';
-
-  @override
   String get capturePhoneWarm => 'Telefon topao, pauza';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Telefon ti je topao, pa Omi na nekoliko minuta pauzira transkripciju na uređaju da se ohladi. Tvoj audio čuva se i transkribira čim se može nastaviti.';
 }

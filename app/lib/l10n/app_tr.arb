@@ -5174,9 +5174,6 @@
     "homeSampleConversationLine2": "Cuma olabilir. Bakıp sizi geri ararım.",
     "homeSampleConversationLine3": "Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.",
     "captureCheckSttKey": "API anahtarını kontrol edin",
-    "captureCheckSttKeyDetail": "Özel konuşmayı metne dönüştürme hizmetiniz API anahtarını veya adresini reddetti. Omi, sesinizi bu telefonda saklıyor ve her dakika yeniden deniyor. Anahtarı ve adresi Ayarlar › Transkripsiyon bölümünden kontrol edin.",
     "captureSttAudioRefused": "Sesin bir kısmı metne dökülmedi",
-    "captureSttAudioRefusedDetail": "Özel konuşmayı metne dönüştürme hizmetiniz bu kaydın bir bölümünü reddettiği için o bölümün canlı transkripti yok. Omi kaydetmeye devam ediyor ve bir sonraki bölümü her zamanki gibi gönderiyor.",
-    "capturePhoneWarm": "Telefon ısındı, duraklatılıyor",
-    "capturePhoneWarmDetail": "Telefonunuz ısındığı için Omi, cihaz üzerindeki transkripsiyonu telefon soğusun diye birkaç dakika duraklatıyor. Sesiniz saklanıyor ve işlem devam edebildiğinde transkript ediliyor."
+    "capturePhoneWarm": "Telefon ısındı, duraklatılıyor"
 }

@@ -17190,20 +17190,8 @@ class AppLocalizationsUk extends AppLocalizations {
   String get captureCheckSttKey => 'Перевірте API-ключ';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Ваш власний сервіс розпізнавання мовлення відхилив його API-ключ або адресу. Omi зберігає ваше аудіо на цьому телефоні та щохвилини повторює спробу. Перевірте ключ і адресу в Налаштування › Транскрипція.';
-
-  @override
   String get captureSttAudioRefused => 'Частину аудіо не транскрибовано';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Ваш власний сервіс розпізнавання мовлення відхилив частину цього запису, тому ця частина не має транскрипції в реальному часі. Omi продовжує запис і надсилає наступну частину як зазвичай.';
-
-  @override
   String get capturePhoneWarm => 'Телефон нагрівається, пауза';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Ваш телефон нагрівся, тому Omi на кілька хвилин призупиняє транскрипцію на пристрої, щоб він охолов. Ваше аудіо збережено, і його буде транскрибовано, щойно з\'явиться змога продовжити.';
 }

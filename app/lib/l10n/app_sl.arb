@@ -12645,9 +12645,6 @@
     "homeSampleConversationLine2": "Petek bi lahko ustrezal. Preverim in vas pokličem nazaj.",
     "homeSampleConversationLine3": "Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.",
     "captureCheckSttKey": "Preverite ključ API",
-    "captureCheckSttKeyDetail": "Vaša storitev pretvorbe govora v besedilo je zavrnila ključ API ali naslov. Omi shranjuje vaš zvok na tem telefonu in poskuša znova vsako minuto. Preverite ključ in naslov v razdelku Nastavitve › Prepis.",
     "captureSttAudioRefused": "Del zvoka ni prepisan",
-    "captureSttAudioRefusedDetail": "Vaša storitev pretvorbe govora v besedilo je zavrnila del tega posnetka, zato ta del nima prepisa v živo. Omi nadaljuje s snemanjem in pošilja naslednji del kot običajno.",
-    "capturePhoneWarm": "Telefon se segreva, premor",
-    "capturePhoneWarmDetail": "Vaš telefon se je segrel, zato Omi za nekaj minut začasno ustavi prepis v napravi, da se telefon ohladi. Vaš zvok je shranjen in bo prepisan, ko bo mogoče nadaljevati."
+    "capturePhoneWarm": "Telefon se segreva, premor"
 }

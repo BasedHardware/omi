@@ -17206,20 +17206,8 @@ class AppLocalizationsKn extends AppLocalizations {
   String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'ನಿಮ್ಮ ಕಸ್ಟಮ್ ಪ್ರತಿಲಿಪಿ ಸೇವೆಯು API ಕೀ ಅಥವಾ ವಿಳಾಸವನ್ನು ನಿರಾಕರಿಸಿದೆ. Omi ನಿಮ್ಮ ಆಡಿಯೋ ಅನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ ಮತ್ತು ಪ್ರತಿ ನಿಮಿಷಕ್ಕೆ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು › ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಕೀ ಮತ್ತು ವಿಳಾಸವನ್ನು ಪರಿಶೀಲಿಸಿ.';
-
-  @override
   String get captureSttAudioRefused => 'ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'ನಿಮ್ಮ ಕಸ್ಟಮ್ ಪ್ರತಿಲಿಪಿ ಸೇವೆಯು ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಒಂದು ಭಾಗವನ್ನು ನಿರಾಕರಿಸಿದೆ, ಆದ್ದರಿಂದ ಆ ಭಾಗದ ಲೈವ್ ಪ್ರತಿಲಿಪಿ ಇಲ್ಲ. Omi ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಮುಂದುವರಿಸುತ್ತದೆ ಮತ್ತು ಮುಂದಿನ ಭಾಗವನ್ನು ಸಾಮಾನ್ಯವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ.';
-
-  @override
   String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'ನಿಮ್ಮ ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ಆದ್ದರಿಂದ Omi ಅದು ತಂಪಾಗಲು ಕೆಲವು ನಿಮಿಷಗಳವರೆಗೆ ಸಾಧನದಲ್ಲಿನ ಪ್ರತಿಲಿಪಿಗೆ ವಿರಾಮ ನೀಡುತ್ತದೆ. ನಿಮ್ಮ ಆಡಿಯೋ ಉಳಿದಿದೆ ಮತ್ತು ಮುಂದುವರಿಸಲು ಸಾಧ್ಯವಾದಾಗ ಪ್ರತಿಲಿಪಿಗೊಳಿಸಲಾಗುತ್ತದೆ.';
 }

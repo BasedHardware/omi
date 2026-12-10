@@ -94,14 +94,12 @@ void main() {
     final key = captureCardCopy(l10n, CaptureDisplayState.checkSttKey);
     expect(key.status, 'Check API key');
     expect(key.detail, 'Audio saved, transcribes later');
-    expect(key.explanation, l10n.captureCheckSttKeyDetail);
     final refused = captureCardCopy(l10n, CaptureDisplayState.sttAudioRefused);
     expect(refused.status, 'Some audio not transcribed');
     expect(refused.detail, 'Still recording');
-    expect(refused.explanation, l10n.captureSttAudioRefusedDetail);
     final warm = captureCardCopy(l10n, CaptureDisplayState.phoneWarm);
     expect(warm.status, 'Phone warm, pausing');
-    expect(warm.explanation, l10n.capturePhoneWarmDetail);
+    expect(warm.detail, 'Audio saved, transcribes later');
 
     // A pause the reader chose is not a problem; one the OS forced is explained.
     final userPause = captureCardCopy(l10n, CaptureDisplayState.paused);

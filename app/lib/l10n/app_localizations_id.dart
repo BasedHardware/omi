@@ -17172,20 +17172,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get captureCheckSttKey => 'Periksa kunci API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Layanan transkripsi kustom Anda menolak kunci API atau alamatnya. Omi menyimpan audio Anda di ponsel ini dan mencoba lagi setiap menit. Periksa kunci dan alamat di Pengaturan › Transkripsi.';
-
-  @override
   String get captureSttAudioRefused => 'Sebagian audio tidak ditranskripsi';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Layanan transkripsi kustom Anda menolak sebagian dari rekaman ini, sehingga bagian itu tidak memiliki transkrip langsung. Omi terus merekam dan mengirim bagian berikutnya seperti biasa.';
-
-  @override
   String get capturePhoneWarm => 'Ponsel hangat, dijeda';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Ponsel Anda hangat, jadi Omi menjeda transkripsi di perangkat selama beberapa menit agar mendingan. Audio Anda tetap disimpan dan akan ditranskripsi setelah bisa dilanjutkan.';
 }

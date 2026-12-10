@@ -17045,20 +17045,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get captureCheckSttKey => 'تحقّق من مفتاح API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'رفضت خدمة تحويل الكلام إلى نص المخصصة لديك مفتاح API أو العنوان. يحتفظ Omi بملفات الصوت على هذا الهاتف ويحاول مرة أخرى كل دقيقة. تحقّق من المفتاح والعنوان في الإعدادات › التفريغ النصي.';
-
-  @override
   String get captureSttAudioRefused => 'بعض الصوت بلا نص مكتوب';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'رفضت خدمة تحويل الكلام إلى نص المخصصة لديك جزءًا من هذا التسجيل، لذلك لا يتوفر نص مكتوب مباشر لذلك الجزء. يواصل Omi التسجيل ويرسل الجزء التالي كالمعتاد.';
-
-  @override
   String get capturePhoneWarm => 'الهاتف دافئ، إيقاف مؤقت';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'هاتفك دافئ، لذا يوقف Omi التفريغ النصي على الجهاز لبضع دقائق حتى يبرد. يتم الاحتفاظ بصوتك وسيُكتب نصه عند استئناف التفريغ.';
 }

@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "Penktadienis galėtų tikti. Pasitikrinsiu ir perskambinsiu.",
     "homeSampleConversationLine3": "Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.",
     "captureCheckSttKey": "Patikrinkite API raktą",
-    "captureCheckSttKeyDetail": "Jūsų pasirinktinė kalbos atpažinimo paslauga atmetė API raktą arba adresą. Omi saugo jūsų garso įrašą šiame telefone ir kas minutę bando dar kartą. Patikrinkite raktą ir adresą skiltyje Nustatymai › Transkripcija.",
     "captureSttAudioRefused": "Dalis įrašo netranskribuota",
-    "captureSttAudioRefusedDetail": "Jūsų pasirinktinė kalbos atpažinimo paslauga atmetė šio įrašo dalį, todėl ta dalis neturi transkripcijos realiuoju laiku. Omi toliau įrašinėja ir kitą dalį siunčia kaip įprasta.",
-    "capturePhoneWarm": "Telefonas įkaitęs, pristabdoma",
-    "capturePhoneWarmDetail": "Jūsų telefonas įkaitęs, todėl Omi kelioms minutėms pristabdo transkribavimą įrenginyje, kad jis atvėstų. Jūsų garso įrašas išsaugomas ir transkribuojamas, tik kai vėl galima tęsti."
+    "capturePhoneWarm": "Telefonas įkaitęs, pristabdoma"
 }

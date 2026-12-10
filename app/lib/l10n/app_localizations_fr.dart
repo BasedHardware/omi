@@ -17311,20 +17311,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get captureCheckSttKey => 'Vérifier la clé API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Votre service de transcription vocale personnalisé a refusé sa clé API ou son adresse. Omi conserve votre audio sur ce téléphone et réessaie chaque minute. Vérifiez la clé et l\'adresse dans Paramètres › Transcription.';
-
-  @override
   String get captureSttAudioRefused => 'Partie de l\'audio non transcrite';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Votre service de transcription vocale personnalisé a refusé une partie de cet enregistrement, qui n\'a donc pas de transcription en direct. Omi continue d\'enregistrer et envoie la partie suivante comme d\'habitude.';
-
-  @override
   String get capturePhoneWarm => 'Téléphone chaud, en pause';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Votre téléphone est chaud, alors Omi met en pause la transcription sur l\'appareil pendant quelques minutes pour le laisser refroidir. Votre audio est conservé et sera transcrit dès que cela pourra reprendre.';
 }

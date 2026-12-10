@@ -17165,20 +17165,8 @@ class AppLocalizationsUr extends AppLocalizations {
   String get captureCheckSttKey => 'API کی چیک کریں';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس نے اس کی API کی یا پتہ مسترد کر دیا ہے۔ Omi آپ کی آڈیو اسی فون پر محفوظ رکھتا ہے اور ہر منٹ دوبارہ کوشش کرتا ہے۔ ترتیبات › ٹرانسکرپشن میں کی اور پتہ چیک کریں۔';
-
-  @override
   String get captureSttAudioRefused => 'کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس نے اس ریکارڈنگ کا کچھ حصہ مسترد کر دیا، اس لیے اس حصے کا لائیو ٹرانسکرپٹ موجود نہیں۔ Omi ریکارڈنگ جاری رکھے ہوئے ہے اور اگلا حصہ ہمیشہ کی طرح بھیجتا ہے۔';
-
-  @override
   String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'آپ کا فون گرم ہے، اس لیے Omi چند منٹ کے لیے ڈیوائس پر ٹرانسکرپشن روک دیتا ہے تاکہ فون ٹھنڈا ہو جائے۔ آپ کی آڈیو محفوظ ہے اور جب ٹرانسکرپشن دوبارہ جاری ہو سکے گی تو وہ ٹرانسکرپٹ ہو جائے گی۔';
 }

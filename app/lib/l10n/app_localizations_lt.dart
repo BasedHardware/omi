@@ -17177,20 +17177,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get captureCheckSttKey => 'Patikrinkite API raktą';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Jūsų pasirinktinė kalbos atpažinimo paslauga atmetė API raktą arba adresą. Omi saugo jūsų garso įrašą šiame telefone ir kas minutę bando dar kartą. Patikrinkite raktą ir adresą skiltyje Nustatymai › Transkripcija.';
-
-  @override
   String get captureSttAudioRefused => 'Dalis įrašo netranskribuota';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Jūsų pasirinktinė kalbos atpažinimo paslauga atmetė šio įrašo dalį, todėl ta dalis neturi transkripcijos realiuoju laiku. Omi toliau įrašinėja ir kitą dalį siunčia kaip įprasta.';
-
-  @override
   String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Jūsų telefonas įkaitęs, todėl Omi kelioms minutėms pristabdo transkribavimą įrenginyje, kad jis atvėstų. Jūsų garso įrašas išsaugomas ir transkribuojamas, tik kai vėl galima tęsti.';
 }

@@ -17164,20 +17164,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get captureCheckSttKey => 'Tarkista API-avain';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Puheentunnistuspalvelusi hylkäsi API-avaimensa tai osoitteensa. Omi säilyttää äänesi tällä puhelimella ja yrittää uudelleen minuutin välein. Tarkista avain ja osoite kohdasta Asetukset › Litterointi.';
-
-  @override
   String get captureSttAudioRefused => 'Osa äänestä litteroimatta';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Puheentunnistuspalvelusi hylkäsi osan tästä tallenteesta, joten tuo osa jäi ilman reaaliaikaista litterointia. Omi jatkaa tallentamista ja lähettää seuraavan osan tavalliseen tapaan.';
-
-  @override
   String get capturePhoneWarm => 'Puhelin lämpimänä, tauko';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Puhelimesi on lämpimänä, joten Omi pitää taukoa laitteella tapahtuvasta litteroinnista muutaman minuutin ajan, jotta puhelin viilenee. Äänesi säilytetään ja litteroidaan, kun jatkaminen on taas mahdollista.';
 }

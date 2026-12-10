@@ -17146,20 +17146,8 @@ class AppLocalizationsCs extends AppLocalizations {
   String get captureCheckSttKey => 'Zkontrolovat klíč API';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Vaše vlastní služba převodu řeči na text odmítla svůj klíč API nebo adresu. Omi uchovává váš zvuk v tomto telefonu a každou minutu to zkouší znovu. Zkontrolujte klíč a adresu v Nastavení › Přepis.';
-
-  @override
   String get captureSttAudioRefused => 'Část zvuku bez přepisu';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Vaše vlastní služba převodu řeči na text odmítla část této nahrávky, takže tato část nemá přepis v reálném čase. Omi pokračuje v nahrávání a další část posílá jako obvykle.';
-
-  @override
   String get capturePhoneWarm => 'Telefon se zahřál, pauza';
-
-  @override
-  String get capturePhoneWarmDetail =>
-      'Váš telefon se zahřál, takže Omi na několik minut pozastaví přepis na zařízení, aby vychladl. Zvuk se uchovává a přepíše se, jakmile bude možné pokračovat.';
 }

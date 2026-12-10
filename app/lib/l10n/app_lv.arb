@@ -5139,9 +5139,6 @@
     "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
     "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
     "captureCheckSttKey": "Pārbaudiet API atslēgu",
-    "captureCheckSttKeyDetail": "Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja API atslēgu vai adresi. Omi saglabā jūsu audio šajā tālrunī un mēģina vēlreiz katru minūti. Pārbaudiet atslēgu un adresi sadaļā Iestatījumi › Transkripcija.",
     "captureSttAudioRefused": "Daļa audio netranskribēta",
-    "captureSttAudioRefusedDetail": "Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja daļu no šī ieraksta, tāpēc šai daļai nav transkripcijas reāllaikā. Omi turpina ierakstīt un nākamo daļu sūta kā parasti.",
-    "capturePhoneWarm": "Tālrunis sakarsts, pauzē",
-    "capturePhoneWarmDetail": "Jūsu tālrunis ir sakarsts, tāpēc Omi uz dažām minūtēm pauzē transkribēšanu ierīcē, lai tālrunis atdziest. Jūsu audio tiek saglabāts un tiks transkribēts, tiklīdz varēs turpināt."
+    "capturePhoneWarm": "Tālrunis sakarsts, pauzē"
 }

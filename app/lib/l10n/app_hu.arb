@@ -5235,9 +5235,6 @@
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
     "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
     "captureCheckSttKey": "API-kulcs ellenőrzése",
-    "captureCheckSttKeyDetail": "Az egyéni beszédfelismerő szolgáltatásod elutasította az API-kulcsát vagy a címét. Az Omi a hangodat ezen a telefonon tárolja, és percenként újra megpróbálja. A kulcsot és a címet a Beállítások › Átirat menüben ellenőrizheted.",
     "captureSttAudioRefused": "A hang egy részének nincs átirata",
-    "captureSttAudioRefusedDetail": "Az egyéni beszédfelismerő szolgáltatásod elutasította a felvétel egy részét, így annak a résznek nincs élő átirata. Az Omi folytatja a felvételt, és a következő részt a szokásos módon küldi el.",
-    "capturePhoneWarm": "Telefon meleg, szünet",
-    "capturePhoneWarmDetail": "A telefonod meleg, ezért az Omi néhány percre szünetelteti az eszközön zajló átiratot, hogy kihűljön. A hangod megmarad, és amint folytatni lehet, átirat készül róla."
+    "capturePhoneWarm": "Telefon meleg, szünet"
 }
