@@ -90,7 +90,10 @@ List<ImportJobCountChip> importJobCountChips({int? created, int? skipped}) {
 }
 
 class ImportHistoryPage extends StatefulWidget {
-  const ImportHistoryPage({super.key});
+  const ImportHistoryPage({super.key, this.loadJobs = getImportJobs, this.cancelJob = cancelImportJob});
+
+  final Future<List<ImportJobResponse>> Function({int limit}) loadJobs;
+  final Future<ImportJobResponse?> Function(String jobId) cancelJob;
 
   @override
   State<ImportHistoryPage> createState() => _ImportHistoryPageState();
@@ -105,6 +108,8 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   String? _uploadingSource;
   bool get _isUploading => _uploadingSource != null;
   Timer? _pollTimer;
+  final Set<String> _cancellingJobs = {};
+  int _jobReadGeneration = 0;
 
   @override
   void initState() {
@@ -125,7 +130,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       _loadFailed = false;
     });
     try {
-      final jobs = await getImportJobs();
+      final jobs = await widget.loadJobs();
       if (mounted) {
         setState(() {
           _jobs = jobs;
@@ -158,9 +163,10 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   }
 
   Future<void> _refreshJobs() async {
+    final generation = ++_jobReadGeneration;
     try {
-      final jobs = await getImportJobs();
-      if (mounted) {
+      final jobs = await widget.loadJobs();
+      if (mounted && generation == _jobReadGeneration) {
         setState(() => _jobs = jobs);
 
         // Stop polling if no more processing jobs
@@ -175,11 +181,44 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   }
 
   Future<void> _cancelJob(ImportJobResponse job) async {
-    // A refused cancel means the job already finished; the refresh shows where it ended.
-    await cancelImportJob(job.jobId);
-    if (!mounted) return;
-    await _refreshJobs();
-    if (mounted) _startPollingIfNeeded();
+    if (!_cancellingJobs.add(job.jobId)) return;
+    setState(() {});
+    try {
+      final cancelled = await widget.cancelJob(job.jobId);
+      if (!mounted) return;
+      // A stale polling response must not undo the cancellation receipt. Keep its counts
+      // even if the follow-up read fails, so completed conversations remain visible.
+      ++_jobReadGeneration;
+      if (cancelled != null) {
+        setState(() => _jobs = [for (final current in _jobs) current.jobId == job.jobId ? cancelled : current]);
+      } else {
+        // A 409 can mean the worker finished first. Refresh before deciding it failed.
+        await _refreshJobs();
+        if (mounted && _jobs.any((current) => current.jobId == job.jobId && current.isProcessing)) {
+          OmiFeedback.error(
+            context,
+            context.l10n.somethingWentWrong,
+            actionLabel: context.l10n.retry,
+            onAction: () => _cancelJob(job),
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        OmiFeedback.error(
+          context,
+          context.l10n.somethingWentWrong,
+          actionLabel: context.l10n.retry,
+          onAction: () => _cancelJob(job),
+        );
+      }
+    } finally {
+      _cancellingJobs.remove(job.jobId);
+      if (mounted) {
+        setState(() {});
+        _startPollingIfNeeded();
+      }
+    }
   }
 
   Future<void> _startLimitlessImport() => _startImport(
@@ -559,7 +598,18 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                   ],
                 ),
               ),
-              if (job.isProcessing) TextButton(onPressed: () => _cancelJob(job), child: Text(context.l10n.cancel)),
+              if (job.isProcessing)
+                TextButton(
+                  key: ValueKey('cancel_import_${job.jobId}'),
+                  onPressed: _cancellingJobs.contains(job.jobId) ? null : () => _cancelJob(job),
+                  child: Text(context.l10n.cancel),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
               for (final chip in importJobCountChips(
                 created: job.conversationsCreated,
                 skipped: job.conversationsSkipped,

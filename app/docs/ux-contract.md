@@ -406,3 +406,13 @@ and add or tighten a rule in `check_mobile_ux_contract.py` (with a failing case 
 Closed episode headers use `OmiDateFormat.weekdayDate` with `timeRange` and `OmiDuration.compact`.
 
 Home's rows follow [home.md](home.md): one model (`buildHome`), one row shape (`HomeRowShell`), one swipe-delete.
+
+
+### Import cancellation
+
+Import history lets a pending/processing import be cancelled. The action is disabled while its
+request is pending. A confirmed cancellation displays the returned job and stops its polling,
+retaining the count of conversations already imported. A stale read cannot restore Processing.
+If the request fails, refresh the job to distinguish a worker that already finished from a failed
+cancel; show an error and retain the retry action only for a still-active job. Count badges wrap
+below the status row so the cancellation action remains visible on narrow screens.

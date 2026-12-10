@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-cancel-import.png",
+      "platform": "mobile-android",
+      "description": "Import history at 430 logical pixels with a processing job and Cancel control; production widget rendered with synthetic jobs and real bundled fonts.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-mobile-android-import-cancelled.png",
+      "platform": "mobile-android",
+      "description": "Confirmed cancelled job retains three imported conversations; production widget render, synthetic server receipt.",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}
