@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Záložné kópie uložených konverzácií",
     "homeLockedTitle": "{count, plural, =1{1 čakajúca nahrávka} other{Čakajúce nahrávky: {count}}}",
     "homeLockedSubtitle": "Bezpečne uložené · odomknite na prečítanie",
-    "homeLockedSubtitleNoPlans": "Bezpečne uložené do obnovenia vášho limitu",
+    "homeLockedSubtitleNoPlans": "Bezpečne uložené · upgradujte pre spracovanie",
     "homeTakingLonger": "Trvá to dlhšie ako zvyčajne",
     "homeFinishingOpensWhenReady": "Otvorí sa hneď, ako bude hotová",
     "activityOnThisPhone": "V tomto telefóne",

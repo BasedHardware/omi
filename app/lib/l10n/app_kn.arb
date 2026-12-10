@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "ಉಳಿಸಿದ ಸಂಭಾಷಣೆಗಳ ಬ್ಯಾಕಪ್ ಪ್ರತಿಗಳು",
     "homeLockedTitle": "{count, plural, =1{1 ರೆಕಾರ್ಡಿಂಗ್ ನಿರೀಕ್ಷೆಯಲ್ಲಿದೆ} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ನಿರೀಕ್ಷೆಯಲ್ಲಿವೆ}}",
     "homeLockedSubtitle": "ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ · ಓದಲು ಅನ್‌ಲಾಕ್ ಮಾಡಿ",
-    "homeLockedSubtitleNoPlans": "ನಿಮ್ಮ ಮಿತಿ ಮರುಹೊಂದಿಸುವವರೆಗೆ ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ",
+    "homeLockedSubtitleNoPlans": "ಸುರಕ್ಷಿತವಾಗಿದೆ · ಪ್ರಕ್ರಿಯೆಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ",
     "homeTakingLonger": "ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ",
     "homeFinishingOpensWhenReady": "ಸಿದ್ಧವಾದ ತಕ್ಷಣ ತೆರೆಯುತ್ತದೆ",
     "activityOnThisPhone": "ಈ ಫೋನ್‌ನಲ್ಲಿ",

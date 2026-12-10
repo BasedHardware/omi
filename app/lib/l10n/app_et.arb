@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Salvestatud vestluste varukoopiad",
     "homeLockedTitle": "{count, plural, =1{1 salvestis ootab} other{{count} salvestist ootab}}",
     "homeLockedSubtitle": "Turvaliselt hoitud · ava lugemiseks",
-    "homeLockedSubtitleNoPlans": "Turvaliselt hoitud kuni sinu kasutuslimiit lähtestub",
+    "homeLockedSubtitleNoPlans": "Turvaliselt talletatud · mine üle kõrgemale paketile töötlemiseks",
     "homeTakingLonger": "Võtab tavapärasest rohkem aega",
     "homeFinishingOpensWhenReady": "Avaneb niipea, kui see on valmis",
     "activityOnThisPhone": "Selles telefonis",

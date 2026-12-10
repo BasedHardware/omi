@@ -16022,7 +16022,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeLockedSubtitle => 'ایمن نگهداری شده · برای خواندن باز کنید';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ایمن نگهداری شده تا زمان تمدید سهمیه شما';
+  String get homeLockedSubtitleNoPlans => 'ایمن نگه داشته شده · برای پردازش ارتقا دهید';
 
   @override
   String get homeTakingLonger => 'بیشتر از معمول طول می‌کشد';

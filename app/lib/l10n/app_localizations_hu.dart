@@ -16083,7 +16083,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban tárolva, amíg a kereted vissza nem áll';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';

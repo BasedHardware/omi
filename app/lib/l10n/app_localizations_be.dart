@@ -16064,7 +16064,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get homeLockedSubtitle => 'Надзейна захавана · разблакуйце, каб прачытаць';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Надзейна захавана, пакуль не абновіцца ваш ліміт';
+  String get homeLockedSubtitleNoPlans => 'Захавана бяспечна · абнавіце для апрацоўкі';
 
   @override
   String get homeTakingLonger => 'Займае больш часу, чым звычайна';

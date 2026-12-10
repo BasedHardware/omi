@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "சேமிக்கப்பட்ட உரையாடல்களின் காப்புப் பிரதிகள்",
     "homeLockedTitle": "{count, plural, =1{1 பதிவு காத்திருக்கிறது} other{{count} பதிவுகள் காத்திருக்கின்றன}}",
     "homeLockedSubtitle": "பாதுகாப்பாகச் சேமிக்கப்பட்டது · படிக்கத் திறக்கவும்",
-    "homeLockedSubtitleNoPlans": "உங்கள் வரம்பு புதுப்பிக்கப்படும் வரை பாதுகாப்பாகச் சேமிக்கப்பட்டிருக்கும்",
+    "homeLockedSubtitleNoPlans": "பாதுகாப்பாகச் சேமிக்கப்பட்டது · செயலாக்கம் செய்ய மேம்படுத்தவும்",
     "homeTakingLonger": "வழக்கத்திற்கு மாறாக அதிக நேரம் எடுக்கிறது",
     "homeFinishingOpensWhenReady": "தயாரானதும் உடனே திறக்கும்",
     "activityOnThisPhone": "இந்த ஃபோனில்",

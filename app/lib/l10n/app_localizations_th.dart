@@ -15951,7 +15951,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeLockedSubtitle => 'เก็บไว้อย่างปลอดภัย · ปลดล็อกเพื่ออ่าน';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัยจนกว่าโควตาของคุณจะรีเซ็ต';
+  String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัย · อัปเกรดเพื่อประมวลผล';
 
   @override
   String get homeTakingLonger => 'ใช้เวลานานกว่าปกติ';

@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Рэзервовыя копіі захаваных размоў",
     "homeLockedTitle": "{count, plural, =1{1 запіс чакае} other{{count} запісаў чакаюць}}",
     "homeLockedSubtitle": "Надзейна захавана · разблакуйце, каб прачытаць",
-    "homeLockedSubtitleNoPlans": "Надзейна захавана, пакуль не абновіцца ваш ліміт",
+    "homeLockedSubtitleNoPlans": "Захавана бяспечна · абнавіце для апрацоўкі",
     "homeTakingLonger": "Займае больш часу, чым звычайна",
     "homeFinishingOpensWhenReady": "Адкрыецца, як толькі будзе гатовая",
     "activityOnThisPhone": "На гэтым тэлефоне",

@@ -16071,7 +16071,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get homeLockedSubtitle => 'Veilig bewaard · ontgrendel om te lezen';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Veilig bewaard tot je limiet opnieuw wordt ingesteld';
+  String get homeLockedSubtitleNoPlans => 'Veilig bewaard · upgrade om te verwerken';
 
   @override
   String get homeTakingLonger => 'Duurt langer dan gebruikelijk';

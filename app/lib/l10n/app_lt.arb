@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Išsaugotų pokalbių atsarginės kopijos",
     "homeLockedTitle": "{count, plural, =1{1 įrašas laukia} other{{count} įrašų laukia}}",
     "homeLockedSubtitle": "Saugiai išsaugoti · atrakinkite, kad skaitytumėte",
-    "homeLockedSubtitleNoPlans": "Saugiai išsaugoti, kol atstatomas jūsų limitas",
+    "homeLockedSubtitleNoPlans": "Saugiai išsaugoti · pereikite prie aukštesnio plano apdorojimui",
     "homeTakingLonger": "Trunka ilgiau nei įprasta",
     "homeFinishingOpensWhenReady": "Atsidarys, kai tik bus paruošta",
     "activityOnThisPhone": "Šiame telefone",

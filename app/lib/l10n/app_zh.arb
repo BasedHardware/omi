@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "已保存对话的备份副本",
     "homeLockedTitle": "{count, plural, =1{1 条录音等待中} other{{count} 条录音等待中}}",
     "homeLockedSubtitle": "已妥善保存 · 解锁后可阅读",
-    "homeLockedSubtitleNoPlans": "已妥善保存，直到您的额度重置",
+    "homeLockedSubtitleNoPlans": "已妥善保存 · 升级后处理",
     "homeTakingLonger": "耗时比平时更长",
     "homeFinishingOpensWhenReady": "准备好后会立即打开",
     "activityOnThisPhone": "在此手机上",

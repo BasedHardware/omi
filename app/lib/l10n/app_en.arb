@@ -19720,9 +19720,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe until your allowance resets",
+    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button)."
+        "description": "Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {

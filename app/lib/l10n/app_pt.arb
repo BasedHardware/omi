@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Cópias de segurança das conversas guardadas",
     "homeLockedTitle": "{count, plural, =1{1 gravação aguardando} other{{count} gravações aguardando}}",
     "homeLockedSubtitle": "Salvas com segurança · desbloqueie para ler",
-    "homeLockedSubtitleNoPlans": "Salvas com segurança até seu limite ser renovado",
+    "homeLockedSubtitleNoPlans": "Guardadas em segurança · faça upgrade para processar",
     "homeTakingLonger": "Está demorando mais do que o normal",
     "homeFinishingOpensWhenReady": "Abre assim que estiver pronta",
     "activityOnThisPhone": "Neste telefone",

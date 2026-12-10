@@ -16025,7 +16025,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečně uloženo · odemkněte pro čtení';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo, dokud se váš limit neobnoví';
+  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženy · upgradujte ke zpracování';
 
   @override
   String get homeTakingLonger => 'Trvá to déle než obvykle';

@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Sikkerhetskopier av lagrede samtaler",
     "homeLockedTitle": "{count, plural, =1{1 opptak venter} other{{count} opptak venter}}",
     "homeLockedSubtitle": "Trygt lagret · lås opp for å lese",
-    "homeLockedSubtitleNoPlans": "Trygt lagret til grensen din nullstilles",
+    "homeLockedSubtitleNoPlans": "Trygt lagret · oppgrader for å behandle",
     "homeTakingLonger": "Tar lenger tid enn vanlig",
     "homeFinishingOpensWhenReady": "Åpnes så snart den er klar",
     "activityOnThisPhone": "På denne telefonen",

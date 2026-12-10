@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "محفوظ شدہ گفتگوؤں کی بیک اپ کاپیاں",
     "homeLockedTitle": "{count, plural, =1{1 ریکارڈنگ انتظار میں ہے} other{{count} ریکارڈنگز انتظار میں ہیں}}",
     "homeLockedSubtitle": "محفوظ رکھی گئی · پڑھنے کے لیے ان لاک کریں",
-    "homeLockedSubtitleNoPlans": "آپ کے کوٹے کے ری سیٹ ہونے تک محفوظ رکھی گئی",
+    "homeLockedSubtitleNoPlans": "محفوظ رکھی گئی ہیں · پروسیس کرنے کے لیے اپ گریڈ کریں",
     "homeTakingLonger": "عام طور سے زیادہ وقت لگ رہا ہے",
     "homeFinishingOpensWhenReady": "تیار ہوتے ہی کھل جائے گی",
     "activityOnThisPhone": "اس فون پر",

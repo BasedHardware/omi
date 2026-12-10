@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Резервни копии од зачуваните разговори",
     "homeLockedTitle": "{count, plural, =1{1 запис чека} other{{count} записи чекаат}}",
     "homeLockedSubtitle": "Зачувани безбедно · отклучи за читање",
-    "homeLockedSubtitleNoPlans": "Зачувани безбедно додека не се обнови вашиот лимит",
+    "homeLockedSubtitleNoPlans": "Безбедно зачувани · надградете за обработка",
     "homeTakingLonger": "Потребно е повеќе време од вообичаено",
     "homeFinishingOpensWhenReady": "Ќе се отвори штом ќе биде подготвено",
     "activityOnThisPhone": "На овој телефон",

@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Mga backup ng naka-save na pag-uusap",
     "homeLockedTitle": "{count, plural, =1{1 recording na naghihintay} other{{count} na recording na naghihintay}}",
     "homeLockedSubtitle": "Ligtas na nakaimbak · i-unlock para basahin",
-    "homeLockedSubtitleNoPlans": "Ligtas na nakatago hanggang sa mag-reset ang iyong allowance",
+    "homeLockedSubtitleNoPlans": "Ligtas na naka-imbak · I-upgrade para i-process",
     "homeTakingLonger": "Mas matagal kaysa karaniwan",
     "homeFinishingOpensWhenReady": "Bubuksan agad kapag handa na",
     "activityOnThisPhone": "Sa teleponong ito",

@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Rezervne kopije sačuvanih razgovora",
     "homeLockedTitle": "{count, plural, =1{1 snimak čeka} other{{count} snimaka čeka}}",
     "homeLockedSubtitle": "Sigurno sačuvano · otključajte za čitanje",
-    "homeLockedSubtitleNoPlans": "Sigurno sačuvano dok se vaše ograničenje ne obnovi",
+    "homeLockedSubtitleNoPlans": "Sigurno sačuvani · nadogradite za obradu",
     "homeTakingLonger": "Traje duže nego obično",
     "homeFinishingOpensWhenReady": "Otvoriće se čim bude spreman",
     "activityOnThisPhone": "Na ovom telefonu",

@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Kaydedilmiş konuşmaların yedekleri",
     "homeLockedTitle": "{count, plural, =1{1 kayıt bekliyor} other{{count} kayıt bekliyor}}",
     "homeLockedSubtitle": "Güvenle saklandı · okumak için kilidini açın",
-    "homeLockedSubtitleNoPlans": "Kotanız yenilenene kadar güvenle saklandı",
+    "homeLockedSubtitleNoPlans": "Güvenle saklandı · İşlemek için yükseltin",
     "homeTakingLonger": "Normalden daha uzun sürüyor",
     "homeFinishingOpensWhenReady": "Hazır olur olmaz açılır",
     "activityOnThisPhone": "Bu telefonda",
