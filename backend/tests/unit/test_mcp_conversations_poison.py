@@ -7,6 +7,7 @@ validates each record into SimpleConversation individually and skips the bad one
 Heavy deps are stubbed following the proven pattern in test_mcp_data_endpoints.py.
 """
 
+import asyncio
 from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock
 import os
@@ -182,7 +183,7 @@ class TestGetConversationsPoisonPage:
             _conversation('conv-poison', category='not_a_real_category'),
         ]
         with _card_page(conversations):
-            result = rest.get_conversations(_response(), uid=UID)
+            result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         # Without the per-record guard, response_model coercion would 500 the page.
         assert len(result) == 1
         assert result[0].id == 'conv-good'
@@ -194,7 +195,7 @@ class TestGetConversationsPoisonPage:
             _conversation('conv-2', category='work'),
         ]
         with _card_page(conversations):
-            result = rest.get_conversations(_response(), uid=UID)
+            result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         assert [c.id for c in result] == ['conv-1', 'conv-2']
 
 
@@ -210,7 +211,7 @@ class TestV3RowWithoutCategory:
 
     def test_list_keeps_the_row(self):
         with _card_page([_v3_row()]):
-            result = rest.get_conversations(_response(), uid=UID)
+            result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         assert [c.id for c in result] == ['conv-v3']
         assert result[0].structured.category.value == 'other'
 

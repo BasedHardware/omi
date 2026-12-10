@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories are properly guarded
 across all previously-bypassed endpoints by calling the real code paths.
 """
 
+import asyncio
 from unittest.mock import MagicMock, call, patch
 import os
 import pytest
@@ -1082,7 +1083,7 @@ class TestMcpRestLockRedaction:
 
         from routers.mcp import get_conversations
 
-        result = get_conversations(SimpleNamespace(headers={}), uid='test-uid')
+        result = asyncio.run(get_conversations(SimpleNamespace(headers={}), uid='test-uid'))
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []

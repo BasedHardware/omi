@@ -66,6 +66,9 @@ LIST_READ_DEFAULT_BUDGET_SECONDS = 24.0
 LIST_READ_DEFAULT_MAX_DOCUMENTS = 25_000
 # Do not start an RPC that cannot possibly finish before the deadline.
 LIST_READ_MIN_RPC_SECONDS = 0.05
+# Do not start a list page at all with less than this left: the read could only
+# exhaust mid-RPC, so the route answers its empty truncated page instead.
+LIST_READ_MIN_PAGE_SECONDS = 1.0
 
 BudgetExhaustionReason = str  # 'deadline' | 'documents'
 
