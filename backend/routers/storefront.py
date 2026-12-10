@@ -15,6 +15,7 @@ from models.users import Subscription
 from models.storefront import StorefrontResponse, StorefrontUsage
 from utils.other import endpoints as auth
 from utils import local_currency, storefront_flags, subscription as subscription_utils
+from utils.served_cancel_flag import with_served_cancel_flag
 from utils.billing_currency import subscription_currency
 from utils.observability.fallback import record_fallback
 from utils.storefront import build_single_plan_storefront, build_storefront, load_ladder
@@ -138,6 +139,7 @@ def get_storefront(
     subscription = users_db.get_user_valid_subscription(uid, provision=False)
     if subscription is None:
         subscription = subscription_utils.get_default_basic_subscription()
+    subscription = with_served_cancel_flag(subscription)
     # Omi Pro is the only plan sold: a buyer with no current paid subscription
     # gets a single-tier Omi Pro sheet on every platform (the ladder sheet has
     # no Omi Pro card). NEW_BUYER_SINGLE_PLAN_ENABLED=false restores the ladder.

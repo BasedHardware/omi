@@ -1,0 +1,19 @@
+{
+  "description": "One Opus frame at 16 kHz with four decoded samples. The smallest ordinary batch.",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": false,
+    "seq": 0,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "f8fffe",
+        "claim": "",
+        "pcm_hex": "00000100ffffff7f"
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310100000000000100803e0000000030718db17f180300080000000000f8fffe00000100ffffff7f"
+}

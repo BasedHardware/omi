@@ -5,7 +5,8 @@ from uuid import UUID
 from unittest.mock import Mock
 
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, FastAPI
+from fastapi.testclient import TestClient
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 from database import redis_db, stripe_event_ledger
@@ -840,6 +841,39 @@ def test_trial_decline_push_with_no_stored_time_zone_is_treated_as_quiet(trial_l
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('mode', ['on', 'dry_run'])
+def test_trial_decline_time_zone_read_failure_is_acknowledged(trial_lane, monkeypatch, mode):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'false')
+    event = _trial_decline_event()
+    monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda *args: event)
+    read_zone = Mock(side_effect=TimeoutError('Firestore time-zone read timed out'))
+    monkeypatch.setattr(payment.notification_db, 'get_user_time_zone', read_zone)
+    fallback = Mock()
+    monkeypatch.setattr(payment, 'record_fallback', fallback)
+
+    app = FastAPI()
+    app.include_router(payment.router)
+    with TestClient(app) as client:
+        response = client.post('/v1/stripe/webhook', json={}, headers={'Stripe-Signature': 'fixture-signature'})
+
+    assert response.status_code == 200
+    assert response.json()['status'] == 'success'
+    read_zone.assert_called_once_with('user-fixture')
+    assert ('write', 'user-fixture') in trial_lane.calls
+    assert trial_lane.markers == [('user-fixture', 'in-recovery', event['created'], mode)]
+    assert trial_lane.claims == set()
+    assert trial_lane.notifications == []
+    fallback.assert_called_once_with(
+        component='webhook',
+        from_mode='trial_decline_time_zone',
+        to_mode='quiet_hours',
+        reason='unavailable',
+        outcome='degraded',
+        log=payment.logger,
+    )
+
+
 def test_renewal_push_reads_no_time_zone_and_ignores_quiet_hours(trial_lane, monkeypatch):
     trial_lane.hour = 23
 
@@ -910,13 +944,16 @@ def test_trial_decline_push_respects_the_account_deletion_block(monkeypatch):
     assert sent == []
 
 
-def test_trial_decline_push_on_sends_nothing_once_stripe_stopped_retrying(trial_lane, monkeypatch):
+@pytest.mark.parametrize('status, next_attempt', [('past_due', None), ('unpaid', 1758900000)])
+def test_trial_decline_push_requires_past_due_with_a_retry(trial_lane, monkeypatch, status, next_attempt):
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
-    trial_lane.invoice['next_payment_attempt'] = None
+    trial_lane.invoice['next_payment_attempt'] = next_attempt
+    event = _trial_decline_event()
+    event['data']['object']['status'] = status
 
     async def run():
         tasks = BackgroundTasks()
-        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await payment._handle_stripe_event(event, tasks)
         await tasks()
         assert trial_lane.claims == set()
         assert trial_lane.notifications == []

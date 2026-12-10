@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "저장된 대화의 백업 사본",
     "homeLockedTitle": "{count, plural, =1{녹음 1개 대기 중} other{녹음 {count}개 대기 중}}",
     "homeLockedSubtitle": "안전하게 보관됨 · 잠금 해제하여 읽기",
-    "homeLockedSubtitleNoPlans": "한도가 초기화될 때까지 안전하게 보관됩니다",
+    "homeLockedSubtitleNoPlans": "안전하게 보관 · 처리하려면 업그레이드",
     "homeTakingLonger": "평소보다 오래 걸리고 있습니다",
     "homeFinishingOpensWhenReady": "준비되는 대로 열립니다",
     "activityOnThisPhone": "이 휴대폰에만 있음",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "{processed} 처리 중입니다. {left}은(는) 이번 달 분량으로 처리할 수 없습니다.",
     "heldProcessNoMinutes": "이번 달 남은 분량이 없습니다",
     "heldProcessNothingWaiting": "처리 대기 중인 항목이 없습니다",
-    "onTheWayCloudHeldTitle": "분량 갱신 대기 중",
     "cloudHeldAudioStatus": "{date}에 분량이 갱신된 후 무료로 처리됩니다",
-    "heldProcessesFreeAfter": "{date} 이후 무료로 처리됩니다",
     "heldConversationBody": "{date}에 분량이 갱신된 후 무료로 처리됩니다. 이번 달 분량으로 지금 처리하거나 업그레이드하세요.",
     "onTheWayCloudHeldSubtitle": "{date} 이후 무료로 처리되며, 지금 처리하려면 업그레이드하세요",
     "onDeviceChargingOnly": "충전 중에만 다운로드",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "수요일까지 치과에 전화해서 금요일 10시 확정하기",
     "homeSampleConversationLine1": "안녕하세요, 치과입니다. 목요일 스케일링 예약을 옮겨야 할 것 같아요.",
     "homeSampleConversationLine2": "금요일은 괜찮을 수도 있어요. 확인하고 다시 전화드릴게요.",
-    "homeSampleConversationLine3": "네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요."
+    "homeSampleConversationLine3": "네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.",
+    "heldAudioWaitingTitle": "처리 대기 중",
+    "heldAudioWaitingStatus": "처리 대기 중",
+    "heldAudioKeptNotice": "휴대전화에 저장되어 있습니다. 저희 서버에는 60일간 보관됩니다.",
+    "heldAudioUpgradeToProcess": "지금 처리하려면 업그레이드"
 }

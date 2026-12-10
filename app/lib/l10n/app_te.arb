@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "సేవ్ చేసిన సంభాషణల బ్యాకప్ కాపీలు",
     "homeLockedTitle": "{count, plural, =1{1 రికార్డింగ్ వేచి ఉంది} other{{count} రికార్డింగ్‌లు వేచి ఉన్నాయి}}",
     "homeLockedSubtitle": "సురక్షితంగా ఉంచబడింది · చదవడానికి అన్‌లాక్ చేయండి",
-    "homeLockedSubtitleNoPlans": "మీ కేటాయింపు రీసెట్ అయ్యే వరకు సురక్షితంగా ఉంచబడుతుంది",
+    "homeLockedSubtitleNoPlans": "సురక్షితంగా ఉంచబడింది · ప్రక్రియ చేయడానికి అప్‌గ్రేడ్ చేయండి",
     "homeTakingLonger": "సాధారణం కంటే ఎక్కువ సమయం పడుతోంది",
     "homeFinishingOpensWhenReady": "సిద్ధమవగానే తెరుచుకుంటుంది",
     "activityOnThisPhone": "ఈ ఫోన్‌లో",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "{processed} ప్రాసెస్ అవుతోంది. ఈ నెల నిమిషాల్లో {left}కి సరిపోలేదు.",
     "heldProcessNoMinutes": "ఈ నెలకు నిమిషాలు మిగల్లేదు",
     "heldProcessNothingWaiting": "ప్రాసెస్ చేయడానికి ఏదీ వేచి లేదు",
-    "onTheWayCloudHeldTitle": "మీ నిమిషాలు రీసెట్ అయ్యే వరకు వేచి ఉంది",
     "cloudHeldAudioStatus": "{date}న మీ నిమిషాలు రీసెట్ అయిన తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది",
-    "heldProcessesFreeAfter": "{date} తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది",
     "heldConversationBody": "{date}న మీ నిమిషాలు రీసెట్ అయిన తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది. ఇప్పుడే ప్రాసెస్ చేయడానికి ఈ నెల నిమిషాలు ఉపయోగించండి లేదా అప్‌గ్రేడ్ చేయండి.",
     "onTheWayCloudHeldSubtitle": "{date} తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది లేదా ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి",
     "onDeviceChargingOnly": "చార్జింగ్‌లో ఉన్నప్పుడే డౌన్‌లోడ్ చేయండి",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "శుక్రవారం 10 గంటలు ఖరారు చేయడానికి బుధవారం లోపు డెంటల్ క్లినిక్‌కు కాల్ చేయండి",
     "homeSampleConversationLine1": "నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.",
     "homeSampleConversationLine2": "శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.",
-    "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం."
+    "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.",
+    "heldAudioWaitingTitle": "ప్రాసెస్ చేయడానికి వేచి ఉంది",
+    "heldAudioWaitingStatus": "ప్రాసెస్ చేయడానికి వేచి ఉంది",
+    "heldAudioKeptNotice": "మీ ఫోన్‌లో సేవ్ చేయబడింది. మా సర్వర్‌లు దీన్ని 60 రోజులు ఉంచుతాయి.",
+    "heldAudioUpgradeToProcess": "ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి"
 }

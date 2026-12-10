@@ -2038,7 +2038,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/deploy": {
-      "budget_p50_minutes": 26,
+      "budget_p50_minutes": 27,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 2,
@@ -2047,7 +2047,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job. SCA-6559 reserves one minute of p50 planning headroom for the dispatch contract change. Fixture inverse dispatch skips this job.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job. SCA-6559 reserves one minute of p50 planning headroom for the dispatch contract change. Fixture inverse dispatch skips this job. SCA-5990 reserves one minute of p50 planning headroom for the worker-env-primary dispatch contract change at the existing manual run forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2056,7 +2056,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/worker-env-rehearsal": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "worker-env-rehearsal",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 2,
@@ -2065,7 +2065,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6559 forecasts one manual rehearsal on a rehearsal day. Five minutes covers protected-identity setup and ten bounded API dry-runs. This job has no PR trigger. SCA-6559 allows one extra manual inverse rehearsal on the same qualification day within the existing per-run budget.",
+      "rationale": "SCA-6559 forecasts one manual rehearsal on a rehearsal day. Five minutes covers protected-identity setup and ten bounded API dry-runs. This job has no PR trigger. SCA-6559 allows one extra manual inverse rehearsal on the same qualification day within the existing per-run budget. SCA-5990 adds the worker_env_change input, which this job refuses; one minute of p50 headroom records the dispatch contract change.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3790,24 +3790,6 @@
         "linux": 1
       },
       "runs_on": "ubuntu-latest"
-    },
-    "onboarding_figma_sync.yml/publish": {
-      "budget_p50_minutes": 5,
-      "display_name": "publish",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
-      "reusable": null,
-      "runner": "macos",
-      "runner_counts": {
-        "macos": 1
-      },
-      "runs_on": "macos-15"
     },
     "openapi-contract.yml/openapi-contract": {
       "budget_p50_minutes": 3,
@@ -6343,7 +6325,7 @@
     "gcp_diarizer.yml": {
       "name": "Deploy Diarizer to GKE",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock. SCA-6559 adds a standalone inverse choice to the same manual rehearsal job, with the existing prod gate, runner and batch lock.",
+      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock. SCA-6559 adds a standalone inverse choice to the same manual rehearsal job, with the existing prod gate, runner and batch lock. SCA-5990 adds the worker-env-primary choice and the worker_env_change input: a primary-only env CAS with manual plan and apply dispatches in the existing deploy job, runner and batch lock. There are no new automatic triggers.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6360,7 +6342,7 @@
             },
             "depth_operation": {
               "default": "plan",
-              "description": "Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)",
+              "description": "Worker depth or env primary mode only: server rehearsal (plan), or rehearse and roll (apply)",
               "options": [
                 "plan",
                 "apply"
@@ -6382,15 +6364,15 @@
               "type": "string"
             },
             "expected_worker_digest": {
-              "description": "Worker depth mode only: exact serving sha256 digest",
+              "description": "Worker depth or env primary mode only: exact serving sha256 digest",
               "type": "string"
             },
             "expected_worker_resource_version": {
-              "description": "Worker depth mode only: live primary Deployment resourceVersion",
+              "description": "Worker depth or env primary mode only: live primary Deployment resourceVersion",
               "type": "string"
             },
             "expected_worker_uid": {
-              "description": "Worker depth mode only: live primary Deployment UID",
+              "description": "Worker depth or env primary mode only: live primary Deployment UID",
               "type": "string"
             },
             "image_digest": {
@@ -6400,10 +6382,11 @@
             },
             "mode": {
               "default": "standard",
-              "description": "Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env or fixture inverse",
+              "description": "Production batch worker: publish an image, run a depth or primary env CAS, or rehearse the canonical env or fixture inverse",
               "options": [
                 "standard",
                 "worker-depth-only",
+                "worker-env-primary",
                 "worker-env-only",
                 "worker-env-fixture-inverse",
                 "publish-only"
@@ -6444,6 +6427,10 @@
             },
             "worker_env_baseline": {
               "description": "Worker env modes only: production inventory or approved fixture inverse baseline JSON",
+              "type": "string"
+            },
+            "worker_env_change": {
+              "description": "Worker env primary mode only: JSON {\"key\",\"from\",\"to\"} for one allowlisted env; one side is the reviewed chart value, the other \"\" or null (absent)",
               "type": "string"
             },
             "worker_live_baseline": {
@@ -7446,14 +7433,6 @@
             }
           }
         }
-      }
-    },
-    "onboarding_figma_sync.yml": {
-      "name": "Sync macOS onboarding to Figma source",
-      "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
-      "triggers": {
-        "workflow_dispatch": ""
       }
     },
     "openapi-contract.yml": {

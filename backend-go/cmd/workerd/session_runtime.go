@@ -53,14 +53,20 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	return sessionprivacy.New(pool).Migrate(ctx)
 }
 
+// sessionWiringValid is the configuration the session runtime refuses to start without.
+// preflight applies the same predicate, so a deployment it passes does not then fail here.
+func sessionWiringValid(key, bucket, namespace, audience, subject string) bool {
+	return len(key) >= 32 && batchOpaqueID(bucket, 223) && batchOpaqueID(namespace, 64) &&
+		strings.HasPrefix(namespace, "batch_pipeline_") && audience != "" && subject != ""
+}
+
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv, key string, logger *slog.Logger) (*sessionRuntime, error) {
 	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
 	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
 	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
 	subject, _ := lookup("GO_BATCH_COMPUTE_SUBJECT")
 	privacySubject, _ := lookup("GO_BATCH_PRIVACY_SUBJECT")
-	if len(key) < 32 || !batchOpaqueID(bucket, 223) || !batchOpaqueID(namespace, 64) ||
-		!strings.HasPrefix(namespace, "batch_pipeline_") || audience == "" || subject == "" {
+	if !sessionWiringValid(key, bucket, namespace, audience, subject) {
 		return nil, errors.New("invalid session log edge, staging or compute configuration")
 	}
 	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, logger)
