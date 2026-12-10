@@ -41,6 +41,11 @@ MISSING_USAGE = Counter(
     'Successful Pinecone queries without read-unit usage; no units are inferred',
     ['family', 'route_mode', 'caller'],
 )
+HISTORICAL_KEYWORD_SEARCHES = Counter(
+    'omi_pinecone_historical_keyword_searches_total',
+    'Historical keyword searches replacing the mixed-search Pinecone query',
+    ['outcome', 'window_full'],
+)
 METERING_ERRORS = Counter('omi_pinecone_query_metering_errors_total', 'Swallowed Pinecone query metering errors')
 
 

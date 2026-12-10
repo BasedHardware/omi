@@ -72,6 +72,9 @@ def test_mixed_and_legacy_only_search_query_counts(monkeypatch, restore):
     )
     repo.canonical_statuses = Mock(return_value={})
 
+    scan = Mock(return_value=[_sample_memory_dict('old')])
+    monkeypatch.setattr(memory_service.memories_db, 'recent_search_memories', scan)
+    repo._canonical_statuses_by_query = Mock(return_value={})
     mixed = repo.search('uid-test', 'hiking')
     expected = ['query_memory_vector_candidates']
     if restore:
@@ -79,7 +82,8 @@ def test_mixed_and_legacy_only_search_query_counts(monkeypatch, restore):
     assert [(c.kwargs['namespace'], c.kwargs['caller']) for c in owner.query.call_args_list] == [
         ('ns2', caller) for caller in expected
     ]
-    assert [hit.memory.id for hit in mixed] == (['old'] if restore else [])
+    assert [hit.memory.id for hit in mixed] == ['old']
+    assert scan.call_count == (0 if restore else 1)
 
     owner.query.reset_mock()
     legacy = memory_service.LegacyMemoryBackend().search('uid-test', 'hiking')
@@ -255,6 +259,10 @@ def test_owner_summary_search_includes_historical_only_after_canonical_success(m
         monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
     else:
         monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+    from database import memories
+
+    scan = Mock(return_value=[])
+    monkeypatch.setattr(memories, 'recent_search_memories', scan)
     repo = MemoryService(db_client=Mock())
     bounded = budget(640)
     repo._canonical.search = create_autospec(repo._canonical.search, return_value=[], spec_set=True)

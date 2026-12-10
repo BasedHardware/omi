@@ -424,10 +424,8 @@ storage. Empty results include a coverage message, not proof that the topic is
 absent. When keyword recovery is unavailable, an actionable unavailable error
 recommends date-window listing. No new embedding or LLM calls are added.
 
-`search_memories` reports `search_coverage: eligible_indexed_memories`, an
-`effective_limit` up to 20, and an explanation for empty results. Memory list
-inspection can find unindexed content; it still follows eligibility and privacy
-rules. Read grants remain required.
+`search_memories` reports `search_coverage: eligible_indexed_memories` and an `effective_limit` up to 20.
+By default, it matches keywords in your 32 newest old-format memories even without a search index entry, skips vector search for old-format memories, and leaves older memories available in the list under the same read grants.
 
 Conversation detail and search cards expose stored speaker/person mappings as
 `participants` and `person_ids` when loaded; `participants_included` indicates
