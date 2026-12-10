@@ -6,6 +6,7 @@ import re
 
 import pytest
 from database.batch_pipeline_delivered_share import TARGET_SECONDS
+from google.cloud import firestore
 from google.cloud.firestore_v1.field_path import FieldPath
 from scripts import batch_pipeline_delivered_share_report as report
 from utils.batch_pipeline import delivered_share as module
@@ -410,3 +411,65 @@ def test_acknowledge_stamps_the_job_it_already_reads(projection_case):
     store.acknowledge('good', binding, 1000.0 + TARGET_SECONDS + 1)
     assert job['delivered_at'] == 1000.0
     assert job['delivered_in_target'] is True
+
+
+def test_replayed_acknowledge_writes_nothing_and_a_changed_row_still_writes(projection_case, monkeypatch):
+    """A replay of an already-completed, already-stamped unit bills no UPDATE_NOOP writes."""
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
+
+    client, store, binding = projection_case
+    job = client.rows[('batch_pipeline_dev_jobs', 'good')]
+    result = client.rows[('batch_pipeline_dev_results', 'good')]
+    job['enqueued_at'] = 900.0
+    ledger = client.rows[('users', binding.owner_id, 'sync_content_ledger', binding.content_id)]
+    ledger['status'] = 'completed'
+    ledger['result'] = {'failed_segments': 0, 'total_segments': 1, 'errors': [], 'outcome': 'success'}
+    updated = []
+    original = StrictFirestoreTransaction.update
+
+    def spy(self, ref, patch):
+        updated.append(ref.path[0])
+        return original(self, ref, patch)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', spy)
+    assert store.acknowledge('good', binding, 1000.0) is True
+    assert updated == ['batch_pipeline_dev_results', 'batch_pipeline_dev_jobs']
+    # The strict fake keeps DELETE_FIELD sentinels as values; Firestore removes those fields.
+    for field in [field for field, value in result.items() if value is firestore.DELETE_FIELD]:
+        del result[field]
+    completed, stamped = dict(result), dict(job)
+
+    updated.clear()
+    assert store.acknowledge('good', binding, 1005.0) is False
+    assert updated == []
+    assert result == completed and job == stamped
+
+    # Changed stored state still writes exactly the fields it always wrote.
+    result['projection_finish_due_at'] = 1.0
+    del job['delivered_in_target']
+    assert store.acknowledge('good', binding, 1010.0) is False
+    assert updated == ['batch_pipeline_dev_results', 'batch_pipeline_dev_jobs']
+    assert result['projection_finish_due_at'] is firestore.DELETE_FIELD
+    assert result['projection_state'] == 'completed'
+    assert job['delivered_at'] == 1000.0 and job['delivered_in_target'] is True
+
+
+@pytest.mark.parametrize(
+    'stored, patch, same',
+    [
+        ({'a': 1.0, 'b': True}, {'a': 1.0, 'b': True}, True),
+        ({}, {'gone': firestore.DELETE_FIELD}, True),
+        ({'gone': None}, {'gone': firestore.DELETE_FIELD}, False),
+        ({'a': 1}, {'a': 1.0}, False),
+        ({'a': 1}, {'a': True}, False),
+        ({}, {'a': None}, False),
+        ({'a': None}, {'a': None}, True),
+        ({'a': {'x': [1, 2]}}, {'a': {'x': [1, 2]}}, True),
+        ({'a': {'x': [1, 2]}}, {'a': {'x': [2, 1]}}, False),
+        ({'a': 1.0}, {'a': firestore.SERVER_TIMESTAMP}, False),
+    ],
+)
+def test_stored_matches_is_exact(stored, patch, same):
+    from database.batch_pipeline_projection_finish import stored_matches
+
+    assert stored_matches(stored, patch) is same

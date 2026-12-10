@@ -172,6 +172,40 @@ def test_absent_key_is_none_so_callers_keep_their_source(store):
     assert omi_flags.resolve('proactivity_v2', 'u') == omi_flags.Resolved(True)
 
 
+def test_superwall_layer_reserves_enrolled_accounts_on_any_platform(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    assert not omi_flags.in_superwall_paywall_layer('u'), 'no rule reserves nobody'
+
+    store.docs[key] = {'active': False, 'rollout_percentage': 100, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    assert not omi_flags.in_superwall_paywall_layer('u'), 'an inactive rule reserves nobody'
+
+    # An iOS-only rule still reserves the account on the server, which reads without a platform.
+    store.docs[key] = {
+        'active': True,
+        'rollout_percentage': 100,
+        'platforms': ['ios'],
+        'deny_uids': ['denied'],
+        'surfaces': ['mobile', 'backend'],
+    }
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.in_superwall_paywall_layer('u')
+    assert not omi_flags.in_superwall_paywall_layer('denied')
+
+
+def test_superwall_layer_follows_the_rollout_bucket(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    store.docs[key] = {'active': True, 'rollout_percentage': 50, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    uids = [f'user-{i}' for i in range(2000)]
+    reserved = [uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)]
+    assert 900 < len(reserved) < 1100
+    assert all(omi_flags.rollout_hash(key, uid) < 0.5 for uid in reserved)
+
+
 def test_refresh_polls_version_and_reloads_only_on_change(store):
     omi_flags.resolve('proactivity_v2', 'u')
     assert store.reads == 1
@@ -628,6 +662,16 @@ def test_registry_refuses_unknown_keys_and_experiments(registry_rows):
         cli.registry_entry(registry, 'paywall-variant')
     with pytest.raises(cli.FlagCliError):
         cli.registry_entry(registry, 'not-a-flag')
+
+
+def test_registry_entry_writes_experiments_that_have_no_posthog_row():
+    registry = {
+        'on-posthog': {'key': 'on-posthog', 'lifecycle': 'experiment', 'posthog': {'row': 'present', 'id': 1}},
+        'omi-only': {'key': 'omi-only', 'lifecycle': 'experiment', 'posthog': {'row': 'absent', 'role': 'enable'}},
+    }
+    with pytest.raises(cli.FlagCliError):
+        cli.registry_entry(registry, 'on-posthog')
+    assert cli.registry_entry(registry, 'omi-only')['key'] == 'omi-only'
 
 
 @pytest.mark.parametrize('force_python', [False, True])

@@ -209,6 +209,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallMonthlyFallbackShown | Paywall Monthly Fallback Shown | trial | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackAccepted | Paywall Monthly Fallback Accepted | trial, outcome | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackDismissed | Paywall Monthly Fallback Dismissed | trial | active | mobile-instrumentation-presence |
+| superwallPaywallShown | Superwall Paywall Shown | experiment_id, variant_id | active | mobile-instrumentation-presence |
+| superwallPaywallAction | Superwall Paywall Action | action, outcome, experiment_id, variant_id | active | mobile-instrumentation-presence |
+| superwallPaywallFallback | Superwall Paywall Fallback | reason | active | mobile-instrumentation-presence |
 | paywallProofShown | Paywall Proof Shown | quotes | active | mobile-instrumentation-presence |
 | onboardingWebviewShown | Onboarding Webview Shown | none | active | mobile-instrumentation-presence |
 | onboardingWebviewCompleted | Onboarding Webview Completed | none | active | mobile-instrumentation-presence |
