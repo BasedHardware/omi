@@ -27,7 +27,8 @@ shape: one page from the head per pass, no cursor. The per-row ``try`` stays; wi
 behaviour is the outage this module exists for.
 
 Progress is exported per loop: ``omi_scan_loop_rows_total{loop,outcome}`` (``progressed|stayed|error``),
-``omi_scan_loop_last_pass_timestamp_seconds{loop}`` and ``omi_scan_loop_last_progress_timestamp_seconds{loop}``.
+``omi_scan_loop_last_pass_timestamp_seconds{loop}``, ``omi_scan_loop_last_progress_timestamp_seconds{loop}`` and
+``omi_scan_loop_saturated_passes_total{loop}`` (a paging pass that left due rows unread).
 The two gauges only move forward, so ``max by (loop)`` across replicas is the freshest value even while a
 former leader keeps exporting its last one. One ``event=scan_loop_pass`` line per pass carries the counts.
 """
@@ -51,7 +52,7 @@ LEGACY_ENV = 'OMI_GUARDED_SCAN_LEGACY'
 # Row errors logged one line each per pass; the pass line carries every error by type.
 MAX_ERROR_LINES_PER_PASS = 5
 
-ROWS = Counter('omi_scan_loop_rows', 'Rows handled by a bounded scan loop, by outcome', ['loop', 'outcome'])
+ROWS = Counter('omi_scan_loop_rows_total', 'Rows handled by a bounded scan loop, by outcome', ['loop', 'outcome'])
 LAST_PASS = Gauge(
     'omi_scan_loop_last_pass_timestamp_seconds',
     'Unix time a bounded scan loop last finished a pass',
@@ -65,8 +66,14 @@ LAST_PROGRESS = Gauge(
     multiprocess_mode='livemax',
 )
 
+# A paging pass that ended with due rows it did not read: it read every page it may, or hit its deadline,
+# stop condition or a propagated budget. No progress on a saturated pass means rows are stuck, not idle.
+SATURATED = Counter(
+    'omi_scan_loop_saturated_passes_total', 'Bounded scan passes that ended with due rows left unread', ['loop']
+)
+
 # For services that serve a private registry (the GKE batch worker and record-seal worker).
-COLLECTORS = (ROWS, LAST_PASS, LAST_PROGRESS)
+COLLECTORS = (ROWS, LAST_PASS, LAST_PROGRESS, SATURATED)
 
 Row = TypeVar('Row')
 
@@ -131,6 +138,7 @@ class GuardedScan(Generic[Row]):
         if page_size < 1 or max_pages < 1:
             raise ValueError('page_size and max_pages must be positive')
         self.loop = loop
+        SATURATED.labels(loop=loop)  # Exported at zero from the first scrape, so increase() sees the first pass.
         self.page_size = page_size
         self.max_pages = max_pages
         self.progress_budget = page_size if progress_budget is None else max(1, progress_budget)
@@ -143,6 +151,11 @@ class GuardedScan(Generic[Row]):
     def reset(self) -> None:
         with self._lock:
             self._cursor = None
+
+    def resume(self, cursor: Any) -> None:
+        """Start the next pass after ``cursor``, for a loop that keeps its cursor outside the process."""
+        with self._lock:
+            self._cursor = cursor
 
     @property
     def cursor(self) -> Any:
@@ -283,6 +296,8 @@ class GuardedScan(Generic[Row]):
             LAST_PASS.labels(loop=self.loop).set(now)
             if result.progressed:
                 LAST_PROGRESS.labels(loop=self.loop).set(now)
+            if result.mode in ('guarded', 'legacy') and not result.complete:
+                SATURATED.labels(loop=self.loop).inc()
         except Exception:  # Telemetry never changes the scan's outcome.
             pass
         if log:

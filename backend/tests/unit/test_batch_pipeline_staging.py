@@ -145,6 +145,20 @@ def test_a_cleaned_receipt_with_no_uri_is_retired_without_reading_its_job(monkey
     }
 
 
+def _unsettled(store):
+    """``unsettled`` with its cursor over a MemoryStore: (write_pending_until, id) order."""
+
+    def unsettled(_client, _namespace, before, limit, after=None):
+        due = sorted(
+            (row['write_pending_until'], name)
+            for (table, name), row in store.rows.items()
+            if table == 'artifacts' and row.get('write_pending_until') and row['write_pending_until'] <= before
+        )
+        return [(name, due_at) for due_at, name in due if after is None or (due_at, name) > tuple(after)][:limit]
+
+    return unsettled
+
+
 def test_a_raising_row_and_a_page_of_staying_rows_never_stop_the_reaper(monkeypatch):
     from database import batch_pipeline_staging as staging
 
@@ -166,17 +180,34 @@ def test_a_raising_row_and_a_page_of_staying_rows_never_stop_the_reaper(monkeypa
         }
     work, key = stage(store)
 
-    def unsettled(_client, _namespace, before, limit, after=None):
-        due = sorted(
-            (row['write_pending_until'], name)
-            for (table, name), row in store.rows.items()
-            if table == 'artifacts' and row.get('write_pending_until') and row['write_pending_until'] <= before
-        )
-        return [(name, due_at) for due_at, name in due if after is None or (due_at, name) > tuple(after)][:limit]
-
-    monkeypatch.setattr(staging, 'unsettled', unsettled)
+    monkeypatch.setattr(staging, 'unsettled', _unsettled(store))
     store.client, store.namespace = object(), 'batch_pipeline_test'
     staging.REAP_SCAN.reset()
     assert staging.reap(store, NOW) == 1
     assert store.rows['artifacts', key]['cleanup_after'] == NOW
     assert 'write_pending_until' in store.rows['artifacts', '000-poison']
+
+
+def test_a_page_of_go_custody_rows_never_holds_the_reapers_page(monkeypatch):
+    """Go custody returns before the reservation is retired, so those rows stay due; the scan reads past them."""
+    from database import batch_pipeline_staging as staging
+
+    store = MemoryStore()
+    old = NOW - ORPHAN_GRACE - timedelta(days=30)
+    for n in range(staging.REAP_SCAN.page_size):
+        owner = f'go-owner-{n:03}'
+        store.rows['artifacts', f'000-go-{n:03}'] = {
+            'segment_id': f'go-{n}',
+            'owner_id': owner,
+            'uri': f'gs://synthetic/go-{n}',
+            'kind': 'audio',
+            'write_pending_until': old,
+        }
+        store.rows['owners', owner_key(owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 1}
+    work, key = stage(store)
+    monkeypatch.setattr(staging, 'unsettled', _unsettled(store))
+    store.client, store.namespace = object(), 'batch_pipeline_test'
+    staging.REAP_SCAN.reset()
+    assert staging.reap(store, NOW) == 1
+    assert store.rows['artifacts', key]['cleanup_after'] == NOW
+    assert all('write_pending_until' in store.rows['artifacts', f'000-go-{n:03}'] for n in range(100))

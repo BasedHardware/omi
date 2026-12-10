@@ -1363,13 +1363,8 @@ EXTERNAL_ALERT_METRICS = {
 
 # Backend counters whose alert may arrive before the producer lands. Both reason
 # counters are now declared by utils/observability/reasons.py (#22422).
-# The scan-loop family is declared by the SCA-7909 guarded-scan helper; drop these when it lands.
-# It must declare the counter by its literal `_total` name, e.g. Counter('omi_scan_loop_rows_total', ...).
-PENDING_BACKEND_ALERT_METRICS = {
-    "omi_scan_loop_rows_total": "SCA-7909 guarded scan helper",
-    "omi_scan_loop_last_progress_timestamp_seconds": "SCA-7909 guarded scan helper",
-    "omi_scan_loop_last_pass_timestamp_seconds": "SCA-7909 guarded scan helper",
-}
+# The scan-loop family is declared by database/guarded_scan.py (SCA-7909).
+PENDING_BACKEND_ALERT_METRICS: dict[str, str] = {}
 
 _METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram|GaugeMetricFamily)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
 _PROMQL_KEYWORDS = frozenset(
