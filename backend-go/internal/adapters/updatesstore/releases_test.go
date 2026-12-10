@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
@@ -18,10 +19,10 @@ func bytesReader(s string) *strings.Reader { return strings.NewReader(s) }
 func TestTheKeysAreTheOnesPythonUses(t *testing.T) {
 	// Python: "cache:" + base64.b64encode(path.encode()).decode(), with the paths
 	// github_releases_omi, github_releases_desktop and desktop_update_pointer:<platform>:<channel>.
-	if got := updatesstore.FeedKeyForTest(updatesstore.FeedFirmware); got != "cache:Z2l0aHViX3JlbGVhc2VzX29taQ==" {
+	if got := updatesstore.FeedKeyForTest(updates.FeedFirmware); got != "cache:Z2l0aHViX3JlbGVhc2VzX29taQ==" {
 		t.Errorf("firmware feed key = %q", got)
 	}
-	if got := updatesstore.FeedKeyForTest(updatesstore.FeedDesktop); got != "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A=" {
+	if got := updatesstore.FeedKeyForTest(updates.FeedDesktop); got != "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A=" {
 		t.Errorf("desktop feed key = %q", got)
 	}
 	if got := updatesstore.PointerKeyForTest(rules.MacOS, rules.Beta); got != "cache:ZGVza3RvcF91cGRhdGVfcG9pbnRlcjptYWNvczpiZXRh" {
@@ -38,7 +39,7 @@ func TestACachedListIsServedWithoutAskingGitHub(t *testing.T) {
 	b.seed("github_releases_omi", `[{"tag_name": "Omi_CV1_v3.0.21", "draft": false, "prerelease": false, `+
 		`"published_at": "2026-12-01T10:00:00Z", "body": "notes", "assets": [{"name": "ota.zip", `+
 		`"browser_download_url": "https://example.test/ota.zip", "size": 5}], "author": null}]`)
-	loaded, err := b.load(updatesstore.FeedFirmware)
+	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListFresh || !sameTags(loaded.Releases, "Omi_CV1_v3.0.21") {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -55,7 +56,7 @@ func TestACachedListIsServedWithoutAskingGitHub(t *testing.T) {
 func TestAMissRefreshesFromGitHubAndRecordsTheListAsLiveAndLastGood(t *testing.T) {
 	b := newBench(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("v0.11.300+11300-macos")}}
-	loaded, err := b.load(updatesstore.FeedDesktop)
+	loaded, err := b.load(updates.FeedDesktop)
 	if err != nil || loaded.Source != rules.ListFresh || !sameTags(loaded.Releases, "v0.11.300+11300-macos") {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -76,7 +77,7 @@ func TestAMissRefreshesFromGitHubAndRecordsTheListAsLiveAndLastGood(t *testing.T
 		t.Errorf("last good time = %s", got)
 	}
 	// The second load is a hit.
-	if _, err := b.load(updatesstore.FeedDesktop); err != nil || b.github.asks() != 1 {
+	if _, err := b.load(updates.FeedDesktop); err != nil || b.github.asks() != 1 {
 		t.Errorf("second load: err %v, GitHub asked %d times", err, b.github.asks())
 	}
 }
@@ -84,7 +85,7 @@ func TestAMissRefreshesFromGitHubAndRecordsTheListAsLiveAndLastGood(t *testing.T
 func TestTheFirmwareFeedKeepsFirmwareTags(t *testing.T) {
 	b := newBench(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
-	if _, err := b.load(updatesstore.FeedFirmware); err != nil {
+	if _, err := b.load(updates.FeedFirmware); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.github.kept) != 2 || !b.github.kept[0] || b.github.kept[1] {
@@ -103,7 +104,7 @@ func TestAFailedRefreshServesTheLastGoodListWithItsAgeAndNeverOverwritesIt(t *te
 		if outcome == rules.FetchFailed {
 			b.github.refresh.Cause = rules.CauseRateLimited
 		}
-		loaded, err := b.load(updatesstore.FeedDesktop)
+		loaded, err := b.load(updates.FeedDesktop)
 		if err != nil || loaded.Source != rules.ListLastGood || !sameTags(loaded.Releases, "v0.11.299+11299-macos") {
 			t.Fatalf("outcome %d: Load = %+v, %v", outcome, loaded, err)
 		}
@@ -129,7 +130,7 @@ func TestALastGoodListWithoutARecordedTimeIsServedWithUnknownAge(t *testing.T) {
 	// As Python leaves it: a last good list and no sibling time key.
 	b.seed("github_releases_omi:lkg", "["+string(release("Omi_CV1_v3.0.21"))+"]")
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseTransport}
-	loaded, err := b.load(updatesstore.FeedFirmware)
+	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListLastGood || loaded.AgeKnown {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -145,8 +146,8 @@ func TestAFailedRefreshWithNoLastGoodListIsUnavailableNotEmpty(t *testing.T) {
 			b.seed("github_releases_omi:lkg", lastGood)
 		}
 		b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseStatus}
-		loaded, err := b.load(updatesstore.FeedFirmware)
-		if !errors.Is(err, updatesstore.ErrUnavailable) || len(loaded.Releases) != 0 || loaded.Cause != rules.CauseStatus {
+		loaded, err := b.load(updates.FeedFirmware)
+		if !errors.Is(err, updates.ErrReleasesUnavailable) || len(loaded.Releases) != 0 || loaded.Cause != rules.CauseStatus {
 			t.Fatalf("last good %q: Load = %+v, %v; want ErrUnavailable", lastGood, loaded, err)
 		}
 		// Nothing is cached: the next request asks again.
@@ -154,7 +155,7 @@ func TestAFailedRefreshWithNoLastGoodListIsUnavailableNotEmpty(t *testing.T) {
 		if b.events.count(updatesstore.EventUnavailable) != 1 {
 			t.Errorf("last good %q: releases_unavailable counted %d times", lastGood, b.events.count(updatesstore.EventUnavailable))
 		}
-		if _, err := b.load(updatesstore.FeedFirmware); !errors.Is(err, updatesstore.ErrUnavailable) || b.github.asks() != 2 {
+		if _, err := b.load(updates.FeedFirmware); !errors.Is(err, updates.ErrReleasesUnavailable) || b.github.asks() != 2 {
 			t.Errorf("last good %q: second load err %v, GitHub asked %d times", lastGood, err, b.github.asks())
 		}
 	}
@@ -163,7 +164,7 @@ func TestAFailedRefreshWithNoLastGoodListIsUnavailableNotEmpty(t *testing.T) {
 func TestAnEmptyRefreshWithNoLastGoodListIsAnAnswerCachedForAMinute(t *testing.T) {
 	b := newBench(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchEmpty}
-	loaded, err := b.load(updatesstore.FeedFirmware)
+	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListEmpty || len(loaded.Releases) != 0 {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -174,7 +175,7 @@ func TestAnEmptyRefreshWithNoLastGoodListIsAnAnswerCachedForAMinute(t *testing.T
 	b.wantAbsent("github_releases_omi:lkg")
 	b.wantAbsent("github_releases_omi:lkg:at")
 	// The cached empty answer is still an empty answer, and GitHub is not asked again.
-	loaded, err = b.load(updatesstore.FeedFirmware)
+	loaded, err = b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListEmpty || b.github.asks() != 1 {
 		t.Errorf("second Load = %+v, %v after %d asks", loaded, err, b.github.asks())
 	}
@@ -183,7 +184,7 @@ func TestAnEmptyRefreshWithNoLastGoodListIsAnAnswerCachedForAMinute(t *testing.T
 func TestACappedRefreshIsServedRecordedAndCounted(t *testing.T) {
 	b := newBench(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchCapped, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
-	loaded, err := b.load(updatesstore.FeedFirmware)
+	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListFresh || !sameTags(loaded.Releases, "Omi_CV1_v3.0.21") {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -198,7 +199,7 @@ func TestACachedValueThatIsNotAListIsAMissAndIsCounted(t *testing.T) {
 		b := newBench(t)
 		b.seed("github_releases_omi", corrupt)
 		b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
-		loaded, err := b.load(updatesstore.FeedFirmware)
+		loaded, err := b.load(updates.FeedFirmware)
 		if err != nil || !sameTags(loaded.Releases, "Omi_CV1_v3.0.21") || b.github.asks() != 1 {
 			t.Fatalf("cached %q: Load = %+v, %v after %d asks", corrupt, loaded, err, b.github.asks())
 		}
@@ -211,7 +212,7 @@ func TestACachedValueThatIsNotAListIsAMissAndIsCounted(t *testing.T) {
 func TestACachedItemThatIsNotAReleaseIsLeftOutAndCounted(t *testing.T) {
 	b := newBench(t)
 	b.seed("github_releases_omi", `[`+string(release("Omi_CV1_v3.0.21"))+`, "text", {"tag_name": 7}, {"tag_name":"Omi_CV1_v3.0.20","assets":"none"}]`)
-	loaded, err := b.load(updatesstore.FeedFirmware)
+	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || !sameTags(loaded.Releases, "Omi_CV1_v3.0.21") {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -233,7 +234,7 @@ func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(
 	})
 	b := newBenchOn(t, down)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
-	loaded, err := b.load(updatesstore.FeedFirmware)
+	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListFresh || !sameTags(loaded.Releases, "Omi_CV1_v3.0.21") {
 		t.Fatalf("Load = %+v, %v", loaded, err)
 	}
@@ -241,7 +242,7 @@ func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(
 		t.Errorf("read failures %d, write failures %d", b.events.count(updatesstore.EventCacheReadFailed), b.events.count(updatesstore.EventCacheWriteFailed))
 	}
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseBreakerOpen}
-	if _, err := b.load(updatesstore.FeedFirmware); !errors.Is(err, updatesstore.ErrUnavailable) {
+	if _, err := b.load(updates.FeedFirmware); !errors.Is(err, updates.ErrReleasesUnavailable) {
 		t.Errorf("failed refresh with Redis down: err %v, want ErrUnavailable", err)
 	}
 }
@@ -249,14 +250,14 @@ func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(
 func TestALoadForARequestThatEndedTouchesNothing(t *testing.T) {
 	b := newBench(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
-	if _, err := b.lists.Load(context.Background(), live{err: errEnded}, updatesstore.FeedFirmware); !errors.Is(err, errEnded) {
+	if _, err := b.lists.Read(context.Background(), live{err: errEnded}, updates.FeedFirmware); !errors.Is(err, errEnded) {
 		t.Fatalf("err = %v, want the request's error", err)
 	}
 	if b.github.asks() != 0 {
 		t.Errorf("GitHub was asked %d times", b.github.asks())
 	}
 	b.wantAbsent("github_releases_omi")
-	if err := b.lists.ClearDesktop(context.Background(), live{err: errEnded}); !errors.Is(err, errEnded) {
+	if err := b.lists.Clear(context.Background(), live{err: errEnded}); !errors.Is(err, errEnded) {
 		t.Errorf("ClearDesktop err = %v", err)
 	}
 }
@@ -276,7 +277,7 @@ func TestClearDesktopRemovesTheLiveCopiesAndKeepsEveryLastGoodCopy(t *testing.T)
 	for _, path := range append(append([]string{}, livePaths...), kept...) {
 		b.seed(path, `[]`)
 	}
-	if err := b.lists.ClearDesktop(context.Background(), live{}); err != nil {
+	if err := b.lists.Clear(context.Background(), live{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range livePaths {
@@ -288,7 +289,7 @@ func TestClearDesktopRemovesTheLiveCopiesAndKeepsEveryLastGoodCopy(t *testing.T)
 		}
 	}
 	// Clearing an already clear cache is not an error.
-	if err := b.lists.ClearDesktop(context.Background(), live{}); err != nil {
+	if err := b.lists.Clear(context.Background(), live{}); err != nil {
 		t.Errorf("second clear: %v", err)
 	}
 }
