@@ -16914,4 +16914,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String get captureCheckSttKey => 'APIキーを確認してください';
+
+  @override
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
+
+  @override
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
 }

@@ -17211,4 +17211,13 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
+
+  @override
+  String get captureCheckSttKey => 'Праверка API-ключа';
+
+  @override
+  String get captureSttAudioRefused => 'Частка аўдыё без транскрыпцыі';
+
+  @override
+  String get capturePhoneWarm => 'Тэлефон нагрэўся, паўза';
 }

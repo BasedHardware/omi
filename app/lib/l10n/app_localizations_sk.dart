@@ -17170,4 +17170,13 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
+
+  @override
+  String get captureCheckSttKey => 'Skontrolujte kľúč API';
+
+  @override
+  String get captureSttAudioRefused => 'Časť zvuku nebola prepísaná';
+
+  @override
+  String get capturePhoneWarm => 'Telefón sa zahrieva, pauza';
 }

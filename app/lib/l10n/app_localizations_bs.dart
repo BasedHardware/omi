@@ -17199,4 +17199,13 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
+
+  @override
+  String get captureCheckSttKey => 'Provjerite API ključ';
+
+  @override
+  String get captureSttAudioRefused => 'Dio audija nije prepisan';
+
+  @override
+  String get capturePhoneWarm => 'Telefon topao, pauza';
 }

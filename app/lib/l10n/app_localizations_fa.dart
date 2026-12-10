@@ -17166,4 +17166,13 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
+
+  @override
+  String get captureCheckSttKey => 'بررسی کلید API';
+
+  @override
+  String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
+
+  @override
+  String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
 }

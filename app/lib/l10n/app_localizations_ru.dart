@@ -17225,4 +17225,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
+
+  @override
+  String get captureCheckSttKey => 'Проверьте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Часть аудио не расшифрована';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрелся, пауза';
 }

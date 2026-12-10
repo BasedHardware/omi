@@ -17186,4 +17186,13 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
+
+  @override
+  String get captureCheckSttKey => 'Tarkista API-avain';
+
+  @override
+  String get captureSttAudioRefused => 'Osa äänestä litteroimatta';
+
+  @override
+  String get capturePhoneWarm => 'Puhelin lämpimänä, tauko';
 }

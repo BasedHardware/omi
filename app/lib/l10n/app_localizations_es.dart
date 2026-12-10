@@ -17233,4 +17233,13 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.';
+
+  @override
+  String get captureCheckSttKey => 'Comprobar clave de API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte del audio sin transcribir';
+
+  @override
+  String get capturePhoneWarm => 'Teléfono caliente, en pausa';
 }

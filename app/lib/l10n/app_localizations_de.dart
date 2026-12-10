@@ -17314,4 +17314,13 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
+
+  @override
+  String get captureCheckSttKey => 'API-Schlüssel prüfen';
+
+  @override
+  String get captureSttAudioRefused => 'Einige Audiodaten nicht transkribiert';
+
+  @override
+  String get capturePhoneWarm => 'Telefon warm, pausiert';
 }

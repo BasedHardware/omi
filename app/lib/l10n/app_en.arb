@@ -21305,5 +21305,17 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "captureCheckSttKey": "Check API key",
+    "@captureCheckSttKey": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept."
+    },
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "@captureSttAudioRefused": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues."
+    },
+    "capturePhoneWarm": "Phone warm, pausing",
+    "@capturePhoneWarm": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept."
     }
 }
