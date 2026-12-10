@@ -1,7 +1,7 @@
 """Customer-level exclusion shared by the live stay offer and the cancel-flow experiment."""
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 import stripe
 
@@ -19,11 +19,11 @@ _RENEW_IF_OWNER = (
 )
 
 
-def _retrieve_customer(customer_id: str):
+def _retrieve_customer(customer_id: object):
     """Both offers need the live customer's claim metadata, including during reconciliation."""
     if not isinstance(customer_id, str) or not customer_id or customer_id.strip() != customer_id:
         raise ValueError('no_customer')
-    customer = stripe.Customer.retrieve(customer_id)
+    customer: Any = stripe.Customer.retrieve(customer_id)
     if (
         not isinstance(customer, dict)
         or customer.get('object') != 'customer'
