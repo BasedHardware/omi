@@ -124,7 +124,7 @@ class _FeedbackReasonSheet extends StatelessWidget {
               InkWell(
                 key: const ValueKey('feedback_chat_with_us'),
                 borderRadius: OmiRadius.mdAll,
-                onTap: () => IntercomManager.instance.intercom.displayMessenger(),
+                onTap: () => IntercomManager.instance.displayMessenger(),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
                   child: Row(

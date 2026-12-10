@@ -664,7 +664,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
         OmiButton.secondary(
           label: context.l10n.contactSupportAction,
           expand: true,
-          onPressed: () => IntercomManager.instance.intercom.displayMessenger(),
+          onPressed: () => IntercomManager.instance.displayMessenger(),
         ),
       ],
     );

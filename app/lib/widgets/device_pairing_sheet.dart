@@ -57,7 +57,7 @@ class DevicePairingSheet extends StatelessWidget {
             onPressed: () async {
               PlatformManager.instance.analytics.connectionGuideReportIssue(product.id);
               onDismissAll();
-              await IntercomManager.instance.intercom.displayMessenger();
+              await IntercomManager.instance.displayMessenger();
             },
           ),
         ],

@@ -9,6 +9,8 @@ import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
@@ -75,13 +77,15 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+bool _supportEnabled = false;
+
 class _TestEnvFields implements EnvFields {
   @override
   String? get posthogApiKey => null;
   @override
   String? get apiBaseUrl => 'http://127.0.0.1:1/';
   @override
-  String? get intercomAppId => null;
+  String? get intercomAppId => _supportEnabled ? 'test-app' : null;
   @override
   String? get intercomIOSApiKey => null;
   @override
@@ -94,6 +98,16 @@ class _TestEnvFields implements EnvFields {
   bool? get useWebAuth => false;
   @override
   bool? get useAuthCustomToken => false;
+}
+
+class _SupportGateway implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot get currentUser => const AuthUserSnapshot(uid: 'uid-1234567');
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async =>
+      RefreshedAuthToken(token: 'fixture-token', expirationTime: DateTime.now().add(const Duration(hours: 1)));
+  @override
+  Future<void> signOut() async {}
 }
 
 /// The top-level rows that open a page of rows, and that page's widget key.
@@ -384,6 +398,14 @@ void main() {
   });
 
   testWidgets('Contact Support on the sheet opens the Intercom messenger, also from search', (tester) async {
+    _supportEnabled = true;
+    addTearDown(() => _supportEnabled = false);
+    AuthService.installLocalHarnessTokenGateway(_SupportGateway());
+    AuthService.instance.markAuthenticatedUser('uid-1234567');
+    expect(Env.intercomAppId, 'test-app');
+    expect(SharedPreferencesUtil().uid, 'uid-1234567');
+    expect(AuthService.instance.captureSessionSnapshot(expectedUid: 'uid-1234567'), isNotNull);
+    expect(PlatformManager.instance.intercom.isIntercomEnabled, isTrue);
     const intercom = MethodChannel('maido.io/intercom');
     final calls = <String>[];
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -395,16 +417,18 @@ void main() {
 
     await pumpSheet(tester);
     await tester.tap(find.byKey(const ValueKey('settings_row_contact_support')));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
-    expect(calls, ['displayMessenger']);
+    expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger'], reason: calls.toString());
 
     await tester.tap(find.bySemanticsLabel(en.search));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), en.contactSupportAction);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(OmiSettingsRow, en.contactSupportAction));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
-    expect(calls, ['displayMessenger', 'displayMessenger']);
+    expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger', 'displayMessenger']);
   });
 
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {

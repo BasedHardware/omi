@@ -154,3 +154,11 @@ Key rules:
 - Refs go stale frequently — always re-snapshot before every interaction. Use `press x y` as fallback.
 - `AGENT_FLUTTER_LOG` must point to flutter run stdout (not logcat).
 - Prefer `find type X` / `find key "name"` over hardcoded `@ref`. Add `Key('descriptive_name')` to new interactive widgets.
+
+
+### Support identity
+
+`IntercomManager` serializes native identity using AuthService session generations and its
+session-owned profile. Use its `displayMessenger()` wrapper; never open a stale SDK identity.
+Regressions: `test/unit/intercom_update_user_test.dart` (account switches, sign-out, failures,
+missing profile and anonymous sessions). Provider delivery requires an isolated test workspace.

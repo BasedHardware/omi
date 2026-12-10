@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:intercom_flutter/intercom_flutter.dart';
+import 'package:flutter/foundation.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
@@ -12,7 +15,43 @@ class IntercomManager {
   static IntercomManager get instance => _instance;
   static final SharedPreferencesUtil _preferences = SharedPreferencesUtil();
 
-  IntercomManager._internal();
+  IntercomManager._internal() : _authOverride = null;
+
+  @visibleForTesting
+  IntercomManager.forTesting(AuthService auth) : _authOverride = auth;
+
+  final AuthService? _authOverride;
+  AuthService get _auth => _authOverride ?? AuthService.instance;
+  StreamSubscription<int>? _sessionSubscription;
+  Future<void> _identityTail = Future<void>.value();
+  AuthSessionSnapshot? _nativeSession;
+  int _sessionRevision = 0;
+  int? _anonymousRevision;
+
+  Future<void> _serializeIdentity(Future<void> Function() operation) {
+    final pending = _identityTail.then((_) => operation());
+    // Keep later logout/login work running even if one native operation fails.
+    _identityTail = pending.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return pending;
+  }
+
+  void _observeSession() {
+    _sessionSubscription ??= _auth.sessionGenerationEvents.listen((_) {
+      _sessionRevision++;
+      _nativeSession = null;
+      _anonymousRevision = null;
+      // A native login cannot be cancelled. Logout waits behind it, before any newer login.
+      unawaited(_serializeIdentity(() async {
+        if (_isIntercomEnabled) await intercom.logout();
+      }).catchError((Object _) {}));
+    });
+  }
+
+  @visibleForTesting
+  Future<void> disposeForTesting() async {
+    await _identityTail;
+    await _sessionSubscription?.cancel();
+  }
 
   Intercom get intercom => Intercom.instance;
 
@@ -28,15 +67,13 @@ class IntercomManager {
   }
 
   Future<void> initIntercom() async {
-    if (Env.intercomAppId == null) return;
-    return PlatformService.executeIfSupportedAsync(
-      _isIntercomEnabled,
-      () => intercom.initialize(
-        Env.intercomAppId!,
-        iosApiKey: Env.intercomIOSApiKey,
-        androidApiKey: Env.intercomAndroidApiKey,
-      ),
-    );
+    if (!_isIntercomEnabled) return;
+    _observeSession();
+    await _serializeIdentity(() => intercom.initialize(
+          Env.intercomAppId!,
+          iosApiKey: Env.intercomIOSApiKey,
+          androidApiKey: Env.intercomAndroidApiKey,
+        ));
   }
 
   Future displayChargingArticle(String device) async {
@@ -51,12 +88,87 @@ class IntercomManager {
     });
   }
 
-  Future loginIdentifiedUser(String uid) async {
-    return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () => intercom.loginIdentifiedUser(userId: uid));
+  Future<void> loginIdentifiedUser(String uid) => syncCurrentUser(expectedUid: uid);
+
+  /// Identity is serialized across native login/logout, and fenced by the actual auth
+  /// session generation (including A -> B -> A). A stale native login is cleared before
+  /// a newer login starts; merely dropping its attribute update would leave the SDK as A.
+  Future<void> syncCurrentUser({String? expectedUid}) async {
+    if (!_isIntercomEnabled) return;
+    _observeSession();
+    final uid = expectedUid ?? _preferences.uid;
+    final snapshot = _auth.captureSessionSnapshot(expectedUid: uid);
+    if (snapshot == null) return;
+    final user = _auth.userForSession(snapshot);
+    if (user == null) return;
+    final email = user.email;
+    final name = user.displayName;
+    bool current() => _auth.isSessionSnapshotCurrent(snapshot) && _preferences.uid == uid;
+    await _serializeIdentity(() async {
+      if (!current()) return;
+      if (_nativeSession == null || !_auth.isSessionSnapshotCurrent(_nativeSession!)) {
+        await intercom.logout();
+        if (!current()) return;
+        var identified = false;
+        // The SDK catches PlatformException: only its callback confirms native identity.
+        await intercom.loginIdentifiedUser(
+          userId: uid,
+          statusCallback: IntercomStatusCallback(onSuccess: () => identified = true),
+        );
+        if (!identified || !current()) {
+          await intercom.logout();
+          return;
+        }
+        _nativeSession = snapshot;
+        _anonymousRevision = null;
+      }
+      await _updateUser(email, name, uid);
+      if (!current()) {
+        _nativeSession = null;
+        await intercom.logout();
+      }
+    });
   }
 
-  Future loginUnidentifiedUser() async {
-    return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () => intercom.loginUnidentifiedUser());
+  Future<void> loginUnidentifiedUser() async {
+    if (!_isIntercomEnabled) return;
+    _observeSession();
+    final revision = _sessionRevision;
+    bool current() => _sessionRevision == revision && _preferences.uid.isEmpty;
+    await _serializeIdentity(() async {
+      if (!current() || _anonymousRevision == revision) return;
+      _nativeSession = null;
+      _anonymousRevision = null;
+      await intercom.logout();
+      if (!current()) return;
+      var identified = false;
+      await intercom.loginUnidentifiedUser(
+        statusCallback: IntercomStatusCallback(onSuccess: () => identified = true),
+      );
+      if (!identified || !current()) {
+        await intercom.logout();
+        return;
+      }
+      _anonymousRevision = revision;
+    });
+  }
+
+  /// Every messenger entry waits for reconciled identity; none may expose a stale SDK user.
+  Future<void> displayMessenger() async {
+    if (!_isIntercomEnabled) return;
+    if (_preferences.uid.isEmpty) {
+      await loginUnidentifiedUser();
+    } else {
+      await syncCurrentUser();
+    }
+    await _serializeIdentity(() async {
+      final identified = _nativeSession != null &&
+          _nativeSession!.ownerUid == _preferences.uid &&
+          _auth.isSessionSnapshotCurrent(_nativeSession!);
+      final anonymous = _preferences.uid.isEmpty && _anonymousRevision == _sessionRevision;
+      if (!identified && !anonymous) throw StateError('Support identity is not ready');
+      await intercom.displayMessenger();
+    });
   }
 
   Future displayEarnMoneyArticle() async {
@@ -77,15 +189,18 @@ class IntercomManager {
     return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () => intercom.logEvent(eventName, metaData));
   }
 
-  Future updateCustomAttributes(Map<String, dynamic> attributes) async {
-    return PlatformService.executeIfSupportedAsync(
-      _isIntercomEnabled,
-      () => intercom.updateUser(customAttributes: attributes),
-    );
+  Future<void> updateCustomAttributes(Map<String, dynamic> attributes) async {
+    if (!_isIntercomEnabled) return;
+    final snapshot = _auth.captureSessionSnapshot(expectedUid: _preferences.uid);
+    await _serializeIdentity(() async {
+      if (snapshot == null || !_auth.isSessionSnapshotCurrent(snapshot) || _nativeSession == null) return;
+      if (!_auth.isSessionSnapshotCurrent(_nativeSession!)) return;
+      await intercom.updateUser(customAttributes: attributes);
+    });
   }
 
   /// Empty values go as null: the SDK sends "" as a real value, which would erase a known email or name.
-  Future updateUser(String? email, String? name, String? uid) async {
+  Future _updateUser(String? email, String? name, String? uid) async {
     String? orNull(String? value) => value == null || value.isEmpty ? null : value;
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,

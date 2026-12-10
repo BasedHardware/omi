@@ -130,7 +130,7 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
     case SettingsDestination.connectAgent:
       await openConnectAgent(context);
     case SettingsDestination.contactSupport:
-      await PlatformManager.instance.intercom.intercom.displayMessenger();
+      await PlatformManager.instance.intercom.displayMessenger();
     case SettingsDestination.feedback:
       final url = Uri.parse('https://feedback.omi.me/');
       if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppBrowserView);
