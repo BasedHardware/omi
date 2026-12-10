@@ -14740,6 +14740,16 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Annuel : $monthly/mois la première année';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturé annuellement : $price la première année, puis $yearly par an';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Le même forfait, payé une fois par an';
 
   @override
@@ -14751,10 +14761,23 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Première année';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mois, $price par an';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'À payer aujourd\'hui';
 
   @override
   String get yearlySwitchRenews => 'Renouvellement';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date à $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclut un crédit pour le reste de ce mois.';
@@ -16164,7 +16187,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservée en sécurité · déverrouiller pour lire';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Conservée en sécurité jusqu\'à la réinitialisation de votre quota';
+  String get homeLockedSubtitleNoPlans => 'Conservés en sécurité · passez à une offre supérieure pour les traiter';
 
   @override
   String get homeTakingLonger => 'Prend plus de temps que d\'habitude';

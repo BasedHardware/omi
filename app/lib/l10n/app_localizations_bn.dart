@@ -14614,6 +14614,16 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'বার্ষিক: প্রথম বছর মাসে $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'বছরে একবার বিল: প্রথম বছর $price, তারপর বছরে $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'একই প্ল্যান, বছরে একবার বিল';
 
   @override
@@ -14625,10 +14635,23 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'প্রথম বছর';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'মাসে $monthly, বছরে $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'আজ দেয়';
 
   @override
   String get yearlySwitchRenews => 'নবায়ন';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'এই মাসের বাকি সময়ের ক্রেডিট অন্তর্ভুক্ত।';
@@ -16019,7 +16042,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeLockedSubtitle => 'নিরাপদে সংরক্ষিত · পড়তে আনলক করুন';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'আপনার সীমা রিসেট হওয়া পর্যন্ত নিরাপদে সংরক্ষিত';
+  String get homeLockedSubtitleNoPlans => 'নিরাপদে সংরক্ষিত · প্রক্রিয়া করতে আপগ্রেড করুন';
 
   @override
   String get homeTakingLonger => 'সাধারণের চেয়ে বেশি সময় নিচ্ছে';

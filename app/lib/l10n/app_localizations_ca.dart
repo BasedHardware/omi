@@ -14692,6 +14692,16 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mes el primer any';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anualment: $price el primer any, després $yearly l\'any';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'El mateix pla, un sol pagament l\'any';
 
   @override
@@ -14703,10 +14713,23 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primer any';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes, $price anual';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar avui';
 
   @override
   String get yearlySwitchRenews => 'Es renova';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date per $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclou crèdit per a la resta d\'aquest mes.';
@@ -16107,7 +16130,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitle => 'Desada amb seguretat · desbloquegeu per llegir';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Desada amb seguretat fins que es restableixi el vostre límit';
+  String get homeLockedSubtitleNoPlans => 'Desades amb seguretat · milloreu el pla per processar-les';
 
   @override
   String get homeTakingLonger => 'Està trigant més del normal';

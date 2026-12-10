@@ -14603,6 +14603,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yearly: $monthly/mo for the first year';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Billed yearly: $price for the first year, then $yearly a year';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Same plan, billed once a year';
 
   @override
@@ -14614,10 +14624,23 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'First year';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mo, $price billed yearly';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Due today';
 
   @override
   String get yearlySwitchRenews => 'Renews';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date at $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Includes credit for the rest of this month.';
@@ -16007,7 +16030,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeLockedSubtitle => 'Kept safe · unlock to read';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kept safe until your allowance resets';
+  String get homeLockedSubtitleNoPlans => 'Kept safe · upgrade to process';
 
   @override
   String get homeTakingLonger => 'Taking longer than usual';

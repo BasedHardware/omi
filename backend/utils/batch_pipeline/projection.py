@@ -12,6 +12,7 @@ from config.policy.stages import projection_phase_sample_percent
 from collections.abc import Iterator
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from cryptography.exceptions import InvalidTag
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1442,8 +1443,7 @@ class Projector:
             output = io.BytesIO()
             sliced.export(output, format='wav')
             audio = output.getvalue()
-        # Deliberately share the legacy audio persistence and partial-overlap
-        # policy; its stable chunk timestamps make replay an overwrite.
+        # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
 
         store_intake_audio(
@@ -1455,6 +1455,7 @@ class Projector:
             receipt['incoming_segment_count'],
             True,
             canonical,
+            retry_on=projection_exception_transient,
         )
         from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 
@@ -2014,9 +2015,11 @@ class Projector:
                 continue
             commit_to_text.found_by('finish')
             PROJECTION_FINISH_READS.inc()
-            entry = None
+            entry = preimage = None
             try:
                 job, entry, binding = self.store.read(segment_id)
+                # The row as read, before any attempt mutates the hint in place: the park fence.
+                preimage = deepcopy(entry)
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 contention = contention or policy.projection_contention
                 if policy.async_projection:
@@ -2031,6 +2034,9 @@ class Projector:
             except (ProjectionBlocked, BatchPrivacyBlocked) as error:
                 blocked[sweep_block_group(entry, sweep_block_reason(error))] += 1
                 shadow.row('finish', 'blocked')
+                # BATCH_SCAN_PARKING: an unchanged blocked row leaves this page until its clock is due
+                # again. A hold release, a state move or a dependency event makes it due at once.
+                self.finish_page.park(segment_id, preimage)
             except Exception as error:
                 counts['error'] += 1
                 shadow.row('finish', 'error')

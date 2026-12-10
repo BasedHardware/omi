@@ -14732,6 +14732,16 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Jährlich: $monthly/Monat im ersten Jahr';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Jährliche Abrechnung: $price im ersten Jahr, danach $yearly pro Jahr';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Gleicher Plan, einmal im Jahr bezahlt';
 
   @override
@@ -14743,10 +14753,23 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Erstes Jahr';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/Monat, $price jährlich';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Heute fällig';
 
   @override
   String get yearlySwitchRenews => 'Verlängerung';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date für $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Enthält eine Gutschrift für den Rest dieses Monats.';
@@ -16151,7 +16174,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get homeLockedSubtitle => 'Sicher aufbewahrt · zum Lesen freischalten';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sicher aufbewahrt, bis sich Ihr Limit zurücksetzt';
+  String get homeLockedSubtitleNoPlans => 'Sicher aufbewahrt · Upgrade zur Verarbeitung';
 
   @override
   String get homeTakingLonger => 'Dauert länger als gewöhnlich';

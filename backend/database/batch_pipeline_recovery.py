@@ -59,19 +59,37 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
     return revoked
 
 
-# Drainer cause 2 (privacy-lane ruling faf00e, 2026-11-07): the ONLY fields a
-# privacy-blocked record_pending defer may write. It touches no user data.
-PRIVACY_DEFER_FIELDS = frozenset({'available_at'})
+# The ONLY fields a fence-exempt privacy defer may write, one field per defer, no user data:
+# a blocked record_pending row's available_at (drainer cause 2, privacy-lane ruling faf00e,
+# 2026-11-07) and a blocked overflow-stamped ready row's overflow_due_at (#27881, the pump's scan).
+OVERFLOW_DEFER_FIELD = 'overflow_due_at'  # provider_stt_admission.OVERFLOW_DUE_FIELD
+PRIVACY_DEFER_FIELDS = frozenset({'available_at', OVERFLOW_DEFER_FIELD})
 
 
-def _check_privacy_defer_fields(update: dict) -> dict:
-    if not update or set(update) - PRIVACY_DEFER_FIELDS:
-        raise ValueError('privacy defer may change available_at only')
+def _check_privacy_defer_fields(update: dict, field: str = 'available_at') -> dict:
+    if field not in PRIVACY_DEFER_FIELDS or set(update) != {field}:
+        raise ValueError(f'privacy defer may change {field} only')
     return update
 
 
 def privacy_defer_update(until: float) -> dict:
     return _check_privacy_defer_fields({'available_at': float(until)})
+
+
+def overflow_privacy_defer_update(until: float) -> dict:
+    return _check_privacy_defer_fields({OVERFLOW_DEFER_FIELD: float(until)}, OVERFLOW_DEFER_FIELD)
+
+
+def overflow_defer_due(job: dict, now: float) -> bool:
+    """A row the overflow pump's scan (``aged_ready``) reads now: the only row its privacy defer may write."""
+    due = job.get(OVERFLOW_DEFER_FIELD)
+    return (
+        job.get('state') == 'ready'
+        and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'
+        and isinstance(due, (int, float))
+        and not isinstance(due, bool)
+        and due <= now
+    )
 
 
 def defer_privacy_blocked_record(client: Any, namespace: str, segment_id: str, until: float, now: float) -> bool:
@@ -105,6 +123,47 @@ def defer_privacy_blocked_record(client: Any, namespace: str, segment_id: str, u
             )
         except BatchPrivacyBlocked:
             transaction.update(reference, _check_privacy_defer_fields(privacy_defer_update(until)))
+            return True
+        return False
+
+    deferred = defer(client.transaction())
+    if deferred:
+        mirror_refresh(namespace, [('jobs', segment_id)])  # A2 shadow: no-op unless shadow mode
+    return deferred
+
+
+def defer_privacy_blocked_overflow(client: Any, namespace: str, segment_id: str, until: float, now: float) -> bool:
+    """Move a due, privacy-blocked overflow-stamped ready row out of the overflow pump's scan until `until`.
+
+    The pump's move and its settle are full job writes, so the store flush privacy fence
+    refuses both: a blocked owner's stamped rows stayed at the head of the bounded aged_ready
+    scan and no unit behind them moved (#27881). The same contract as
+    defer_privacy_blocked_record: an UPDATE of the existing job document (a purged job is never
+    recreated) that changes overflow_due_at only, after the fence is rechecked in this
+    transaction. The row stays ready, unattempted and stamped, so the GPU ring keeps it,
+    erasure keeps ownership, and the pump reads it again at `until` if the fence has lifted.
+    """
+    reference = client.collection(f'{namespace}_jobs').document(segment_id)
+
+    @firestore.transactional
+    def defer(transaction):
+        snapshot = reference.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        job = snapshot.to_dict() or {}
+        if not overflow_defer_due(job, now):
+            return False
+        try:
+            assert_batch_write_allowed(
+                client,
+                transaction,
+                job['owner_id'],
+                conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
+                expected_generation=job.get('privacy_generation'),
+            )
+        except BatchPrivacyBlocked:
+            update = _check_privacy_defer_fields(overflow_privacy_defer_update(until), OVERFLOW_DEFER_FIELD)
+            transaction.update(reference, update)
             return True
         return False
 

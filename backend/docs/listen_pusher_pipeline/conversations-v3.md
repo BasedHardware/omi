@@ -291,8 +291,8 @@ and the [sync window note](./changes/2026-12-01-v3-older-sync-window-ten-minutes
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
 (`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
-never goes in Git: it ships unbound on every loader, and a later change binds it to the Secret Manager
-secret of the same name, after an operator provisions it (version 1 `none`). It is read by every runtime
+never goes in Git: every loader binds it from the Secret Manager secret of the same name, pinned to one
+version (version 1 `none` admits nobody; later versions list the admitted tags). It is read by every runtime
 that runs builder passes (`store.load()`): the on-open builder on `backend` and `backend-integration`, and
 builder tasks on `backend-sync` and `backend-sync-backfill`. `pusher` and `backend-listen` only mark
 pending and enqueue. The sizes, cap and daily budget below must have one value on all four loaders

@@ -14682,6 +14682,16 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годишно: $monthly/мес. првата година';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Се наплаќа годишно: $price за првата година, потоа $yearly годишно';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Истиот план, плаќање еднаш годишно';
 
   @override
@@ -14693,10 +14703,23 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Прва година';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес., $price годишно';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'За плаќање денес';
 
   @override
   String get yearlySwitchRenews => 'Обновување';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Вклучува кредит за остатокот од овој месец.';
@@ -16094,7 +16117,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get homeLockedSubtitle => 'Зачувани безбедно · отклучи за читање';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Зачувани безбедно додека не се обнови вашиот лимит';
+  String get homeLockedSubtitleNoPlans => 'Безбедно зачувани · надградете за обработка';
 
   @override
   String get homeTakingLonger => 'Потребно е повеќе време од вообичаено';
