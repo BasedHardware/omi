@@ -1,5 +1,5 @@
 // The server's answer for a reader back from the yearly checkout without buying
-// (POST /v1/payments/paywall-decline-offer, backend/utils/paywall_decline_offer.py).
+// (POST /v2/payments/paywall-decline-offer, backend/utils/paywall_decline_offer.py).
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
@@ -39,7 +39,7 @@ class PaywallDeclineOffer {
   /// With [PaywallDeclineArm.longTrial]: the trial the server allows.
   final int? trialDays;
 
-  /// With [PaywallDeclineArm.firstYear]: the reader's own new-owner window.
+  /// With [PaywallDeclineArm.firstYear]: the reader's preview or existing new-owner window.
   final NewOwnerOffer? newOwnerOffer;
 
   /// From the generated wire model of the server's answer.
