@@ -26,6 +26,11 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, Priority
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def record_protocol_ready(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'change,legacy_trigger',

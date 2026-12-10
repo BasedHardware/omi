@@ -1,207 +1,36 @@
-"""Hermetic regression tests for Zapier plugin services hardening.
-
-Standard library only: runs under python3 -S with zero external dependencies.
-Covers defensive null guards, timeout parameters, webhook status codes,
-conversation payload building, and bytes/str subscription URL handling.
-"""
+"""Offline regression tests for the Zapier routes and integration clients."""
 
 from __future__ import annotations
 
 import os
+import re
+
+import jwt
 import sys
 import types
 import unittest
+from contextlib import chdir
+from dataclasses import replace
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import MagicMock, patch
 
-# Ensure plugins directory and zapier directory are in path
-_zapier_dir = os.path.dirname(os.path.abspath(__file__))
-_plugins_dir = os.path.dirname(_zapier_dir)
-if _zapier_dir not in sys.path:
-    sys.path.insert(0, _zapier_dir)
-if _plugins_dir not in sys.path:
-    sys.path.insert(0, _plugins_dir)
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
+_plugins_dir = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(_plugins_dir), str(_plugins_dir / "omi-plugin-sdk" / "src"), str(_plugins_dir.parent)]
 
-def _stub_requests():
-    if "requests" in sys.modules:
-        return
-    req = types.ModuleType("requests")
-    req_exc = types.ModuleType("requests.exceptions")
+from backend.testing.plugin_transport_test_keys import K1, K2, config_for
+from backend.utils.plugin_transport import PluginTransport, opaque_connection_token
+from plugin_transport_wire import nonce_key, nonce_ttl
 
-    class RequestException(Exception):
-        pass
+# Exercise the real Redis accessors with an offline client.
+with patch('redis.Redis'):
+    import db as plugin_db
+    from zapier import conversation_created, security
 
-    class HTTPError(RequestException):
-        pass
-
-    class Timeout(RequestException):
-        pass
-
-    class TooManyRedirects(RequestException):
-        pass
-
-    req_exc.RequestException = RequestException
-    req_exc.HTTPError = HTTPError
-    req_exc.Timeout = Timeout
-    req_exc.TooManyRedirects = TooManyRedirects
-
-    class Response:
-        def __init__(self, status_code=200, text="{}", json_data=None):
-            self.status_code = status_code
-            self.text = text
-            self._json_data = json_data if json_data is not None else {}
-
-        def json(self):
-            return self._json_data
-
-    req.Response = Response
-    req.exceptions = req_exc
-    req.post = MagicMock(return_value=Response(200))
-    req.get = MagicMock(return_value=Response(200))
-
-    sys.modules["requests"] = req
-    sys.modules["requests.exceptions"] = req_exc
-
-
-def _stub_fastapi():
-    if "fastapi" in sys.modules:
-        return
-    fa = types.ModuleType("fastapi")
-
-    class HTTPException(Exception):
-        def __init__(self, status_code: int, detail: str = ""):
-            super().__init__(detail)
-            self.status_code = status_code
-            self.detail = detail
-
-    class APIRouter:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def get(self, *args, **kwargs):
-            return lambda fn: fn
-
-        def post(self, *args, **kwargs):
-            return lambda fn: fn
-
-        def delete(self, *args, **kwargs):
-            return lambda fn: fn
-
-    class Request:
-        pass
-
-    def Form(default=None, **kwargs):
-        return default
-
-    fa.HTTPException = HTTPException
-    fa.APIRouter = APIRouter
-    fa.Request = Request
-    fa.Form = Form
-    sys.modules["fastapi"] = fa
-
-    far = types.ModuleType("fastapi.responses")
-
-    class HTMLResponse:
-        pass
-
-    far.HTMLResponse = HTMLResponse
-    sys.modules["fastapi.responses"] = far
-
-    fat = types.ModuleType("fastapi.templating")
-
-    class Jinja2Templates:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def TemplateResponse(self, *args, **kwargs):
-            return "rendered_html"
-
-    fat.Jinja2Templates = Jinja2Templates
-    sys.modules["fastapi.templating"] = fat
-
-
-def _stub_pydantic():
-    if "pydantic" in sys.modules:
-        return
-    pyd = types.ModuleType("pydantic")
-
-    class BaseModel:
-        def __init__(self, **kwargs):
-            for k, v in kwargs.items():
-                setattr(self, k, v)
-
-        def model_dump(self, mode="json"):
-            return self.__dict__.copy()
-
-        def dict(self):
-            return self.__dict__.copy()
-
-    def Field(default=None, **kwargs):
-        return default
-
-    pyd.BaseModel = BaseModel
-    pyd.Field = Field
-    sys.modules["pydantic"] = pyd
-
-
-def _stub_db_and_models():
-    if "db" not in sys.modules:
-        db_mod = types.ModuleType("db")
-        db_mod.get_zapier_user_status = MagicMock(return_value="enabled")
-        db_mod.store_zapier_user_status = MagicMock()
-        db_mod.get_zapier_subscribes = MagicMock(return_value=[])
-        db_mod.store_zapier_subscribes = MagicMock()
-        db_mod.remove_zapier_subscribes = MagicMock()
-        sys.modules["db"] = db_mod
-
-    if "models" not in sys.modules:
-        models_mod = types.ModuleType("models")
-
-        class Conversation:
-            def __init__(self, **kwargs):
-                for k, v in kwargs.items():
-                    setattr(self, k, v)
-
-        class ExternalIntegrationCreateConversation:
-            def __init__(self, **kwargs):
-                for k, v in kwargs.items():
-                    setattr(self, k, v)
-
-            def model_dump(self, mode="json"):
-                return self.__dict__.copy()
-
-        class EndpointResponse:
-            def __init__(self, **kwargs):
-                for k, v in kwargs.items():
-                    setattr(self, k, v)
-
-        class ExternalIntegrationConversationSource:
-            pass
-
-        class Geolocation:
-            pass
-
-        models_mod.Conversation = Conversation
-        models_mod.ExternalIntegrationCreateConversation = ExternalIntegrationCreateConversation
-        models_mod.EndpointResponse = EndpointResponse
-        models_mod.ExternalIntegrationConversationSource = ExternalIntegrationConversationSource
-        models_mod.Geolocation = Geolocation
-        sys.modules["models"] = models_mod
-
-
-def _install_hermetic_stubs():
-    """Install lightweight stdlib stubs for dependencies if running in minimal environment."""
-    _stub_requests()
-    _stub_fastapi()
-    _stub_pydantic()
-    _stub_db_and_models()
-
-
-_install_hermetic_stubs()
-
-# Import target modules
-from zapier import client, conversation_created
 from zapier.client import (
     ZapierClient,
     OmiClient,
@@ -299,8 +128,19 @@ class ZapierClientHardeningTests(unittest.TestCase):
 
 
 class OmiClientHardeningTests(unittest.TestCase):
+    def test_exchanges_setup_grant_with_backend_without_following_redirects(self):
+        client = OmiClient(base_url='https://omi.example.test', zapier_app_id='synthetic-app', timeout=5.0)
+        with patch('requests.post', return_value=FakeResponse(json_data={'token': 'connection-token'})) as post:
+            self.assertEqual(client.issue_zapier_connection('setup-grant'), 'connection-token')
+        post.assert_called_once_with(
+            'https://omi.example.test/v1/apps/synthetic-app/zapier-connection',
+            headers={'Authorization': 'Bearer setup-grant'},
+            timeout=5.0,
+            allow_redirects=False,
+        )
+
     def test_create_conversation_timeout_and_201_success(self):
-        oc = OmiClient(base_url="https://api.omi.me", zapier_app_id="app_123", zapier_app_sk="sk_abc", timeout=5.0)
+        oc = OmiClient(base_url="https://omi.example.test", zapier_app_id="app_123", zapier_app_sk="sk_abc", timeout=5.0)
 
         class DummyPayload:
             def model_dump(self, mode="json"):
@@ -314,23 +154,25 @@ class OmiClientHardeningTests(unittest.TestCase):
             self.assertEqual(kwargs.get("timeout"), 5.0)
 
     def test_get_latest_conversation_list_and_dict_handling(self):
-        oc = OmiClient(base_url="https://api.omi.me", zapier_app_id="app_123", zapier_app_sk="sk_abc")
+        oc = OmiClient(base_url="https://omi.example.test", zapier_app_id="app_123", zapier_app_sk="sk_abc")
+
+        fields = {"created_at": "2026-09-16T10:00:00Z", "structured": {"title": "Test"}}
 
         with patch("requests.get") as mock_get:
             # 1. Bare list of conversations
-            mock_get.return_value = FakeResponse(status_code=200, json_data=[{"id": "c1", "title": "Conv 1"}])
+            mock_get.return_value = FakeResponse(status_code=200, json_data=[{"id": "c1", **fields}])
             res1 = oc.get_latest_conversation("uid_1")
             self.assertIsNotNone(res1.get("result"))
             self.assertEqual(res1["result"].id, "c1")
 
             # 2. Wrapped dictionary with "conversations" key
-            mock_get.return_value = FakeResponse(status_code=200, json_data={"conversations": [{"id": "c2"}]})
+            mock_get.return_value = FakeResponse(status_code=200, json_data={"conversations": [{"id": "c2", **fields}]})
             res2 = oc.get_latest_conversation("uid_1")
             self.assertIsNotNone(res2.get("result"))
             self.assertEqual(res2["result"].id, "c2")
 
             # 3. Direct single conversation dictionary
-            mock_get.return_value = FakeResponse(status_code=200, json_data={"id": "c3"})
+            mock_get.return_value = FakeResponse(status_code=200, json_data={"id": "c3", **fields})
             res3 = oc.get_latest_conversation("uid_1")
             self.assertIsNotNone(res3.get("result"))
             self.assertEqual(res3["result"].id, "c3")
@@ -475,8 +317,8 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
             get_transcript=lambda: "Test",
         )
 
-        with patch("zapier.conversation_created.get_zapier_subscribes") as mock_subs, \
-             patch("zapier.conversation_created.get_zapier") as mock_gz:
+        with patch.object(conversation_created, "get_zapier_subscribes") as mock_subs, \
+             patch.object(conversation_created, "get_zapier") as mock_gz:
             mock_client = MagicMock()
             mock_client.send_hook_conversation_created.return_value = {"result": "{}"}
             mock_gz.return_value = mock_client
@@ -495,26 +337,18 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
 
     def test_subscribe_trigger_validation(self):
         import asyncio
-        from fastapi import HTTPException
 
         async def run():
-            # 1. Missing UID
-            with self.assertRaises(HTTPException) as ctx:
-                await conversation_created.subscribe_zapier_trigger(
-                    ZapierSubcribeModel(target_url="https://hooks.zapier.com/123"), ""
-                )
-            self.assertEqual(ctx.exception.status_code, 400)
-
-            # 2. Invalid URL scheme
+            # Invalid URL scheme
             with self.assertRaises(HTTPException) as ctx:
                 await conversation_created.subscribe_zapier_trigger(
                     ZapierSubcribeModel(target_url="ftp://invalid.com"), "u1"
                 )
             self.assertEqual(ctx.exception.status_code, 400)
 
-            # 3. Valid URL with enabled user
-            with patch("zapier.conversation_created.get_zapier_user_status", return_value="enabled"), \
-                 patch("zapier.conversation_created.store_zapier_subscribes") as mock_store:
+            # Valid URL with enabled user
+            with patch.object(conversation_created, "get_zapier_user_status", return_value="enabled"), \
+                 patch.object(conversation_created, "store_zapier_subscribes") as mock_store:
                 res = await conversation_created.subscribe_zapier_trigger(
                     ZapierSubcribeModel(target_url="https://hooks.zapier.com/valid"), "u1"
                 )
@@ -535,35 +369,32 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
                 finished_at=datetime(2026, 9, 16, 10, 10, tzinfo=timezone.utc),
                 get_transcript=lambda: "Alice: Hi",
             )
-            with patch("zapier.conversation_created.get_omi") as mock_omi:
+            with patch.object(conversation_created, "get_omi") as mock_omi:
                 mock_client = MagicMock()
                 mock_client.get_latest_conversation.return_value = {"result": mock_conv}
                 mock_omi.return_value = mock_client
 
-                samples = await conversation_created.get_trigger_conversation_sample(None, "u1")
+                samples = await conversation_created.get_trigger_conversation_sample("u1")
                 self.assertEqual(len(samples), 1)
                 self.assertEqual(samples[0].title, "Meeting")
                 self.assertEqual(samples[0].icon["emoji"], "🚀")
 
             # 2. When Omi returns error
-            from fastapi import HTTPException
-            with patch("zapier.conversation_created.get_omi") as mock_omi:
+            with patch.object(conversation_created, "get_omi") as mock_omi:
                 mock_client = MagicMock()
                 mock_client.get_latest_conversation.return_value = {"error": {"status": 404}}
                 mock_omi.return_value = mock_client
 
                 with self.assertRaises(HTTPException) as ctx:
-                    await conversation_created.get_trigger_conversation_sample(None, "u1")
+                    await conversation_created.get_trigger_conversation_sample("u1")
                 self.assertEqual(ctx.exception.status_code, 404)
 
         asyncio.run(run())
 
     def test_zapier_action_conversations_error_mapping(self):
-        from fastapi import HTTPException
-
         action = types.SimpleNamespace(
             text="Take notes",
-            source="zapier",
+            source="other_text",
             started_at=None,
             finished_at=None,
             language="en",
@@ -571,7 +402,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         )
 
         # 1. Success path
-        with patch("zapier.conversation_created.get_omi") as mock_omi:
+        with patch.object(conversation_created, "get_omi") as mock_omi:
             mock_client = MagicMock()
             mock_client.create_conversation.return_value = {"result": "{}"}
             mock_omi.return_value = mock_client
@@ -580,7 +411,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
             self.assertEqual(resp.message, "Your memories are synced with Omi.")
 
         # 2. Error status mapping
-        with patch("zapier.conversation_created.get_omi") as mock_omi:
+        with patch.object(conversation_created, "get_omi") as mock_omi:
             mock_client = MagicMock()
             mock_client.create_conversation.return_value = {"error": {"status": "403"}}
             mock_omi.return_value = mock_client
@@ -591,8 +422,8 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
 
     def test_zapier_conversations_disabled_status_guard(self):
         conv = types.SimpleNamespace()
-        with patch("zapier.conversation_created.get_zapier_user_status", return_value="disabled"), \
-             patch("zapier.conversation_created.create_zapier_conversation") as mock_create:
+        with patch.object(conversation_created, "get_zapier_user_status", return_value="disabled"), \
+             patch.object(conversation_created, "create_zapier_conversation") as mock_create:
             res = conversation_created.zapier_conversations(conv, "u1")
             self.assertEqual(res, {})
             mock_create.assert_not_called()
@@ -603,6 +434,395 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         hints = typing.get_type_hints(_build_zapier_conversation_payload)
         self.assertIn("conversation", hints)
         self.assertIn("return", hints)
+
+
+class ZapierTransportTests(unittest.TestCase):
+    uid = 'test-account'
+    transport = PluginTransport('test-zapier-app', 'https://zapier.example.test')
+    setup_path = '/setup-zapier'
+    status_path = '/setup/zapier'
+    delivery_path = '/zapier/memories'
+    conversation = {
+        'id': 'test-conversation',
+        'created_at': '2026-09-16T10:00:00Z',
+        'structured': {'title': 'Test ☕'},
+        '_omi_backup_audio_token': 'synthetic-claim',
+    }
+
+    def setUp(self):
+        env = patch.dict(
+            os.environ,
+            OMI_ZAPIER_APP_ID=self.transport.app_id,
+            **config_for(),
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('OMI_ZAPIER_AUTH_MODE', None)
+        os.environ.pop('OMI_PLUGIN_APP_ID', None)
+
+        records = {f'zapier_user_status:{self.uid}': b'enabled'}
+        self.records = records
+        mock_redis = MagicMock()
+        for module in (plugin_db, security):
+            redis_patch = patch.object(module, 'r', mock_redis)
+            redis_patch.start()
+            self.addCleanup(redis_patch.stop)
+        mock_redis.get.side_effect = records.get
+        mock_redis.mget.side_effect = lambda *keys: [records.get(key) for key in keys]
+
+        def insert(key, value, *, nx, ex):
+            self.assertTrue(nx)
+            self.assertGreater(ex, 0)
+            if key in records:
+                return None
+            records[key] = value.encode()
+            return True
+
+        mock_redis.set.side_effect = insert
+        transaction = mock_redis.pipeline.return_value.__enter__.return_value
+        transaction.mget.side_effect = mock_redis.mget.side_effect
+        transaction.mset.side_effect = lambda values: records.update({key: value.encode() for key, value in values.items()})
+
+        self.issuer_used = set()
+
+        app = FastAPI()
+        app.include_router(conversation_created.router)
+        template_dir = _plugins_dir / 'templates'
+        templates = patch.object(
+            conversation_created, 'templates', conversation_created.Jinja2Templates(directory=template_dir)
+        )
+        templates.start()
+        self.addCleanup(templates.stop)
+
+        self.http = TestClient(app, base_url=self.transport.base_url)
+        self.addCleanup(self.http.close)
+
+    def test_backend_launch_urls_and_forms(self):
+        response = self.http.get(self.transport.setup_url(self.transport.base_url + self.setup_path, self.uid))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        self.assertEqual(response.headers['Referrer-Policy'], 'no-referrer')
+        self.assertIn('name="omi_token"', response.text)
+        self.assertIn('Generate integration token', response.text)
+        self.assertNotIn('<label>Integration Token', response.text)
+
+        status = self.http.get(self.transport.setup_url(self.transport.base_url + self.status_path, self.uid, 'status'))
+        self.assertEqual(status.json(), {'is_setup_completed': True})
+
+        token = self.connect()
+        self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'enabled')
+        self.assertEqual(plugin_db.get_zapier_connection(self.uid), (b'enabled', security.connection_digest(token).encode()))
+        self.assertNotIn(token.encode(), self.records.values())
+
+    def test_shared_plugins_health_routes(self):
+        with (
+            chdir(_plugins_dir),
+            patch.dict(os.environ, OPENAI_API_KEY='test-key', HEY_OMI_APP_ID='test-notifications-app'),
+            patch.dict(sys.modules, {'langchain_groq': types.SimpleNamespace(ChatGroq=MagicMock())}),
+            patch('dotenv.load_dotenv'),
+        ):
+            from plugins.main import app
+
+            with TestClient(app) as client:
+                probe = client.get('/zapier/health')
+                self.assertEqual(probe.status_code, 200)
+                self.assertEqual(probe.json(), {})
+
+                with patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce', OMI_PLUGIN_VERIFY_KEYS=''):
+                    self.assertEqual(client.get('/zapier/health').status_code, 503)
+                    for path in ('/health', '/notifications/health'):
+                        response = client.get(path)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(
+                            response.json(), {'status': 'healthy', 'service': 'notifications', 'configured': True}
+                        )
+
+    def test_expired_setup_link_shows_recovery_on_get_and_form_posts(self):
+        token = self.expired_token()
+        fields = {'uid': self.uid, 'omi_token': token}
+        with (
+            patch.object(conversation_created, 'get_zapier_user_status') as lookup,
+            patch.object(conversation_created, 'store_zapier_connection') as store,
+            patch.object(conversation_created, 'get_omi') as omi,
+        ):
+            for method, path, kwargs in (
+                ('GET', self.setup_path, {'params': fields}),
+                ('POST', '/zapier/connect', {'data': fields}),
+                ('POST', '/zapier/disconnect', {'data': fields}),
+            ):
+                with self.subTest(method=method, path=path):
+                    response = self.http.request(method, path, **kwargs)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertTrue(response.headers['Content-Type'].startswith('text/html'))
+                    self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    self.assertEqual(response.headers['Referrer-Policy'], 'no-referrer')
+                    self.assertIn('This setup link expired. Open Zapier setup again from the Omi app.', response.text)
+                    self.assertNotIn(token, response.text)
+                    self.assertNotIn('<form', response.text)
+            lookup.assert_not_called()
+            store.assert_not_called()
+            omi.assert_not_called()
+
+    def launch_token(self, uid=None, scope='setup'):
+        launch = self.transport.setup_url(self.transport.base_url + self.setup_path, uid or self.uid, scope)
+        return parse_qs(urlsplit(launch).query)['omi_token'][0]
+
+    def expired_token(self):
+        claims = self.transport.decode(self.launch_token(), 'setup')
+        return jwt.encode(
+            {**claims, 'iat': claims['iat'] - 1000, 'exp': claims['iat'] - 400},
+            K1, algorithm='EdDSA', headers={'kid': 'k1'},
+        )
+
+    def setup_form(self):
+        launch = self.transport.setup_url(self.transport.base_url + self.setup_path, self.uid)
+        response = self.http.get(launch)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(self.http.cookies.get(security.CSRF_COOKIE))
+        csrf = re.search(r'name="csrf" value="([^"]+)"', response.text).group(1)
+        return {'uid': self.uid, 'omi_token': parse_qs(urlsplit(launch).query)['omi_token'][0], 'csrf': csrf}
+
+    def redeem(self, setup):
+        claims = self.transport.decode(setup, 'setup')
+        key = nonce_key(claims)
+        if key in self.issuer_used or nonce_ttl(claims) <= 0:
+            raise ValueError('synthetic already-used exchange')
+        self.issuer_used.add(key)
+        return opaque_connection_token(claims['sub'])
+
+    def connect(self):
+        data = self.setup_form()
+        with patch.object(conversation_created, 'get_omi') as get_omi:
+            issuer = get_omi.return_value.issue_zapier_connection
+            issuer.side_effect = self.redeem
+            response = self.http.post('/zapier/connect', data=data)
+            issuer.assert_called_once_with(data['omi_token'])
+        self.assertEqual(response.status_code, 200)
+        return re.search(r'<label>Integration Token <input readonly value="([^"]+)"', response.text).group(1)
+
+    def test_api_uses_signed_subject(self):
+        token = self.connect()
+        url = '/zapier/trigger/subscribe'
+        target = 'https://hooks.example.test/zapier'
+        params = {'uid': self.uid}
+        headers = {'Authorization': f'Bearer {token}'}
+        with patch.object(conversation_created, 'store_zapier_subscribes') as store, patch.object(
+            conversation_created, 'remove_zapier_subscribes'
+        ) as remove:
+            for mode in ('transition', 'enforce'):
+                with self.subTest(mode=mode), patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE=mode):
+                    self.assertEqual(self.http.get('/zapier/me', headers=headers).status_code, 200)
+            for method, mutation in [('POST', store), ('DELETE', remove)]:
+                response = self.http.request(method, url, params=params, headers=headers, json={'target_url': target})
+                self.assertEqual(response.status_code, 200)
+                mutation.assert_called_once_with(self.uid, target)
+
+        with patch.object(conversation_created, 'get_omi') as get_omi:
+            omi = get_omi.return_value
+            omi.get_latest_conversation.return_value = {'result': None}
+            omi.create_conversation.return_value = {'result': None}
+            sample = self.http.get('/zapier/trigger/memory/sample', params=params, headers=headers)
+            self.assertEqual(sample.status_code, 200)
+            omi.get_latest_conversation.assert_called_once_with(self.uid)
+            action = self.http.post(
+                '/zapier/action/memories', params=params, headers=headers, json={'text': 'Test', 'source': 'other_text'}
+            )
+            self.assertEqual(action.status_code, 200)
+            self.assertEqual(omi.create_conversation.call_args.args[1], self.uid)
+
+    def test_invalid_launch_credentials_are_rejected(self):
+        for label, token, uid in (
+            ('missing', '', self.uid),
+            ('expired', self.expired_token(), self.uid),
+            ('wrong scope', self.launch_token(scope='status'), self.uid),
+            ('wrong subject', self.launch_token('another-test-account'), self.uid),
+            ('missing UID hint', self.launch_token(), ''),
+            ('wrong audience', replace(self.transport, app_id='another-test-app').token(self.uid, 'setup'), self.uid),
+        ):
+            with (
+                self.subTest(label=label),
+                patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'),
+                patch.object(conversation_created, 'get_zapier_user_status') as lookup,
+            ):
+                response = self.http.get(self.setup_path, params={'uid': uid, 'omi_token': token})
+                self.assertEqual(response.status_code, 401)
+                lookup.assert_not_called()
+
+    def test_all_account_routes_refuse_missing_credentials_and_configuration(self):
+        endpoints = (
+            ('GET', self.setup_path, {}),
+            ('GET', self.status_path, {}),
+            ('POST', '/zapier/connect', {'data': {'uid': self.uid}}),
+            ('POST', '/zapier/disconnect', {'data': {'uid': self.uid}}),
+            ('POST', '/zapier/trigger/subscribe', {'json': {'target_url': 'https://hooks.example.test/zapier'}}),
+            ('DELETE', '/zapier/trigger/subscribe', {'json': {'target_url': 'https://hooks.example.test/zapier'}}),
+            ('GET', '/zapier/me', {}),
+            ('GET', '/zapier/trigger/memory/sample', {}),
+            ('POST', '/zapier/action/memories', {'json': {'text': 'Test', 'source': 'other_text'}}),
+            ('POST', self.delivery_path, {'json': self.conversation}),
+        )
+        with (
+            patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'),
+            patch.object(conversation_created, 'get_zapier_user_status') as lookup,
+            patch.object(conversation_created, 'store_zapier_connection') as store,
+            patch.object(conversation_created, 'get_omi') as omi,
+        ):
+            for method, url, body in endpoints:
+                with self.subTest(method=method, url=url):
+                    self.assertEqual(self.http.request(method, url, params={'uid': self.uid}, **body).status_code, 401)
+                    with patch.dict(os.environ):
+                        del os.environ['OMI_PLUGIN_VERIFY_KEYS']
+                        response = self.http.request(method, url, params={'uid': self.uid}, **body)
+                        self.assertEqual(response.status_code, 503)
+            lookup.assert_not_called()
+            store.assert_not_called()
+            omi.assert_not_called()
+
+    def test_default_transition_keeps_legacy_calls_working_and_counts_them(self):
+        with (
+            self.assertLogs('zapier.security', level='WARNING') as logs,
+            patch.object(conversation_created, 'create_zapier_conversation') as send,
+        ):
+            params = {'uid': self.uid}
+            self.assertEqual(self.http.get('/zapier/me', params=params).status_code, 200)
+            self.assertEqual(
+                self.http.get('/zapier/me', params=params, headers={'Authorization': 'Bearer legacy-token'}).status_code,
+                200,
+            )
+            self.assertEqual(self.http.get(self.status_path, params=params).status_code, 401)
+            self.assertEqual(self.http.post(self.delivery_path, params=params, json=self.conversation).status_code, 401)
+            del os.environ['OMI_PLUGIN_VERIFY_KEYS']
+            self.assertEqual(self.http.get(self.status_path, params=params).status_code, 503)
+            self.assertEqual(self.http.get('/zapier/health').status_code, 503)
+            self.assertEqual(self.http.post(self.delivery_path, params=params, json=self.conversation).status_code, 503)
+            send.assert_not_called()
+            self.assertEqual(self.http.get('/zapier/me', params=params).status_code, 200)
+        self.assertEqual([record.getMessage() for record in logs.records], ['zapier_unsigned_request_count=1'] * 3)
+
+    def test_enforce_requires_connection_scope_and_matching_subject(self):
+        token = self.connect()
+        with patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'):
+            for uid, credential in (
+                ('another-test-account', token),
+                (self.uid, self.launch_token()),
+            ):
+                response = self.http.get('/zapier/me', params={'uid': uid}, headers={'Authorization': f'Bearer {credential}'})
+                self.assertEqual(response.status_code, 401)
+
+    def test_disconnect_and_replacement_revoke_the_previous_credential(self):
+        token = self.connect()
+        headers = {'Authorization': f'Bearer {token}'}
+        self.assertEqual(self.http.get('/zapier/me', headers=headers).status_code, 200)
+        replacement = self.connect()
+        self.assertNotEqual(token, replacement)
+        self.assertEqual(self.http.get('/zapier/me', headers=headers).status_code, 401)
+
+        headers = {'Authorization': f'Bearer {replacement}'}
+        self.assertEqual(self.http.get('/zapier/me', headers=headers).status_code, 200)
+        data = self.setup_form()
+        with patch.object(conversation_created, 'get_omi') as omi:
+            omi.return_value.issue_zapier_connection.side_effect = self.redeem
+            self.assertEqual(self.http.post('/zapier/disconnect', data=data).status_code, 200)
+        self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'disabled')
+        self.assertEqual(self.http.get('/zapier/me', headers=headers, params={'uid': self.uid}).status_code, 401)
+        self.assertEqual(self.http.post('/zapier/connect', data={'uid': self.uid}).status_code, 401)
+        self.assertEqual(self.http.get('/zapier/me', params={'uid': self.uid}).status_code, 401)
+
+    def test_form_binding_csrf_and_exchange_are_single_use(self):
+        first = self.setup_form()
+        second = self.setup_form()
+        with patch.object(conversation_created, 'get_omi') as omi:
+            issuer = omi.return_value.issue_zapier_connection
+            issuer.side_effect = self.redeem
+            self.assertEqual(self.http.post('/zapier/connect', data=first).status_code, 401)
+            self.assertEqual(self.http.post('/zapier/connect', data={**second, 'csrf': 'wrong'}).status_code, 401)
+            issuer.assert_not_called()
+            cookie = self.http.cookies.get(security.CSRF_COOKIE)
+            self.assertEqual(self.http.post('/zapier/connect', data=second).status_code, 200)
+            self.http.cookies.set(security.CSRF_COOKIE, cookie)
+            self.assertEqual(self.http.post('/zapier/disconnect', data=second).status_code, 401)
+
+    def test_disconnect_revokes_locally_even_when_backend_issuer_is_unavailable(self):
+        token = self.connect()
+        data = self.setup_form()
+        with patch.object(conversation_created, 'get_omi') as get_omi:
+            get_omi.return_value.issue_zapier_connection.side_effect = ValueError('backend unavailable')
+            response = self.http.post('/zapier/disconnect', data=data)
+            get_omi.return_value.issue_zapier_connection.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'disabled')
+        self.assertEqual(self.http.get('/zapier/me', headers={'Authorization': f'Bearer {token}'}).status_code, 401)
+
+    def test_malformed_credentials_never_enter_transition_fallback(self):
+        with patch.object(conversation_created, 'get_zapier_user_status') as lookup:
+            for authorization in ('Bearer oz2', 'Bearer  oz2.abc.abc', 'Bearer\toz2.bad', 'Basic oz2.bad'):
+                with self.subTest(authorization=authorization):
+                    response = self.http.get(
+                        '/zapier/me', params={'uid': self.uid}, headers={'Authorization': authorization}
+                    )
+                    self.assertEqual(response.status_code, 401)
+            lookup.assert_not_called()
+
+    def test_connection_survives_retiring_its_issuance_key(self):
+        credential = self.connect()
+        with patch.dict(os.environ, **config_for('k2', K2)):
+            response = self.http.get('/zapier/me', headers={'Authorization': 'Bearer ' + credential})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                self.http.get('/zapier/me', headers={'Authorization': 'Bearer ' + credential, 'X-UID': 'other'}).status_code,
+                401,
+            )
+
+    def test_conflicting_app_ids_fail_closed(self):
+        with patch.dict(os.environ, OMI_PLUGIN_APP_ID='other-app'):
+            self.assertEqual(self.http.get('/zapier/health').status_code, 503)
+
+    def test_issuer_failure_preserves_the_existing_connection(self):
+        token = self.connect()
+        data = self.setup_form()
+        with patch.object(conversation_created, 'get_omi') as get_omi:
+            get_omi.return_value.issue_zapier_connection.side_effect = ValueError('synthetic issuer failure')
+            response = self.http.post('/zapier/connect', data=data)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.http.get('/zapier/me', headers={'Authorization': f'Bearer {token}'}).status_code, 200)
+
+    def test_signed_delivery_uses_subject_and_original_json(self):
+        headers = self.transport.delivery_headers(self.uid, f'{self.transport.base_url}{self.delivery_path}?uid={self.uid}', self.conversation)
+        with (
+            patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'),
+            patch.object(conversation_created, 'create_zapier_conversation') as send,
+        ):
+            response = self.http.post(self.delivery_path, params={'uid': self.uid}, headers=headers, json=self.conversation)
+            self.assertEqual(response.status_code, 200)
+            replay = self.http.post(self.delivery_path, params={'uid': self.uid}, headers=headers, json=self.conversation)
+            self.assertEqual(replay.status_code, 401)
+            send.assert_called_once()
+            uid, conversation = send.call_args.args
+            self.assertEqual(uid, self.uid)
+            self.assertEqual(conversation.id, self.conversation['id'])
+
+    def test_delivery_rejects_invalid_signature_and_request_binding(self):
+        url = self.transport.base_url + self.delivery_path
+        target = f'{url}?uid={self.uid}'
+        valid_headers = self.transport.delivery_headers(self.uid, target, self.conversation)
+        claims = self.transport.decode(valid_headers[security.DELIVERY_HEADER], 'delivery')
+        wrong_key = {security.DELIVERY_HEADER: jwt.encode(claims, K2, algorithm='EdDSA', headers={'kid': 'k1'})}
+        for label, headers, uid, payload in (
+            ('blank signature', {'X-Omi-Plugin-Authorization': ''}, self.uid, self.conversation),
+            ('wrong key', wrong_key, self.uid, self.conversation),
+            ('wrong subject', valid_headers, 'another-test-account', self.conversation),
+            ('wrong path', self.transport.delivery_headers(self.uid, url + f'/other?uid={self.uid}', self.conversation), self.uid, self.conversation),
+            ('changed JSON', valid_headers, self.uid, {**self.conversation, 'discarded': False}),
+        ):
+            for mode in ('transition', 'enforce'):
+                with (
+                    self.subTest(label=label, mode=mode),
+                    patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE=mode),
+                    patch.object(conversation_created, 'get_zapier_user_status') as lookup,
+                ):
+                    response = self.http.post(self.delivery_path, params={'uid': uid}, headers=headers, json=payload)
+                    self.assertEqual(response.status_code, 401)
+                    lookup.assert_not_called()
 
 
 if __name__ == "__main__":

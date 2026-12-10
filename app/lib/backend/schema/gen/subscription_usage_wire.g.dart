@@ -52,6 +52,8 @@ class GeneratedSubscription {
   final String? provider;
   final String status;
   final String? stripeSubscriptionId;
+  final int? trialEnd;
+  final int? trialStart;
 
   GeneratedSubscription({
     this.cancelAtPeriodEnd = false,
@@ -67,6 +69,8 @@ class GeneratedSubscription {
     this.provider,
     this.status = "active",
     this.stripeSubscriptionId,
+    this.trialEnd,
+    this.trialStart,
   }) :
        limits = limits ?? GeneratedPlanLimits.fromJson(const {});
 
@@ -85,6 +89,8 @@ class GeneratedSubscription {
       provider: _readFieldValue<String>(_readField(json, const ["provider"]), "provider", _readString, requiredField: false, nullable: true),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: false, nullable: false, defaultValue: "active"), "status"),
       stripeSubscriptionId: _readFieldValue<String>(_readField(json, const ["stripe_subscription_id"]), "stripe_subscription_id", _readString, requiredField: false, nullable: true),
+      trialEnd: _readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: false, nullable: true),
+      trialStart: _readFieldValue<int>(_readField(json, const ["trial_start"]), "trial_start", _readInt, requiredField: false, nullable: true),
     );
   }
 
@@ -103,6 +109,8 @@ class GeneratedSubscription {
       'provider': provider,
       'status': status,
       'stripe_subscription_id': stripeSubscriptionId,
+      'trial_end': trialEnd,
+      'trial_start': trialStart,
     };
   }
 }
@@ -424,11 +432,13 @@ class GeneratedPaymentIssueMonthlySwitch {
 }
 
 class GeneratedPaymentIssue {
+  final String kind;
   final GeneratedPaymentIssueMonthlySwitch? monthlySwitch;
   final String plan;
   final String status;
 
   const GeneratedPaymentIssue({
+    this.kind = "renewal_declined",
     this.monthlySwitch,
     required this.plan,
     required this.status,
@@ -436,6 +446,7 @@ class GeneratedPaymentIssue {
 
   factory GeneratedPaymentIssue.fromJson(Map<String, dynamic> json) {
     return GeneratedPaymentIssue(
+      kind: _required(_readFieldValue<String>(_readField(json, const ["kind"]), "kind", _readString, requiredField: false, nullable: false, defaultValue: "renewal_declined"), "kind"),
       monthlySwitch: _readFieldValue<GeneratedPaymentIssueMonthlySwitch>(_readField(json, const ["monthly_switch"]), "monthly_switch", (value) => _readObject(value, GeneratedPaymentIssueMonthlySwitch.fromJson), requiredField: false, nullable: true),
       plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
@@ -444,6 +455,7 @@ class GeneratedPaymentIssue {
 
   Map<String, dynamic> toJson() {
     return {
+      'kind': kind,
       'monthly_switch': monthlySwitch?.toJson(),
       'plan': plan,
       'status': status,

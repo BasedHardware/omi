@@ -31,6 +31,7 @@ cloudRun:
     PAGER_SENDER_ENABLED: 'false'
   secretEnv:
     PAGER_GRAFANA_HMAC: projects/omi-paging-ops-prod/secrets/pager-grafana-redis-hmac/versions/REVIEWED_VERSION
+    PAGER_QUEUE_FLOW_HMAC: projects/omi-paging-ops-prod/secrets/pager-grafana-queue-flow-hmac/versions/REVIEWED_VERSION
     PAGER_BARK_DEVICE_KEY: projects/omi-paging-ops-prod/secrets/pager-bark-oncall-primary/versions/REVIEWED_VERSION
 iam:
   runtime:
@@ -43,7 +44,7 @@ iam:
       - datastore.entities.create
       - datastore.entities.update
     secretRole: roles/secretmanager.secretAccessor
-    secrets: [pager-grafana-redis-hmac, pager-bark-oncall-primary]
+    secrets: [pager-grafana-redis-hmac, pager-grafana-queue-flow-hmac, pager-bark-oncall-primary]
   history:
     principal: user:david@scalingforever.com
     role: roles/datastore.viewer
@@ -86,6 +87,26 @@ grafana:
   targetLabel: paging_target
   target: prod-serving-redis
   removeRuleMuteReference: omi-tier-silent
+queueFlowGrafana:
+  instance: https://monitor.omi.me
+  contactPoint:
+    uid: omi-queue-flow-phone-wake
+    name: Omi - Queue flow phone wake
+    type: webhook
+    disableResolveMessage: false
+    settings:
+      url: reviewed-cloud-run-origin-required/v1/publish/grafana-queue-flow
+      httpMethod: POST
+      hmacConfig:
+        header: X-Grafana-Alerting-Signature
+        timestampHeader: X-Grafana-Alerting-Timestamp
+  hmacSecretRef: projects/omi-paging-ops-prod/secrets/pager-grafana-queue-flow-hmac/versions/REVIEWED_VERSION
+  target: prod-queue-flow
+  instanceLabel: queue
+  ownerContact:
+    name: Omi - Goal Pipeline (Telegram)
+    type: telegram
+    disableResolveMessage: false
 redisProbe:
   cluster: prod-omi-gke
   namespace: prod-omi-backend

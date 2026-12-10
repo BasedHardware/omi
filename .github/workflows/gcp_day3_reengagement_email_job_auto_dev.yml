@@ -125,6 +125,7 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         if: ${{ steps.admitted_source.outputs.superseded != 'true' }}
@@ -132,6 +133,7 @@ jobs:
         with:
           source_sha: ${{ steps.admitted_source.outputs.admitted_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 

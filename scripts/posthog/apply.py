@@ -4,7 +4,7 @@
   plan   print the differences; exit 0
   drift  print the differences; exit 1 when there are any (run daily)
   apply  snapshot live state and require sampler enablement to match the plan
-         before any PATCH. Reconcile differing inputs, names and warehouse
+         before any PATCH. Reconcile differing Hog source, inputs, names and warehouse
          should_sync. Execution order and untracked functions require manual repair.
 
 Stdlib only. The key comes from POSTHOG_PERSONAL_API_KEY and is never printed.
@@ -98,6 +98,10 @@ def diff(config, live_functions, live_list, live_schemas):
             changes.append({'target': fn['id'], 'field': 'enabled', 'live': live.get('enabled'), 'desired': fn['enabled']})
         if 'execution_order' in fn and 'execution_order' in live and live['execution_order'] != fn['execution_order']:
             changes.append({'target': fn['id'], 'field': 'execution_order', 'live': live['execution_order'], 'desired': fn['execution_order']})
+        if 'hog_file' in fn:
+            hog = (ROOT / fn['hog_file']).read_bytes().decode('utf-8')
+            if live.get('hog') != hog:
+                changes.append({'target': fn['id'], 'field': 'hog', 'live': live.get('hog'), 'desired': hog})
         for key, want in desired_inputs(fn).items():
             have = live_value(live, key)
             if key == 'randomSampling':
@@ -128,6 +132,8 @@ def describe(change):
         return f"{change['target']} {change['field']}: -{len(removed)} {removed} +{len(added)} {added}"
     if change['field'] == 'untracked':
         return f"{change['target']} untracked live transformation {live!r}: add it to posthog.json or delete it"
+    if change['field'] == 'hog':
+        return f"{change['target']} hog: live source differs from the committed file"
     detail = f"{change['target']} {change['field']}: {live!r} -> {want!r}"
     if change['field'] == 'enabled':
         return f'{detail} (manual release gate: verify and reconcile in PostHog, then rerun plan)'
@@ -151,13 +157,13 @@ def fetch(client, config):
 
 
 def patch_bodies(config, live_functions, changes):
-    """Group changes into one PATCH per target, sending only names and changed inputs."""
+    """Group changes into one PATCH per target, omitting inputs on source-only updates."""
     bodies = {}
     functions = {f['id']: f for f in config['functions']}
     for change in changes:
         target, field = change['target'], change['field']
-        if target in functions and field == 'name':
-            bodies.setdefault(('fn', target), {})['name'] = change['desired']
+        if target in functions and field in ('name', 'hog'):
+            bodies.setdefault(('fn', target), {})[field] = change['desired']
         elif target in functions and field.startswith('inputs.'):
             key = field.split('.', 1)[1]
             want = change['desired']
@@ -214,9 +220,16 @@ def main(argv=None):
         print('apply blocked before PATCH: verify all managed samplers and reconcile enablement, then rerun plan', file=sys.stderr)
         return 1
     project = config['project_id']
+    source_managed_ids = {fn['id'] for fn in config['functions'] if 'hog_file' in fn}
     for (kind, target), body in patch_bodies(config, live_functions, changes).items():
         if kind == 'fn':
             path = f'/api/projects/{project}/hog_functions/{target}/'
+            if target in source_managed_ids and 'inputs' in body:
+                # The inputs PATCH replaces the entire object. Read the dynamic
+                # canaryBuilds value again immediately before writing.
+                latest = client.get(path)
+                fn_changes = [change for change in changes if change['target'] == target]
+                body = patch_bodies(config, {target: latest}, fn_changes)[(kind, target)]
         else:
             path = f'/api/projects/{project}/external_data_schemas/{target}/'
         client.patch(path, body)
@@ -226,6 +239,8 @@ def main(argv=None):
     for change in after:
         if change['field'] in ('enabled', 'execution_order', 'untracked', 'exists'):
             print(f'not applied by this tool, fix in PostHog or in the file: {describe(change)}')
+        elif change['field'] == 'hog':
+            print(describe(change))
     return 1 if after else 0
 
 

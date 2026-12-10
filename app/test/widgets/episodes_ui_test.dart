@@ -24,6 +24,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 
 import 'package:omi/services/capture/local_segment_store.dart';
@@ -32,6 +33,9 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/widgets/transcript.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   BtDevice? get connectedDevice => null;
 
@@ -186,16 +190,21 @@ class _PausableCapture extends _LiveCapture {
   bool paused = false;
   int pauses = 0;
   int resumes = 0;
+  final sources = <CaptureMuteSource>[];
 
   @override
   bool get isPaused => paused;
 
   @override
-  Future<void> pauseCapture() async => pauses++;
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    pauses++;
+    sources.add(source);
+  }
 
   @override
-  Future<void> resumeCapture() async {
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
     resumes++;
+    sources.add(source);
     paused = false;
     notifyListeners();
   }
@@ -581,6 +590,7 @@ void main() {
       await tester.tap(resume);
       await tester.pump();
       expect(capture.resumes, 1);
+      expect(capture.sources, [CaptureMuteSource.livePage]);
       expect(find.byKey(const Key('episode_resume_button')), findsNothing);
       await _unmount(tester);
     });

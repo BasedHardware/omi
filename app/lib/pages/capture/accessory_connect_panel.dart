@@ -16,8 +16,10 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
-import 'package:omi/services/services.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -67,10 +69,11 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     pick: (skip) => widget.pick?.call(skip) ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
     // A new device only: a set-up one is chosen from the list, never handed back in its place.
     pickNew: () => widget.pick?.call(const []) ?? AccessorySetup.instance.pick(),
-    // Choose a Different Device on a slow listed connect: stop it (and its reconnect) but keep it set up.
+    // Stop on a slow listed connect, or a connect past its deadline: the attempt stops and its link is
+    // dropped, the device stays set up (and the current device keeps reconnecting on its own).
     stop: (device) async {
       if (widget.connect != null) return;
-      await ServiceManager.instance().device.disconnectDevice(device.id, userInitiated: true);
+      await context.read<OnboardingProvider>().cancelConnect(device);
     },
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
@@ -78,20 +81,38 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     release: (device) async {
       if (widget.connect == null) await releaseAccessory(device);
     },
-    devices: widget.devices ?? AccessorySetup.instance.authorizedDevices,
+    devices: widget.devices ?? _loadAuthorizedDevices,
     nearby: widget.nearby ?? AccessorySetup.instance.nearby,
     remove: widget.remove ?? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>()),
     // The saved device is listed and marked; it also reconnects on its own.
     skipKnown: _savedDeviceIds(),
     current: _currentDeviceId(),
-    onPick: (pick) => PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: {
-      'outcome': pick.outcome.name,
-      if (pick.device != null) 'device_type': pick.device!.type.name,
-      'known': pick.known,
-    }),
+    onListedConnect: (outcome) => const TypedEvents().emit(ConnectAccessoryListedDevice(outcome: outcome)),
+    onPick: (pick) =>
+        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;
+  bool _reportedSavedAuthorization = false;
+
+  Future<List<BtDevice>> _loadAuthorizedDevices() {
+    final BtDevice saved;
+    try {
+      saved = SharedPreferencesUtil().btDevice;
+    } catch (_) {
+      return AccessorySetup.instance.authorizedDevices();
+    }
+    final isBle = !AccessoryCatalog.nonBleTypes.contains(saved.type) &&
+        (saved.locator == null || saved.locator!.kind == TransportKind.bluetooth);
+    return AccessorySetup.instance.authorizedDevices(
+      savedBluetoothId: isBle && !_reportedSavedAuthorization ? saved.id : null,
+      onSavedAuthorization: (authorized) {
+        if (!mounted || _reportedSavedAuthorization || _currentDeviceId() != saved.id) return;
+        _reportedSavedAuthorization = true;
+        const TypedEvents().emit(ConnectAccessorySavedDevice(savedDeviceAuthorized: authorized));
+      },
+    );
+  }
 
   static String _currentDeviceId() {
     try {
@@ -153,16 +174,23 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     }
   }
 
-  /// The line above the actions, or null when the list already says it on the device's row.
+  /// The line above the actions, or null when the device's row already says it: a listed device's
+  /// connect, slow connect and failure are shown on its row only, so there is one progress indicator
+  /// and nothing above the list moves while it runs.
   String? _status(BuildContext context, {required bool listing}) {
     final l10n = context.l10n;
-    final onListedDevice = listing && _flow.device != null && _flow.choices.any((c) => c.device.id == _flow.device!.id);
+    final onListedDevice = listing && _flow.onListedDevice;
+    final device = _flow.device;
     return switch (_flow.phase) {
-      AccessoryPairingPhase.idle || AccessoryPairingPhase.cancelled => listing ? null : l10n.pairingAddDeviceHint,
+      // Nothing set up yet: [_FirstDeviceIntro] says it, with a title.
+      AccessoryPairingPhase.idle || AccessoryPairingPhase.cancelled => null,
       AccessoryPairingPhase.picking => l10n.pairingLookingForDevice,
+      AccessoryPairingPhase.connecting when onListedDevice => null,
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
-      AccessoryPairingPhase.connecting => onListedDevice ? null : l10n.pairingConnecting,
-      AccessoryPairingPhase.connected => l10n.pairingConnected,
+      AccessoryPairingPhase.connecting => l10n.pairingConnecting,
+      // [_ConnectedDevice] names the device instead.
+      AccessoryPairingPhase.connected => device == null ? l10n.pairingConnected : null,
+      AccessoryPairingPhase.failed when onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
   }
@@ -181,6 +209,12 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.header != null) widget.header!(listing),
+          if (connected && _flow.device != null) _ConnectedDevice(device: _flow.device!),
+          // Only once the list is known to be empty, so it never flashes before "Your devices".
+          if (!listing &&
+              (!_flow.listsDevices || _flow.choicesLoaded) &&
+              (phase == AccessoryPairingPhase.idle || phase == AccessoryPairingPhase.cancelled))
+            const _FirstDeviceIntro(),
           if (status != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
@@ -223,10 +257,11 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
-                    // A slow connect can be left for another device (or the list) without waiting it out.
+                    // A slow connect can be left without waiting it out: a listed device just stops
+                    // (back to the list); a fresh pick is given back and the picker opens again.
                     OmiButton.secondary(
                       key: const Key('connect_accessory_choose_different'),
-                      label: l10n.pairingChooseDifferentDevice,
+                      label: _flow.onListedDevice ? l10n.pairingStopConnecting : l10n.pairingChooseDifferentDevice,
                       expand: true,
                       onPressed: () => unawaited(_flow.chooseDifferent()),
                     ),
@@ -241,29 +276,23 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                     ),
                     const SizedBox(height: OmiSpacing.xxs),
                   ],
-                  // The status line (or the device's row) is the one progress indicator; keep the
-                  // button's space while busy so nothing jumps.
-                  Visibility(
-                    visible: !_flow.isBusy,
-                    maintainSize: true,
-                    maintainAnimation: true,
-                    maintainState: true,
-                    child: listing || retrySame
-                        ? OmiButton.secondary(
-                            key: const Key('connect_accessory_add_device'),
-                            label: l10n.pairingPairNewDevice,
-                            icon: Icons.add,
-                            expand: true,
-                            onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
-                          )
-                        : OmiButton(
-                            key: const Key('connect_accessory_add_device'),
-                            label: phase == AccessoryPairingPhase.failed ? l10n.tryAgain : l10n.pairingAddDevice,
-                            expand: true,
-                            // Fire and forget: the button must not spin for the flow it starts.
-                            onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
-                          ),
-                  ),
+                  // Disabled, not hidden, while busy: nothing jumps and no blank gap is left.
+                  if (listing || retrySame)
+                    OmiButton.secondary(
+                      key: const Key('connect_accessory_add_device'),
+                      label: l10n.pairingPairNewDevice,
+                      icon: Icons.add,
+                      expand: true,
+                      onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+                    )
+                  else
+                    OmiButton(
+                      key: const Key('connect_accessory_add_device'),
+                      label: phase == AccessoryPairingPhase.failed ? l10n.tryAgain : l10n.pairingAddDevice,
+                      expand: true,
+                      // Fire and forget: the button must not spin for the flow it starts.
+                      onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+                    ),
                   if (listing && !_flow.isBusy)
                     Padding(
                       padding: const EdgeInsets.only(top: OmiSpacing.xs),
@@ -290,6 +319,72 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Connected: the device's name (several set-up devices share one) over "Ready to use", as the
+/// Bluetooth scan page showed it.
+class _ConnectedDevice extends StatelessWidget {
+  const _ConnectedDevice({required this.device});
+
+  final BtDevice device;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
+      child: Semantics(
+        liveRegion: true,
+        child: Column(
+          children: [
+            Text(
+              accessoryDeviceLabel(device),
+              key: const Key('connect_accessory_connected_name'),
+              textAlign: TextAlign.center,
+              style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                const SizedBox(width: OmiSpacing.xs),
+                Text(context.l10n.deviceReadyToUse, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Nothing set up for this app yet: a title and one line over Add Device.
+class _FirstDeviceIntro extends StatelessWidget {
+  const _FirstDeviceIntro();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
+      child: Column(
+        children: [
+          Text(
+            l10n.pairingPowerOnTitle,
+            key: const Key('connect_accessory_intro_title'),
+            textAlign: TextAlign.center,
+            style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
+          Text(
+            l10n.pairingPowerOnSubtitle,
+            textAlign: TextAlign.center,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+          ),
         ],
       ),
     );

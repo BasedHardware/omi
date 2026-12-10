@@ -12,7 +12,7 @@ from routers import mcp
 
 
 def test_connector_rows_are_supported_and_do_not_imply_writes():
-    assert set(CONNECTOR_ACCESS_REGISTRY) == {"chatgpt", "mcp_api_key", "claude"}
+    assert set(CONNECTOR_ACCESS_REGISTRY) == {"chatgpt", "mcp_api_key", "claude", "muse"}
     for name in CONNECTOR_ACCESS_REGISTRY:
         contract = connector_access(name)
         for scopes in (contract.required_scopes, contract.default_scopes):

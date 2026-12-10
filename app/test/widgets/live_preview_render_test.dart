@@ -58,6 +58,9 @@ const _evidence = String.fromEnvironment('OMI_LIVE_PREVIEW_EVIDENCE_DIR');
 const _largestTextScale = 3.1;
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   static final _pendant = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
   BtDevice? get connectedDevice => _pendant;

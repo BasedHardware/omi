@@ -16,7 +16,7 @@ ladder, the failover drills and the guard interlocks. Numbers marked
 | GPU ceiling (HPA max) | same file, `autoscaling.maxReplicas` | Release, live HPA patch or the next worker Helm roll, only after the pool's total maximum is at least as high | 12 (a tuning rollback: the floor stays 12) |
 | L4 node pool minimum | GKE `batch-pipeline-pool` total minimum (operator-managed, not in this repo) | Release / op1 | Not part of a values-only rollback: it stays where it is until a separate operator step lowers it to the floor (until then the pool keeps its nodes) |
 | L4 node pool maximum | GKE `batch-pipeline-pool` total maximum (operator-managed, not in this repo) | Release / op1 | Lower the HPA maximum first, then the pool maximum; the HPA maximum is never above it |
-| Worker roll strategy | `templates/deployment.yaml` (RollingUpdate, `maxSurge: 0`) + `rollout.maxUnavailable` | Release, live Deployment patch plus the next worker Helm roll | `rollout.maxUnavailable: 100%`; Recreate only by reverting the chart change |
+| Worker roll strategy | `templates/deployment.yaml` (RollingUpdate, `maxSurge: 0`) + `rollout.maxUnavailable` (prod: `1`) | Release, live Deployment patch plus the next worker Helm roll; preserve-live image rolls keep the live strategy | `rollout.maxUnavailable: 50%` (or `100%`); Recreate only by reverting the chart change |
 | GPU floor share of routed units | route table `gpu_floor_percent`, cohort `batch-vendor-gpu-floor` | lead, runtime config (slice B) | 0 |
 | `provider-stt` queue size | `deploy/ops/prod.yaml` `cloud_tasks.provider-stt` | lead, config-train | previous size |
 | Vendor caps, breaker thresholds | route table `RouteConfig`, `BATCH_VENDOR_HEALTH_THRESHOLDS` | lead, runtime config (slice C) | builtin table |
@@ -109,8 +109,14 @@ floor did not help: it counts pods, and Recreate had deliberately removed them.
   requests a whole `nvidia.com/gpu`). A replacement is created as soon as its
   predecessor is told to stop and takes the freed node seconds after that pod
   exits, so no node is idle long enough for scale-down. `rollout.maxUnavailable`
-  (default 50%: two drain-plus-startup waves, so a roll fits the deploy
-  workflow's rollout wait) bounds how much capacity drains at once.
+  bounds how much capacity drains at once. Production rolls one worker at a time
+  (`1`, David 2026-12-02): capacity is 11 of 12 during each step and a roll takes
+  about 25-30 min, inside the deploy workflow's 90-minute rollout wait. The chart
+  default, 50%, is two drain-plus-startup waves.
+- **Paused Deployment:** the preserve-live helper refuses a paused worker
+  Deployment (inventory and deploy). A paused Deployment admits an image patch but
+  never rolls it; on 2026-12-02 a hand canary left it paused and two deployer rolls
+  timed out with nothing replaced. Resume it (`kubectl rollout resume`) first.
 - **Node minimum:** the pool minimum equals the HPA floor, so even a roll or
   manual action that removes every pod cannot return those nodes. With
   `locationPolicy: ANY` the minimum is regional, not per zone.
@@ -404,6 +410,11 @@ reads saturated from a 10-minute backlog and stops below 5 minutes.
   writes the provider route admission-time vendor starts wrote
   (`provider_reason` none or byok), bumps the owner revision and arms the
   provider-stt outbox row.
+  It also writes the merge class provider admission writes for the same
+  upload (`fresh_capture` within a day of capture, with `late_upload` past
+  ten minutes), because the ordered merge holds a provider row that is not
+  fresh. A unit that would not be fresh on the vendor route does not move
+  while that hold applies: it loses its stamp and stays on the GPU.
 - **Pacing.** At most one pass every 5 s fleet-wide (Redis token), triggered by
   every provider-stt delivery and by the `enrichment-maintenance` sweep (every
   2 min, the bootstrap). A pass reads 3 indexed queries of at most 40 rows when

@@ -75,10 +75,15 @@ class RecordingWedgeMonitor extends CaptureWedgeMonitor {
   int connected = 0;
   final List<bool> endedIntentionally = [];
   final List<bool> transcriptExpected = [];
+  final List<bool> audioPausesInSilence = [];
   @override
   void setTranscriptExpected(int handle, bool expected) => transcriptExpected.add(expected);
   @override
-  int onCaptureSessionConnected({required String deviceId, required String source}) => ++connected;
+  int onCaptureSessionConnected({required String deviceId, required String source, bool audioPausesInSilence = false}) {
+    this.audioPausesInSilence.add(audioPausesInSilence);
+    return ++connected;
+  }
+
   @override
   void onCaptureSessionEnded(int handle, {required int binaryBytesSent, bool intentional = false}) {
     endedIntentionally.add(intentional);
@@ -166,6 +171,54 @@ void main() {
     lane.authorize(old.mobileStandardBatch);
     expect(route(1), false);
     expect(directory.listSync(), isEmpty);
+  });
+
+  test('account-switch preservation journals held frames at capacity during reauthorization', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin');
+    await retained.writeAsBytes(List.filled(10, 1));
+    final cappedBuffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 10,
+      publish: (wal) async => published.add(wal),
+    );
+    final cappedLane = MobileStandardBatch(
+      buffer: cappedBuffer,
+      loadVad: () async => vad,
+      freeDiskBytes: () async => 0, // The journal is ready, but authorization will retry initialization.
+      visibility: state,
+      ownerUid: () => uid,
+      now: () => clock,
+    );
+    addTearDown(cappedLane.close);
+    cappedLane.authorize(true);
+    await cappedLane.pendingInitialization;
+    expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
+
+    cappedLane.authorize(true);
+    expect(cappedLane.warmingUp, isTrue);
+    expect(
+      cappedLane.preserveForOwner(
+        [
+          ([1], clock),
+          ([2], clock.add(const Duration(milliseconds: 20)))
+        ],
+        codec: BleAudioCodec.opus,
+        recordingSessionId: 'old-recording',
+      ),
+      isTrue,
+    );
+    final sealed = cappedBuffer.pendingSeals.single;
+    expect(readFrames(File('${directory.path}/${sealed.filePath}')), [
+      [1],
+      [2]
+    ]);
+    uid = 'new-owner';
+    await cappedLane.pendingInitialization;
+    await cappedBuffer.pending;
+    expect(published.single.ownerUid, 'owner');
+    expect(published.single.recordingSessionId, 'old-recording');
+    expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
   });
 
   test('hidden batch retains original speech AND silence; visible frames never replay', () async {
@@ -575,6 +628,29 @@ void main() {
     expect(again.single.status, WalStatus.miss);
   });
 
+  test('the shared batch writer keeps phone origin and splits a padded or discontinuous sample range', () async {
+    await buffer.initialize();
+    for (final sample in <int?>[0, 160, null]) {
+      expect(
+          buffer.append([1],
+              uid: uid,
+              codec: BleAudioCodec.opus,
+              now: clock,
+              recordingSessionId: 'mic',
+              microphone: true,
+              micEpoch: sample == null ? null : 'tap',
+              micSampleStart: sample),
+          isTrue);
+    }
+    await buffer.close();
+    expect(published.map((w) => w.totalFrames), [2, 1]);
+    expect(published.map((w) => w.micSampleStart), [0, null]);
+    expect(published.map((w) => w.filePath), everyElement(contains('omimobilebatchphonemic')));
+    final mic = Wal(timerStart: 1000, codec: BleAudioCodec.opus, seconds: 1, device: 'phone-mic');
+    final pendant = Wal(timerStart: 1000, codec: BleAudioCodec.opus, seconds: 1, device: 'omi');
+    expect(nextSyncUploadBatch([mic, pendant], 1001), [mic]);
+  });
+
   test('batch files preserve recording origin and cannot disable stream repair evidence', () async {
     final batch = Wal(
         timerStart: 1001,
@@ -679,6 +755,34 @@ void main() {
       monitor.dispose();
     }
   });
+
+  for (final (firmware, pauses) in [('3.0.21', true), ('3.0.17', false)]) {
+    test('a CV1 on firmware $firmware opens its wedge session with audioPausesInSilence $pauses', () async {
+      final monitor = RecordingWedgeMonitor();
+      final world = await CaptureReplayWorld.boot(
+          tempDir: directory,
+          pendantCodec: BleAudioCodec.opus,
+          initialPrefs: {'uid': 'owner'},
+          captureWedgeMonitor: monitor);
+      world.deviceConnection = ScriptedDeviceConnection();
+      try {
+        await world.controller.streamDeviceRecording(
+            device: BtDevice(
+                id: 'omi',
+                name: 'Omi',
+                type: DeviceType.omi,
+                rssi: -40,
+                modelNumber: 'Omi CV 1',
+                firmwareRevision: firmware));
+        await world.settle();
+        expect(monitor.audioPausesInSilence, isNotEmpty);
+        expect(monitor.audioPausesInSilence.toSet(), {pauses});
+      } finally {
+        await world.dispose();
+        monitor.dispose();
+      }
+    });
+  }
 
   test('phone-only overflow wins over an unexpired Standard batch authorization', () async {
     final previous = OnDeviceTranscriptionController.instance;

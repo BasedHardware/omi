@@ -24,7 +24,7 @@ func admitted(t *testing.T) (Store, docstoretest.Bench, queue.Guarded, finalizat
 
 func beginClaim(t *testing.T, store Store, g queue.Guarded, claim finalization.Claim) {
 	t.Helper()
-	if err := store.Begin(t.Context(), g, claim); err != nil {
+	if _, err := store.Begin(t.Context(), g, claim); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -48,7 +48,7 @@ func TestF06TakeoverAndForeignLeaseFenceOldEpochs(t *testing.T) {
 	// shard counter that another dispatcher would update in its own claim.
 	delete(job, "projection_generation")
 	put(t, bench, path, job)
-	if err := store.Begin(t.Context(), g, claim); !errors.Is(err, errForeignLease) {
+	if _, err := store.Begin(t.Context(), g, claim); !errors.Is(err, errForeignLease) {
 		t.Fatalf("accepted live foreign lease: %v", err)
 	}
 	job["lease_expires_at"] = time.Unix(1999, 0)
@@ -78,7 +78,7 @@ func TestF06NewerDispatchGenerationRefusesTheEarlierQueueIntent(t *testing.T) {
 	job := read(t, bench, path)
 	job["dispatch_generation"] = int64(2)
 	put(t, bench, path, job)
-	if err := store.Begin(t.Context(), g, claim); !errors.Is(err, errForeignGeneration) {
+	if _, err := store.Begin(t.Context(), g, claim); !errors.Is(err, errForeignGeneration) {
 		t.Fatalf("began stale queue intent: %v", err)
 	}
 	if read(t, bench, path)["status"] != queued {
@@ -115,7 +115,7 @@ func TestF15AndF38CommitWinsAndTerminalProjectionIsExactlyOnce(t *testing.T) {
 	if err != nil || fanout.State != finalization.FanoutAcquired || fanout.Key == "" || fanout.Conversation.Notes.Title != "Latest title" {
 		t.Fatalf("claim did not return the committed snapshot: %+v %v", fanout, err)
 	}
-	if err := store.CompleteFanout(t.Context(), g, claim, true); err != nil {
+	if _, err := store.CompleteFanout(t.Context(), g, claim, true, false); err != nil {
 		t.Fatal(err)
 	}
 	claim.Epoch++
@@ -136,7 +136,8 @@ func TestF15AndF38CommitWinsAndTerminalProjectionIsExactlyOnce(t *testing.T) {
 	job := read(t, bench, jobs+"/"+claim.Intent.JobID)
 	shardPath := fmt.Sprintf("%s/%s-%02d", projectionCollection, projectionGeneration, projectionShard(claim.Intent.JobID))
 	shard := read(t, bench, shardPath)
-	if job["terminal_outcome"] != "success" || job["reconcile_after_at"] != nil ||
+	if !field[time.Time](job, "expires_at").Equal(field[time.Time](job, "completed_at").Add(90*24*time.Hour)) ||
+		job["terminal_outcome"] != "success" || job["reconcile_after_at"] != nil ||
 		shard["accepted"] != int64(1) || shard["leased"] != int64(0) || shard["success"] != int64(1) || shard["failure"] != nil {
 		t.Fatalf("closure: job %v projection %v", job, shard)
 	}
@@ -161,6 +162,80 @@ func TestF17DeadLetterClosesBindingPreservesSpeechAndWritesAttention(t *testing.
 	items, err := bench.Raw.Doc("users/" + claim.Intent.Ref.Owner).Collection("processing_attention_items").Documents(t.Context()).GetAll()
 	if err != nil || len(items) != 1 || items[0].Data()["failure_code"] != string(CauseUnavailable) {
 		t.Fatalf("attention: %v %v", len(items), err)
+	}
+}
+
+func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
+	}
+	const ciphertext = "unreadable-fixture-ciphertext"
+	put(t, bench, conversationPath, document{
+		"status": completed, "data_protection_level": "enhanced", "sync_content_revision": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
+	})
+	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	claim := finalization.Claim{Intent: intent, Epoch: 1}
+	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
+		t.Fatal(beginErr)
+	}
+	state, err := store.DeadLetter(t.Context(), guard, claim, finalization.CauseUnreadable, false)
+	if err != nil || state != finalization.TerminalDeadLetter {
+		t.Fatalf("terminal: %v %v", state, err)
+	}
+	row := read(t, bench, conversationPath)
+	job := field[map[string]any](row, foldedCustodyField)
+	if row["status"] != completed || row["finalization_status"] != deadLetter || row["transcript_segments"] != ciphertext ||
+		row["transcript_segments_compressed"] != true || terminal(job) != finalization.TerminalDeadLetter {
+		t.Fatalf("dead letter changed ciphertext or failed to settle custody: %v", row)
+	}
+	if _, present := row["finalization_job_id"]; present {
+		t.Fatal("unreadable terminal row retained its live binding")
+	}
+	items, err := bench.Raw.Doc("users/" + req.Ref.Owner).Collection("processing_attention_items").Documents(t.Context()).GetAll()
+	if err != nil || len(items) != 0 {
+		t.Fatalf("attention: %d items, %v", len(items), err)
+	}
+
+	reserve := func(retry finalization.Intent, bound bool) error {
+		if retry != intent || !bound {
+			t.Fatalf("retry reserved different custody: %+v, bound=%t", retry, bound)
+		}
+		return nil
+	}
+	if retry, err := store.AdmitFoldedSync(t.Context(), scope, req, reserve); err != nil || retry != intent {
+		t.Fatalf("admission retry: %+v %v", retry, err)
+	}
+	if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalDeadLetter {
+		t.Fatalf("terminal replay: %v %v", state, err)
+	}
+	for range 2 {
+		if err := store.PrepareRedrive(t.Context(), scope, intent, claim.Epoch, 0); err != nil {
+			t.Fatalf("redrive: %v", err)
+		}
+	}
+	row = read(t, bench, conversationPath)
+	job = field[map[string]any](row, foldedCustodyField)
+	if row["finalization_job_id"] != intent.JobID || job["status"] != queued || dispatchGeneration(job) != 2 {
+		t.Fatalf("redrive failed to restore the same binding exactly once: %v", row)
+	}
+
+	claim.Epoch++
+	delete(row, "finalization_job_id")
+	put(t, bench, conversationPath, row)
+	if retry, err := store.AdmitFoldedSync(t.Context(), scope, req, reserve); err != nil || retry != (finalization.Intent{}) {
+		t.Fatalf("admission reused an active job without its live binding: %+v %v", retry, err)
+	}
+	if _, _, err := store.BeginSync(t.Context(), guard, claim); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("active job without a live binding: %v", err)
 	}
 }
 

@@ -9,6 +9,7 @@ import pytest
 from database.batch_pipeline_intake import AdmissionDisabled, admit
 from config.record_audio import record_identity
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.intake import durable_status, get_durable_job_status
 from utils.batch_pipeline.scheduler import owner_key
@@ -352,7 +353,7 @@ async def test_prior_legacy_receipt_uses_canonical_legacy_recovery_without_stagi
     def forbidden(*args, **kwargs):
         raise AssertionError('legacy receipt entered batch staging')
 
-    monkeypatch.setattr(intake, 'decode_units', forbidden)
+    monkeypatch.setattr(intake_support, 'decode_units', forbidden)
     monkeypatch.setattr(intake, 'artifacts_for', forbidden)
     response = await intake.accept_upload(
         uid='synthetic-owner',
@@ -741,3 +742,25 @@ def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort,
     allowance_upload(store, sibling_state)
     status = durable_status(store, 'synthetic-owner', 'bp_first')
     assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
+
+
+def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):
+    from config.policy import resolve_batch_policy
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    route, provider, overflow = intake_support.select_intake_route(
+        'ja',
+        uid='synthetic-owner',
+        byok=False,
+        policy=resolve_batch_policy('synthetic-owner'),
+        mode=LegacySyncMode.ON,
+        vendor_table=False,
+        store=MemoryStore(),
+        priority=0,
+        sync_predecessor=False,
+        batch_owned=True,
+    )
+    assert provider
+    assert route.stt_route == 'provider'
+    assert route.provider_reason == 'unsupported_language'
+    assert overflow is None

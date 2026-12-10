@@ -22,6 +22,8 @@ class HeaderCircleButton extends StatelessWidget {
     this.color,
     this.diameter = kHeaderCircleDiameter,
     this.badgeCount = 0,
+    this.showDot = false,
+    this.dotColor,
   });
 
   final Widget icon;
@@ -36,6 +38,14 @@ class HeaderCircleButton extends StatelessWidget {
   /// put the count in [semanticLabel] too, since the pill is excluded from semantics.
   final int badgeCount;
 
+  /// A small accent dot on the circle's top-right edge, for "something new here" with no count
+  /// (an app update behind the Settings gear). Visual only, like [badgeCount]: say it in
+  /// [semanticLabel] too. A [badgeCount] above zero wins.
+  final bool showDot;
+
+  /// The dot's colour; accent when null. Orange marks something the reader needs to act on.
+  final Color? dotColor;
+
   @override
   Widget build(BuildContext context) {
     final button = OmiIconButton.filled(
@@ -45,17 +55,17 @@ class HeaderCircleButton extends StatelessWidget {
       fillColor: color ?? OmiColors.surface1,
       diameter: diameter,
     );
-    if (badgeCount <= 0) return button;
+    if (badgeCount <= 0 && !showDot) return button;
     return Stack(
       clipBehavior: Clip.none,
       children: [
         button,
         Positioned(
-          top: 0,
-          right: 0,
+          top: badgeCount > 0 ? 0 : 5,
+          right: badgeCount > 0 ? 0 : 5,
           child: IgnorePointer(
             child: ExcludeSemantics(
-              child: HeaderCountBadge(count: badgeCount),
+              child: badgeCount > 0 ? HeaderCountBadge(count: badgeCount) : HeaderDot(color: dotColor),
             ),
           ),
         ),
@@ -92,6 +102,28 @@ class HeaderCountBadge extends StatelessWidget {
           fontWeight: FontWeight.w700,
           height: 1.0,
         ),
+      ),
+    );
+  }
+}
+
+/// The dot on a [HeaderCircleButton]: accent, ringed in the page surface like [HeaderCountBadge].
+class HeaderDot extends StatelessWidget {
+  const HeaderDot({super.key, this.color});
+
+  /// Accent when null.
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('header_dot'),
+      width: 10,
+      height: 10,
+      decoration: BoxDecoration(
+        color: color ?? OmiColors.accent,
+        shape: BoxShape.circle,
+        border: Border.all(color: OmiColors.surface0, width: 2),
       ),
     );
   }

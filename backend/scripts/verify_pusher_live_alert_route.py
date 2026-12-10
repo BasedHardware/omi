@@ -54,24 +54,17 @@ RULE_UIDS = (
 )
 LIVE_STT_IMPORT_UIDS = (
     "omi-stt-account-state",
-    "omi-stt-window-overflow",
     "omi-stt-window-saturated",
-    "omi-stt-window-post-errors",
     "omi-stt-leg-error-rate",
     "omi-live-transcription-success-low",
     "omi-soniox-rate-limited",
     "omi-stt-single-leg-risk",
     "omi-soniox-budget-exhausted",
     "omi-modulate-failing-soniox",
-    "omi-stt-window-no-text",
     "omi-stt-window-first-text",
-    "omi-stt-batch-queue-depth",
-    "omi-stt-batch-queue-latency",
-    "omi-stt-sync-prerecorded-errors",
     "omi-stt-terminal-after-text",
     "omi-stt-mid-session-terminal",
     "omi-stt-paid-capacity",
-    "omi-stt-combined-pressure",
     "omi-stt-window-post-latency",
     "omi-stt-replay-continuity",
     "omi-stt-evidence-loss",
@@ -160,8 +153,6 @@ FLEET_LIST_SIZE_LIMIT = 4_000_000
 ALERT_RULE_LIST_PATH = "/api/v1/provisioning/alert-rules"
 BATCH_RUNTIME_PATH = "/api/prometheus/grafana/api/v1/rules"
 BATCH_PAGER_UIDS = (
-    "omi-stt-batch-queue-depth",
-    "omi-stt-batch-queue-latency",
     "omi-batch-unit-unpublished-2h",
     "omi-batch-timeliness-sample-stale",
     "omi-batch-timeliness-scan-blind",

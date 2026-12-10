@@ -20,6 +20,8 @@ import time
 from typing import Any, TypeGuard
 from uuid import uuid4
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
 from database.batch_pipeline_projection_protocol import normalized_binding
@@ -204,7 +206,7 @@ class ProjectionReleaseStore:
         """Reset one held unit to pending iff its record target was restored."""
         released_owner: list[str] = []
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             job = self.store.ref('jobs', segment_id).get(transaction=transaction).to_dict() or {}
             entry = self.store.ref('results', segment_id).get(transaction=transaction).to_dict() or {}
@@ -306,6 +308,7 @@ class ProjectionReleaseStore:
                                 ),
                             },
                         )
+                        flow.stage_projection(transaction, entry, 'ready')
                         return ('ghost_settled', bucket, invalid_cohort)
                     return (classification, bucket)
                 # Ready receipts blocked only by recovery/age fences still owe
@@ -382,6 +385,8 @@ class ProjectionReleaseStore:
                     for index, part in entry['projection_parts'].items()
                     if part.get('state') != 'quarantined'
                 }
+            flow.stage_projection(transaction, entry, 'pending')
+            flow.stage_job(transaction, job, {**job, 'recovery_state': None})
             transaction.update(self.store.ref('results', segment_id), reset)
             transaction.update(
                 self.store.ref('jobs', segment_id),

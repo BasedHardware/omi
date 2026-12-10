@@ -24,6 +24,15 @@
       "days": 0.03,
       "code": {"path": "backend/utils/batch_pipeline/upload_policy.py", "pattern": "^UPLOAD_PENDING_SECONDS = 30 \\* 60$"}
     },
+    "allowance_held": {
+      "days": 53,
+      "server_expiry_days": 60,
+      "terminal_day": 59,
+      "decided_by": "David Zhang",
+      "ruling": "event:ev-b0911b15627430e5ea3f",
+      "note": "David Zhang 2026-12-08 (anx event:ev-b0911b15627430e5ea3f, SCA-6157 comment 01a2571b-6843-7416-bbdf-ac6c5b921941): unclaimed free-tier allowance_held audio still parked after a usage-month rollover expires on the server at day 60. days is batch_staging_delete_age_days (60) minus margin_days (7), so a verified floor equals the day-60 GCS Delete and does not forbid it. The job enters dead/input_expiring at day 59 before that Delete. The phone retains the local copy (#26970). Idle drain of closed-month held audio is #27016. Mobile UI copy is SCA-7497.",
+      "code": {"path": "backend/config/batch_pipeline_retention.py", "pattern": "^LIFECYCLE_DAYS = 60$"}
+    },
     "batch_finalization_alarm": {
       "days": 0.0833,
       "finalization_target_seconds": 1800,
@@ -58,6 +67,7 @@
     "lake_forward": "storage-lifecycle/lake-forward.json: versioning disabled and soft delete 0 at creation; data-access audit logs required.",
     "canonical_forward": "storage-lifecycle/FORWARD.md: versioning disabled and soft delete 0 at creation",
     "declared_caches": "storage-lifecycle/prod.json: merged/ Delete 3 d, playback/ Delete 30 d, noncurrent merged/ and playback/ Delete 7 d",
+    "derived_soft_delete_kept": "David 2026-12-03 (SCA-6215): keep the live 7-day soft delete on the regional derived bucket instead of 0. Erasure there leaves up to 7 days of recoverable soft-deleted residue; voice evidence is staged in the batch staging bucket, not here.",
     "user_controlled_voice": "David 2026-11-12: raw voice for accounts that stay is retained until the user deletes it; automatic expiry of live source audio is forbidden. Explicit user/account privacy deletion remains allowed."
   },
   "buckets": {
@@ -75,19 +85,21 @@
       "project": "based-hardware",
       "protected_prefixes": ["syncing/"],
       "holds": ["staging_custody"],
-      "ceiling": {"soft_delete_seconds_max": 0, "source": ["erasure_immediate", "voice_evidence"]}
+      "ceiling": {"soft_delete_seconds_max": 604800, "source": ["derived_soft_delete_kept"]}
     },
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware",
+      "note": "Unclaimed free-tier allowance_held audio is the allowance_held hold: 60-day server expiry (day-59 dead/input_expiring, then the day-60 GCS Delete) under David Zhang event:ev-b0911b15627430e5ea3f.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
-                "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],
+                "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm", "allowance_held"],
       "ceiling": {"soft_delete_seconds_max": 0, "max_age_days": {"": 60}, "source": ["voice_evidence"]}
     },
     "based-hardware-dev-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware-dev",
+      "note": "Dev ceiling is 30 days. The production allowance_held hold is not applied here.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],
@@ -102,6 +114,15 @@
       "ceiling": {"soft_delete_seconds_max": 0, "retain_until_user_deletes": ["audio-outbox/", "chunks/", "raw-live/", "record-wal/"],
                   "max_age_days": {"merged/": 3, "playback/": 30}, "noncurrent_cleanup": true,
                   "ruling": "pending", "source": ["erasure_immediate", "declared_caches", "user_controlled_voice"]}
+    },
+    "omi-audio-canonical-uc1": {
+      "env": "BUCKET_AUDIO_CANONICAL_REGIONAL",
+      "project": "based-hardware",
+      "protected_prefixes": ["record-wal/", "raw-live/", "audio-outbox/"],
+      "holds": ["source_audio"],
+      "ceiling": {"soft_delete_seconds_max": 0, "versioning": true,
+                  "retain_until_user_deletes": ["record-wal/", "raw-live/", "audio-outbox/"],
+                  "source": ["erasure_immediate", "user_controlled_voice"]}
     },
     "speech-profiles": {
       "env": "BUCKET_SPEECH_PROFILES",

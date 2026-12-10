@@ -22,6 +22,8 @@ from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
+from config.listen_background_stt import enabled as background_stt_enabled, selected as background_stt_selected
+from routers.listen.background_stt import BackgroundSTT, redial_suppressed
 from routers.listen.preview_custody import claim_preview_batch_custody, archive_preview_frame
 from config.server_batch import suppress_live as server_batch_suppresses_live
 from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provider_stream
@@ -31,10 +33,8 @@ from routers.listen.batch_preview import capture_batch_preview
 from routers.listen.local_preview import (
     admit_local_preview,
     batch_only_live_path,
-    learn_transport_rule,
     note_deferred_stream_closed,
     record_cloud_live_saved_seconds,
-    renewal_session_mode,
     rescind_local_preview,
     restore_non_preview_path,
 )
@@ -156,7 +156,6 @@ from routers.listen.stt_callbacks import attach_legacy_capture_window, build_stt
 from utils.stt.speaker_identity import SpeakerProviderEpoch
 from utils.stt.speech_clock import SpeechClock
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate, VAD_GATE_MODE, is_gate_enabled
-from utils.stt import edge_shadow
 from utils.transcribe_decisions import (
     TARGET_SAMPLE_RATE,
     custom_stt_clock_origin,
@@ -170,6 +169,7 @@ from utils.transcribe_decisions import (
 )
 from utils.log_sanitizer import sanitize
 from utils.listen_audio import ChannelConfig, mix_n_channel_buffers, resample_pcm
+from utils.observability.background_transport import observe_client_report as observe_background_transport
 from utils.observability.fallback import record_fallback
 from utils.observability.listen_close import note_ws_close
 from utils.observability.listen_loop import FrameTimer
@@ -315,6 +315,15 @@ class ListenReceiver(ReplayFilterMixin):
         self.channel_configs = channel_configs
         self.channel_id_to_index = channel_id_to_index
         self.stt_socket: Any = None
+        self.background_stt = (
+            BackgroundSTT(self)
+            if background_stt_enabled()
+            and not getattr(host, 'use_custom_stt', False)
+            and not getattr(host, 'is_multi_channel', False)
+            and not getattr(getattr(host, 'request', None), 'onboarding_mode', False)
+            and background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
+            else None
+        )
         # Providers whose socket already died this session; a failover must not
         # reselect one, or a dead primary would be chosen again immediately.
         self._stt_failed_providers: set[str] = set()
@@ -351,7 +360,6 @@ class ListenReceiver(ReplayFilterMixin):
         # Batch-only sockets have no transcript; this is their lifecycle's speech signal.
         self.speech_clock: Optional[SpeechClock] = None
         self._opened_at = time.time()
-        self.edge_shadow: Optional[edge_shadow.EdgeShadowMirror] = None  # D2; edge_shadow.session_mirror
         self.image_chunks: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self.last_image_chunk_cleanup = 0.0
         self.decode_failure_streak = 0
@@ -932,6 +940,9 @@ class ListenReceiver(ReplayFilterMixin):
             return
 
         self.host.state.first_audio_byte_timestamp = now
+        rollout = getattr(self.host, 'rollout_socket', None)
+        if rollout is not None:
+            rollout.first_audio()
         self.host.state.last_usage_record_timestamp = now
         record_listen_audio_outcome(
             source=getattr(self.host.request, 'source', None),
@@ -941,11 +952,6 @@ class ListenReceiver(ReplayFilterMixin):
         start_transcription = getattr(self.host, 'start_live_transcription', None)
         if callable(start_transcription):
             start_transcription()
-
-    def edge_shadow_tap(self) -> Any:
-        """A tap for a newly built VAD gate when the session is mirrored (D2), else None."""
-        mirror = edge_shadow.session_mirror(self)
-        return mirror.tap() if mirror is not None else None
 
     def initialize_decoders(self) -> None:
         request = self.host.request
@@ -1010,6 +1016,9 @@ class ListenReceiver(ReplayFilterMixin):
     ) -> Any:
         if batch_only_live_path(self.host):
             return None  # Includes failover, reconnect and idle-reopen callers.
+        rollout = getattr(self.host, 'rollout_socket', None)
+        if rollout is not None:
+            rollout.dispatch = 'attempted'
         if managed_chain_enabled(self.host):
             from utils.stt.live_session import LiveChainSession
 
@@ -1021,6 +1030,8 @@ class ListenReceiver(ReplayFilterMixin):
                 sample_rate, epoch=epoch, same_provider=same_provider, replay_start_sample=replay_start_sample
             )
         keywords = self.host.vocabulary[:100] if self.host.vocabulary else []
+        background_stt = getattr(self, 'background_stt', None)
+        close_on_cancel = background_stt is not None and background_stt.paused
         if self.host.stt_service == STTService.parakeet:
             socket, actual_service = await connect_stt_socket_with_fallback(
                 use_config=False,
@@ -1039,6 +1050,7 @@ class ListenReceiver(ReplayFilterMixin):
                     sample_rate,
                     self.host.stt_language,
                 ),
+                close_on_cancel=close_on_cancel,
             )
             self.host.stt_service = actual_service
             if actual_service == STTService.modulate:
@@ -1056,7 +1068,6 @@ class ListenReceiver(ReplayFilterMixin):
                     self.host.stt_language,
                     profile=self.host.language_profile,
                     idle_budget=self.soniox_idle_budget,
-                    uid=self.host.request.uid,
                 )
             # Soniox identifies language itself, so no language gate on the fallbacks;
             # they inherit the same chain a Modulate primary uses.
@@ -1082,7 +1093,6 @@ class ListenReceiver(ReplayFilterMixin):
                     self.host.stt_language,
                     profile=self.host.language_profile,
                     idle_budget=self.soniox_idle_budget,
-                    uid=self.host.request.uid,
                 ),
                 connect_modulate=(
                     (
@@ -1096,6 +1106,7 @@ class ListenReceiver(ReplayFilterMixin):
                     else None
                 ),
                 connect_deepgram=connect_deepgram_from_soniox if dg_fallback_model else None,
+                close_on_cancel=close_on_cancel,
             )
             self.host.stt_service = actual_service
             if actual_service == STTService.modulate:
@@ -1142,6 +1153,7 @@ class ListenReceiver(ReplayFilterMixin):
                 connect_parakeet=(
                     connect_parakeet_fallback if parakeet_is_configured_fallback(self.host.stt_language) else None
                 ),
+                close_on_cancel=close_on_cancel,
             )
             self.host.stt_service = actual_service
             if actual_service == STTService.deepgram:
@@ -1192,6 +1204,7 @@ class ListenReceiver(ReplayFilterMixin):
                 connect_parakeet=(
                     connect_parakeet if parakeet_is_configured_fallback(self.host.stt_language) else None
                 ),
+                close_on_cancel=close_on_cancel,
             )
             self.host.stt_service = actual_service
             if actual_service == STTService.modulate:
@@ -1202,6 +1215,8 @@ class ListenReceiver(ReplayFilterMixin):
         raise RuntimeError(f'Unsupported serving STT provider {self.host.stt_service!r}')
 
     async def _drain_stt_sockets(self) -> None:
+        if (background_stt := getattr(self, 'background_stt', None)) is not None:
+            await background_stt.stop()
         if (watched := getattr(self, 'watched_stream', None)) is not None:
             await watched.shutdown()
         self._resilient_closing = True
@@ -1304,10 +1319,14 @@ class ListenReceiver(ReplayFilterMixin):
         ).inc()
 
     async def initialize_stt(self) -> bool:
+        if redial_suppressed(self):
+            return True
         lock = getattr(self, '_cap_init_lock', None)
         if getattr(self, 'cap_admission', None) is None or lock is None:
             return await ListenReceiver._initialize_stt(self)
         async with lock:
+            if redial_suppressed(self):
+                return True
             if not self.cap_paused and (self.stt_socket is not None or any(self.stt_sockets_multi)):
                 return True
             return await ListenReceiver._initialize_stt(self)
@@ -1318,7 +1337,6 @@ class ListenReceiver(ReplayFilterMixin):
             attach_watched_stream(self)
 
             return True
-        await learn_transport_rule(self.host)
         self.host.server_batch_only = server_batch_suppresses_live(self.host)
         self.host.server_batch_initialized = True
         if self.host.server_batch_only:
@@ -1398,28 +1416,8 @@ class ListenReceiver(ReplayFilterMixin):
                     record_live_connection(self.host, self._serving_provider())
                 self.cap_paused = False
                 return True
-            if not managed_chain_enabled(self.host) and should_initialize_vad_gate(
-                override=request.vad_gate_override, global_gate_enabled=is_gate_enabled()
-            ):
-                try:
-                    self.vad_gate = VADStreamingGate(
-                        sample_rate=request.sample_rate,
-                        channels=1,
-                        mode=vad_gate_mode(override=request.vad_gate_override, default_mode=VAD_GATE_MODE),
-                        uid=request.uid,
-                        session_id=self.host.session_id,
-                    )
-                except Exception:
-                    logger.exception('VAD gate initialization failed; continuing without it')
-                edge_shadow.attach_tap(self.vad_gate, self)
-
-            parakeet_callback, modulate_callback, epoch = self._build_stt_callbacks()
-            raw = await self._create_stt_socket(
-                parakeet_callback,
-                request.sample_rate,
-                modulate_callback=modulate_callback,
-                epoch=epoch,
-            )
+            ListenReceiver._initialize_stt_vad_gate(self)
+            raw, epoch = await ListenReceiver._dial_single_stt(self)
             if raw is None:
                 await self._drain_stt_sockets()
                 await terminate_live_stt_session(
@@ -1430,19 +1428,9 @@ class ListenReceiver(ReplayFilterMixin):
                     platform=self.host.client_device_context.platform,
                 )
                 return False
-            if self.recovery is not None:
-                self.recovery.mark_attempted(self._attempted_identity(raw, self.host.stt_service))
-            if epoch is not None:
-                epoch.provider_label = audio_timeline_provider_label(getattr(self.host.stt_service, 'value', None))
-            self.stt_socket = self._wrap_legacy_stt_socket(raw, epoch)
-            self._record_selected_epoch(epoch, self.stt_socket)
-            record_live_connection(self.host, self._serving_provider())
-            # Retained so a mid-session failover can rebuild the socket against the
-            # next provider without re-deriving the callbacks or the gate.
-            self._stt_rebuild = (self._build_stt_callbacks, request.sample_rate)
+            ListenReceiver._adopt_single_stt(self, raw, epoch)
             self._stt_death_monitor_task = self.host.spawn(self._monitor_stt_death(), name='stt_death_monitor')
             self.cap_paused = False
-
             return True
         except ProviderChainUnavailable as error:
             if admission is not None and admission.funded_paused is True:
@@ -1469,6 +1457,42 @@ class ListenReceiver(ReplayFilterMixin):
                 platform=self.host.client_device_context.platform,
             )
             return False
+
+    async def _dial_single_stt(self) -> tuple[Any, Optional[ProviderEpochTranslator]]:
+        parakeet_callback, modulate_callback, epoch = self._build_stt_callbacks()
+        raw = await self._create_stt_socket(
+            parakeet_callback,
+            self.host.request.sample_rate,
+            modulate_callback=modulate_callback,
+            epoch=epoch,
+        )
+        return raw, epoch
+
+    def _initialize_stt_vad_gate(self) -> None:
+        request = self.host.request
+        if not managed_chain_enabled(self.host) and should_initialize_vad_gate(
+            override=request.vad_gate_override, global_gate_enabled=is_gate_enabled()
+        ):
+            try:
+                self.vad_gate = VADStreamingGate(
+                    sample_rate=request.sample_rate,
+                    channels=1,
+                    mode=vad_gate_mode(override=request.vad_gate_override, default_mode=VAD_GATE_MODE),
+                    uid=request.uid,
+                    session_id=self.host.session_id,
+                )
+            except Exception:
+                logger.exception('VAD gate initialization failed; continuing without it')
+
+    def _adopt_single_stt(self, raw: Any, epoch: Optional[ProviderEpochTranslator]) -> None:
+        if self.recovery is not None:
+            self.recovery.mark_attempted(self._attempted_identity(raw, self.host.stt_service))
+        if epoch is not None:
+            epoch.provider_label = audio_timeline_provider_label(getattr(self.host.stt_service, 'value', None))
+        self.stt_socket = self._wrap_legacy_stt_socket(raw, epoch)
+        self._record_selected_epoch(epoch, self.stt_socket)
+        record_live_connection(self.host, self._serving_provider())
+        self._stt_rebuild = (self._build_stt_callbacks, self.host.request.sample_rate)
 
     async def _switch_live_demand(self, lane: str) -> bool:
         if getattr(self, 'cloud_live_suppressed', False):
@@ -1520,6 +1544,8 @@ class ListenReceiver(ReplayFilterMixin):
 
     async def _failover_stt_socket(self) -> bool:
         """Serialize monitor/send-path failover so only one replacement is adopted."""
+        if redial_suppressed(self):
+            return True  # Planned retirement is handled without a provider failure.
         if getattr(self, 'recovery', None) is None:
             origin_token = current_transport_origin.set('replacement')
             try:
@@ -1527,6 +1553,8 @@ class ListenReceiver(ReplayFilterMixin):
             finally:
                 current_transport_origin.reset(origin_token)
         async with self._stt_failover_lock:
+            if redial_suppressed(self):
+                return True
             if self.recovery.state in (RecoveryState.exhausted, RecoveryState.client_leaving):
                 return False
             # Owner teardown blocks recovery. Managed transport cleanup also
@@ -1847,7 +1875,7 @@ class ListenReceiver(ReplayFilterMixin):
             except ProviderChainUnavailable as error:
                 if managed_chain_enabled(self.host):
                     self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
-                hop.note_failure(None)
+                hop.note_never_dialed()
                 await terminate_live_stt_backoff(
                     self.host.request.websocket,
                     self.host.state,
@@ -1869,7 +1897,7 @@ class ListenReceiver(ReplayFilterMixin):
                 if managed_chain_enabled(self.host):
                     self.host.stt_service, self.host.stt_language, self.host.stt_model = previous_selection
                 logger.error('STT failover chain exhausted (%s)', error)
-                hop.note_failure(None)
+                hop.note_never_dialed()
                 settle_terminal_socket(self.stt_socket, self._serving_provider(), 'connection_lost')
                 self.recovery.exhaust()
                 return False
@@ -2105,6 +2133,10 @@ class ListenReceiver(ReplayFilterMixin):
         if hold is not None and hold.paused:
             await hold.flush(force=True)
             await hold.notice(paused=False)
+        if (background_stt := getattr(self, 'background_stt', None)) is not None:
+            background_stt.kick()
+            if background_stt.handle_paused_flush(buffer):
+                return
         if getattr(self, 'recovery', None) is None:
             return await legacy_recovery.flush_stt_buffer(self, buffer, force=force)
         request = self.host.request
@@ -2174,6 +2206,8 @@ class ListenReceiver(ReplayFilterMixin):
         # may be a VAD-gated silence away. `_failover_stt_socket` enforces
         # MAX_RECOVERY_TARGETS, so the bound here is a backstop, not the limit.
         for _ in range(MAX_RECOVERY_TARGETS + 2):
+            if background_stt is not None and background_stt.handle_paused_flush(buffer):
+                return
             socket_dead = self.stt_socket is not None and live_stt_socket_is_dead(self.stt_socket)
             decision = decide_stt_buffer_flush(
                 buffer_len=len(buffer),
@@ -2240,6 +2274,8 @@ class ListenReceiver(ReplayFilterMixin):
                 self._stt_buffer_start_sample = None
                 return
             if self.host.state.stt_terminal_failure:
+                return
+            if background_stt is not None and background_stt.handle_paused_flush(buffer):
                 return
 
     async def _recover_ingested_audio(self) -> None:
@@ -2442,6 +2478,8 @@ class ListenReceiver(ReplayFilterMixin):
                 attach_watched_stream(self)
         elif kind == 'speaker_assigned':
             await self._handle_speaker_assigned(payload)
+        elif kind == 'background_socket_health':
+            observe_background_transport(self, payload)
         elif kind == 'client_state':
             from config.demand_processing import enabled as demand_enabled, surface_reporting_enabled
 
@@ -2470,12 +2508,13 @@ class ListenReceiver(ReplayFilterMixin):
                         status='mobile_batch_admission',
                         mobile_standard_batch=self.host.mobile_standard_batch,
                         local_preview=True if getattr(self.host, 'local_preview_batch', False) else None,
-                        server_batch_only=renewal_session_mode(self.host),
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )
             if not self.host.state.realtime_demand.observe(payload):
                 logger.debug('Ignored malformed or over-budget client_state')
+            elif (background_stt := getattr(self, 'background_stt', None)) is not None:
+                background_stt.kick()
             config = resolve_ondemand_config()
             if config.gate_enabled:
                 if self.translation_demand.observe(payload):
@@ -2628,7 +2667,6 @@ class ListenReceiver(ReplayFilterMixin):
             else None
         )
         frame_timer = FrameTimer(request.codec, multi_channel=self.host.is_multi_channel)
-        shadow = None if getattr(self.host, 'server_batch_only', False) is True else edge_shadow.session_mirror(self)
         try:
             while self.host.state.active:
                 frame_timer.stop()
@@ -2751,8 +2789,6 @@ class ListenReceiver(ReplayFilterMixin):
                             # Ring, STT and pusher share exact capture samples. The
                             # opcode-101 projection is v2-only; flag-off wire stays unchanged.
                             start_sample, end_sample, _ = self.capture_timeline.accept(decoded, now, time.monotonic())
-                            if shadow is not None:  # D2 edge shadow copy, fire-and-forget
-                                shadow.frame(start_sample, end_sample - start_sample, data)
                             if not self.host.use_custom_stt and self.recovery_enabled:
                                 self._live_birth.note(start_sample, end_sample)
                             source_map = self.host.state.source_position_map
@@ -2852,9 +2888,9 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         finally:
             frame_timer.stop()
-            if shadow is not None:
-                shadow.close()
             self.client_closing = True
+            if (background_stt := getattr(self, 'background_stt', None)) is not None:
+                background_stt.cancel()
             self._receiving = False
             for socket in self.stt_sockets_multi if self.host.is_multi_channel else [self.stt_socket]:
                 if isinstance(socket, ReplayTailSocket):
@@ -3062,6 +3098,8 @@ class ListenReceiver(ReplayFilterMixin):
             buffer.clear()
 
     def finish(self) -> None:
+        if (background_stt := getattr(self, 'background_stt', None)) is not None:
+            background_stt.cancel()
         if (watched := getattr(self, 'watched_stream', None)) is not None:
             watched.close()
         if self.recovery is not None:

@@ -9,13 +9,13 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 """
 
 from utils import funded_processing
+from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-import random
 import re
 import sys
 import uuid
@@ -100,7 +100,8 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import l1_admission
+from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
+from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum
@@ -184,6 +185,7 @@ from utils.conversations.owner_attribution import (
 )
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
+from utils.memory import memory_service as _memory_service_module
 from utils.memory.memory_service import MemoryService
 from utils.memory.decision_path_telemetry import (
     classify_model_about,
@@ -473,7 +475,7 @@ def _get_structured_steps(
         )
         if minimum is not None:
             decision = call_from_segments_enrichment(
-                short_clip_relevance, uid, conversation, trigger, _calendar_overlap_retains_conversation
+                short_clip_relevance, uid, conversation, trigger, calendar_overlap_retains_conversation
             )
             if relevance_observer is not None:
                 relevance_observer(decision)
@@ -639,7 +641,7 @@ def _get_structured_steps(
                 trusted_wake_word=has_wake_word_marker,
                 model_discards=None,
                 occasion_retains=occasion_reason,
-                calendar_retains=lambda: _calendar_overlap_retains_conversation(
+                calendar_retains=lambda: calendar_overlap_retains_conversation(
                     uid, main_conv.started_at, main_conv.finished_at
                 ),
             )
@@ -702,7 +704,7 @@ def _get_structured_steps(
             trusted_wake_word=has_wake_word_marker,
             model_discards=None if live_recap else model_discards,
             occasion_retains=occasion_reason,
-            calendar_retains=lambda: _calendar_overlap_retains_conversation(
+            calendar_retains=lambda: calendar_overlap_retains_conversation(
                 uid, main_conv.started_at, main_conv.finished_at
             ),
             neighbor=lambda: adjacent_conversation(uid, main_conv, conversation_id),
@@ -721,7 +723,9 @@ def _get_structured_steps(
                 main_conv.finished_at,
             )
         if decision.discard:
-            return Structured(emoji=random.choice(['🧠', '🎉'])), True
+            from models.conversation_emoji import relevance_discard_emoji
+
+            return Structured(emoji=relevance_discard_emoji()), True
 
         yield
         require_request_budget()
@@ -808,16 +812,18 @@ def _get_structured_steps(
                 screen_frame_count=screen_frame_count,
                 open_loop_out=open_loop_out,
                 **notes_agent_inputs(main_conv, desktop_capture),
+                **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
-            if async_notes:
-                structured = yield from llm_input_dedupe.notes_steps(
-                    uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
-                )
-            else:
-                structured = llm_input_dedupe.notes(
-                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
-                )
+            with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
+                if async_notes:
+                    structured = yield from llm_input_dedupe.notes_steps(
+                        uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
+                    )
+                else:
+                    structured = llm_input_dedupe.notes(
+                        uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                    )
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -830,7 +836,7 @@ def _get_structured_steps(
     ):
         raise
     except Exception as e:
-        if funded_processing.enabled(uid, 'batch') and _is_funded_budget_denial(e):
+        if funded_processing.enabled(uid, 'batch') and funded_processing.is_budget_denial(e):
             raise
         raise conversation_processing_http_exception(e) from e
 
@@ -848,6 +854,7 @@ def _get_conversation_obj(
     relevance_discarded: Optional[bool] = None,
     user_kept: bool = False,
 ) -> Conversation:
+    proposed_title = structured.title if relevance_discarded is False else ''
     if relevance_discarded is False:
         cleaned = clean_structured(structured.model_dump())
         if not valid_title(structured.title):
@@ -880,6 +887,7 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
+    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -1767,6 +1775,12 @@ def _extract_memories_canonical(
     from utils.conversations import llm_input_dedupe
 
     l1_digest = None
+    memory_gate = quality_levers.MemoryGate(
+        uid,
+        conversation.id,
+        db_client,
+        canonical_reader=getattr(_memory_service_module, 'iter_authoritative_product_memory_items_newest_first', None),
+    )
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
@@ -1817,6 +1831,7 @@ def _extract_memories_canonical(
                         'content_date': content_date,
                         'known_spellings': known_spellings,
                         'profile': external_kwargs,
+                        **({'memory_hygiene': True} if memory_gate.enabled else {}),
                     },
                     db_client=db_client,
                 )
@@ -1883,6 +1898,7 @@ def _extract_memories_canonical(
                     'language': language,
                     'content_date': content_date,
                     'rejected_examples': rejected_examples,
+                    **({'memory_hygiene': True} if memory_gate.enabled else {}),
                 },
                 db_client=db_client,
             )
@@ -2039,8 +2055,13 @@ def _extract_memories_canonical(
     ) in capture_candidates:
         norm = ' '.join((memory.content or '').lower().split())
         candidate_subject_entity_id = memory.subject_entity_id if has_candidate_subject else subject_entity_id
+        candidate_attribution = memory.subject_attribution if has_candidate_subject else subject_attribution
         proposition_key = (norm, candidate_subject_entity_id or "")
-        if not norm or proposition_key in seen_norm:
+        if (
+            not norm
+            or proposition_key in seen_norm
+            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+        ):
             continue
         seen_norm.add(proposition_key)
         if len(parsed_memories) >= MAX_WORKING_OBSERVATION_ITEMS:
@@ -2059,7 +2080,7 @@ def _extract_memories_canonical(
             extractor_version="v1",
             source_captured_at=source_captured_at,
             subject_entity_id=candidate_subject_entity_id,
-            subject_attribution=memory.subject_attribution if has_candidate_subject else subject_attribution,
+            subject_attribution=candidate_attribution,
             client_device_id=getattr(conversation, "client_device_id", None),
         )
         memory_db_obj.is_locked = is_locked
@@ -2348,14 +2369,40 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
         submit_with_context(postprocess_executor, _run_auto_sync)
 
 
-def apply_settled_enrichment(uid: str, conversation: Conversation) -> None:
-    """Apply invisible effects using the same canonical and capture-policy writers."""
-    extract_memories(uid, conversation)
-    person_ids = list(set(conversation.get_person_ids()))
-    people = Person.deserialize_many_safe(users_db.get_people_by_ids(uid, person_ids)) if person_ids else []
+def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
+    person_ids = conversation.get_person_ids()
+    return Person.deserialize_many_safe(users_db.get_people_by_ids(uid, list(set(person_ids)))) if person_ids else []
+
+
+def apply_settled_enrichment(
+    uid: str,
+    conversation: Conversation,
+    *,
+    include_vector: bool = True,
+    people: Sequence[Person] | None = None,
+    effect_source: ConversationEffectSource | None = None,
+) -> None:
+    """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
+    if effect_source is None:
+        extract_memories(uid, conversation)
+    else:
+        extract_memories(uid, conversation, effect_source=effect_source)
+    if people is None:
+        people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
-    if save_structured_vector(uid, conversation) is False:
+    if include_vector and save_structured_vector(uid, conversation) is False:
         raise RuntimeError('conversation vector is not ready')
+
+
+def apply_eager_sync_enrichment(
+    uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource
+) -> None:
+    """Generate the ordinary sync effects for a revision reserved by workerd."""
+    people = _conversation_people(uid, conversation)
+    trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
+    apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
+    update_goal_progress(uid, conversation)
+    ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
 def _save_action_items(
@@ -2578,7 +2625,7 @@ def _store_deferred_conversation(
         conversation,
         trigger,
         user_kept,
-        lambda: _calendar_overlap_retains_conversation(
+        lambda: calendar_overlap_retains_conversation(
             uid, getattr(conversation, 'started_at', None), getattr(conversation, 'finished_at', None)
         ),
     )
@@ -2651,7 +2698,7 @@ def _normal_persist_payload(conversation: Conversation, *, clear_terminal_marker
     return clear_summary_retryable(strip_client_processing(payload))
 
 
-def _calendar_overlap_retains_conversation(
+def calendar_overlap_retains_conversation(
     uid: str, started_at: Optional[datetime], finished_at: Optional[datetime]
 ) -> bool:
     """Whether a non-declined calendar meeting overlaps [started_at, finished_at].
@@ -2799,15 +2846,6 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     return context
 
 
-def _is_funded_budget_denial(error):
-    return (
-        isinstance(error, HTTPException)
-        and error.status_code == 402
-        and isinstance(error.detail, dict)
-        and error.detail.get('error') == 'usage_budget_exhausted'
-    )
-
-
 def _preserve_capture_steps(function):
     @wraps(function)
     def preserve_capture(uid, language_code, conversation, *args, **kwargs):
@@ -2819,7 +2857,7 @@ def _preserve_capture_steps(function):
         try:
             return (yield from function(uid, language_code, conversation, *args, **kwargs))
         except HTTPException as error:
-            if not _is_funded_budget_denial(error):
+            if not funded_processing.is_budget_denial(error):
                 raise
             raw = (
                 _is_ingress_create(captured)
@@ -2875,6 +2913,7 @@ def _process_conversation_steps(
     recovery_final_attempt: bool = True,
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
+    idle_first_open_at: datetime | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -2987,14 +3026,19 @@ def _process_conversation_steps(
             )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
-    if historical_minimum.short_circuits(conversation, trigger):
-        conversation.status = ConversationStatus.completed
-        payload = historical_minimum.payload(uid, cast(Conversation, conversation))
-        persisted = persist_with_fences(payload)
+    idle = historical_minimum.idle_policy(uid, conversation, trigger, idle_first_open_at)
+    if idle.automatic or historical_minimum.short_circuits(conversation, trigger):
+        persisted = True
+        if not idle.opened:
+            conversation.status = ConversationStatus.completed
+            payload = historical_minimum.payload(uid, cast(Conversation, conversation))
+            if idle.automatic:
+                historical_minimum.apply_idle_minimum(uid, cast(Conversation, conversation), payload, idle)
+            persisted = persist_with_fences(payload)
         report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         return cast(Conversation, conversation)
     is_initial_creation = _is_ingress_create(conversation)
-    if funded_processing.enabled(uid, 'batch'):
+    if not idle.exempt and funded_processing.enabled(uid, 'batch'):
         waiting = bool(getattr(conversation, 'processing_deferred', False))
         if (waiting and not backlog_authorized) or not funded_processing.processing_allowed(uid):
             if silent_backfill:
@@ -3101,11 +3145,7 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
-    person_ids = conversation.get_person_ids()
-    people: List[Person] = []
-    if person_ids:
-        people_data = call_from_segments_enrichment(users_db.get_people_by_ids, uid, list(set(person_ids)))
-        people = Person.deserialize_many_safe(people_data)
+    people = call_from_segments_enrichment(_conversation_people, uid, conversation)
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
@@ -3182,6 +3222,7 @@ def _process_conversation_steps(
         user_kept=user_kept,
     )
     _attach_client_projection(conversation, client_projection)
+    life_graph_admission.apply_at_write(conversation, trigger, user_kept=user_kept)  # ruling: R-20261026-02
     relevance = final_relevance(decisions[0] if decisions else None, discarded=conversation.discarded)
     explicit_recovery_discard = verified_recovery_discard(
         conversation.discarded, relevance.as_record() if relevance is not None else None
@@ -3570,7 +3611,9 @@ def _process_conversation_steps(
 
 @wraps(_process_conversation_steps)
 def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
-    with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(uid, conversation):
+    with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
+        uid, conversation
+    ), idle_dispatch_scope(uid, conversation):
         return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
 
 

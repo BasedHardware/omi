@@ -2,7 +2,7 @@ name: Deploy Admin Dashboard to Cloud Run
 
 on:
   push:
-    branches: ["main", "development"]
+    branches: ["development"]
     paths:
       - 'web/admin/**'
       - 'config/public-build-*.json'
@@ -103,4 +103,5 @@ jobs:
             GRAFANA_EMBED_ENABLED=${{ vars.GRAFANA_EMBED_ENABLED }}
             GRAFANA_EMBED_SIGNING_SECRET=${{ vars.GRAFANA_EMBED_SIGNING_SECRET }}
             GRAFANA_BUSINESS_TOKEN_SECRET=${{ vars.GRAFANA_BUSINESS_TOKEN_SECRET }}
+            GCP_BILLING_TABLE=${{ vars.GCP_BILLING_TABLE }}
           require_gateway_url: true

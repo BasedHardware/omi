@@ -376,7 +376,11 @@ def entries():
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
         DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
-        DriverEntry('database.conversations_v3_processing.pending_memory', base={'uid': SHAPE_UID}),
+        DriverEntry(
+            'database.conversations_v3_processing.pending_memory',
+            base={'uid': SHAPE_UID},
+            neutrals={'include_claimed': (False, 'filters live claims in Python; Firestore query shape is unchanged')},
+        ),
         # Owner-level End instants (flag end_open_conversation): single-field range reads on the cut time.
         DriverEntry('database.conversations_v3_manual_cuts.around', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         DriverEntry('database.conversations_v3_manual_cuts.load', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}),
@@ -390,6 +394,19 @@ def entries():
         # same single-field range read on the cut time as ``load``.
         DriverEntry(
             'database.conversations_v3_manual_cuts.recent_with_words', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}
+        ),
+        # The conversations around such an End, asked of the store before its conversation is written
+        # (end_open_conversation): the neighbour shape ``load`` asks for a recording, a few fields of each row.
+        DriverEntry(
+            'database.conversations_v3.overlapping',
+            base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
+        ),
+        DriverEntry('database.conversations_v3.has_stored_end', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
+        # The End request that ended a conversation (every account, measurement only): one single-field
+        # range read on the arrival, one row.
+        DriverEntry(
+            'database.conversations_v3_end_requests.first_between',
+            base={'uid': SHAPE_UID, 'low': FROZEN_NOW, 'high': FROZEN_LATER},
         ),
         DriverEntry(
             'utils.conversations.v3.service.has_pending',

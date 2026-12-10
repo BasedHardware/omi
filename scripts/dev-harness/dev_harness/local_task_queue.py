@@ -25,10 +25,6 @@ when a production snapshot is configured, else ``backend/deploy/ops/prod.yaml``.
 Each queue delivers one task at a time unless
 ``OMI_HARNESS_TASK_QUEUE_CONCURRENCY`` raises it.
 
-One backend guard is lifted, in ``_accept_backfill_deliveries``: non-prod stages
-acknowledge backfill tasks unprocessed because a dev deployment could receive
-production's; this stack owns its queue and state.
-
 Not reproduced: Cloud Tasks IAM, Google-signed tokens, system throttling after
 bursts of errors, and at-least-once duplicate delivery.
 
@@ -436,24 +432,10 @@ class _LocalFirstIdToken:
         return getattr(self._google, name)
 
 
-def _accept_backfill_deliveries(env: Mapping[str, str]) -> None:
-    """Let this stack's worker run the backfill tasks its own queue delivers.
-
-    Outside the ``prod`` stage the worker acknowledges every backfill-lane task
-    without running it (``uid_sequencer.foreign_delivery``): a dev deployment
-    used to share queue and sequencer state with production, and a task from
-    the other environment must not touch it. Here the queue, Redis and
-    Firestore emulator all belong to this harness instance, so no delivery can
-    be foreign, and leaving the guard on would admit an old upload (202) and
-    then never process it. Refused unless Firestore is the emulator.
-    """
+def _require_emulator(env: Mapping[str, str]) -> None:
+    """Refuse to install the local queue unless Firestore is the emulator."""
     if not env.get("FIRESTORE_EMULATOR_HOST", "").strip():
         raise RuntimeError("the local task queue is for emulator-backed stacks only (FIRESTORE_EMULATOR_HOST is unset)")
-    if env.get("OMI_ENV_STAGE", "").strip().lower() == "prod":
-        return  # the production stage runs backfill deliveries itself; nothing to lift
-    from utils.sync import uid_sequencer
-
-    uid_sequencer.foreign_delivery = lambda _payload: False
 
 
 # ---- one queue shared by every service of a prod-parity stack ----------
@@ -540,12 +522,12 @@ def _shared_queue(env: Mapping[str, str], *, owns_dispatch: bool) -> LocalTaskQu
 def install_client(env: Mapping[str, str] | None = None) -> LocalTaskQueue:
     """Give one service process the shared queue: it creates tasks and checks tokens, it never delivers."""
     source = os.environ if env is None else env
+    _require_emulator(source)
     import utils.cloud_tasks as production
 
     queue = _shared_queue(source, owns_dispatch=False)
     production._tasks_client = queue
     production.id_token = _LocalFirstIdToken(production.id_token, queue)
-    _accept_backfill_deliveries(source)
     print("harness_task_queue event=client_installed", flush=True)
     return queue
 

@@ -31,6 +31,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -53,6 +54,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 
 /// A provider for every type a registered page reads, so any page pumps without a
 /// ProviderNotFoundException. A scenario seeds state by passing its own provider of the same type.
@@ -160,6 +162,11 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get isConnected => connected;
   @override
+  bool get supportsInteractiveTutorial =>
+      connectedDevice?.type == DeviceType.omi &&
+      DeviceUtils.isOmiCv1(modelNumber: device?.modelNumber, deviceName: device?.name);
+
+  @override
   BtDevice? get connectedDevice => connected ? device : null;
   @override
   BtDevice? get pairedDevice => device;
@@ -175,6 +182,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get batteryReadingStuck => false;
+  @override
+  BatteryHideReason? get batteryHideReason => null;
   @override
   int get settingsBatteryLevel => batteryLevel;
   @override
@@ -249,8 +258,6 @@ class InertSyncProvider extends ChangeNotifier with WalDerivedSyncViews implemen
   List<Wal> get displaySortedWals => const [];
   @override
   bool get isRateLimited => false;
-  @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
   @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: false);

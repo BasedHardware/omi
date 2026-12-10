@@ -170,6 +170,23 @@ rate_cards:
     cache_write_micro_usd_per_million: 2500000
     cache_write_1h_micro_usd_per_million: 4000000
 
+  # Anthropic first-party rates for Claude Haiku 5.5.
+  # https://platform.claude.com/docs/en/about-claude/pricing
+  - rate_card_id: anthropic.claude-haiku-5-5.2026-12-08
+    provider: anthropic
+    model: claude-haiku-5-5
+    input_micro_usd_per_million: 100000
+    cached_input_micro_usd_per_million: 10000
+    output_micro_usd_per_million: 500000
+    cache_write_micro_usd_per_million: 125000
+    cache_write_1h_micro_usd_per_million: 200000
+    long_context_threshold_tokens: 100000
+    long_context_input_micro_usd_per_million: 500000
+    long_context_cached_input_micro_usd_per_million: 50000
+    long_context_output_micro_usd_per_million: 2500000
+    long_context_cache_write_micro_usd_per_million: 625000
+    long_context_cache_write_1h_micro_usd_per_million: 1000000
+
 # OpenAI's image-generation output rates in micro-USD per image. Prompt input
 # tokens are not reported by the image endpoint, so the accounting event marks
 # that exclusion explicitly in its cost_basis.

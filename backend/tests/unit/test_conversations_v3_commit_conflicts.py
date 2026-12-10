@@ -102,7 +102,7 @@ async def test_live_capture_race_answers_the_task_and_wakes_the_owner_next_minut
     before = datetime.now(timezone.utc)
     assert await service.reconcile('u') == 'raced'
     # One coalesced named wake for a later minute than the executing task's, never a 500 retry.
-    assert len(wakes) == 1 and wakes[0][0] == 'u' and wakes[0][2] == {}
+    assert len(wakes) == 1 and wakes[0][0] == 'u' and wakes[0][2] == {'source': 'self_race'}
     assert int(wakes[0][1].timestamp()) // 60 > int(before.timestamp()) // 60
     assert wakes[0][1] - before <= service.RACE_RETRY + timedelta(seconds=5)
     assert service.metrics.RACES.labels(reason)._value.get() == raced + 1

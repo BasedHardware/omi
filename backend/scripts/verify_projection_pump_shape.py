@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 SERVICE = 'backend-projection-pump'
+DARK_MIN_INSTANCES = '0'
 FIXED_INSTANCES = '4'
 TIMEOUT_SECONDS = 3600
 CONCURRENCY = 80
@@ -103,13 +104,24 @@ def evaluate(
             errors.append(f'{role} must have no members, found {sorted(members)}')
     if template_metadata.get('name') != revision:
         errors.append(f'template revision is not {revision}')
-    for key in ('autoscaling.knative.dev/minScale', 'autoscaling.knative.dev/maxScale'):
-        if str(template_annotations.get(key, '')) != FIXED_INSTANCES:
-            errors.append(f'{key} must be {FIXED_INSTANCES}')
+    expected_min = (
+        FIXED_INSTANCES if manifest_env.get('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED') == 'true' else DARK_MIN_INSTANCES
+    )
+    expected_bounds = {
+        'autoscaling.knative.dev/minScale': expected_min,
+        'autoscaling.knative.dev/maxScale': FIXED_INSTANCES,
+    }
+    for key, expected in expected_bounds.items():
+        if str(template_annotations.get(key, '')) != expected:
+            errors.append(f'{key} must be {expected}')
     # A service-level bound (config-train) overrides the template; it may be absent or equal.
-    for key in ('run.googleapis.com/minScale', 'run.googleapis.com/maxScale'):
-        if key in annotations and str(annotations[key]) != FIXED_INSTANCES:
-            errors.append(f'service-level {key} must be absent or {FIXED_INSTANCES}')
+    service_bounds = {
+        'run.googleapis.com/minScale': expected_min,
+        'run.googleapis.com/maxScale': FIXED_INSTANCES,
+    }
+    for key, expected in service_bounds.items():
+        if key in annotations and str(annotations[key]) != expected:
+            errors.append(f'service-level {key} must be absent or {expected}')
     if annotations.get('run.googleapis.com/scalingMode', 'automatic') != 'automatic':
         errors.append('service scaling mode must be automatic with fixed bounds')
     if str(template_annotations.get('run.googleapis.com/cpu-throttling', '')).lower() != 'false':
@@ -144,20 +156,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--revision', required=True)
     parser.add_argument('--expected-env-state', type=Path, required=True)
     args = parser.parse_args(argv)
+    manifest_env: Mapping[str, str] = {}
     try:
+        manifest_env = expected_env(json.loads(args.expected_env_state.read_text(encoding='utf-8')))
         errors = evaluate(
             json.loads(args.service.read_text(encoding='utf-8')),
             json.loads(args.iam_policy.read_text(encoding='utf-8')),
             revision=args.revision,
-            manifest_env=expected_env(json.loads(args.expected_env_state.read_text(encoding='utf-8'))),
+            manifest_env=manifest_env,
         )
     except (OSError, ValueError) as error:
         errors = [str(error)]
     for error in errors:
         print(f'ERROR [{SERVICE}]: {error}', file=sys.stderr)
     if not errors:
+        active = manifest_env.get('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED') == 'true'
+        expected_min = FIXED_INSTANCES if active else DARK_MIN_INSTANCES
+        contract = 'active' if active else 'dark'
         print(
-            f'{SERVICE}: internal ingress, no public invoker, fixed {FIXED_INSTANCES}/{FIXED_INSTANCES}, pump role, dark contract'
+            f'{SERVICE}: internal ingress, no public invoker, scale {expected_min}/{FIXED_INSTANCES}, pump role, {contract} contract'
         )
     return 1 if errors else 0
 

@@ -43,6 +43,7 @@ int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame);
 struct bt_conn *get_current_connection();
 
 struct bt_conn *get_current_connection_ref(void);
+void transport_set_bulk_sync(struct bt_conn *conn, bool active);
 bool transport_audio_streaming(struct bt_conn *conn);
 
 /**

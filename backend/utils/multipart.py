@@ -5,9 +5,12 @@ from typing import Any, TypeVar, cast
 from fastapi import HTTPException, Request
 from fastapi.routing import APIRoute
 from python_multipart.exceptions import MultipartParseError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.datastructures import FormData
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
+
+from utils.sync import capture_receipt_telemetry as receipt_telemetry
 
 MULTIPART_MAX_PART_SIZE_ATTR = '_multipart_max_part_size'
 MULTIPART_LIMITS_ATTR = '_multipart_limits'
@@ -107,7 +110,19 @@ class MultipartMaxPartSizeRoute(APIRoute):
                     return JSONResponse(
                         status_code=400, content={'code': code, 'detail': 'Invalid sync multipart upload'}
                     )
-            return await original_route_handler(request)
+            try:
+                response = await original_route_handler(request)
+            except StarletteHTTPException as error:
+                # The capture-receipts route is the one path whose final 503s are
+                # reconciled against Cloud Run request logs. Wrapping here sees
+                # dependency exits (the coverage limiter, auth, the stage gate)
+                # as well as the handler's own answer. Other paths pass through.
+                if self.path == receipt_telemetry.ROUTE and error.status_code == 503:
+                    receipt_telemetry.record_final_503(error)
+                raise
+            if self.path == receipt_telemetry.ROUTE and getattr(response, 'status_code', None) == 503:
+                receipt_telemetry.record_final_503(response)
+            return response
 
         return custom_route_handler
 

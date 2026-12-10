@@ -14,6 +14,8 @@ enum MobileBatchHoldState {
   final Duration limit;
 }
 
+typedef MobileBatchRelease = ({MobileBatchHoldState state, int releasedAtMs, int? overlapAtMs});
+
 /// A fresh process has no holds, so journal recovery can upload immediately.
 class MobileBatchUploadHold {
   MobileBatchUploadHold({
@@ -21,10 +23,12 @@ class MobileBatchUploadHold {
     required void Function() wake,
     DateTime Function()? now,
     Future<void> Function()? refreshFlags,
+    bool Function()? transferInFlight,
     bool foreground = true,
   })  : _wake = wake,
         _now = now ?? DateTime.now,
         _refreshFlags = refreshFlags,
+        _transferInFlight = transferInFlight,
         _foreground = foreground;
 
   static const _flagTick = Duration(seconds: 15);
@@ -34,8 +38,9 @@ class MobileBatchUploadHold {
   final void Function() _wake;
   final DateTime Function() _now;
   final Future<void> Function()? _refreshFlags;
+  final bool Function()? _transferInFlight;
   final _pending = <String, _HeldWal>{};
-  var _released = Expando<MobileBatchHoldState>();
+  var _released = Expando<MobileBatchRelease>();
   bool _foreground;
   bool _preview = false;
   bool _disposed = false;
@@ -65,7 +70,15 @@ class MobileBatchUploadHold {
       tick();
       return true;
     }
-    if (_released[wal] == null) return false;
+    final release = _released[wal];
+    if (release == null) return false;
+    if (_transferInFlight?.call() == true) {
+      _released[wal] = (
+        state: release.state,
+        releasedAtMs: release.releasedAtMs,
+        overlapAtMs: _now().millisecondsSinceEpoch,
+      );
+    }
     // A foreground or end signal arrived while the index write was in flight.
     _wake();
     return true;
@@ -81,8 +94,10 @@ class MobileBatchUploadHold {
   String label(Wal wal) {
     if (!enabled()) return 'none';
     if (_pending.containsKey(wal.id)) return _state.header;
-    return _released[wal]?.header ?? indexedLabel(wal);
+    return _released[wal]?.state.header ?? indexedLabel(wal);
   }
+
+  MobileBatchRelease? releaseFor(Wal wal) => _released[wal];
 
   static String indexedLabel(Wal wal) {
     final state = wal.mobileBatchHold?.state;
@@ -118,10 +133,17 @@ class MobileBatchUploadHold {
   }
 
   void _release(List<_HeldWal> entries, MobileBatchHoldState state) {
+    if (entries.isEmpty) return;
+    final releasedAtMs = _now().millisecondsSinceEpoch;
+    final overlaps = _transferInFlight?.call() == true;
     var readyToUpload = false;
     for (final entry in entries) {
       _pending.remove(entry.wal.id);
-      _released[entry.wal] = state;
+      _released[entry.wal] = (
+        state: state,
+        releasedAtMs: releasedAtMs,
+        overlapAtMs: overlaps && entry.published ? releasedAtMs : null,
+      );
       readyToUpload |= entry.published;
     }
     if (readyToUpload) _wake();
@@ -171,7 +193,7 @@ class MobileBatchUploadHold {
     _timer?.cancel();
     _timer = null;
     _pending.clear();
-    _released = Expando<MobileBatchHoldState>();
+    _released = Expando<MobileBatchRelease>();
     _lastFlagRefresh = null;
   }
 

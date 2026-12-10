@@ -73,7 +73,28 @@ def test_shadow_and_percent_stay_mutually_exclusive(env, percent, fence):
     )
     if fence:
         env(RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED=fence)
-    assert {mode(uid, EPOCH + 60) for uid in UIDS} == {('off', None)}
+    for now in (EPOCH - 1, EPOCH + 60, END):
+        assert {mode(uid, now) for uid in UIDS} == {('off', None)}
+
+
+@pytest.mark.parametrize('percent', (0, 1, 10, 50, 100, 5))
+@pytest.mark.parametrize('fence', ('false', 'true'))
+def test_expired_shadow_epoch_leaves_the_explicit_fenced_cohort_in_control(env, percent, fence):
+    env(
+        RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE='true',
+        RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED=fence,
+        RECORD_WAL_DUPLICATE_SHADOW_EPOCH=str(EPOCH),
+        RECORD_WAL_DUPLICATE_PERCENT=str(percent),
+    )
+    now = EPOCH + SHADOW_WINDOW_SECONDS
+    assert {uid: mode(uid, now, positioned=True) for uid in UIDS} == {
+        uid: (
+            ('settle', None)
+            if fence == 'true' and percent in {1, 10, 50, 100} and _bucket(uid) < percent
+            else ('off', None)
+        )
+        for uid in UIDS
+    }
 
 
 @pytest.mark.parametrize('percent', ('1', '10', '50', '100'))

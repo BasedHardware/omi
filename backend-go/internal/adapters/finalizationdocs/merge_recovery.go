@@ -47,6 +47,7 @@ func beginMergeRecovery(tx *docstore.Tx, path docstore.Ref, row document, owner,
 		return finalization.MergeRecoveryWork{}, finalization.ErrStale
 	case rules.MergeManual:
 		row["status"], row["failure_code"], row["updated_at"] = deadLetter, "merge_cleanup_exhausted", now
+		row["expires_at"] = now.Add(terminalRetention)
 		delete(row, "reconcile_after_at")
 	case rules.MergeRollback:
 		job.Epoch++
@@ -106,6 +107,7 @@ func finishMergeRollback(tx *docstore.Tx, path docstore.Ref, job document, claim
 		}
 	}
 	job["phase"], job["status"], job["updated_at"] = string(rules.MergeRolledBack), completed, now
+	job["expires_at"] = now.Add(terminalRetention)
 	delete(job, "reconcile_after_at")
 	return tx.Set(path, job)
 }

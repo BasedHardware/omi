@@ -74,6 +74,24 @@ def test_direct_local_sync_wrapper_is_reported_at_async_call_site(scanner, tmp_p
     assert call["line"] != call["sink_line"]
 
 
+def test_lazy_async_redis_constructor_is_distinguished_from_sync_redis_factory(scanner, tmp_path):
+    _, results = _scan_source(
+        scanner,
+        tmp_path,
+        """
+        from database.redis_connection import create_async_redis_client as make_async_client
+        from database.redis_connection import create_bounded_redis_client
+
+        async def read_async():
+            return await make_async_client().get('key')
+
+        async def read_sync():
+            return create_bounded_redis_client(0.1).get('key')
+        """,
+    )
+    assert [finding['function'] for finding in results['async_helpers_with_blocking']] == ['read_sync']
+
+
 def test_transitive_local_sync_wrappers_preserve_full_blocking_path(scanner, tmp_path):
     _source_path, results = _scan_source(
         scanner,

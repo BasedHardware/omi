@@ -13,7 +13,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -217,7 +217,8 @@ class TestGetConversationsByIds:
         assert cursor is None
 
     def test_single_oversize_detail_returns_actionable_error(self):
-        row = _conversation('large', text='漢' * 50000)
+        row = _conversation('large', text='short transcript')
+        row['structured']['overview'] = 'x' * 120_000
         with patch.object(conversations_handler.conversations_db, 'get_mcp_conversations_by_id', return_value=[row]):
             with pytest.raises(ToolExecutionError, match='include_participants=false'):
                 sse.execute_tool(UID, 'get_conversations_by_ids', {'conversation_ids': ['large'], 'max_chars': 100000})
@@ -1024,6 +1025,64 @@ class TestGetConversationsKeysetCursor:
         assert exc.value.code == -32602
 
 
+class TestGetConversationsCardBudget:
+    def test_card_budget_preserves_the_remaining_rows_across_pages(self):
+        rows = [_conversation(f"c{i}") for i in range(4)]
+        for i, row in enumerate(rows):
+            row["created_at"] = datetime(2026, 6, 11, 10, 0, tzinfo=timezone.utc) - timedelta(minutes=i)
+            row["structured"]["overview"] = "会議🚀" * 1300
+        ids_by_cursor = {(row["created_at"], row["id"]): i for i, row in enumerate(rows)}
+
+        def read_page(_uid, limit, *, after, **_kwargs):
+            start = ids_by_cursor[after] + 1 if after else 0
+            return rows[start : start + limit], None
+
+        args = {"limit": len(rows), "fields": ["structured.overview"]}
+        returned = []
+        with (
+            patch.object(
+                conversations_handler.mcp_conversation_pages, "get_mcp_conversation_cards_page", side_effect=read_page
+            ),
+            patch.object(conversations_handler.conversations_db, "get_mcp_conversations_by_id") as fetch,
+        ):
+            for page_number in range(len(rows)):
+                page = sse.execute_tool(UID, "get_conversations", args)
+                assert tool_response_serialized_chars(page) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+                if page_number == 0:
+                    assert page["has_more"] and page["next_cursor"]
+                returned.extend(card["id"] for card in page["conversations"])
+                if not page["has_more"]:
+                    break
+                args["cursor"] = page["next_cursor"]
+        fetch.assert_not_called()
+        assert returned == [row["id"] for row in rows]
+
+    def test_one_oversized_card_can_be_retried_with_fewer_fields(self):
+        row = _conversation("c1")
+        row["structured"]["overview"] = "x" * 65_000
+        with patch.object(
+            conversations_handler.mcp_conversation_pages, "get_mcp_conversation_cards_page", return_value=([row], None)
+        ):
+            with pytest.raises(ToolExecutionError, match="Retry with fewer fields") as exc:
+                sse.execute_tool(UID, "get_conversations", {})
+            assert exc.value.code == -32602
+            page = sse.execute_tool(UID, "get_conversations", {"fields": ["structured.title"]})
+        assert [card["id"] for card in page["conversations"]] == ["c1"]
+        assert tool_response_serialized_chars(page) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+
+    def test_truncated_page_without_a_cursor_anchor_returns_an_explicit_error(self):
+        rows = [_conversation("c1"), _conversation("c2")]
+        rows[0]["created_at"] = None
+        for row in rows:
+            row["structured"]["overview"] = "x" * 40_000
+        with patch.object(
+            conversations_handler.mcp_conversation_pages, "get_mcp_conversation_cards_page", return_value=(rows, None)
+        ):
+            with pytest.raises(ToolExecutionError, match="cannot be resumed") as exc:
+                sse.execute_tool(UID, "get_conversations", {})
+        assert exc.value.code == -32602
+
+
 class TestGetConversationsIncludeTranscript:
     """include_transcript=true: verbatim transcripts for copy/sync agents, paged losslessly."""
 
@@ -1227,7 +1286,7 @@ class TestMemoryKeysetPage:
         service.read.return_value = []
         with self._read_auth(), patch.object(memories_handler, 'MemoryService', return_value=service):
             sse.execute_tool(UID, 'get_memories', {'limit': 5}, _memory_ctx())
-        service.read.assert_called_once_with(UID, limit=100, offset=0)
+        service.read.assert_called_once_with(UID, limit=100, offset=0, budget=ANY)
         service.read_mcp_filtered.assert_not_called()
         service.read_page.assert_not_called()
 
