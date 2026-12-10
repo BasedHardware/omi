@@ -850,7 +850,7 @@ def test_pod_probes_need_every_child_and_metrics_carry_each_child_once(monkeypat
 
 
 def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
-    CALLS.labels('batch_source', 'utils.batch_pipeline.record_language:detect', 'payload').inc()
+    CALLS.labels('batch_source', 'utils.batch_pipeline.record_language:detect', 'payload', 'coldline').inc()
     server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
     try:
         with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
@@ -870,6 +870,7 @@ def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
                 'reader': 'batch_source',
                 'caller': 'utils.batch_pipeline.record_language:detect',
                 'kind': 'payload',
+                'storage_class': 'coldline',
                 'worker_process': '0',
             }.items()
         ),

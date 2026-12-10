@@ -2,6 +2,7 @@
 
 import inspect
 import os
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -38,11 +39,18 @@ GCS_READ_HTTP = Counter(
 # cannot tell which one makes the reads. This counter adds the first
 # first-party caller outside the storage plumbing, and also counts LISTs.
 # Observation only: an error here is swallowed, and the caller set is capped.
+# storage_class names the object's class as GCS returned it: the payload GET's
+# x-goog-storage-class header or the metadata GET's storageClass field. Only
+# Coldline objects bill retrieval and Coldline Class B, so this splits the
+# Coldline reader out without a second counter. LISTs, failed reads and reads
+# with no class report "none"; the label is a fixed enum.
 CALLS = Counter(
     'omi_private_sync_call_total',
-    'Private-sync bucket GET and LIST attempts by reader and first first-party caller',
-    ('reader', 'caller', 'kind'),
+    'Private-sync bucket GET and LIST attempts by reader, first first-party caller and object storage class',
+    ('reader', 'caller', 'kind', 'storage_class'),
 )
+_STORAGE_CLASSES = frozenset({'standard', 'nearline', 'coldline', 'archive'})
+_STORAGE_CLASS_FIELD = re.compile(rb'"storageClass"\s*:\s*"([A-Za-z_]+)"')
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + os.sep
 _PLUMBING_MODULES = frozenset(
     {
@@ -81,6 +89,27 @@ def _first_party_caller(frame) -> str:
             return 'overflow'
         frame = frame.f_back
     return 'unknown'
+
+
+def _storage_class(kind: str, response, streamed: bool) -> str:
+    if response is None or kind == 'list':
+        return 'none'
+    try:
+        if not 200 <= response.status_code < 300:
+            return 'none'
+        if kind == 'payload':
+            value = response.headers.get('x-goog-storage-class') or ''
+        elif streamed:
+            return 'none'  # Never read a streamed body the caller has not consumed yet.
+        else:
+            match = _STORAGE_CLASS_FIELD.search(response.content)
+            value = match.group(1).decode() if match else ''
+    except Exception:
+        return 'none'  # An unreadable response still counts the call.
+    value = value.lower()
+    if not value:
+        return 'none'
+    return value if value in _STORAGE_CLASSES else 'other'
 
 
 _reader = ContextVar('private_sync_get_reader', default=Reader.OTHER)
@@ -140,6 +169,7 @@ def instrument_storage_session(session, bucket_name: str) -> None:
 
     def send_with_metric(request, **kwargs):
         state = _retry_state.get()
+        call = None
         try:
             read = observe(request)
             if read is not None:
@@ -151,13 +181,22 @@ def instrument_storage_session(session, bucket_name: str) -> None:
                     state[:] = [request.url]
                 if role == 'private_sync':
                     try:
-                        CALLS.labels(_reader.get().value, _first_party_caller(inspect.currentframe()), method).inc()
+                        call = (_reader.get().value, _first_party_caller(inspect.currentframe()), method)
                     except Exception:
                         pass  # Caller attribution must not interfere with transport metrics.
         except Exception:
             # Observability never changes the storage operation.
             read = None
-        response = send(request, **kwargs)
+        response = None
+        try:
+            response = send(request, **kwargs)
+        finally:
+            # Counted once per attempt, after the response, so the object's class is known.
+            if call is not None:
+                try:
+                    CALLS.labels(*call, _storage_class(call[2], response, bool(kwargs.get('stream')))).inc()
+                except Exception:
+                    pass
         try:
             if read is not None and 200 <= response.status_code < 300:
                 role, method = read
