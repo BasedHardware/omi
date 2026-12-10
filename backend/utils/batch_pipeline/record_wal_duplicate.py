@@ -1,7 +1,7 @@
 """Prove whole native WAL files against immutable, admitted live slices."""
 
 import asyncio
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import struct
@@ -55,25 +55,7 @@ def _inventory(request, attestation, budget, *, positioned=False):
         request.uid, request.cid, False, budget, versions=versions, positions=positioned
     )
     ordered = sorted(versions, key=lambda item: item[2][0].start)
-    slices = defaultdict(list)
-    for entry in attestation['slices']:
-        first = entry['first']
-        slices[entry['path'], entry['generation']].append((first, first + entry['count']))
-    covered = set()
-    for index, (obj, _, run) in enumerate(ordered):
-        if (obj.metadata or {}).get('sample_rate') != '16000':
-            continue
-        # At 16 kHz the admitted PCM offsets count the same samples as the
-        # packet frame table. Other rate/trim conventions stay ineligible.
-        offset = 0
-        for pos, packet in enumerate(run):
-            budget.timeout(2)
-            if packet.ticks % 3:
-                raise ValueError('nonintegral live source coordinate')
-            end = offset + packet.ticks // 3
-            if any(lo <= offset and end <= hi for lo, hi in slices[obj.name, obj.generation]):
-                covered.add((index, pos))
-            offset = end
+    covered = sample.admitted_positions(attestation['slices'], ordered, budget)
     fingerprints = tuple(
         identity(
             [obj.name, obj.generation, obj.metageneration, manifest.name, manifest.generation, manifest.metageneration]
@@ -85,18 +67,7 @@ def _inventory(request, attestation, budget, *, positioned=False):
 
 
 def _recheck(inventory, budget):
-    bucket = get_private_cloud_sync_bucket()
-    for media, manifest, _ in inventory.versions:
-        for obj in (media, manifest):
-            if type(obj.metageneration) is not int or obj.metageneration <= 0:
-                raise ValueError('duplicate WAL metadata generation missing')
-            budget.begin()
-            bucket.blob(obj.name).reload(
-                if_generation_match=obj.generation,
-                if_metageneration_match=obj.metageneration,
-                timeout=budget.timeout(2),
-                retry=None,
-            )
+    sample.recheck_manifest_inventory(inventory.versions, budget)
 
 
 def _qualify(matches, wal, claim, data, source_counts):

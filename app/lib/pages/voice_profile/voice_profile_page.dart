@@ -45,7 +45,7 @@ class _VoiceProfilePageState extends State<VoiceProfilePage> {
     final navigator = Navigator.of(context);
     // The notes are written in the background; say where they will land, since Settings is not Home.
     if (made) OmiFeedback.info(context, context.l10n.voiceProfileNotesOnTheWay);
-    if (navigator.canPop()) navigator.pop();
+    if (navigator.canPop()) navigator.pop(made);
   }
 
   @override

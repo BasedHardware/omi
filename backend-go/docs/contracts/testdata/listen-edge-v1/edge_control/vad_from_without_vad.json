@@ -1,0 +1,6 @@
+{
+  "description": "vad_from_sample only means something when vad is true.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200, \"vad\": false, \"vad_from_sample\": 0}",
+  "result": "error",
+  "error": "bad_field"
+}

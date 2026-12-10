@@ -134,11 +134,18 @@ class StripeBilling:
         return None
 
     def _payment_guard(self, customer: str, cutoff: int, now: int) -> str | None:
+        charges = list(self._list('charges', customer, **{'expand[]': 'data.balance_transaction'}))
+        refunded_charge_ids = {charge['id'] for charge in charges if self._fully_refunded_charge(charge)}
         for invoice in self._list('invoices', customer):
             paid = invoice['amount_paid']
             if type(paid) is not int or paid < 0:
                 raise EvidenceUnavailable()
             if not paid:
+                continue
+            # A full refund revokes the paid service period represented by this
+            # invoice. It must not preserve a stale Pro projection, while a
+            # partial or malformed refund remains protected by the normal guard.
+            if invoice.get('charge') in refunded_charge_ids:
                 continue
             paid_at = invoice['status_transitions']['paid_at']
             if type(paid_at) is not int or paid_at <= 0:
@@ -153,9 +160,11 @@ class StripeBilling:
                 return 'billing_unknown'
             if any(line['type'] == 'subscription' and line['period']['end'] >= now for line in lines['data']):
                 return 'paid_subscription'
-        for charge in self._list('charges', customer, **{'expand[]': 'data.balance_transaction'}):
+        for charge in charges:
             if charge['status'] == 'pending' or (charge['paid'] is True and charge['captured'] is False):
                 return 'pending_checkout'
+            if self._fully_refunded_charge(charge):
+                continue
             if charge['paid'] is True:
                 settlement = charge['balance_transaction']
                 if type(charge['created']) is not int or not isinstance(settlement, dict):
@@ -168,6 +177,12 @@ class StripeBilling:
         if any(self._list('checkout/sessions', customer, status='open')):
             return 'pending_checkout'
         return None
+
+    @staticmethod
+    def _fully_refunded_charge(charge: dict[str, Any]) -> bool:
+        """Only a positive, exactly fully-refunded charge can clear paid evidence."""
+        amount, refunded = charge.get('amount'), charge.get('amount_refunded')
+        return type(amount) is int and amount > 0 and type(refunded) is int and refunded == amount
 
 
 def register(actions: Any) -> None:
@@ -269,6 +284,9 @@ class PlanCorrection:
             'before_price_present': 'current_price_id' in sub,
             'before_price_id': before_price,
             'after_price_id': None,
+            # A pending cancellation means nothing on Basic, and left behind it blocks every
+            # checkout (#27543), so the correction clears it and a rollback restores it.
+            'before_cancel_at_period_end': sub.get('cancel_at_period_end') is True,
         }
         state_digest = digest([customer, sub])
         if proof and not rollback and (proof['before'] != plan or proof['state_digest'] != state_digest):
@@ -294,6 +312,15 @@ class PlanCorrection:
         if before_price != row['after_price_id']:
             expected['current_price_id'] = row['after_price_id']
             patch['subscription.current_price_id'] = row['after_price_id']
+        # Receipts written before this field existed never cleared the flag, so they restore nothing.
+        cancel_after = None
+        if not rollback and row['before_cancel_at_period_end']:
+            cancel_after = False
+        elif rollback and proof is not None and proof.get('before_cancel_at_period_end') is True:
+            cancel_after = True
+        if cancel_after is not None and sub.get('cancel_at_period_end') is not cancel_after:
+            expected['cancel_at_period_end'] = cancel_after
+            patch['subscription.cancel_at_period_end'] = cancel_after
         problem = self.billing.guard(
             uid,
             customer,

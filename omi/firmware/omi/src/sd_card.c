@@ -1915,6 +1915,24 @@ int app_sd_init(void)
     return 0;
 }
 
+void app_sd_power_off_electrical(void)
+{
+    sd_enable_power(false);
+    sd_enabled = false;
+
+    /* Full shutdown: no remount follows, so disconnect the SD chip-select
+     * (P1.11) to remove the last leakage path into the unpowered card. */
+    gpio_pin_configure(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, GPIO_DISCONNECTED);
+
+    const struct device *spi_dev = DEVICE_DT_GET(DT_NODELABEL(spi3));
+    if (device_is_ready(spi_dev)) {
+        int ret = pm_device_action_run(spi_dev, PM_DEVICE_ACTION_SUSPEND);
+        if (ret < 0 && ret != -EALREADY && ret != -ENOSYS && ret != -ENOTSUP) {
+            LOG_WRN("SPI3 shutdown suspend failed: %d", ret);
+        }
+    }
+}
+
 int app_sd_off(void)
 {
     /* Static response object so a timed-out unmount request never leaves
@@ -1970,20 +1988,7 @@ int app_sd_off(void)
 
     /* Always drop SD power, disconnect P1.11, and suspend SPI3 before System
      * OFF so a stalled unmount cannot leave the SD rail draining the battery. */
-    if (sd_enabled) {
-        sd_enable_power(false);
-    }
-    sd_enabled = false;
-
-    gpio_pin_configure(DEVICE_DT_GET(DT_NODELABEL(gpio1)), 11, GPIO_DISCONNECTED);
-
-    const struct device *spi_dev = DEVICE_DT_GET(DT_NODELABEL(spi3));
-    if (device_is_ready(spi_dev)) {
-        int ret = pm_device_action_run(spi_dev, PM_DEVICE_ACTION_SUSPEND);
-        if (ret < 0 && ret != -EALREADY && ret != -ENOSYS && ret != -ENOTSUP) {
-            LOG_WRN("SPI3 shutdown suspend failed: %d", ret);
-        }
-    }
+    app_sd_power_off_electrical();
 
     return 0;
 }

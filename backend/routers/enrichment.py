@@ -30,7 +30,7 @@ from database.outbox_firestore import provider_stt_outbox
 from utils.enrichment import fresh_demotion
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.observability.reasons import RetryReason
-from utils.workers.consumer import http_response, run_push
+from utils.workers.consumer import http_response
 from utils.workers.retry import firestore_retry_reason, retry_response
 
 router = APIRouter()
@@ -115,7 +115,7 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
     outcome, reason = 'error', 'unexpected'
     try:
         outbox = outbox_firestore.ENRICHMENT_OUTBOX
-        result = run_push(EnrichmentConsumer(outbox), outbox, key, token, now=time.time())
+        result = EnrichmentConsumer(outbox).run_push(key, token, now=time.time())
         outcome, reason = result.outcome.value, result.reason.value
         if abandoned is not None and abandoned.is_set() and result.outcome is Outcome.RETRY:
             outbox.rearm_released(key, token, now=time.time())

@@ -43,6 +43,7 @@ int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame);
 struct bt_conn *get_current_connection();
 
 struct bt_conn *get_current_connection_ref(void);
+void transport_set_bulk_sync(struct bt_conn *conn, bool active);
 bool transport_audio_streaming(struct bt_conn *conn);
 
 /**
@@ -66,6 +67,12 @@ void transport_bulk_tx_release_gen(uint32_t token_gen);
  *        the system workqueue).
  */
 void transport_request_power_off(void);
+
+/**
+ * @brief Queue critical battery shutdown (skips haptic and cuts IMU rail) on
+ *        the dedicated power_off_thread.
+ */
+void transport_request_critical_power_off(void);
 
 /**
  * @brief Flush any partial packed storage record before cutting SD power for

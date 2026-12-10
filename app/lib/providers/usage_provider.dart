@@ -9,9 +9,11 @@ import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/payment.dart';
+import 'package:omi/backend/http/api/payment.dart' as payment_api show getNewOwnerOffer, startNewOwnerOffer;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -85,7 +87,7 @@ class UsageProvider with ChangeNotifier {
   bool _playPendingSent = false;
   String? _backlogIdempotencyKey;
   bool _isProcessingBacklog = false;
-  int _backlogMutationGeneration = 0;
+  int _subscriptionMutationGeneration = 0;
   Timer? _backlogRefreshTimer;
 
   void _scheduleBacklogRefresh() {
@@ -188,8 +190,10 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
-  /// Fences a confirmation across account changes while allowing plan refreshes.
-  int get backlogDecisionSession => _sessionGeneration;
+  /// Changes when the account is cleared, independently of ordinary plan refreshes.
+  int get accountSession => _sessionGeneration;
+
+  int get accountSessionGeneration => _sessionGeneration;
 
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
@@ -204,12 +208,12 @@ class UsageProvider with ChangeNotifier {
     final generation = _sessionGeneration;
     final idempotencyKey = _backlogIdempotencyKey ??= const Uuid().v4();
     _isProcessingBacklog = true;
-    _backlogMutationGeneration++;
+    _subscriptionMutationGeneration++;
     notifyListeners();
     try {
       final snapshot = await _processBacklogRequest(idempotencyKey: idempotencyKey);
       if (generation != _sessionGeneration || snapshot == null || _subscription == null) return false;
-      _backlogMutationGeneration++;
+      _subscriptionMutationGeneration++;
       _subscription = UserSubscriptionResponse.fromJson({
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
@@ -522,6 +526,51 @@ class UsageProvider with ChangeNotifier {
     });
   }
 
+  // The one-time new-owner price (backend/utils/new_owner_offer.py). Read for a free, never-billed
+  // reader who buys through Stripe; never for a Google Play build, where the code cannot apply.
+  NewOwnerOffer? _newOwnerOffer;
+  NewOwnerOffer? get newOwnerOffer => _newOwnerOffer;
+  Future<NewOwnerOffer?>? _newOwnerOfferRead;
+
+  /// The reader may be offered the new-owner price on this build at all.
+  bool get mayOfferNewOwnerPrice =>
+      showSubscriptionUI &&
+      !playBilledPurchaser &&
+      !buysThroughPlay &&
+      !billingProviderUnknown &&
+      _subscription?.trialEligible == true &&
+      _subscription?.subscription.plan.isPaid != true;
+
+  /// Reads the offer once at a time; keeps the last answer when a read fails.
+  Future<NewOwnerOffer?> loadNewOwnerOffer({Future<NewOwnerOffer?> Function()? read}) {
+    if (!mayOfferNewOwnerPrice && _newOwnerOffer?.state != NewOwnerOfferState.open) {
+      return Future.value(_newOwnerOffer);
+    }
+    return _newOwnerOfferRead ??= (read ?? payment_api.getNewOwnerOffer)().then((offer) {
+      if (offer != null && offer != _newOwnerOffer) {
+        _newOwnerOffer = offer;
+        notifyListeners();
+      }
+      return _newOwnerOffer;
+    }).whenComplete(() => _newOwnerOfferRead = null);
+  }
+
+  /// Opens the window as the offer is about to be shown. Null when it could not be opened: then it is not shown.
+  Future<NewOwnerOffer?> startNewOwnerOffer({Future<NewOwnerOffer?> Function()? start}) async {
+    final offer = await (start ?? payment_api.startNewOwnerOffer)();
+    if (offer != null) {
+      _newOwnerOffer = offer;
+      notifyListeners();
+    }
+    return offer;
+  }
+
+  @visibleForTesting
+  void debugSetNewOwnerOffer(NewOwnerOffer? value) {
+    _newOwnerOffer = value;
+    notifyListeners();
+  }
+
   @visibleForTesting
   void debugSetSubscription(UserSubscriptionResponse? value) {
     _subscription = value;
@@ -708,7 +757,7 @@ class UsageProvider with ChangeNotifier {
     if (_isSubscriptionLoading) return;
 
     final generation = _sessionGeneration;
-    final backlogGeneration = _backlogMutationGeneration;
+    final mutationGeneration = _subscriptionMutationGeneration;
     final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
@@ -719,7 +768,7 @@ class UsageProvider with ChangeNotifier {
       final sentAt = clock.now();
       final sinceSent = _newStopwatch()..start();
       final subscription = await _subscriptionRequest();
-      if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
+      if (generation != _sessionGeneration || mutationGeneration != _subscriptionMutationGeneration) return;
       if (subscription == null) {
         _subscriptionReadFailed = true;
         _subscriptionStale = true;
@@ -983,37 +1032,51 @@ class UsageProvider with ChangeNotifier {
   Future<void> loadAvailablePlans() async {
     if (_isLoadingPlans) return;
 
+    final session = _sessionGeneration;
     _isLoadingPlans = true;
     _error = null;
     notifyListeners();
 
     try {
       final response = await getAvailablePlans();
+      if (session != _sessionGeneration) return;
       if (response != null) {
         _availablePlans = response;
       } else {
         _error = 'Failed to load available plans. Please try again later.';
       }
     } catch (e) {
+      if (session != _sessionGeneration) return;
       _error = 'Failed to load available plans. Please try again later.';
       Logger.debug('Error loading available plans: $e');
     } finally {
-      _isLoadingPlans = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isLoadingPlans = false;
+        notifyListeners();
+      }
     }
   }
 
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     if (_isPaymentLoading) return false;
 
+    final generation = _sessionGeneration;
+    final canceledId = _subscription?.subscription.stripeSubscriptionId;
     _isPaymentLoading = true;
     _error = null;
     notifyListeners();
 
     try {
       final success = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
+      if (generation != _sessionGeneration) return false;
+      final current = _subscription;
+      if (success && current != null && canceledId != null && current.subscription.stripeSubscriptionId == canceledId) {
+        _subscriptionMutationGeneration++;
+        _subscription = current.withCancellationConfirmed();
+        notifyListeners();
+      }
+      await fetchSubscription(fresh: true);
       if (success) {
-        await fetchSubscription(fresh: true);
         await loadAvailablePlans();
       }
       return success;

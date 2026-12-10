@@ -138,7 +138,7 @@ def _create_fenced_attempt(transaction, client, uid, data, rollup):
 
 
 def _record_fenced_attempt(client, uid, data, shadow) -> bool:
-    rollup = _user_day_update(data, shadow)
+    rollup = user_day_update(data, shadow)
     try:
         _create_fenced_attempt(client.transaction(), client, uid, data, rollup)
     except AlreadyExists:
@@ -196,7 +196,7 @@ def _record_user_day_rollup(client: Any, data: Mapping[str, Any], shadow: Mappin
     """
     uid_hash: str | None = None
     try:
-        rollup = _user_day_update(data, shadow)
+        rollup = user_day_update(data, shadow)
         if rollup is None:
             return
         document_id, update = rollup
@@ -210,7 +210,7 @@ def _record_user_day_rollup(client: Any, data: Mapping[str, Any], shadow: Mappin
         logger.exception('user-day rollup failed (date=%s uid_hash=%s)', data.get('date'), uid_hash)
 
 
-def _user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
+def user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
     raw_date = data.get('date')
     if not isinstance(raw_date, str) or not raw_date.strip():
         logger.warning('user-day rollup skipped: accounting event without a date')

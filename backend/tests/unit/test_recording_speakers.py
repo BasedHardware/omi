@@ -337,10 +337,24 @@ def test_live_identity_proof_rejects_reconnected_same_number(recording):
 
 
 @pytest.mark.parametrize('budget', ['members', 'segments'])
-def test_over_cap_refuses_before_any_write(recording, monkeypatch, budget):
+@pytest.mark.parametrize('whole', [True, False])
+def test_over_cap_recording_still_names_the_open_conversation(recording, monkeypatch, budget, whole):
     from config import recording_speakers as limits
 
     monkeypatch.setattr(limits, 'MAX_MEMBERS' if budget == 'members' else 'MAX_SEGMENTS', 2)
+    picker = service.transcript('u', 'c1')
+    assert [row['id'] for row in picker['conversations']] == ['c1']
+    assert picker['coverage'] == 'partial'
+    result = edit('u', 'c1', request(whole=whole), None)
+    assert (result['applied_count'], result['coverage']) == (1, 'partial')
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'old'
+
+
+def test_open_conversation_over_the_line_cap_refuses_before_any_write(recording, monkeypatch):
+    from config import recording_speakers as limits
+
+    monkeypatch.setattr(limits, 'MAX_SEGMENTS', 1)
     before = deepcopy(recording.rows)
     with pytest.raises(Exception) as error:
         edit('u', 'c1', request(), None)
@@ -616,16 +630,15 @@ def test_unproven_legacy_coverage_reports_partial_and_stays_local(legacy_recordi
 
 
 @pytest.mark.parametrize('budget', ['members', 'segments'])
-def test_legacy_fallback_enforces_caps_before_any_write(legacy_recording, monkeypatch, budget):
+def test_over_cap_legacy_recording_stays_local(legacy_recording, monkeypatch, budget):
     from config import recording_speakers as limits
 
     store, _ = legacy_recording
     monkeypatch.setattr(limits, 'MAX_MEMBERS' if budget == 'members' else 'MAX_SEGMENTS', 2)
-    before = deepcopy(store.rows)
-    with pytest.raises(Exception) as error:
-        edit('u', 'c1', request(), None)
-    assert error.value.status_code == 413
-    assert store.rows == before
+    result = edit('u', 'c1', request(), None)
+    assert (result['applied_count'], result['coverage']) == (1, 'partial')
+    for cid in ['c0', 'c2']:
+        assert decode(store, cid)['transcript_segments'][0]['person_id'] == 'old'
 
 
 @pytest.mark.parametrize('creation_indexed', [False, True])

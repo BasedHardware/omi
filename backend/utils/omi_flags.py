@@ -19,10 +19,11 @@ import hashlib
 import logging
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Mapping
 
+from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
 from database.omi_flags import InvalidFlagPlatformsError, parse_platforms
 from utils.observability.fallback import record_fallback
@@ -34,6 +35,8 @@ STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
 CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
 MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
+# Only a wire alias for released phones, never an independently selectable experiment.
+LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 
 
 @dataclass(frozen=True)
@@ -194,8 +197,37 @@ def snapshot() -> Snapshot:
 
 def resolve(key: str, uid: str) -> Resolved | None:
     """The flag for ``uid``, or None when the store is unconfigured, unreadable, or has no rule for ``key``."""
+    if key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
+        key = RECEIPT_LONG_POLL_FLAG_KEY
     rule = snapshot().rules.get(key)
     return evaluate(rule, uid) if rule is not None else None
+
+
+def admits_shared_capture_receipts(uid: str) -> bool:
+    """Only named mobile accounts can use the targeted server pilot, regardless of the mobile percentage."""
+    rule = snapshot().rules.get('shared_capture_receipts')
+    return bool(rule and uid in rule.allow_uids and 'mobile' in rule.surfaces and evaluate(rule, uid).enabled)
+
+
+def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
+    """Use the server enrollment at write time, including platform limits and explicit exclusions."""
+    rule = snapshot().rules.get('mobile-private-chunk-diagnostics')
+    return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
+
+
+SUPERWALL_PAYWALL_FLAG_KEY = 'onboarding-superwall-paywall'
+
+
+def in_superwall_paywall_layer(uid: str) -> bool:
+    """True when the onboarding Superwall paywall experiment reserves ``uid`` (either arm).
+
+    The decline-moment paywall test refuses these accounts so nobody is in both experiments. The
+    rule's rollout percentage is the reserved share of all accounts; its platform limit is ignored
+    here on purpose (a server read carries no platform), so the reservation never depends on which
+    phone asked. No rule, an inactive rule or an unreadable store reserves nobody.
+    """
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
 
 
 def _build_number(value: str | None) -> int | None:
@@ -214,7 +246,7 @@ def resolve_surface(
     snap = snapshot()
     resolved = {}
     for key, rule in sorted(snap.rules.items()):
-        if surface not in rule.surfaces:
+        if surface not in rule.surfaces or key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
             continue
         if key == MOBILE_BATCH_UPLOAD_HOLD and platform == 'ios':
             minimum = _build_number(os.getenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'))
@@ -223,4 +255,7 @@ def resolve_surface(
                 resolved[key] = Resolved(False)
                 continue
         resolved[key] = evaluate(rule, uid, platform)
+    if surface == 'mobile' and RECEIPT_LONG_POLL_FLAG_KEY in resolved:
+        # Released phones read both names from this snapshot, including at fractional rollouts.
+        resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved

@@ -123,6 +123,21 @@ def test_cjk_only_tiebreak_never_discards_unknown_content(text):
     assert deterministic_tiebreak([text]) == 'keep'
 
 
+def test_tokenise_keeps_cjk_chars_and_splits_latin_tokens_around_them():
+    """CJK is collected in order and acts as a token boundary for Latin text.
+
+    Pins the single-pass regex scan that replaced the per-character loop: a
+    near-ceiling transcript used to pay ~0.2s CPU per call there.
+    """
+    from utils.conversations.relevance_rules import _tokenise
+
+    latin, foreign, cjk = _tokenise(['pre 你好 post', 'テスト acme', 'ab中cd'])
+
+    assert latin == ['pre', 'post', 'acme', 'ab', 'cd']
+    assert foreign == []
+    assert cjk == ['你', '好', 'テ', 'ス', 'ト', '中']
+
+
 def test_katakana_laughter_and_acknowledgement_are_filler():
     assert deterministic_relevance(['ハハハハ'], None) == ('discard', 'filler_only')
     assert deterministic_relevance(['ハイ'], None) == ('discard', 'filler_only')

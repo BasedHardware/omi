@@ -27,6 +27,7 @@ class Priority(IntEnum):
     FRESH = 0
     RECENT = 1
     DEEP = 2
+    BACKLOG = 3
 
 
 # David's fresh bar (2026-10-20): capture lag at most 10 min at upload.
@@ -515,8 +516,8 @@ def recovery_fresh_window_seconds() -> int:
     """Default off (0): the dispatch sweep only walks quarantined units in document order.
 
     A value of 60..21600 turns on the sweep's first pass: units admitted within that many
-    seconds that a worker refused and that no recovery intent has been prepared for are
-    read oldest first (the existing state / recovery_state / enqueued_at index) and
+    seconds that a worker refused and that still await a recovery intent are
+    read oldest first by quarantined_at and
     handed to recovery by a pass of their own, beside the document-order sweep, which is
     not changed. The pass only acts on
     owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
@@ -535,11 +536,10 @@ def recovery_fresh_window_seconds() -> int:
 def recovery_catchup_window_seconds(fresh_window: int) -> int:
     """Default off (0). Only read while the fresh window is on.
 
-    A horizon longer than the fresh window, up to the held expiry, adds a second, paced page to the
-    window pass: the oldest units admitted inside that window that still wait for a
-    recovery intent, an eighth of a pass at a time. It drains stock the fresh window no
-    longer covers in age order instead of leaving it to the document-order walk. Seven
-    days is where a held unit expires. Malformed or out-of-range values keep it off.
+    A horizon longer than the fresh window, up to two days, adds a paced catch-up page.
+    It takes held units admitted within the backfill horizon, oldest first, across all
+    owners. Each unit still has to pass its recorded recovery policy and funding fences.
+    Malformed or out-of-range values keep it off.
     """
     raw = os.getenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '').strip().lower()
     if not raw or raw == 'off':
@@ -548,7 +548,7 @@ def recovery_catchup_window_seconds(fresh_window: int) -> int:
         value = int(raw)
     except ValueError:
         return 0
-    return value if 0 < fresh_window < value <= HELD_DEAD_LETTER_SECONDS else 0
+    return value if 0 < fresh_window < value <= 2 * 24 * 60 * 60 else 0
 
 
 # Window candidates handed to recovery side by side in one pass. Each hand-off is the same fenced
@@ -684,6 +684,17 @@ def provider_backlog_release_enabled() -> bool:
     return default_off('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED')
 
 
+def provider_backlog_held() -> bool:
+    """A provider-route row not stamped fresh waits for the metered lane or the legacy hold.
+
+    One rule for the ordered merge, which holds such a row, and the GPU overflow pump, which
+    must not move a unit into that hold.
+    """
+    return (
+        kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False) or not provider_backlog_release_enabled()
+    )
+
+
 def provider_fresh_capture_lag_seconds() -> int:
     """Longest capture-to-admission lag at which a provider-route upload is still fresh (2026-11-13).
 
@@ -751,6 +762,11 @@ def projection_followup_page_enabled() -> bool:
 
 def projection_followup_early_coalesce_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED', log=False)
+
+
+def projection_followup_sibling_precheck_enabled() -> bool:
+    """Kill switch: a ready discovered follow-up skips work that cannot progress or write (#27410)."""
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED', log=False)
 
 
 def projection_followup_claimed_sibling_skip_enabled() -> bool:
@@ -1029,6 +1045,18 @@ def projection_followup_backoff_seconds() -> float:
     if not math.isfinite(value) or not 0 <= value <= PROJECTION_FOLLOWUP_BACKOFF_MAX:
         return PROJECTION_FOLLOWUP_BACKOFF_DEFAULT
     return value
+
+
+def scan_parking_enabled() -> bool:
+    """Ship-on fixed-scan cut (SCA-7495 PR-3); only ``off`` restores today's scans.
+
+    On: unchanged blocked/incomplete finish and follow-up rows park on their discovery clocks
+    (``database.batch_pipeline_scan_parking``), the serving projection sweep runs on the
+    maintenance leader only, and the upload-coalescing drain polls every 60 s while it finds nothing
+    due. ``off`` (after trimming and lowercasing) restores every page and cadence; rows already
+    parked return within one parking bound (3600 s). Any other value keeps it on.
+    """
+    return os.getenv('BATCH_SCAN_PARKING', 'on').strip().lower() != 'off'
 
 
 WORKER_PIPELINE_DEPTH_DEFAULT = 2

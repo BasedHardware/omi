@@ -6,6 +6,7 @@ import time
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from config import record_seal_rules
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 from database.record_wal_merge import RetainedMergeDeferred
@@ -63,7 +64,7 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
     source_revision = 0
     failed_at = None
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         nonlocal admitted, source_revision, failed_at
         # A transactional retry re-runs this body; reset every observation so a
@@ -81,10 +82,12 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
         if row.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
             return 'not_batch_owner'
         if row.get('record_upload_failed'):
+            stage_queue_rows(tx, 'record_seal', 'noop')
             return 'upload_failed'
         if row.get('record_upload_sessions'):
             if record_seal_rules.refused_stamp_enabled() and row.get('record_seal_refused_at') is None:
                 tx.update(ref, {'record_seal_refused_at': time.time()})
+            stage_queue_rows(tx, 'record_seal', 'noop')
             return 'producer_pending'
         if row.get('record_audio_partial'):
             # A clean late producer certifies its drain, never an earlier
@@ -95,6 +98,7 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
             patch: dict[str, bool | float | None] = {'record_audio_closed': True}
             if not row.get('record_audio_closed'):
                 patch['record_sealed_at'] = time.time()
+                stage_queue_rows(tx, 'record_seal', 'done')
             if row.get('record_seal_refused_at') is not None:
                 patch['record_seal_refused_at'] = None
             # Admission is a durable per-capture fact, not a per-seal event. A
@@ -182,7 +186,7 @@ def set_record_upload_pending(
 
     observed = {}
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         observed.clear()
         row = ref.get(transaction=tx).to_dict()
@@ -211,6 +215,8 @@ def set_record_upload_pending(
                 bool(row.get('record_audio_closed') or row.get('record_audio_partial'))
                 or any(record_seal_rules.token_lease_lapsed(token, time.time(), row=row) for token in sessions.values())
             )
+            if row.get('record_audio_closed') or 'record_upload_revision' not in row:
+                stage_queue_rows(tx, 'record_seal', 'in')
             sessions[session] = value
             patch = {
                 'record_upload_sessions': sessions,
@@ -278,13 +284,15 @@ def mark_record_upload_failed(uid: str, conversation_id: str, *, firestore_clien
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         row = ref.get(transaction=tx).to_dict()
         if row is None:
             return False  # Never recreate a deleted conversation.
         if row.get('record_lane_owner') not in {None, 'batch_live_v1', 'batch_sync_v1'}:
             return False  # Immutable legacy owners never enter this protocol.
+        if row.get('record_audio_closed') or 'record_upload_revision' not in row:
+            stage_queue_rows(tx, 'record_seal', 'in')
         # Always write, including repeated failures: a repair plan must observe
         # a new failure even while the sticky flag was already true.
         tx.update(
@@ -318,7 +326,7 @@ def renew_record_token_lease(
 
     observed_late = False
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx):
         nonlocal observed_late
         row = ref.get(transaction=tx).to_dict() or {}
@@ -421,6 +429,8 @@ def renew_record_token_lease(
                     from database.batch_pipeline_record_lease_recovery import prepare_recovery
 
                     recovered, recovery = prepare_recovery(client, tx, uid, conversation_id, row, revision, now)
+                    if row.get('record_audio_closed'):
+                        stage_queue_rows(tx, 'record_seal', 'in')
                     patch.update(recovered, record_audio_closed=False)
             if recovery:
                 tx.set(*recovery)

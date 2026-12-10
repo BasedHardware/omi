@@ -13,6 +13,7 @@ from database.account_deletion_marker import (
     account_deletion_firestore_client,
 )
 from database.batch_account_authority import write_account_authority
+from database.batch_go_privacy import push_owner_privacy
 from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from database.fsr_read_cache import cache_writer
 
@@ -112,6 +113,7 @@ def mark_user_deletion_grace_intent(uid: str, wipe_due_at: datetime) -> Deletion
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     result = _mark_user_deletion_grace_intent_txn(client.transaction(), doc_ref, uuid.uuid4().hex, wipe_due_at)
+    push_owner_privacy(client, uid)
     return result  # type: ignore[return-value]
 
 
@@ -148,7 +150,10 @@ def promote_grace_to_immediate(uid: str) -> dict | None:
     """Make an existing grace intent immediately wipeable for an erase-now request."""
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
-    return _promote_grace_to_immediate_txn(client.transaction(), doc_ref, uuid.uuid4().hex)
+    result = _promote_grace_to_immediate_txn(client.transaction(), doc_ref, uuid.uuid4().hex)
+    if result is not None:
+        push_owner_privacy(client, uid)
+    return result
 
 
 @transactional
@@ -220,7 +225,10 @@ def restore_user_deletion(uid: str) -> str:
     operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
-    return _restore_user_deletion_txn(client.transaction(), doc_ref, operation_id=operation_id)
+    result = _restore_user_deletion_txn(client.transaction(), doc_ref, operation_id=operation_id)
+    if result == 'restored':
+        push_owner_privacy(client, uid)
+    return result
 
 
 def grace_wipe_is_due(data: dict, now: datetime) -> bool:

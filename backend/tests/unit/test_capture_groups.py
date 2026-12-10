@@ -279,9 +279,14 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     )
     monkeypatch.setattr(conversations_db, 'db', fake_db)
     monkeypatch.setattr(conversations_db, '_delete_conversation_search_index', lambda *a: None)
+    transaction = fake_db.transaction.return_value
+
+    def delete_after_group_exit(reference):
+        assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
+
+    transaction.delete.side_effect = delete_after_group_exit
     conversations_db.delete_conversation(UID, 'desktop')
-    assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
-    fake_ref.delete.assert_called_once()
+    transaction.delete.assert_called_once_with(fake_ref)
     overlay_ref.delete.assert_called_once()
 
 

@@ -31,6 +31,8 @@ class Conflict(RuntimeError):
 
     # (recordings, existing, planned rows) of a projection commit Firestore rejected for size (SCA-2918).
     size_commit: tuple[Mapping, Mapping, list] | None = None
+    # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
+    detail: str = ''
 
 
 @dataclass

@@ -206,7 +206,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>When creating your memories, we use your location for determining where they were created.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>We need access to your microphone so you can share audio explanations of Bugs you find, and for voice commands.</string>
+	<string>Omi uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>We need access to your photo library to allow you to upload and share photos through Instabug.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
@@ -262,6 +262,8 @@
 	<key>WKCompanionAppBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>com.posthog.posthog.AUTO_INIT</key>
+	<false/>
+	<key>klaviyo_automatic_push_token_forwarding</key>
 	<false/>
 	<key>NSUserActivityTypes</key>
 	<array>

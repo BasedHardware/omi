@@ -1,0 +1,154 @@
+"""Who wakes the builder, and what each delivery of its task did (SCA-6050 Phase 0, observation only).
+
+``omi_conversations_v3_wakes_total{source, result}`` counts every create attempt of a builder task
+(``triggers.enqueue``) and of a summary stage task (``triggers.enqueue_summary``) once, by the call site
+that asked for it. The ``instant_live_text`` follow-up (``-late-``) is its own attempt under
+``late_follow_up``. ``result`` is ``created`` (this call made the task), ``deduped`` (Cloud Tasks
+refused the name: a same-minute or same-name task exists or ran recently) or ``error`` (the create
+raised; the caller's existing handling applies).
+
+``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
+reconcile route by the shape of its task name, how the route answered, and which Firestore writes the
+delivery committed: ``0``, ``lease_only`` (only the builder or summary lease claim, renewal or release,
+see ``database.conversations_v3_leases``), ``work`` (any other document write) or ``unknown`` (the
+write probe is off or not installed, so the delivery could not be measured). Every label is a closed
+set; nothing here reads or writes Firestore.
+"""
+
+import re
+
+from prometheus_client import Counter
+
+from utils.conversations.v3.metrics import safe_metric
+
+# The call sites that create a builder or summary task. Closed: a unit test scans every production call
+# of triggers.enqueue/changed/enqueue_pending/enqueue_summary for a literal from this set.
+WAKE_SOURCES = frozenset(
+    {
+        # Producers outside the builder
+        'speech_write',  # database/conversations.py update_conversation_segments (live speech)
+        'audio_rearm',  # database/conversations.py audio_files landed on a reconciled recording
+        'sync_assign',  # utils/conversations/lifecycle.py sync intake assignment
+        'batch_commit',  # triggers.committed_sync_assignment after a batch projection commit
+        'finish_landed',  # triggers._wake_held_finish (a held End's post-commit wake)
+        'native_ready',  # triggers.wake_native_manual_ready (native record ready or re-armed)
+        'manual_end',  # a user's End: live cut, manual cut, Finish acknowledgement, consumed record
+        'manual_end_retry',  # manual_cuts.wake retry ladder (experiment)
+        'playback_rebuild',  # record projection / sync playback rebuild re-arm
+        'finalize',  # service.recording_short_path: a recording conversation completed through finalization
+        # The builder's own continuations (service.py)
+        'self_group',  # one wake per unfinished group after a committed pass
+        'self_hold',  # a held manual-end cut's wait ends
+        'self_settle',  # a held older stretch's settlement deadline
+        'self_race',  # a raced or moved pass retries at the next minute
+        'self_tail',  # pending work left after the pass chain
+        'self_unvisited',  # paged pass: windows the page did not reach
+        'self_backoff',  # paged pass parked behind a backoff
+        'self_transcribing',  # an ended conversation still waits on transcription
+        'self_end_tail',  # an End's tail rewrite is due
+        'on_open',  # the on-open pass schedules a background pass
+        # Summary and processing stages
+        'processing_retry',  # a summary settled or was busy outside the builder's drain
+        'created_retry',  # conversation-created fanout delivery retry
+        'summary_handoff',  # drain_processing hands an owed summary to its own task
+        'sweep',  # the */5 sweep re-wakes an owner or re-creates a summary task
+        # The instant_live_text '-late-' follow-up of a refused write-driven wake
+        'late_follow_up',
+    }
+)
+WAKE_RESULTS = ('created', 'deduped', 'error')
+
+WAKES = Counter(
+    'omi_conversations_v3_wakes_total',
+    'Builder and summary task create attempts by the call site that asked (closed source enum) and '
+    'whether Cloud Tasks created the task, refused its name as a duplicate, or the create raised',
+    ['source', 'result'],
+)
+
+
+def wake(source, result):
+    """Count one create attempt. Never raises; an unlisted source is counted as ``invalid``."""
+    safe_metric(lambda: WAKES.labels(source if source in WAKE_SOURCES else 'invalid', result).inc())
+
+
+# Task-name shapes from triggers.enqueue / enqueue_summary. Cloud Tasks usually sends the short task id in
+# X-CloudTasks-TaskName, though some callers/harnesses pass the full task resource name; accept both.
+# The order matters: a wake_key or a late follow-up is appended to a base name.
+_OWNER = r'conversations-v3-[0-9a-f]{32}'
+_HEX = r'[0-9a-f]{32}'
+_TASK_RESOURCE_PREFIX = re.compile(r'projects/[^/]+/locations/[^/]+/queues/[^/]+/tasks/([^/]+)')
+NAME_CLASSES = (
+    ('late', re.compile(rf'{_OWNER}-\d+-late-\d+')),
+    ('wake', re.compile(rf'{_OWNER}-.+-wake-{_HEX}')),
+    ('finish', re.compile(rf'{_OWNER}-finish-landed-{_HEX}')),
+    ('native', re.compile(rf'{_OWNER}-native-(ready|rearm)-{_HEX}-\d+')),
+    ('end', re.compile(rf'{_OWNER}-\d+-end-{_HEX}')),
+    ('settle', re.compile(rf'{_OWNER}-settle-\d+')),
+    ('minute', re.compile(rf'{_OWNER}-\d+')),
+    ('stage', re.compile(r'conversations-v3-summary-[0-9a-f]{32}-[0-9a-f]{16}-\d+-\d+-\d+-\d+')),
+)
+DELIVERY_NAME_CLASSES = tuple(name for name, _ in NAME_CLASSES) + ('unknown',)
+
+
+def name_class(task_name):
+    """The closed class of a reconcile task's name (short id or Cloud Tasks resource name); ``unknown`` otherwise."""
+    if not isinstance(task_name, str) or len(task_name) > 500:
+        return 'unknown'
+    resource_match = _TASK_RESOURCE_PREFIX.fullmatch(task_name)
+    short_name = resource_match.group(1) if resource_match else task_name
+    for name, pattern in NAME_CLASSES:
+        if pattern.fullmatch(short_name):
+            return name
+    return 'unknown'
+
+
+# What the route answered: the builder or summary outcome, a 409 retry, or a raised error.
+DELIVERY_OUTCOMES = frozenset(
+    {
+        'committed',
+        'stored',
+        'backoff',
+        'blocked',
+        'raced',
+        'done',
+        'memory_owed',
+        'busy',
+        'deferred',
+        'budget_yield',
+        'retry',
+        'error',
+        'other',
+    }
+)
+DELIVERY_WRITES = ('0', 'lease_only', 'work', 'unknown')
+
+DELIVERIES = Counter(
+    'omi_conversations_v3_deliveries_total',
+    'Reconcile task deliveries by task-name class, route outcome and committed Firestore writes '
+    '(0, lease_only = only lease claim/renew/release, work = any other write, unknown = probe off)',
+    ['name_class', 'outcome', 'writes'],
+)
+
+
+def writes_class(tally):
+    """``tally`` is a ``firestore_write_probe.DeliveryWrites`` or None (probe off or not installed)."""
+    if tally is None:
+        return 'unknown'
+    try:
+        total, lease = tally.total, tally.lease
+    except Exception:  # an incomplete tally is not a measurement
+        return 'unknown'
+    if total == 0:
+        return '0'
+    return 'lease_only' if lease == total else 'work'
+
+
+def delivered(task_name, outcome, tally):
+    """Count one reconcile delivery. Never raises."""
+
+    def record():
+        DELIVERIES.labels(
+            name_class(task_name), outcome if outcome in DELIVERY_OUTCOMES else 'other', writes_class(tally)
+        ).inc()
+
+    safe_metric(record)

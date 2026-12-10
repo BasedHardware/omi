@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,7 @@ from database.account_deletion_marker import account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
+from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 logger = logging.getLogger(__name__)
@@ -591,17 +593,27 @@ def same_kind_gate_running(uid: str, *, kind: str, firestore_client: Any | None 
     return _blocking_gate_kind(account_deletion_firestore_client(firestore_client=firestore_client), uid) == kind
 
 
-def gate_busy_with_peer(error: BaseException, uid: str, *, kind: str, firestore_client: Any | None = None) -> bool:
+def gate_busy_with_peer(
+    error: BaseException,
+    uid: str,
+    *,
+    kind: str,
+    firestore_client: Any | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
+) -> bool:
     """Whether a failed acquisition of ``kind`` only lost to a same-kind peer (or contention on the gate).
 
-    Another kind (account wipe, retention, audio deletion), a legal hold, or an
-    unreadable gate is never "busy with a peer".
+    ``peer_kinds`` names other kinds the caller also treats as transient peers.
+    Any other kind (account wipe by default), a legal hold, or an unreadable
+    gate is never "busy with a peer".
     """
 
     if not isinstance(error, DestructiveOperationInProgress) and not _is_transaction_contention(error):
         return False
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    return _blocking_gate_kind(client, uid) in {None, kind}
+    return _blocking_gate_kind(client, uid) in {None, kind, *peer_kinds}
 
 
 def _acquire_with_same_kind_wait(
@@ -1052,15 +1064,30 @@ def external_write_fence(
             raise
         metrics.decision('external', uid=uid)
     else:
-        decide(
-            'external',
+
+        def checked() -> bool:
+            decide(
+                'external',
+                uid,
+                client,
+                'external',
+                live,
+                'legal_hold_fence_cache',
+                blocked=(DestructiveOperationInProgress,),
+                reuse_allowed=lambda: reusable,
+            )
+            return True
+
+        # Inside a live listen/pusher operation the socket lease may answer (SCA-3508 L1);
+        # anywhere else this is exactly checked().
+        live_privacy_lease.consult(
+            'external_write_fence',
             uid,
             client,
             'external',
-            live,
-            'legal_hold_fence_cache',
-            blocked=(DestructiveOperationInProgress,),
-            reuse_allowed=lambda: reusable,
+            checked,
+            reusable=lambda: reusable,
+            deny_errors=(DestructiveOperationInProgress,),
         )
     # Transactional reads hold the authorities through provider upload and
     # manifest commit. Nested storage gates reuse this exact synchronous scope;

@@ -3,8 +3,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "../../src/battery.h"
 #include "../../src/lib/core/battery_guard.c"
-#include "../../src/lib/core/lib/battery/battery.h"
 #define BATTERY_REFRESH_INTERVAL_CONNECTED 3000
 #define BATTERY_REFRESH_INTERVAL_DISCONNECTED 3000
 #define CONFIG_OMI_BATTERY_REFRESH_INTERVAL_CHARGING 1000
@@ -22,28 +22,35 @@ static bool is_charging;
 static bool charge_known = true;
 static struct battery_critical_guard battery_critical;
 static void *current_connection;
+static unsigned conn_refs;
 static uint8_t battery_percentage, bas;
 static uint16_t diagnostic_mv, voltage = 3900;
 static int adc_error, notify_count, shutdowns;
+struct bt_conn;
+static struct bt_conn *get_current_connection_ref(void)
+{
+    if (current_connection != NULL) {
+        conn_refs++;
+    }
+    return (struct bt_conn *) current_connection;
+}
+static void bt_conn_unref(struct bt_conn *conn)
+{
+    assert(conn != NULL && conn_refs > 0U);
+    conn_refs--;
+}
 static void omi_diagnostics_set_battery_mv(uint16_t mv)
 {
     diagnostic_mv = mv;
 }
-int battery_get_millivolt(uint16_t *mv)
+bool battery_power_present(void)
 {
-    *mv = voltage;
+    return charge_known && is_charging;
+}
+int battery_sample_read(struct battery_reading *r)
+{
+    *r = (struct battery_reading){.mv = voltage, .percent = 42, .external_power = battery_power_present()};
     return adc_error;
-}
-int battery_get_percentage(uint8_t *percent, uint16_t mv)
-{
-    (void) mv;
-    *percent = 42;
-    return 0;
-}
-void battery_get_diagnostics(struct battery_diagnostics *d)
-{
-    d->millivolts = 4000;
-    d->charge_pin = charge_known ? (is_charging ? 1U : 0U) : UINT8_MAX;
 }
 static int bt_bas_set_battery_level(uint8_t percent)
 {
@@ -57,7 +64,7 @@ static int notify_charging_status(void *conn, bool force)
     notify_count++;
     return 0;
 }
-static void turnoff_all(void)
+static void transport_request_critical_power_off(void)
 {
     shutdowns++;
 }
@@ -71,12 +78,12 @@ static void k_work_reschedule(struct k_work *w, int delay)
 int main(void)
 {
     broadcast_battery_level(NULL);
-    assert(bas == 42 && notify_count == 0 && diagnostic_mv == 4000);
+    assert(bas == 42 && notify_count == 0 && diagnostic_mv == voltage);
     is_connected = true;
     current_connection = &bas;
     broadcast_battery_level(NULL);
     assert(notify_count == 1 && bas == 42);
-    /* Critical shutdown uses the corrected curve voltage, debounced (3.0.24). */
+    /* Critical shutdown uses the raw terminal voltage, debounced (3.0.24). */
     voltage = 3300;
     broadcast_battery_level(NULL);
     broadcast_battery_level(NULL);
@@ -110,5 +117,6 @@ int main(void)
     assert(shutdowns == 2);
     broadcast_battery_level(NULL);
     assert(shutdowns == 3);
+    assert(conn_refs == 0U);
     puts("disconnected BAS, raw diagnostics and debounced, charger-aware critical shutdown passed");
 }

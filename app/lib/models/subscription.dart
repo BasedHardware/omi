@@ -158,6 +158,8 @@ class Subscription {
   final PlanType plan;
   final SubscriptionStatus status;
   final int? currentPeriodEnd;
+  final int? trialStart;
+  final int? trialEnd;
   final String? stripeSubscriptionId;
   final String? currentPriceId;
   final List<String> features;
@@ -176,6 +178,8 @@ class Subscription {
     required this.plan,
     required this.status,
     this.currentPeriodEnd,
+    this.trialStart,
+    this.trialEnd,
     this.stripeSubscriptionId,
     this.currentPriceId,
     this.features = const [],
@@ -186,6 +190,27 @@ class Subscription {
     this.provider,
     this.prepaid = false,
   }) : limits = limits ?? PlanLimits();
+
+  /// Stable key for this trial while the Home guide can be shown.
+  DateTime? get homeGuideTrialStartedAt => homeGuideTrialStartedAtOn(DateTime.now());
+
+  DateTime? homeGuideTrialStartedAtOn(DateTime now) {
+    final start = trialStart;
+    final end = trialEnd;
+    final seconds = now.millisecondsSinceEpoch ~/ 1000;
+    if (status != SubscriptionStatus.active ||
+        !plan.isPaid ||
+        prepaid ||
+        start == null ||
+        end == null ||
+        start <= 0 ||
+        seconds < start ||
+        seconds >= end ||
+        seconds - start >= const Duration(hours: 72).inSeconds) {
+      return null;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(start * 1000, isUtc: true);
+  }
 
   bool get billedByPlay => provider == 'play';
 
@@ -198,6 +223,8 @@ class Subscription {
       plan: _planTypeFromWire(generated.plan),
       status: _subscriptionStatusFromWire(generated.status),
       currentPeriodEnd: generated.currentPeriodEnd,
+      trialStart: generated.trialStart,
+      trialEnd: generated.trialEnd,
       stripeSubscriptionId: generated.stripeSubscriptionId,
       currentPriceId: generated.currentPriceId,
       features: generated.features,
@@ -215,6 +242,8 @@ class Subscription {
       plan: plan.wireName,
       status: status.name,
       currentPeriodEnd: currentPeriodEnd,
+      trialStart: trialStart,
+      trialEnd: trialEnd,
       stripeSubscriptionId: stripeSubscriptionId,
       currentPriceId: currentPriceId,
       features: features,
@@ -504,35 +533,49 @@ class ProcessingBacklog {
       };
 }
 
-/// A declined renewal the user can still pay (backend `payment_issue`). Present only while the
+/// A declined charge the user can still pay (backend `payment_issue`). Present only while the
 /// plan's Stripe subscription is past_due or unpaid with an open invoice; the entitlement itself
 /// already reads as Free.
 class PaymentIssue {
+  static const renewalDeclined = 'renewal_declined';
+  static const trialChargeDeclined = 'trial_charge_declined';
+
   final String status;
   final PlanType plan;
+
+  /// [renewalDeclined], or [trialChargeDeclined] when the first charge after a free trial failed and the plan never
+  /// started. Servers that predate it omit it, which reads as a renewal; an unknown value also reads as a renewal.
+  final String kind;
 
   /// A declined yearly renewal can move to the same plan's monthly price instead. Null when not offered
   /// (and always from servers that predate it).
   final MonthlySwitchOffer? monthlySwitch;
 
-  const PaymentIssue({required this.status, required this.plan, this.monthlySwitch});
+  const PaymentIssue({required this.status, required this.plan, this.kind = renewalDeclined, this.monthlySwitch});
+
+  bool get isTrialChargeDeclined => kind == trialChargeDeclined;
 
   factory PaymentIssue.fromGenerated(wire.GeneratedPaymentIssue generated) => PaymentIssue(
         status: generated.status,
         plan: PlanType.fromWire(generated.plan),
+        kind: generated.kind,
         monthlySwitch:
             generated.monthlySwitch == null ? null : MonthlySwitchOffer.fromGenerated(generated.monthlySwitch!),
       );
 
-  wire.GeneratedPaymentIssue toGenerated() =>
-      wire.GeneratedPaymentIssue(status: status, plan: plan.wireName, monthlySwitch: monthlySwitch?.toGenerated());
+  wire.GeneratedPaymentIssue toGenerated() => wire.GeneratedPaymentIssue(
+      status: status, plan: plan.wireName, kind: kind, monthlySwitch: monthlySwitch?.toGenerated());
 
   @override
   bool operator ==(Object other) =>
-      other is PaymentIssue && other.status == status && other.plan == plan && other.monthlySwitch == monthlySwitch;
+      other is PaymentIssue &&
+      other.status == status &&
+      other.plan == plan &&
+      other.kind == kind &&
+      other.monthlySwitch == monthlySwitch;
 
   @override
-  int get hashCode => Object.hash(status, plan, monthlySwitch);
+  int get hashCode => Object.hash(status, plan, kind, monthlySwitch);
 }
 
 /// The plan's catalog monthly price, charged today if the reader switches (backend
@@ -738,8 +781,15 @@ class UserSubscriptionResponse {
       );
 
   /// The same response with [cloudHeldAudio] replaced (null clears it).
-  UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => UserSubscriptionResponse(
-        subscription: subscription,
+  UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => _copy(subscription, value);
+
+  UserSubscriptionResponse withCancellationConfirmed() => _copy(
+        Subscription.fromJson({...subscription.toJson(), 'cancel_at_period_end': true}),
+        cloudHeldAudio,
+      );
+
+  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value) => UserSubscriptionResponse(
+        subscription: currentSubscription,
         transcriptionSecondsUsed: transcriptionSecondsUsed,
         transcriptionSecondsLimit: transcriptionSecondsLimit,
         wordsTranscribedUsed: wordsTranscribedUsed,

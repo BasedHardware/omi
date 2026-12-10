@@ -104,7 +104,7 @@ def _acknowledge(uid, window, outcome, recording_id):
     # was cut and the capture requested too) and answered like the path that stored it.
     outcome = outcome.removeprefix('newer_').removeprefix('dual_')
     if outcome in {'cut', 'consumed', 'recording_cut', 'named_recording_cut'}:
-        triggers.enqueue_pending(uid, manual_end_id=recording_id)
+        triggers.enqueue_pending(uid, source='manual_end', manual_end_id=recording_id)
     conversation = deserialize_conversation(window)
     if outcome in {'resolved_empty', 'already_empty', 'already_visible'}:
         # A silent tail can resolve empty while an earlier member still has speech. An already visible

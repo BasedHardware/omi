@@ -9,6 +9,7 @@ from config.policy import BatchUnitPolicy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils import funded_processing, stt_cap_dispatch
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.audio import audio_unit, read_context
@@ -64,7 +65,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode.ON)
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     monkeypatch.setattr(intake, 'admit', admit)
     monkeypatch.setattr(
@@ -83,7 +84,6 @@ def world(monkeypatch, tmp_path):
     state.funding = Mock(return_value=True)
     monkeypatch.setattr(funded_processing, 'consent_allows', state.consent)
     monkeypatch.setattr(stt_cap_dispatch, 'sync_allowed', state.funding)
-    monkeypatch.setattr(batch_language.language_gate, 'enforced_for', lambda *_: False)
     monkeypatch.setattr(batch_language, 'language_gate_shadow_enabled', lambda: False)
     state.model = Mock(return_value=None)
     monkeypatch.setattr(batch_language.language_gate, 'self_detect', state.model)

@@ -23,6 +23,7 @@
 #include <zephyr/sys/ring_buffer.h>
 
 #include "accel.h"
+#include "battery.h"
 #include "battery_guard.h"
 #include "boot_identity.h"
 #include "button.h"
@@ -31,7 +32,6 @@
 #include "diagnostics.h"
 #include "features.h"
 #include "haptic.h"
-#include "lib/battery/battery.h"
 #include "mic.h"
 #include "recovery_diagnostics.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
@@ -61,9 +61,6 @@ static bool storage_full_warned = false;
 
 extern bool is_connected;
 extern bool is_off;
-#ifdef CONFIG_OMI_ENABLE_BATTERY
-extern bool is_charging;
-#endif
 static atomic_t pusher_stop_flag;
 static bool advertising_started;
 
@@ -156,9 +153,6 @@ features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
 static void update_phy(struct bt_conn *conn);
 static void update_data_length(struct bt_conn *conn);
 static void update_mtu(struct bt_conn *conn);
-static void update_conn_params(struct bt_conn *conn);
-/* Explicit requests, including API failures, share a lifetime budget. */
-static atomic_t conn_param_requests[CONFIG_BT_MAX_CONN];
 static void schedule_mtu_recheck(void);
 static void mtu_recheck_work_handler(struct k_work *work);
 static void adv_name_update_work_handler(struct k_work *work);
@@ -174,6 +168,7 @@ K_WORK_DELAYABLE_DEFINE(mtu_recheck_work, mtu_recheck_work_handler);
 
 /* BLE power-off worker: never run the blocking shutdown on the system workqueue. */
 static atomic_t power_off_pending = ATOMIC_INIT(0);
+static atomic_t power_off_critical = ATOMIC_INIT(0);
 K_SEM_DEFINE(power_off_sem, 0, 1);
 
 static bool power_control_off_pending(void)
@@ -196,8 +191,18 @@ static void power_off_thread_fn(void *p1, void *p2, void *p3)
     ARG_UNUSED(p3);
     while (1) {
         k_sem_take(&power_off_sem, K_FOREVER);
+        if (atomic_get(&power_off_critical) != 0) {
+            LOG_INF("Executing critical battery shutdown");
+            turnoff_critical();
+            continue;
+        }
         /* Allow the ATT response to be queued before BLE is torn down. */
         k_msleep(50);
+        if (atomic_get(&power_off_critical) != 0) {
+            LOG_INF("Executing critical battery shutdown");
+            turnoff_critical();
+            continue;
+        }
         LOG_INF("Executing BLE-requested orderly shutdown");
         turnoff_all();
     }
@@ -209,6 +214,13 @@ K_THREAD_DEFINE(power_off_thread, 2048, power_off_thread_fn, NULL, NULL, NULL, 5
 
 void transport_request_power_off(void)
 {
+    (void) power_control_schedule_off();
+}
+
+void transport_request_critical_power_off(void)
+{
+    atomic_set(&power_off_critical, 1);
+    button_mark_critical_shutdown();
     (void) power_control_schedule_off();
 }
 
@@ -920,7 +932,7 @@ static ssize_t settings_charging_status_read_handler(struct bt_conn *conn,
                                                      uint16_t len,
                                                      uint16_t offset)
 {
-    uint8_t charging_status = is_charging ? 1U : 0U;
+    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
     LOG_INF("Reading charging status: %u", charging_status);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &charging_status, sizeof(charging_status));
 }
@@ -1051,7 +1063,7 @@ static int notify_charging_status(struct bt_conn *conn, bool force_notify)
         return 0;
     }
 
-    uint8_t charging_status = is_charging ? 1U : 0U;
+    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
     if (!force_notify && charging_status_last_notified == (int8_t) charging_status) {
         return 0;
     }
@@ -1072,23 +1084,16 @@ K_WORK_DELAYABLE_DEFINE(battery_work, broadcast_battery_level);
 void broadcast_battery_level(struct k_work *work_item)
 {
     (void) work_item;
-    uint16_t battery_millivolt;
+    struct battery_reading reading;
     struct bt_conn *conn = get_current_connection_ref();
     uint32_t next_refresh_interval = (is_connected && conn != NULL)
                                          ? BATTERY_REFRESH_INTERVAL_CONNECTED
                                          : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
 
-    int battery_err = battery_get_millivolt(&battery_millivolt);
-    struct battery_diagnostics battery = {.charge_pin = UINT8_MAX};
-    if (battery_err == 0) {
-        battery_get_diagnostics(&battery);
-        omi_diagnostics_set_battery_mv(battery.millivolts);
-    } else {
-        omi_diagnostics_set_battery_mv(UINT16_MAX);
-    }
-    if (battery_err == 0 && battery_get_percentage(&battery_percentage, battery_millivolt) == 0) {
-
-        LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", battery_millivolt, battery_percentage);
+    if (battery_sample_read(&reading) == 0) {
+        battery_percentage = reading.percent;
+        omi_diagnostics_set_battery_mv(reading.mv);
+        LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", reading.mv, reading.percent);
 
         if (is_connected && conn != NULL) {
             /* Report battery even during an SD sync. It's 1 byte at most every few
@@ -1103,21 +1108,18 @@ void broadcast_battery_level(struct k_work *work_item)
         if (err) {
             LOG_ERR("Error updating battery level: %d", err);
         }
-        /* Debounced and never while charging (3.0.24): one sag below the
-         * threshold, or a reading on the charger, no longer powers off. An
-         * unreadable charger pin (charge_pin unknown) counts as not charging,
-         * so a stale "charging" can never suppress protection indefinitely. */
-        bool charging = battery.charge_pin == 1U;
-        if (battery_critical_should_shutdown(&battery_critical, battery_millivolt, charging)) {
-            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", battery_millivolt);
+        if (battery_critical_should_shutdown(&battery_critical, reading.mv, reading.external_power) &&
+            !battery_power_present()) {
+            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", reading.mv);
             if (conn != NULL) {
                 bt_conn_unref(conn);
                 conn = NULL;
             }
-            transport_request_power_off();
+            transport_request_critical_power_off();
             return;
         }
     } else {
+        omi_diagnostics_set_battery_mv(UINT16_MAX);
         LOG_ERR("Failed to read battery level");
     }
 
@@ -1128,6 +1130,131 @@ void broadcast_battery_level(struct k_work *work_item)
     k_work_reschedule(&battery_work, K_MSEC(next_refresh_interval));
 }
 #endif
+
+/* The storage worker only changes the requested profile. HCI requests run on
+ * the workqueue and never gate live audio or the storage transfer. */
+#define CONN_PARAM_MAX_RETRIES 3U
+#define CONN_PARAM_RETRY_DELAY_MS 2000
+
+static const struct bt_le_conn_param steady_conn_params = {
+    .interval_min = CONFIG_BT_PERIPHERAL_PREF_MIN_INT,
+    .interval_max = CONFIG_BT_PERIPHERAL_PREF_MAX_INT,
+    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
+static const struct bt_le_conn_param fast_conn_params = {
+    .interval_min = 12,
+    .interval_max = 12,
+    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
+/* Guarded by connection_lock, alongside the single current connection. */
+static struct {
+    int64_t ready_at;
+    bool bulk_sync;
+    bool requested;
+    uint8_t retries;
+} conn_params;
+
+static void conn_param_work_handler(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(conn_param_work, conn_param_work_handler);
+
+static void conn_params_start(void)
+{
+    conn_params.bulk_sync = false;
+    conn_params.requested = false;
+    conn_params.retries = 0;
+    /* Let Zephyr's peripheral update timer expire before submitting requests.
+     * Before then the API silently queues a proposal that can outlast a drain. */
+    conn_params.ready_at = k_uptime_get() + CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT;
+    k_work_reschedule(&conn_param_work, K_MSEC(CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT));
+}
+
+static void conn_params_stop(void)
+{
+    k_work_cancel_delayable(&conn_param_work);
+}
+
+void transport_set_bulk_sync(struct bt_conn *conn, bool active)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (conn != NULL && conn == current_connection && conn_params.bulk_sync != active) {
+        conn_params.bulk_sync = active;
+        conn_params.requested = false;
+        k_work_reschedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+static void conn_params_changed(struct bt_conn *conn)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (conn == current_connection) {
+        k_work_schedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+static const struct bt_le_conn_param *conn_params_request(struct bt_conn *conn, const struct bt_conn_info *info)
+{
+    if (conn != current_connection) {
+        return NULL;
+    }
+
+    int64_t wait_ms = conn_params.ready_at - k_uptime_get();
+    if (wait_ms > 0) {
+        k_work_schedule(&conn_param_work, K_MSEC(wait_ms));
+        return NULL;
+    }
+
+    const struct bt_le_conn_param *target = conn_params.bulk_sync ? &fast_conn_params : &steady_conn_params;
+    if (info->le.interval >= target->interval_min && info->le.interval <= target->interval_max &&
+        info->le.latency == target->latency && info->le.timeout == target->timeout) {
+        return NULL;
+    }
+    if (conn_params.requested) {
+        if (conn_params.retries >= CONN_PARAM_MAX_RETRIES) {
+            return NULL;
+        }
+        conn_params.retries++;
+    }
+    conn_params.requested = true;
+    /* A refusal or a busy controller may produce no parameter callback.
+     * Recheck the actual link after a delay, within the per-link budgets. */
+    if (conn_params.retries < CONN_PARAM_MAX_RETRIES) {
+        k_work_schedule(&conn_param_work, K_MSEC(CONN_PARAM_RETRY_DELAY_MS));
+    }
+    return target;
+}
+
+static void conn_param_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn == NULL) {
+        return;
+    }
+
+    struct bt_conn_info info;
+    if (bt_conn_get_info(conn, &info) == 0 && info.state == BT_CONN_STATE_CONNECTED) {
+        k_spinlock_key_t key = k_spin_lock(&connection_lock);
+        const struct bt_le_conn_param *target = conn_params_request(conn, &info);
+        k_spin_unlock(&connection_lock, key);
+
+        if (target != NULL) {
+            LOG_INF("Requesting %s connection parameters", target == &fast_conn_params ? "bulk" : "steady");
+            int err = bt_conn_le_param_update(conn, target);
+            if (err != 0) {
+                LOG_WRN("Connection parameter request failed (err %d)", err);
+            }
+        }
+    }
+    bt_conn_unref(conn);
+}
 
 //
 // Connection Callbacks
@@ -1169,9 +1296,9 @@ static void reject_link(struct bt_conn *conn, const char *why)
     }
 }
 
-/* transport_off() can stop the link FSM after _transport_connected() was
- * accepted but before it published current_connection. Then transport_off()
- * saw no connection to release, and no disconnected callback will clear it:
+/* Transport teardown can stop the link FSM after the connected callback was
+ * accepted but before it published current_connection. Then teardown saw no
+ * connection to release, and no disconnected callback will clear it:
  * release it here so a dead link is never left published. */
 static void unpublish_connection(struct bt_conn *conn)
 {
@@ -1180,6 +1307,7 @@ static void unpublish_connection(struct bt_conn *conn)
     if (current_connection == conn) {
         stale = current_connection;
         current_connection = NULL;
+        conn_params_stop();
     }
     k_spin_unlock(&connection_lock, key);
     if (stale) {
@@ -1198,7 +1326,6 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     }
 
     diagnostics_reset_read_cache(conn);
-    atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
 
     struct bt_conn_info info = {0};
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
@@ -1231,13 +1358,14 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     {
         /* Publish only while this generation is still open, atomically with
          * the check (lock order: link_tx_lock, then connection_lock). Either
-         * transport_off() stopped the FSM first and we never publish, or we
-         * publish first and transport_off() finds and releases the link. */
+         * teardown stopped the FSM first and we never publish, or we
+         * publish first and teardown finds and releases the link. */
         k_spinlock_key_t tx_key = k_spin_lock(&link_tx_lock);
         published = link_tx_fsm.generation == conn_gen && omi_link_tx_is_open(&link_tx_fsm);
         if (published) {
             k_spinlock_key_t key = k_spin_lock(&connection_lock);
             current_connection = new_conn;
+            conn_params_start();
             k_spin_unlock(&connection_lock, key);
         }
         k_spin_unlock(&link_tx_lock, tx_key);
@@ -1274,9 +1402,6 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
             supervision_timeout);
     LOG_INF("Initial MTU: %u", mtu);
     mtu_recheck_attempts = 0;
-
-    // Request aggressive connection params for higher BLE sync throughput.
-    update_conn_params(setup_conn);
 
     // Delay a bit before PHY request to avoid early HCI race on some phones.
     k_sleep(K_MSEC(300));
@@ -1332,7 +1457,6 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
 {
     ARG_UNUSED(err);
     diagnostics_reset_read_cache(conn);
-    atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
 
     k_work_cancel_delayable(&mtu_recheck_work);
     mtu_recheck_attempts = 0;
@@ -1363,11 +1487,13 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         old_conn = current_connection;
         current_connection = NULL;
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-        storage_connection_changed();
-#endif
+        conn_params_stop();
         k_spin_unlock(&connection_lock, key);
     }
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    /* Gives a semaphore: call outside connection_lock (storage.c). */
+    storage_connection_changed();
+#endif
     if (old_conn != NULL) {
         bt_conn_unref(old_conn);
     }
@@ -1398,9 +1524,7 @@ static void _le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t 
             latency,
             supervision_timeout);
 
-    if (interval > 24) {
-        update_conn_params(conn);
-    }
+    conn_params_changed(conn);
 }
 
 static void _le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *param)
@@ -1449,41 +1573,6 @@ static struct bt_conn_cb _callback_references = {
 #define PHY_UPDATE_RETRY_DELAY_MS 150
 #define MTU_UPDATE_RETRY_COUNT 3
 #define MTU_UPDATE_RETRY_DELAY_MS 120
-/* At most the initial request plus two callback-driven re-requests per link.
- * Never sleep in the Bluetooth RX callback, including on immediate API failure. */
-#define CONN_PARAM_MAX_REQUESTS 3
-
-static void update_conn_params(struct bt_conn *conn)
-{
-    uint8_t index = bt_conn_index(conn);
-    if (index >= ARRAY_SIZE(conn_param_requests)) {
-        return;
-    }
-    atomic_val_t attempts = atomic_get(&conn_param_requests[index]);
-    for (;;) {
-        if (attempts >= CONN_PARAM_MAX_REQUESTS) {
-            return;
-        }
-        if (atomic_cas(&conn_param_requests[index], attempts, attempts + 1)) {
-            break;
-        }
-        attempts = atomic_get(&conn_param_requests[index]);
-    }
-
-    const struct bt_le_conn_param preferred_param = {
-        .interval_min = 6,
-        .interval_max = 12,
-        .latency = 0,
-        /* 15 ms * (0 + 1) * 3 = 45 ms < 6000 ms (Apple timeout constraint).
-         * Keep the throughput-sensitive interval range unchanged. */
-        .timeout = 600,
-    };
-    LOG_INF("Requesting conn params update (7.5-15ms, latency 0, timeout 6s)...");
-    int err = bt_conn_le_param_update(conn, &preferred_param);
-    if (err) {
-        LOG_WRN("bt_conn_le_param_update() failed (err %d); request consumed budget", err);
-    }
-}
 
 static void update_phy(struct bt_conn *conn)
 {
@@ -2180,12 +2269,16 @@ int transport_off()
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         old_conn = current_connection;
         current_connection = NULL;
+        conn_params_stop();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_is_on = false;
-        storage_connection_changed();
 #endif
         k_spin_unlock(&connection_lock, key);
     }
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    /* Gives a semaphore: call outside connection_lock (storage.c). */
+    storage_connection_changed();
+#endif
     if (old_conn != NULL) {
         bt_conn_disconnect(old_conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
         bt_conn_unref(old_conn);

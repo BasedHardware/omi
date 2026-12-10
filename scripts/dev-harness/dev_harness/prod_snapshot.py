@@ -29,6 +29,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -36,6 +37,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from backend.database.firestore_target import resolve_database_id  # noqa: E402
 
 SNAPSHOT_ENV = "OMI_HARNESS_PROD_SNAPSHOT"
 PROJECT = "based-hardware"
@@ -242,7 +246,8 @@ def _firestore_plain(value: Mapping[str, Any]) -> Any:
 
 def _rollout_ramp(token: str) -> dict[str, Any]:
     """The one rollout control document. It holds percentages and modes, no user data."""
-    url = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/rollout_cohorts/_ramp"
+    database = resolve_database_id(PROJECT)
+    url = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/{database}/documents/rollout_cohorts/_ramp"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(request, timeout=30) as response:
         document = json.loads(response.read())

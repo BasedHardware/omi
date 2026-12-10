@@ -1,19 +1,19 @@
 {
- "$comment": "Single source of truth for PostHog project 302298 ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
+ "$comment": "Single source of truth for PostHog ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
  "project_id": 302298,
  "measured": {
   "window": "7 days to 2026-11-23T10:30Z",
   "method": "HogQL per event: sum(100 / coalesce(omi_sample_pct, 100)) / 7; where a later looser stage overwrote the tag (Recording Upload Started/Completed: tagged 2, kept 0.5%), stored/day x 100 / effective pct. identified = person_mode full on at least half the rows. identified = person_mode other than propertyless (force_upgrade bills as identified), re-read 2026-11-23 ~12:00Z."
  },
  "feature_flags": {
-  "measured_requests_per_day": 157105,
-  "source": "/api/billing/usage feature_flag_requests, team 302298: mean of 2026-11-16..22. All of it is project 302298. Billing counts the residual from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
+  "measured_requests_per_day": 14201,
+  "source": "/api/billing/usage billable_feature_flag_requests_count_in_period, read 2026-12-07T09:00Z: mean of 2026-12-04..06 (30,266, 7,496, 4,841). Was 124k-201k/day through 2026-12-03 (157,105 mean of 2026-11-16..22); it fell once Android 1.0.603 reached 100% of Play production on 2026-12-04. The residual comes from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
   "monthly_usd": 500,
   "days_per_month": 30,
-  "source": "PostHog price tiers (per unit); warehouse price derived from the 2026-11-23T07:44:58Z projection ($807.83 for 136.4M rows).",
+  "source": "PostHog public price tiers (per unit); warehouse per-row rate derived from billing projection.",
   "tiers": {
    "events": [
     [
@@ -66,10 +66,10 @@
   },
   "planned": [],
   "waiver": {
-   "monthly_usd": 660,
+   "monthly_usd": 685,
    "by": "David Zhang",
-   "date": "2026-11-23",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665)",
+   "date": "2026-12-05",
+   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05. Raised from 675 to 685 on 2026-12-05 by David Zhang in the agent connect PR (#27463) thread to keep Agent Key Created, Agent Connect Option Tapped and the Home agent card events in full, so the agent connect funnel reads exact counts.",
    "expires": "2027-01-31"
   }
  },
@@ -139,6 +139,14 @@
   },
   {
    "id": "01a147fe-0748-0000-6dd2-c23e39cf9a3a",
+   "hog_file": "contracts/analytics/posthog/keep-list.hog",
+   "hog_sha256": "f69d47652a039a42569308ef1fb750fa099e281004b001fee49ef9ef84a91723",
+   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. This capture changes no live keep-list, default sampling rate or canary exemption.",
+   "hog_canary_exempt": true,
+   "hog_canary_events": [
+    "Device Session Ended",
+    "Recording Started"
+   ],
    "name": "Keep-list sampling: listed events pass, rest 2% (contracts/analytics/posthog.json)",
    "execution_order": 5,
    "enabled": true,
@@ -170,6 +178,7 @@
     "Changelog Shown",
     "Chat Message Sent",
     "Chat Message Shared",
+    "Connect Accessory Picker",
     "Connect Device Page Opened",
     "Connect Friend Clicked",
     "Connection Guide Opened",
@@ -202,6 +211,7 @@
     "Device Paired",
     "Device Pairing Blocked",
     "Device Scan Empty",
+    "Diagnostics Opened",
     "Disconnect Friend Clicked",
     "Export Tasks Banner Clicked",
     "Fact List Item Clicked",
@@ -288,7 +298,23 @@
     "quiz_screen_viewed",
     "quiz_started",
     "MCP Daily Activity",
-    "Battery Reading Hidden"
+    "Battery Reading Hidden",
+    "Pendant Stop Question Shown",
+    "Pendant Stop Question Answered",
+    "Pendant Stop Question Dismissed",
+    "Capture Day Marked",
+    "Add MCP Server Opened",
+    "MCP Active",
+    "Agent Key Created",
+    "Agent Connect Option Tapped",
+    "Home Agent Card Shown",
+    "Home Agent Card Tapped",
+    "Home Agent Card Dismissed",
+    "MCP Key Created",
+    "MCP Key First Used",
+    "Mobile Device Health Daily",
+    "Retention Offer Shown",
+    "Retention Offer Accepted"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -343,6 +369,8 @@
     "Mobile Render Observation",
     "Native Custody Observed",
     "Orphan Audio Reclaim",
+    "Orphan Reclaim Dry Run",
+    "WAL Index Mix",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
     "Recording Upload Completed",
@@ -370,19 +398,26 @@
   },
   {
    "id": "01a14997-d076-0000-366b-5533e678e2c9",
-   "name": "Sample Recording Upload Failed at 2% (SCA-3665, David 2026-11-23)",
+   "hog_file": "contracts/analytics/posthog/wal-custody-audit.hog",
+   "hog_sha256": "ceb38a443995487e48f046628897eaef039ce172ffc353f08a1cdd1e354f29ff",
+   "hog_cost_basis": "2026-12-06 SCA-6956: removed unintended canaryBuilds bypass so WAL Custody Audit stays strictly at David's 2026-12-05 0.1% rate (mobile release gate does not read WAL Custody Audit; saves ~27k wasted events/day on canary builds).",
+   "name": "Sample WAL Custody Audit at 0.1% (SCA-3665, David 2026-12-05)",
    "execution_order": 8,
    "enabled": true,
    "kind": "sample",
    "randomSampling": false,
-   "pct": 2,
+   "pct": 0.1,
    "events": [
-    "Recording Upload Failed"
+    "WAL Custody Audit"
    ]
   },
   {
    "id": "01a1727c-015e-0000-4cf8-a02a1c045fba",
-   "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start Failed at 2% (SCA-3665, David 2026-11-23)",
+   "hog_file": "contracts/analytics/posthog/mobile-health.hog",
+   "hog_sha256": "80bece401b6bcb4b679b61b9b50aaafbc823d5c861249db0b041c3e7558ebded",
+   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. The live 2% setting and canary exemption for the listed mobile capture events predate this capture.",
+   "hog_canary_exempt": true,
+   "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed at 2% (SCA-3665)",
    "execution_order": 9,
    "enabled": true,
    "kind": "sample",
@@ -391,7 +426,8 @@
    "events": [
     "Capture Wedge Detected",
     "Local WAL Stuck",
-    "Recording Start Failed"
+    "Recording Start Failed",
+    "Recording Upload Failed"
    ]
   }
  ],
@@ -400,7 +436,7 @@
    {
     "source_id": "01a0e94f-760d-0000-7ad7-252a71bcb061",
     "schema_id": "01a0e94f-87bd-0000-e7d4-d011f73d90f8",
-    "name": "gcp_billing_export_resource_v1_01B287_9348DC_02D256",
+    "name": "gcp_billing_export_resource_v1_raw",
     "should_sync": false,
     "sync_type": "full_refresh",
     "est_rows_per_run": 31383948,
@@ -430,15 +466,15 @@
   ],
   "unmanaged": {
    "sources": [
-    "MetaAds (4 accounts)",
-    "GoogleAds (2)",
+    "MetaAds",
+    "GoogleAds",
     "TikTokAds",
     "Klaviyo",
     "Shopify",
     "Stripe"
    ],
    "est_rows_per_month": 1900000,
-   "note": "Marketing and finance sources, not managed by apply.py. Row estimate derived: 136.4M projected rows minus the raw GCP export (31.38M x 30/7)."
+   "note": "Marketing and finance sources, not managed by apply.py."
   }
  },
  "events": {
@@ -510,6 +546,13 @@
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
   },
+  "Accessory Setup Migration": {
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
   "Account Created": {
    "est_events_per_day": 193,
    "identified": true,
@@ -518,8 +561,11 @@
     "EQSs6AZn",
     "klKcLINq",
     "iooG6yDn",
-    "kJwJcJBo"
-   ]
+    "kJwJcJBo",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Action Item Completed": {
    "est_events_per_day": 268,
@@ -568,7 +614,13 @@
   },
   "Add MCP Server Opened": {
    "est_events_per_day": 48,
-   "identified": true
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "QVNiUoLM"
+   ],
+   "note": "Mobile set-up screen for MCP. Kept in full as the first step of the new-account MCP set-up funnel.",
+   "preserve_coverage": true
   },
   "Announcement Dismissed": {
    "est_events_per_day": 128,
@@ -980,8 +1032,10 @@
     "ym8miKtQ",
     "xkycBQGR",
     "nX4yHJZR",
-    "Ljh22BGA"
-   ]
+    "Ljh22BGA",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Chat Message Shared": {
    "est_events_per_day": 5,
@@ -995,6 +1049,28 @@
   "Chat Voice Input Used": {
    "est_events_per_day": 2821,
    "identified": true
+  },
+  "Connect Accessory Listed Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Picker": {
+   "est_events_per_day": 708,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Saved Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
   },
   "Connect Device Page Opened": {
    "est_events_per_day": 766,
@@ -1059,8 +1135,11 @@
     "xkycBQGR",
     "nX4yHJZR",
     "Ljh22BGA",
-    "S9ejqxZf"
-   ]
+    "S9ejqxZf",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Conversation Detail Search Query Entered": {
    "est_events_per_day": 10,
@@ -1090,8 +1169,11 @@
     "XZ1qwpqK",
     "p5559RUx",
     "xkycBQGR",
-    "nX4yHJZR"
-   ]
+    "nX4yHJZR",
+    "yvbGT9lZ",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Conversation Memories Extracted": {
    "est_events_per_day": 71,
@@ -1199,8 +1281,10 @@
     "p5559RUx",
     "qUHlVokl",
     "xkycBQGR",
-    "nX4yHJZR"
-   ]
+    "nX4yHJZR",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Daily Summary Notification Opened": {
    "est_events_per_day": 78,
@@ -1208,8 +1292,10 @@
    "purpose": "product",
    "reader": [
     "XmB2HA7t",
-    "qUHlVokl"
-   ]
+    "qUHlVokl",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Daily Summary Settings Opened": {
    "est_events_per_day": 61,
@@ -1478,8 +1564,19 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Diagnostics Opened": {
-   "est_events_per_day": 147,
-   "identified": true
+   "est_events_per_day": 176,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "dBArvDmg",
+    "8DN8vh4m",
+    "qE64hrrm",
+    "jJIyLEHM",
+    "IpHHQUJQ",
+    "Mvg5MnDK"
+   ],
+   "preserve_coverage": true,
+   "note": "Dashboard 2448778 counts mobile screen opens and unique openers. The 2% distinct-ID sample introduced on 2026-11-28 undercounts both until full collection resumes."
   },
   "Diagnostics Send Failed": {
    "est_events_per_day": 7,
@@ -1740,8 +1837,10 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "p5559RUx"
-   ]
+    "p5559RUx",
+    "clUvNw5z"
+   ],
+   "preserve_coverage": true
   },
   "Integration Disconnected": {
    "est_events_per_day": 7,
@@ -1850,8 +1949,14 @@
    "purpose": "product"
   },
   "MCP Active": {
-   "est_events_per_day": 4471,
-   "identified": true
+   "est_events_per_day": 4664,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "QVNiUoLM"
+   ],
+   "note": "Server marker (backend/utils/mcp_analytics.py): at most one row per uid and client per UTC day, when an MCP client makes any authenticated request; it never qualifies as activity by itself. Kept in full for the new-account MCP set-up funnel (opened set-up, connected, retrieved). Estimate: 7 days to 2026-12-05T00:00Z, stored rows reweighted by omi_sample_pct (2%), so it rests on a small sample of accounts; replace it with a 7-day count once kept in full.",
+   "preserve_coverage": true
   },
   "MCP Docs Opened": {
    "est_events_per_day": 7,
@@ -1868,7 +1973,7 @@
    "reader": [
     "web/admin/lib/wall-mcp.ts"
    ],
-   "note": "Off in the desired state (David, 2026-11-23). Live keeps it until the MCP Daily Activity rollup's first full UTC day matches the raw-row reader in wall-mcp; the release owner applies only then, and apply.py drift reports this one difference until that apply."
+   "note": "Off in the desired state (David, 2026-11-23). Live keeps it until the release owner applies the checked-in file (step B in web/admin/docs/posthog-events.md); apply.py drift reports this one difference until then. The condition for that apply is met: on each full UTC day 2026-11-30..12-04 the MCP Daily Activity rollup's accounts and raw call totals equalled the raw rows."
   },
   "Memories Cache Reconcile": {
    "est_events_per_day": 460,
@@ -1926,7 +2031,18 @@
   },
   "Mobile Device Health Daily": {
    "est_events_per_day": 3721,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/device-link-build-health.hogql",
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-05",
+    "expires": "2027-03-31",
+    "reason": "One event per pendant user per day; the only fleet-wide, per-build measure of pendant link health (disconnects by reason, reconnect latency, connected time without audio). At 2% (since 2026-11-28) the 2026-12-04 reports of pendants disconnecting and returning as a different device, and a possible Android 1.0.603 gatt_error rise, could not be measured. Kept at 100% until the client telemetry collector carries it with a build label. About +$11/month. Approved by David in a T3 session, 2026-12-05."
+   }
   },
   "Mobile Telemetry Health": {
    "est_events_per_day": 21164,
@@ -2221,7 +2337,22 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Orphan Reclaim Dry Run": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
+  "WAL Index Mix": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
   "Orphan Audio Recovery": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
+  "Orphan Audio Receiptless Custody": {
    "est_events_per_day": 2050,
    "identified": true,
    "purpose": "debug"
@@ -2449,13 +2580,14 @@
    "purpose": "debug"
   },
   "Recording Upload Failed": {
-   "est_events_per_day": 422575,
+   "est_events_per_day": 242400,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "grafana:device-signals",
     "aU3qFtY1"
-   ]
+   ],
+   "note": "Refreshed from 2026-12-05 posthog-spend/current.md: 4,848 stored/day at 2.0% = 242,400 raw/day."
   },
   "Recording Upload Started": {
    "est_events_per_day": 3646571,
@@ -2479,9 +2611,23 @@
    "est_events_per_day": 2771,
    "identified": true
   },
+  "Retention Offer Accepted": {
+   "est_events_per_day": 2,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/README.md"
+   ],
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: Subscription Cancel Kept Plan runs about 1/day."
+  },
   "Retention Offer Shown": {
    "est_events_per_day": 14,
-   "identified": true
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/README.md"
+   ],
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: previous row value; at most the ~31/day Subscription Cancel Flow Started."
   },
   "Rewind Screenshot Viewed": {
    "est_events_per_day": 4147,
@@ -2492,7 +2638,7 @@
     "nX4yHJZR",
     "Ljh22BGA"
    ],
-   "sampled": "2% default since 2026-11-23 (David: $660 waiver, weakest readers). Readers are saved insights last viewed 10-11 (xkycBQGR, nX4yHJZR) and 10-27 (Ljh22BGA); not in Omi TV qualified activity."
+   "sampled": "2% default since 2026-11-23 (weakest readers, not in Omi TV qualified activity)."
   },
   "Saved Pendant Reconnect": {
    "est_events_per_day": 240036,
@@ -2818,7 +2964,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Shown": {
@@ -2826,7 +2973,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Update Tapped": {
@@ -2834,7 +2982,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Plan Changed": {
@@ -3133,6 +3282,23 @@
     "v205aRRH"
    ]
   },
+  "Checkout Opened": {
+   "est_events_per_day": 282,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
+  "Allowance Block Shown": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/eligible-allowance-blocks.sql"
+   ],
+   "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
+  },
   "Upgrade Succeeded Attributed": {
    "est_events_per_day": 90,
    "identified": true,
@@ -3186,6 +3352,20 @@
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
+  },
+  "WAL Custody Audit": {
+   "est_events_per_day": 3720700,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "wal-custody-audit"
+   ],
+   "note": "Measured 74,414 stored/day at 2.0% on 2026-12-05 (posthog-spend/current.md) = ~3.72M raw/day. Cut to 0.1% (~3.7k/day kept for aggregate wal-custody-audit ratios; David Zhang 2026-12-05)."
+  },
+  "WAL Receipt Recovery": {
+   "est_events_per_day": 1000,
+   "identified": true,
+   "purpose": "debug"
   },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
@@ -3455,13 +3635,16 @@
    ]
   },
   "MCP Daily Activity": {
-   "est_events_per_day": 7700,
+   "est_events_per_day": 5300,
    "identified": true,
    "purpose": "product",
    "reader": [
-    "web/admin/lib/wall-mcp.ts"
+    "web/admin/lib/wall-mcp.ts",
+    "clUvNw5z",
+    "QVNiUoLM"
    ],
-   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate is an upper bound from 7 days to 2026-11-23: 44,553 active 30-minute windows (6,365/day) plus 1,310 actor-client-days of final snapshots. Sent with $process_person_profile false, but uids with a person bill as identified."
+   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate: mean stored rows over the six full UTC days 2026-11-29..12-04 (4,679 to 5,797 a day), rounded up; it replaces the pre-launch upper bound of 7,700. On each of 2026-11-30..12-04 the rollup's accounts and raw call totals equalled the raw MCP Tool Use Succeeded rows. Sent with $process_person_profile false, but uids with a person bill as identified.",
+   "preserve_coverage": true
   },
   "Battery Reading Hidden": {
    "est_events_per_day": 300,
@@ -3469,6 +3652,200 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/battery-reading-hidden.sql"
+   ]
+  },
+  "Pendant Stop Question Shown": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ],
+   "note": "Pre-release sizing assumption of 500 eligible presentations per day. Each presentation can yield at most one answer or dismissal."
+  },
+  "Pendant Stop Question Answered": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ]
+  },
+  "Pendant Stop Question Dismissed": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/pendant-stop-question.sql"
+   ]
+  },
+  "Capture Day Marked": {
+   "est_events_per_day": 2250,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "2oBtdgQk"
+   ],
+   "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
+   "preserve_coverage": true
+  },
+  "Capture Stall Episode": {
+   "est_events_per_day": 3900,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
+  },
+  "Agent Connect Option Tapped": {
+   "est_events_per_day": 300,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Agent Key Created": {
+   "est_events_per_day": 40,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Onboarding AI Tools Answered": {
+   "est_events_per_day": 155,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule. Estimate: Onboarding Step Found Omi Completed (155 a day), the step before it. Replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Shown": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Tapped": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Agent Card Dismissed": {
+   "est_events_per_day": 400,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/agent-connect.sql"
+   ],
+   "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Sample Conversation Shown": {
+   "est_events_per_day": 160,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home drew the app-only sample conversation for an account with an empty, loaded list; at most once per account per app session. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Opened": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation row tapped; opens the read-only sample page. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Dismissed": {
+   "est_events_per_day": 30,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation swiped away; gone for good for that account on that device. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "MCP Key Created": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/docs/mcp-analytics.md"
+   ],
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row per MCP key made, with the bounded agent label from the key name. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "MCP Key First Used": {
+   "est_events_per_day": 50,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/docs/mcp-analytics.md"
+   ],
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Superwall Paywall Shown": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Action": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Fallback": {
+   "est_events_per_day": 5,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Paywall Decline Offer Accepted": {
+   "est_events_per_day": 6,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Dismissed": {
+   "est_events_per_day": 12,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Shown": {
+   "est_events_per_day": 17,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
    ]
   }
  }

@@ -238,7 +238,6 @@ def test_new_feature_get_llm_cannot_bypass_uid_or_budget(gate, monkeypatch):
         ('utils/wrapped/generate_2025.py', 'generate_wrapped_2025', ('user',), None),
         ('utils/apps.py', 'update_personas_async', ('user',), None),
         ('utils/llm/knowledge_graph.py', 'extract_knowledge_from_memory', ('user', 'memory', 'id'), None),
-        ('utils/llm/trends.py', 'trends_extractor', ('user', [], []), []),
         ('utils/app_integrations.py', '_process_proactive_notification', ('user', None, {'prompt': 'hello'}), None),
     ],
 )

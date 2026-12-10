@@ -38,6 +38,7 @@ import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_tombstones
 from database.firestore_read_metrics import FirestoreReadSite
 
@@ -1614,6 +1615,7 @@ def get_conversations(
                 categories=[c.value for c in category_list],
                 folder_id=folder_id,
                 starred=starred,
+                list_route='developer-conversations',
                 **budget_kwargs,
             )
             has_more = len(conversations) > limit
@@ -2030,7 +2032,13 @@ def _apply_late_from_segments_context(
         stored_calendar_context = calendar_context.to_storage_dict()
         updates['external_data.calendar_meeting_context'] = stored_calendar_context
 
-    if not updates or not conversations_db.update_conversation(uid, conversation_id, updates):
+    if not updates:
+        return existing_conversation
+    # A live socket times its rollover from the calendar window (SCA-6366).
+    calendar_row = conversation_id if stored_calendar_context is not None else None
+    with bump_conversation_epoch(uid, calendar_row, writer=EpochWriter.CALENDAR_CONTEXT):
+        applied = conversations_db.update_conversation(uid, conversation_id, updates)
+    if not applied:
         return existing_conversation
 
     if 'folder_id' in updates:
@@ -2073,20 +2081,10 @@ def _prepare_conversation_from_segments(
         uid, request.client_session_id
     ):
         return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
-    assembled = developer_segments.assemble_continuation(uid, request, conversation_id)
-    if assembled is None:
-        return ConversationResponse(id=conversation_id, status='processing', discarded=False)
-    prepared = _ingest_conversation_from_segments(uid, assembled, **kwargs)
-    finish = partial(developer_segments.finish_continuation, uid, conversation_id, request.chunk_count)
-    if not callable(prepared):
-        return finish(prepared)
-
-    def finish_processing() -> Steps[ConversationResponse]:
-        result = yield from prepared()
-        yield
-        return finish(result)
-
-    return finish_processing
+    # Chunked continuation uploads are retired and no released client sends them. This is
+    # the refusal the server gave while the continuation mode was off, so a client never
+    # treats a first chunk as the whole recording.
+    raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
 
 
 def _ingest_conversation_from_segments(
@@ -2105,7 +2103,7 @@ def _ingest_conversation_from_segments(
     if not request.transcript_segments or len(request.transcript_segments) == 0:
         raise HTTPException(status_code=422, detail="transcript_segments cannot be empty")
 
-    if request.chunk_count is None and len(request.transcript_segments) > 500:
+    if len(request.transcript_segments) > 500:
         raise HTTPException(status_code=422, detail="Maximum 500 transcript segments allowed")
 
     # A sent-blank client_session_id must not take the unkeyed create path: these
@@ -2579,6 +2577,7 @@ async def create_conversation_from_segments_user(
         and client_kind in {'desktop_macos', 'mobile_ios'}
         and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
     )
+    timing.continued = async_notes
     try:
         prepared = await await_within_request_deadline(
             lambda: run_blocking(
@@ -2964,7 +2963,7 @@ def create_goal(
     goal_data = {
         'id': f"goal_{uuid.uuid4().hex[:12]}",
         'title': request.title.strip(),
-        'desired_outcome': request.desired_outcome or request.title.strip(),
+        'desired_outcome': (request.desired_outcome or '').strip() or request.title.strip(),
         'why_it_matters': request.why_it_matters,
         'success_criteria': request.success_criteria,
         'horizon_at': request.horizon_at,

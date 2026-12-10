@@ -14,7 +14,9 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "battery.h"
 #include "button_fsm.h"
+#include "dock_wake.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
 #include "imu.h"
@@ -72,7 +74,6 @@ static const struct gpio_dt_spec usr_btn = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(usr_
 
 static atomic_t was_pressed = ATOMIC_INIT(0);
 static atomic_t button_initialized = ATOMIC_INIT(0);
-static atomic_t shutdown_started = ATOMIC_INIT(0);
 static struct omi_button_fsm button_gesture_fsm;
 
 // Using GPIO callback due to the lower priority of the input subsystem vs. storage.c's thread that prevents the
@@ -436,6 +437,11 @@ FSM_STATE_T get_current_button_state()
     return current_button_state;
 }
 
+/* A BLE power-off thread can race the battery/button workqueue. Only one
+ * caller tears down services. A critical request wins IMU rail ownership. */
+static atomic_t shutting_down;
+static atomic_t critical_shutdown;
+
 /* A power-off that fails this late cannot be rolled back: BLE (bt_disable),
  * the mic and the SD mount gate are already down. Returning would leave a
  * latched, half-dead pendant; entering System OFF without a verified wake
@@ -458,13 +464,16 @@ static FUNC_NORETURN void turnoff_abort_reboot(bool pin_readable)
     sys_reboot(SYS_REBOOT_COLD);
 }
 
-void turnoff_all()
+static void shutdown_device(bool critical)
 {
-    if (!atomic_cas(&shutdown_started, 0, 1)) {
+    int rc;
+
+    if (critical) {
+        atomic_set(&critical_shutdown, 1);
+    }
+    if (!atomic_cas(&shutting_down, 0, 1)) {
         return;
     }
-
-    int rc;
 
     /* Set is_off and watchdog shutdown bypass BEFORE led_off() so main()'s
      * 1 Hz loop cannot flash the LED back on or withhold WDT during power-off. */
@@ -477,13 +486,16 @@ void turnoff_all()
     led_off();
 
 #ifdef CONFIG_OMI_ENABLE_HAPTIC
-    play_haptic_milli(100);
-    k_msleep(300);
+    if (!critical) {
+        play_haptic_milli(100);
+        k_msleep(300);
+    }
     haptic_off();
 #endif
 
-    // Delays for stability
-    k_msleep(1000);
+    if (!critical) {
+        k_msleep(1000);
+    }
 
     // Always turn off microphone
     mic_off();
@@ -551,8 +563,10 @@ void turnoff_all()
     }
 
     /* Persist an IMU timestamp base so we can estimate time across system_off. */
-    lsm6dsl_time_prepare_for_system_off();
-    k_msleep(1000);
+    if (!atomic_get(&critical_shutdown)) {
+        lsm6dsl_time_prepare_for_system_off();
+        k_msleep(1000);
+    }
 
     /* Arm the wake as the very last step. A level interrupt keeps firing while
      * its level holds; armed before the sleep above (3.0.23), a press in that
@@ -566,19 +580,35 @@ void turnoff_all()
     }
     LOG_INF("Entering system off; press usr_btn to restart");
     (void) gpio_remove_callback(usr_btn.port, &button_cb_data);
-    unsigned int key = irq_lock();
-    still_held = gpio_pin_get_dt(&usr_btn) > 0;
-    rc = gpio_pin_interrupt_configure_dt(&usr_btn, still_held ? GPIO_INT_LEVEL_INACTIVE : GPIO_INT_LEVEL_ACTIVE);
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    battery_prepare_system_off();
+#endif
+    if (atomic_get(&critical_shutdown)) {
+        lsm6dsl_power_off();
+    }
+    rc = dock_wake_enter_system_off(still_held);
     if (rc < 0) {
         /* No verified wake source: System OFF now could leave a sealed pendant
          * that no press can restart. */
-        irq_unlock(key);
-        LOG_ERR("Could not configure usr_btn wake interrupt (%d); not entering System OFF", rc);
+        LOG_ERR("Could not arm System OFF wake (%d); not entering System OFF", rc);
         turnoff_abort_reboot(true);
     }
+    atomic_clear(&shutting_down);
+}
 
-    // Power off the system using sys_poweroff
-    sys_poweroff();
+void turnoff_all(void)
+{
+    shutdown_device(false);
+}
+
+void turnoff_critical(void)
+{
+    shutdown_device(true);
+}
+
+void button_mark_critical_shutdown(void)
+{
+    atomic_set(&critical_shutdown, 1);
 }
 
 void force_button_state(FSM_STATE_T state)

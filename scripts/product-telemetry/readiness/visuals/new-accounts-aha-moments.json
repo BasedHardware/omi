@@ -1,0 +1,103 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "signup_day"
+    },
+    "yAxis": [
+      {
+        "column": "pct_read",
+        "settings": {
+          "display": {
+            "label": "Read a conversation",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_chat",
+        "settings": {
+          "display": {
+            "label": "Asked chat",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_mcp",
+        "settings": {
+          "display": {
+            "label": "Retrieved through MCP",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_daily_summary",
+        "settings": {
+          "display": {
+            "label": "Opened a daily summary",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_integration",
+        "settings": {
+          "display": {
+            "label": "Connected an integration",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_any",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Any of these",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "xAxisLabel": "Sign-up day (New York)",
+    "showAnnotations": true,
+    "showNullsAsZero": false,
+    "leftYAxisSettings": {
+      "label": "% of new accounts",
+      "startAtZero": true
+    }
+  }
+}

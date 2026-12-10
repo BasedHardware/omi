@@ -117,6 +117,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     allowance = install('utils.stt.allowance_session', ModuleType('utils.stt.allowance_session'))
     allowance.operation = lambda *a, **kw: lambda endpoint: endpoint
     allowance.current = SimpleNamespace(get=lambda: None)
+    # Keep the stub off the real messaging package shared with later tests.
+    install_package('utils.messaging', BACKEND_DIR / 'utils' / 'messaging')
     install('utils.messaging.app_awareness', ModuleType('utils.messaging.app_awareness'))
     load_real_module('models.chat', BACKEND_DIR / 'models' / 'chat.py')
 
@@ -164,6 +166,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     redis_db.r = MagicMock()
 
     executors = install('utils.executors', ModuleType('utils.executors'))
+    executors.get_executor_metrics = MagicMock(return_value=[])
     executors.critical_executor = MagicMock()
     executors.db_executor = MagicMock()
     executors.llm_executor = MagicMock()
@@ -324,6 +327,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
         return_value=('https://example.test/audio.wav', 'receipt')
     )
     storage.schedule_syncing_temporal_file_deletion = MagicMock()
+    chat_file_thumbnails = install('utils.other.chat_file_thumbnails', ModuleType('utils.other.chat_file_thumbnails'))
+    chat_file_thumbnails.sign_chat_file_dict = MagicMock(side_effect=lambda _uid, item: item)
+    chat_file_thumbnails.sign_message_chat_thumbnails = MagicMock(side_effect=lambda _uid, messages: messages)
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()
     # routers.chat imports this name; these suites never exercise the file branch (their

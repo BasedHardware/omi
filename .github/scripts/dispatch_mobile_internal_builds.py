@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decide and dispatch the Codemagic internal mobile builds.
+"""Decide and dispatch internal mobile builds.
 
 App changes land on main in bursts, and a build per merge is mostly wasted: the earlier one is
 superseded minutes later. Codemagic's own triggering has no rate limit, so the push trigger is
@@ -10,6 +10,7 @@ immediate build for an allowlisted author who needs their own change on a device
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
@@ -22,8 +23,16 @@ from mobile_distribution import PLAY_REVIEW_MODE_KEY, is_baseline_eligible, norm
 
 BUILDS_API = "https://api.codemagic.io/builds"
 MOBILE_WORKFLOWS = ("ios-internal-auto", "android-internal-auto")
-WORKFLOW_PLATFORMS = {"ios-internal-auto": "ios", "android-internal-auto": "android"}
+ANDROID_WORKFLOW = "android-internal-auto"
+WORKFLOW_PLATFORMS = {"ios-internal-auto": "ios", ANDROID_WORKFLOW: "android"}
 APP_PATHS = ("app/",)
+GITHUB_ACTIONS_API = "https://api.github.com/repos/BasedHardware/omi/actions"
+GITHUB_ANDROID_WORKFLOW = "android_internal_build.yml"
+GITHUB_ANDROID_RUNS = f"/workflows/{GITHUB_ANDROID_WORKFLOW}"
+ANDROID_RUN_TITLE_PREFIX = "Android internal "
+ANDROID_BUILD_JOB = "Build and publish Android internal"
+ANDROID_RECEIPT_STEP = "Record Android internal distribution"
+ANDROID_HELD_STEP = "Announce held Play review"
 
 
 class DispatchError(Exception):
@@ -60,12 +69,13 @@ def decide_dispatch(
     return False, f"unsupported event {event}"
 
 
-def _api_get(url: str, token: str) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"x-auth-token": token})
+def _api_get(url: str, token: str, *, timeout: float = 30) -> dict[str, Any]:
+    request = urllib.request.Request(url)
+    request.add_unredirected_header("x-auth-token", token)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode())
-    except (urllib.error.URLError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise DispatchError(f"Codemagic API read failed: {error}") from error
     if not isinstance(payload, dict):
         raise DispatchError("Codemagic API read returned a malformed object")
@@ -82,11 +92,84 @@ def _api_post(url: str, token: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             result = json.loads(response.read().decode())
-    except (urllib.error.URLError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise DispatchError(f"Codemagic API dispatch failed: {error}") from error
     if not isinstance(result, dict):
         raise DispatchError("Codemagic API dispatch returned a malformed object")
     return result
+
+
+def _github_request(
+    path: str, token: str, payload: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
+    request = urllib.request.Request(
+        GITHUB_ACTIONS_API + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10"},
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
+    if payload is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            result = {} if response.status == 204 else json.load(response)
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise DispatchError(f"GitHub Actions API request failed: {error}") from error
+    if not isinstance(result, dict):
+        raise DispatchError("GitHub Actions API returned a malformed object")
+    return result
+
+
+def last_github_android_build(token: str) -> tuple[Optional[str], Optional[str]]:
+    """Find the latest exact Android source pin with a successful distribution receipt."""
+    result = _github_request(
+        f"{GITHUB_ANDROID_RUNS}/runs?branch=main&event=workflow_dispatch&status=success&per_page=30",
+        token,
+    )
+    runs = result.get("workflow_runs")
+    if not isinstance(runs, list):
+        raise DispatchError("GitHub Actions API did not return workflow runs")
+    for run in sorted(runs, key=lambda item: str(item.get("created_at") or ""), reverse=True):
+        if (
+            run.get("head_branch") != "main"
+            or run.get("event") != "workflow_dispatch"
+            or run.get("conclusion") != "success"
+        ):
+            continue
+        title = run.get("display_title") or ""
+        source_sha = title.removeprefix(ANDROID_RUN_TITLE_PREFIX)
+        run_id, attempt = run.get("id"), run.get("run_attempt")
+        if (
+            source_sha == title
+            or not valid_source_sha(source_sha)
+            or not isinstance(run_id, int)
+            or not isinstance(attempt, int)
+        ):
+            continue
+        # head_sha is the workflow ref, which can differ from the built source.
+        # Skipped jobs can show a successful run, so require the receipt step.
+        jobs = _github_request(f"/runs/{run_id}/attempts/{attempt}/jobs", token).get("jobs")
+        if not isinstance(jobs, list):
+            raise DispatchError("GitHub Actions API did not return attempt jobs")
+        for job in jobs:
+            if job.get("name") != ANDROID_BUILD_JOB or job.get("conclusion") != "success":
+                continue
+            steps = {step.get("name"): step.get("conclusion") for step in job.get("steps", [])}
+            if steps.get(ANDROID_RECEIPT_STEP) != "success":
+                continue
+            held = steps.get(ANDROID_HELD_STEP)
+            if held in ("success", "skipped"):
+                return source_sha, "held" if held == "success" else "normal"
+    return None, None
+
+
+def dispatch_github_android(token: str, branch: str, source_sha: str) -> Optional[int]:
+    if branch != "main" or not valid_source_sha(source_sha):
+        raise DispatchError("Android GitHub Actions dispatch requires main and an exact source SHA")
+    result = _github_request(
+        f"{GITHUB_ANDROID_RUNS}/dispatches", token, {"ref": branch, "inputs": {"source_sha": source_sha}}
+    )
+    return result.get("workflow_run_id")
 
 
 def build_sha(build: dict[str, Any]) -> Optional[str]:
@@ -230,6 +313,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     token = os.environ.get("CODEMAGIC_API_TOKEN", "")
     instant_actors = normalized_actors(os.environ.get("MOBILE_INSTANT_BUILD_ACTORS"))
+    direct_android = os.environ.get("ANDROID_INTERNAL_BUILD_DIRECT_GHA") == "true"
+    github_token = os.environ.get("GITHUB_TOKEN", "")
 
     # Per workflow: iOS and Android drift apart whenever one is built on its own, and a shared
     # baseline would let the newer platform suppress the other's build.
@@ -239,10 +324,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not token:
             raise DispatchError("CODEMAGIC_API_TOKEN is required to read the last built commit")
         for workflow_id in MOBILE_WORKFLOWS:
-            baseline = last_built(args.app_id, workflow_id, token, platform=WORKFLOW_PLATFORMS[workflow_id])
-            pending_by_workflow[workflow_id] = app_commits_since(build_sha(baseline) if baseline else None)
-            if workflow_id == "android-internal-auto" and baseline:
-                android_review_mode = baseline.get(PLAY_REVIEW_MODE_KEY)
+            if direct_android and workflow_id == ANDROID_WORKFLOW:
+                if not github_token:
+                    raise DispatchError("GITHUB_TOKEN is required to read the Android GitHub Actions baseline")
+                baseline_sha, android_review_mode = last_github_android_build(github_token)
+            else:
+                baseline = last_built(args.app_id, workflow_id, token, platform=WORKFLOW_PLATFORMS[workflow_id])
+                baseline_sha = build_sha(baseline) if baseline else None
+                if workflow_id == ANDROID_WORKFLOW and baseline:
+                    android_review_mode = baseline.get(PLAY_REVIEW_MODE_KEY)
+            pending_by_workflow[workflow_id] = app_commits_since(baseline_sha)
 
     should, reason = decide_dispatch(
         event=args.event,
@@ -271,9 +362,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not should or args.dry_run:
         return 0
 
-    if not token:
-        raise DispatchError("CODEMAGIC_API_TOKEN is required to dispatch")
     targets = [w for w, commits in pending_by_workflow.items() if commits] or list(MOBILE_WORKFLOWS)
+    if any(not direct_android or target != ANDROID_WORKFLOW for target in targets) and not token:
+        raise DispatchError("CODEMAGIC_API_TOKEN is required to dispatch")
+    if direct_android and ANDROID_WORKFLOW in targets and (not github_token or args.branch != "main"):
+        raise DispatchError("Android GitHub Actions dispatch requires GITHUB_TOKEN on main")
     checkout_sha_result = subprocess.run(
         ["git", "rev-parse", "--verify", "HEAD"], capture_output=True, text=True, check=False
     )
@@ -281,6 +374,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not source_identity_matches(args.source_sha, checkout_sha):
         raise DispatchError("evaluated source SHA does not match the checked-out commit")
     for workflow_id in targets:
+        if direct_android and workflow_id == ANDROID_WORKFLOW:
+            run_id = dispatch_github_android(github_token, args.branch, args.source_sha)
+            run = f" run_id={run_id}" if run_id is not None else ""
+            print(f"dispatched workflow={GITHUB_ANDROID_WORKFLOW}{run} source={args.source_sha}")
+            continue
         build_id = dispatch(args.app_id, workflow_id, token, args.branch, args.source_sha)
         print(f"dispatched workflow={workflow_id} build_id={build_id} source={args.source_sha}")
     return 0

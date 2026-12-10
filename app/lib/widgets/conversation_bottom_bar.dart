@@ -794,10 +794,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
 
     var urls = await request();
-    while (urls != null && urls.files.isNotEmpty && !urls.playbackReady) {
+    while (urls != null && !urls.playbackReady) {
       if (!mounted || superseded()) return null;
       _pendingPolls++;
-      _updateMissingRanges(urls, conversation);
+      if (urls.files.isNotEmpty) _updateMissingRanges(urls, conversation);
       final remaining = deadline.difference(DateTime.now());
       if (remaining.isNegative) break;
       final cancel = _loadCancel!.future;
@@ -844,8 +844,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       return false;
     }
 
-    // The backend builds playback artifacts asynchronously; poll while any
-    // file is pending. A failed request is final for this attempt — the
+    // The backend builds playback artifacts asynchronously; poll while
+    // audio is being prepared. A failed request is final for this attempt — the
     // inline error tells the reader which kind, and Try Again re-runs it.
     AudioUrlsResponse urls;
     try {

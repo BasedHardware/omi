@@ -27,6 +27,7 @@ moving them is the A4 outbox + receipt-fence seam, not this PR.
 from __future__ import annotations
 
 from config.batch_pipeline import control_candidate_fanout
+from config.batch_ready_count_cap import effective as ready_count_cap
 
 import re
 import hashlib
@@ -55,6 +56,7 @@ from database.batch_pipeline_store import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config import batch_pipeline_packing as batch_packing
+from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
@@ -176,8 +178,10 @@ class PostgresTransaction:
         row = self.store.first_pending_in(self.conn, owner_key)
         return self._locked_query_row(*row) if row else None
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [self._locked_query_row(*row) for row in self.store.pending_page_in(self.conn, owner_key, limit)]
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return [
+            self._locked_query_row(*row) for row in self.store.pending_page_in(self.conn, owner_key, limit, after=after)
+        ]
 
     def first_ready_pending(self, owner_key: str) -> dict | None:
         """The owner's earliest-captured pending row that already has a result (bounded head wait)."""
@@ -282,15 +286,18 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         with self._read_conn() as conn:
             rows = conn.execute(
                 "SELECT key FROM jobs WHERE namespace=%s AND state='allowance_held' "
+                "AND (%s::float8 IS NULL OR capture_at < %s) "
                 "AND (%s::text IS NULL OR owner_key=%s) "
                 "AND (%s::float8 IS NULL OR (capture_at, key COLLATE \"C\") > (%s, %s)) "
                 'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
                 (
                     self.namespace,
+                    before,
+                    before,
                     owner_key,
                     owner_key,
                     after[0] if after else None,
@@ -366,7 +373,8 @@ class PostgresStore:
             "capture_at <= %s",
             "doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
         ]
-        params = [self.namespace, state, now - 14400, now]
+        capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
+        params = [self.namespace, state, capture_start_floor, now]
         if owner_key is not None:
             predicates.extend(["owner_key = %s", "priority = %s"])
             params.extend([owner_key, priority])
@@ -401,14 +409,17 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float) -> int:
-        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count."""
+    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+        """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
+
+        ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        """
         with self._read_conn() as conn:
             row = conn.execute(
-                "SELECT count(*) FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
+                "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
                 "AND merge_pending AND available_at <= %s "
-                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed')",
-                (self.namespace, priority, now),
+                "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
+                (self.namespace, priority, now, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 
@@ -422,15 +433,21 @@ class PostgresStore:
             ).fetchall()
         return next((enqueued_at for enqueued_at, doc in rows if is_admissible_ready(doc, now)), None)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
         """Overflow-stamped unattempted ready jobs with ``overflow_due_at`` <= ``now``, oldest first, as on Firestore."""
+        cursor = 'AND ((doc->>\'overflow_due_at\')::float8, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.namespace, now, *after) if after is not None else (self.namespace, now)
         with self._read_conn() as conn:
             rows = conn.execute(
-                "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
-                "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
-                "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
-                "ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s",
-                (self.namespace, now, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
+                sql()
+                .SQL(
+                    "SELECT doc FROM jobs WHERE namespace = %s AND state = 'ready' "
+                    "AND doc->'compute_decision'->>'outcome' = 'unattempted' "
+                    "AND jsonb_typeof(doc->'overflow_due_at') = 'number' AND (doc->>'overflow_due_at')::float8 <= %s "
+                    "{}ORDER BY (doc->>'overflow_due_at')::float8, key COLLATE \"C\" LIMIT %s"
+                )
+                .format(sql().SQL(cursor)),
+                (*params, max(1, min(limit, AGED_READY_SCAN_LIMIT))),
             ).fetchall()
         return [row[0] for row in rows]
 
@@ -563,7 +580,7 @@ class PostgresStore:
     def control_candidates(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
     ) -> list[str]:
-        if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+        if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
             raise ValueError('bounded priority and pool required')
         p, at = f'p{priority}', f'p{priority}_{pool}_at'
         with self._read_conn() as conn:
@@ -603,9 +620,9 @@ class PostgresStore:
                     'token': '',
                     'lease_until': 0.0,
                     'privacy_blocked_at': now,
+                    # Terminal: every fenced unit leaves the owner's merge (Firestore parity).
+                    'merge_pending': False,
                 }
-                if job['state'] in PROVIDER_STATES:
-                    revoked['merge_pending'] = False
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, revoked)
                 return True
             return False
@@ -655,6 +672,28 @@ class PostgresStore:
             except BatchPrivacyBlocked:
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **privacy_defer_update(until)})
+                return True
+            return False
+
+        return self.run(defer)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Same fence recheck and overflow_due_at-only change as the Firestore overflow privacy defer."""
+        from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
+
+        def defer(tx: PostgresTransaction) -> bool:
+            job = tx.get('jobs', segment_id)
+            if not job or not overflow_defer_due(job, now):
+                return False
+            try:
+                tx.check_privacy(
+                    job['owner_id'],
+                    (job['conversation_id'],) if job.get('conversation_id') else (),
+                    job.get('privacy_generation'),
+                )
+            except BatchPrivacyBlocked:
+                # A shallow field update, not a put: flush must not re-run the (failing) fence.
+                tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **overflow_privacy_defer_update(until)})
                 return True
             return False
 
@@ -765,20 +804,26 @@ class PostgresStore:
         scope.pop('snapshots', None)  # Firestore-only hint output; this backend has none.
         return self._projection_page(include_outbox=True, **scope)
 
-    def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:
-        # The partial index has the same numeric-type predicate as the query.
+    def projection_outbox_page(
+        self, now: float, limit: int, *, due_after: float | None = None
+    ) -> list[outbox.DueObligation]:
+        psycopg_sql = sql()
+        lower = psycopg_sql.SQL('')
+        params = [self.namespace, now]
+        if due_after is not None:
+            lower = psycopg_sql.SQL("AND (doc->>'projection_outbox_due_at')::float8 > %s")
+            params.append(due_after)
+        params.append(max(1, min(limit, 200)))
+        query = psycopg_sql.SQL("""
+            SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
+            FROM results
+            WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
+              AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
+              AND (doc->>'projection_outbox_due_at')::float8 <= %s {}
+            ORDER BY due_at, key COLLATE "C" LIMIT %s
+            """).format(lower)
         with self._read_conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT key, doc->'log_sequence', (doc->>'projection_outbox_due_at')::float8 AS due_at
-                FROM results
-                WHERE namespace = %s AND doc->>'projection_outbox_kind' = 'project_conversation_v1'
-                  AND jsonb_typeof(doc->'projection_outbox_due_at') = 'number'
-                  AND (doc->>'projection_outbox_due_at')::float8 <= %s
-                ORDER BY due_at, key COLLATE "C" LIMIT %s
-                """,
-                (self.namespace, now, max(1, min(limit, 200))),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
         return [
             due
             for segment, revision, at in rows
@@ -834,12 +879,18 @@ class PostgresStore:
             (self.namespace, owner_key),
         ).fetchone()
 
-    def pending_page_in(self, conn: Any, owner_key: str, limit: int) -> list[tuple[str, dict]]:
-        """``first_pending_in``'s rows, at most ``limit`` (capped at 160)."""
+    def pending_page_in(self, conn: Any, owner_key: str, limit: int, *, after=None) -> list[tuple[str, dict]]:
+        """Capture-ordered pending rows strictly after the cursor, at most 160."""
+        cursor = 'AND (capture_at, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.namespace, owner_key, *after) if after is not None else (self.namespace, owner_key)
         return conn.execute(
-            'SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending '
-            'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
-            (self.namespace, owner_key, max(1, min(limit, 160))),
+            sql()
+            .SQL(
+                'SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending {}'
+                'ORDER BY capture_at, key COLLATE "C" LIMIT %s'
+            )
+            .format(sql().SQL(cursor)),
+            (*params, max(1, min(limit, 160))),
         ).fetchall()
 
     def write_doc(self, conn: Any, table: str, key: str, value: dict) -> None:
@@ -870,7 +921,7 @@ class PostgresStore:
             )
 
     def service_frontier_in(self, conn: Any, priority: int) -> float:
-        if priority not in (0, 1, 2):
+        if priority not in (0, 1, 2, 3):
             raise ValueError('bounded priority required')
         psycopg_sql = sql()
         query = psycopg_sql.SQL('SELECT max({}) FROM control WHERE namespace = %s').format(

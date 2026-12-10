@@ -744,8 +744,8 @@ async def test_an_empty_seed_lane_does_not_clear_the_other_lanes_overflow(monkey
 async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypatch):
     calls = []
 
-    async def run_fixture(_, fn, uid, *, at, wake_key):
-        assert fn is service.enqueue and wake_key == 'pass-token'
+    async def run_fixture(_, fn, uid, *, source, at, wake_key):
+        assert fn is service.enqueue and wake_key == 'pass-token' and source == 'self_unvisited'
         calls.append((uid, at))
 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
@@ -831,9 +831,13 @@ def test_unlocked_continuation_is_not_swallowed_by_an_earlier_same_minute_wake(m
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
     monkeypatch.setattr(triggers, 'enqueue_named_task', lambda queue, url, task_id, *a, **kw: names.append(task_id))
     minute = AT + timedelta(minutes=1)
-    triggers.enqueue('u', at=minute)  # An earlier wake: it can run busy under this pass's lease and be consumed.
-    triggers.enqueue('u', at=minute + timedelta(seconds=20), wake_key='pass-token')
-    triggers.enqueue('u', at=minute + timedelta(seconds=40), wake_key='pass-token')  # Same pass stays idempotent.
+    triggers.enqueue(
+        'u', source='self_tail', at=minute
+    )  # An earlier wake: it can run busy under this pass's lease and be consumed.
+    triggers.enqueue('u', source='self_unvisited', at=minute + timedelta(seconds=20), wake_key='pass-token')
+    triggers.enqueue(
+        'u', source='self_unvisited', at=minute + timedelta(seconds=40), wake_key='pass-token'
+    )  # Same pass stays idempotent.
     assert names[0] != names[1] == names[2]
 
 

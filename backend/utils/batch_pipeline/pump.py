@@ -44,9 +44,14 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.stage_timings import StageTimings
-from utils.executors import admission_executor, db_executor, run_blocking, sync_executor
+from utils.executors import admission_executor, create_task_with_read_origin, db_executor, run_blocking, sync_executor
 
 logger = logging.getLogger(__name__)
+
+# Constant Firestore read origins for the worker's own loops (closed set, never ids). Task creation
+# copies the context, so their reads stop recording 'unset'; run_blocking hands them on to threads.
+LANE_READ_ORIGIN = 'task:batch_worker_lane'
+MAINTENANCE_READ_ORIGIN = 'task:batch_worker_maintenance'
 
 # Set per lane task: a cycle that claimed leases is not an empty queue, even
 # when every lease was deferred (allowance-exhausted owners), so it must not
@@ -68,6 +73,53 @@ ADMISSION_LEASES_PER_CALL = 4
 # Head-wait timer (rule commit_wake): how soon a drain that failed after publication (contention) is tried once more.
 DRAIN_RETRY_SECONDS = 2.0
 ADMISSION_CALL_TIMEOUT_SECONDS = 10
+# SCA-6816 step 1 (metrics only): the proposed local-permit TTL. A dispatch
+# recheck within this many seconds of its flight's first admission grant (same
+# segment and lease) is one a permit would have answered locally.
+DISPATCH_PERMIT_TTL_SECONDS = 15
+# Bound on remembered flight grants; entries are dropped when their flight ends.
+# Above flights (4) x batch_size (32) so eviction only guards against a leak.
+ADMISSION_GRANTS_MEMO = 1024
+
+
+class _AdmissionWaits:
+    """Seconds per stage for one dispatch recheck; HTTP leaves may add from pool threads."""
+
+    __slots__ = ('_guard', '_seconds', '_open')
+
+    def __init__(self):
+        self._guard = threading.Lock()
+        self._seconds: dict[str, float] = {}
+        self._open: dict[object, tuple[str, float]] = {}
+
+    def begin(self, stage: str) -> object:
+        """Start a stage; a recheck that times out still counts it up to the snapshot."""
+        if stage not in worker_metrics.DISPATCH_ADMISSION_STAGES:
+            raise ValueError(f'unknown dispatch admission stage {stage!r}')
+        key = object()
+        with self._guard:
+            self._open[key] = (stage, time.monotonic())
+        return key
+
+    def end(self, key: object) -> None:
+        with self._guard:
+            opened = self._open.pop(key, None)
+        if opened is not None:
+            self.add(opened[0], time.monotonic() - opened[1])
+
+    def add(self, stage: str, seconds: float) -> None:
+        if stage not in worker_metrics.DISPATCH_ADMISSION_STAGES:
+            raise ValueError(f'unknown dispatch admission stage {stage!r}')
+        with self._guard:
+            self._seconds[stage] = self._seconds.get(stage, 0.0) + seconds
+
+    def snapshot(self) -> dict[str, float]:
+        now = time.monotonic()
+        with self._guard:
+            seconds = dict(self._seconds)
+            for stage, opened in self._open.values():
+                seconds[stage] = seconds.get(stage, 0.0) + now - opened
+            return seconds
 
 
 async def _drain_task(task):
@@ -125,6 +177,10 @@ class Pump:
         # live until the actual HTTP leaf returns, even if its async wait times out.
         self._admission_locks: dict[str, list] = {}
         self._admission_lock_guard = threading.Lock()
+        # (segment_id, lease token) -> monotonic send time of the flight admission
+        # that granted it. Telemetry only (SCA-6816); never consulted for a decision.
+        self._admission_grants: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._admission_grants_guard = threading.Lock()
         # Optional single-owner lease for the recovery/drain tick. None keeps
         # every pump running it (single-replica and test behaviour).
         self.leader = leader
@@ -163,11 +219,13 @@ class Pump:
         relaying = asyncio.create_task(relay())
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        maintaining = asyncio.create_task(self._maintain_loop(halt))
+        maintaining = create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN)
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
         lanes = [
-            asyncio.create_task(self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0))
+            create_task_with_read_origin(
+                self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0), origin=LANE_READ_ORIGIN
+            )
             for index in range(self.flights)
         ]
         try:
@@ -359,8 +417,11 @@ class Pump:
             await self.sample_metrics()
             self._last_metrics = sampled_at
 
-    def _authorize_call(self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None) -> dict:
+    def _authorize_call(
+        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
+    ) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
+        waiting = waits.begin('lock') if waits is not None else None
         owners = sorted({v.item.owner_id for v in leases})
         with self._admission_lock_guard:
             entries = []
@@ -372,11 +433,18 @@ class Pump:
             with contextlib.ExitStack() as stack:
                 for _, entry in entries:
                     stack.enter_context(entry[0])
+                if waits is not None:
+                    waits.end(waiting)
                 if expired is not None and expired.is_set():
                     return {}
                 try:
                     authorize = self.authorize_compute
-                    part = (authorize(leases) or {}) if authorize else {}
+                    asking = waits.begin('http') if waits is not None else None
+                    try:
+                        part = (authorize(leases) or {}) if authorize else {}
+                    finally:
+                        if waits is not None:
+                            waits.end(asking)
                     if observed is not None:
                         # Observe each grant at the actual HTTP leaf. The executor and
                         # event loop may deliver its result after other GPU work.
@@ -407,8 +475,62 @@ class Pump:
             held_reason.update(part.get('held_reason', {}))
         return {'allowed': allowed, 'retry_after': retry_after, 'held_reason': held_reason}
 
+    def _remember_grants(self, leases: list[LeasedWork], granted_at: dict[str, float]) -> None:
+        """Keep the first grant time per (segment, lease) for recheck telemetry.
+
+        Times come from the HTTP leaf that returned each grant, so neither the owner-lock
+        wait nor an earlier serialized call in the same flight ages a grant."""
+        try:
+            with self._admission_grants_guard:
+                for lease in leases:
+                    at = granted_at.get(lease.item.segment_id)
+                    if at is not None:
+                        self._admission_grants.setdefault((lease.item.segment_id, lease.token), at)
+                while len(self._admission_grants) > ADMISSION_GRANTS_MEMO:
+                    self._admission_grants.popitem(last=False)
+        except Exception:
+            pass
+
+    def _forget_grants(self, leases: list[LeasedWork]) -> None:
+        try:
+            with self._admission_grants_guard:
+                for lease in leases:
+                    self._admission_grants.pop((lease.item.segment_id, lease.token), None)
+        except Exception:
+            pass
+
+    def _count_rechecks(self, leases: list[LeasedWork], now: float) -> None:
+        """Count each rechecked segment by its age against the proposed permit TTL.
+
+        A segment with no remembered grant counts as outside: a permit could not
+        have answered it.
+        """
+        try:
+            within = 0
+            with self._admission_grants_guard:
+                for lease in leases:
+                    granted = self._admission_grants.get((lease.item.segment_id, lease.token))
+                    if granted is not None and now - granted <= DISPATCH_PERMIT_TTL_SECONDS:
+                        within += 1
+            if within:
+                worker_metrics.dispatch_recheck(True, within)
+            if len(leases) - within:
+                worker_metrics.dispatch_recheck(False, len(leases) - within)
+        except Exception:
+            pass
+
     def _authorize_dispatch(self, leases: list[LeasedWork], loop: asyncio.AbstractEventLoop) -> dict:
         """Recheck one ASR dispatch, synchronously from the model thread."""
+        started = time.monotonic()
+        self._count_rechecks(leases, started)
+        waits = _AdmissionWaits()
+        try:
+            return self._recheck_dispatch(leases, loop, waits)
+        finally:
+            waits.add('total', time.monotonic() - started)
+            worker_metrics.dispatch_admission_wait(waits.snapshot())
+
+    def _recheck_dispatch(self, leases: list[LeasedWork], loop: asyncio.AbstractEventLoop, waits) -> dict:
         with self.timings.measure('dispatch_admission'):
             if self._draining_dispatch is not None:
                 if not self._draining_dispatch.done():
@@ -422,7 +544,7 @@ class Pump:
             if enabled and (len(leases) > ADMISSION_LEASES_PER_CALL or candidate):
                 calls = -(-len(leases) // ADMISSION_LEASES_PER_CALL)
                 deadline = time.monotonic() + ADMISSION_CALL_TIMEOUT_SECONDS * calls
-                result, stale = self._dispatch_wave(leases, loop, deadline, candidate)
+                result, stale = self._dispatch_wave(leases, loop, deadline, candidate, waits=waits)
                 if stale:
                     # Refresh only grants stranded behind someone else's GPU work.
                     # Denials retain their reason and retry delay, and settled grants
@@ -430,25 +552,25 @@ class Pump:
                     result['allowed'] = [segment for segment in result['allowed'] if segment not in stale]
                     with self.timings.measure('dispatch_refresh'):
                         refresh, _ = self._dispatch_wave(
-                            [lease for lease in leases if lease.item.segment_id in stale], loop, deadline
+                            [lease for lease in leases if lease.item.segment_id in stale], loop, deadline, waits=waits
                         )
                     result = self._merge_admission([result, refresh])
                 return result
             return self._merge_admission(
                 [
-                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL])
+                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL], waits=waits)
                     for start in range(0, len(leases), ADMISSION_LEASES_PER_CALL)
                 ]
             )
 
-    def _dispatch_wave(self, leases, loop, deadline, candidate=None):
+    def _dispatch_wave(self, leases, loop, deadline, candidate=None, waits=None):
         if time.monotonic() >= deadline:
             worker_metrics.admission('timeout')
             return {}, set()
         expired = threading.Event()
         observed: dict[str, float] = {}
         pending = asyncio.run_coroutine_threadsafe(
-            self._authorize_flight(leases, expired, observed if candidate else None), loop
+            self._authorize_flight(leases, expired, observed if candidate else None, waits), loop
         )
         try:
             run_vad = getattr(self.worker, 'run_prepared_vad', None)
@@ -456,7 +578,12 @@ class Pump:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError
-            result = pending.result(timeout=remaining)
+            blocked = time.monotonic() if waits is not None else 0.0
+            try:
+                result = pending.result(timeout=remaining)
+            finally:
+                if waits is not None:
+                    waits.add('overlap_wait', time.monotonic() - blocked)
         except TimeoutError:
             worker_metrics.admission('timeout')
             expired.set()
@@ -470,12 +597,12 @@ class Pump:
         stale = {segment for segment, answered in observed.items() if answered < handoff} if handoff else set()
         return result, stale
 
-    async def _authorize_flight_timed(self, leases: list[LeasedWork]) -> dict:
+    async def _authorize_flight_timed(self, leases: list[LeasedWork], observed=None) -> dict:
         with self.timings.measure('admission'):
-            return await self._authorize_flight(leases)
+            return await self._authorize_flight(leases, observed=observed)
 
     async def _authorize_flight(
-        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None
+        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
     ) -> dict:
         """Pack first-seen owners; run only owner-disjoint calls together.
 
@@ -507,7 +634,10 @@ class Pump:
                     remaining.append(call)
             parts.extend(
                 await asyncio.gather(
-                    *(run_blocking(admission_executor, self._authorize_call, call, expired, observed) for call in wave)
+                    *(
+                        run_blocking(admission_executor, self._authorize_call, call, expired, observed, waits)
+                        for call in wave
+                    )
                 )
             )
             pending = remaining
@@ -573,11 +703,12 @@ class Pump:
                         self.authorize_compute = compute_client_from_env()
                 except Exception:
                     pass  # Missing configuration is a policy denial, never GPU permission.
+                granted_at: dict[str, float] = {}
                 if self.authorize_compute:
                     calls = -(-len(required) // ADMISSION_LEASES_PER_CALL)
                     try:
                         receipt = await asyncio.wait_for(
-                            self._authorize_flight_timed(required),
+                            self._authorize_flight_timed(required, observed=granted_at),
                             timeout=ADMISSION_CALL_TIMEOUT_SECONDS * calls,
                         )
                     except Exception as error:
@@ -586,6 +717,8 @@ class Pump:
                 else:
                     worker_metrics.admission('unconfigured')
                 permitted = set(receipt.get('allowed') or [])
+                if permitted:
+                    self._remember_grants(required, {k: v for k, v in granted_at.items() if k in permitted})
                 retries = receipt.get('retry_after') or {}
                 held_reason = receipt.get('held_reason') or {}
                 for lease in required:
@@ -713,7 +846,7 @@ class Pump:
                             # The HPA sizes on worker_flight: idle-only release must not buy a GPU.
                             (
                                 'worker_flight_deep'
-                                if all(v.item.priority == Priority.DEEP for v in leases)
+                                if all(v.item.priority >= Priority.DEEP for v in leases)
                                 else 'worker_flight'
                             ),
                             sync_executor,
@@ -812,6 +945,7 @@ class Pump:
                         await _drain_task(cleanup)
                         raise
             finally:
+                self._forget_grants(claimed)
                 self._normal_flights -= 1
                 done.set()
                 await _drain_task(asyncio.shield(renew))

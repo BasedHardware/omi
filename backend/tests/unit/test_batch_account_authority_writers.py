@@ -10,9 +10,17 @@ from database.batch_account_authority_schema import ACCOUNT_DELETION_COLLECTION,
 
 BACKEND = Path(__file__).resolve().parents[2]
 OPERATIONS = frozenset({'create', 'set', 'update', 'delete'})
+# Private survey notes are user-root writes worth inventorying even though
+# their field does not participate in the account authority protocol.
+TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop_feedback'}
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
+    ('scripts/qualify_pendant_journal.py', 'run', 'users', 'create'): (
+        1,
+        'Creates a random synthetic privacy fixture only on the literal loopback Firestore emulator '
+        'in a demo project with anonymous credentials; refuses an existing owner.',
+    ),
     ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
         1,
         'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
@@ -88,6 +96,10 @@ KNOWN_RAW = {
         1,
         'Client platform registration can provision a profile. Keep its current request-path read/write budget.',
     ),
+    ('database/users.py', 'set_user_pendant_stop_feedback', 'users', 'update'): (
+        1,
+        'Exists-only pendant survey feedback. Replaces one feedback record and cannot provision a profile.',
+    ),
     ('database/users.py', 'record_user_platform', 'users', 'update'): (
         1,
         'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
@@ -99,8 +111,8 @@ KNOWN_RAW = {
     ),
     ('database/users.py', 'update_user_subscription.apply_paid_subscription', 'users', 'update'): (
         1,
-        'Subscription updates may also write the top-level first-paid epoch when the first-week flag is enabled; '
-        'with the flag off the existing subscription-only update remains. The real writer regression is covered.',
+        'Exists-only commercial subscription write with first-week sidecars when enabled. A Stripe invoice-grace '
+        'downgrade checks the current term and account deletion marker in this transaction before writing.',
     ),
     ('database/users.py', 'clear_byok_active', 'users', 'set'): (
         1,
@@ -185,6 +197,11 @@ KNOWN_RAW = {
     ('scripts/listen_lifecycle_emulator_test.py', '_assert_batch_reconnect_contention', 'users', 'set'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
+    ),
+    ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
+        1,
+        'Production drill: removes only a prior harness-owned synthetic marker before seeding the next '
+        'generation. Any marker without the drill owner fields is refused, never adopted.',
     ),
     ('scripts/staging/claim_bench.py', 'cleanup', 'users', 'delete'): (
         1,
@@ -289,9 +306,8 @@ def raw_writes(source):
                 family = _ref_family(node.args[0], definitions)
                 data = node.args[1] if len(node.args) > 1 else None
             fields = _field_roots(data, definitions)
-            if family and (
-                operation != 'update' or fields.intersection(ACCOUNT_FIELD_GROUPS[family]) or None in fields
-            ):
+            tracked_updates = TRACKED_USER_UPDATES if family == 'users' else ACCOUNT_FIELD_GROUPS.get(family, ())
+            if family and (operation != 'update' or fields.intersection(tracked_updates) or None in fields):
                 result[(qualified, family, operation)] += 1
             elif not family and operation in {'set', 'update', 'create'}:
                 # Wipe status is specific to the marker; catch writes in
