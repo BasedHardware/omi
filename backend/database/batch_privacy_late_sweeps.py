@@ -13,6 +13,7 @@ from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
+from google.cloud.firestore_v1.field_path import FieldPath
 
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database import legal_holds, rpc_deadline
@@ -74,6 +75,8 @@ DEFAULT_EXECUTE_STEPS = 20
 DEFAULT_EXECUTE_BUDGET_SECONDS = 25
 # Restricting reasons scans this many due rows to find the allowed ones.
 RESTRICTED_EXECUTE_SCAN = 500
+# Skipped rows keep their date, so a filtered scan pages past them, up to this many pages a tick.
+RESTRICTED_EXECUTE_PAGES = 4
 # Late-sweep execution admits owners by a stable uid share (0-100). The delayed
 # conversation purge that shares this lever stays closed below 100.
 EXECUTE_LEVER = 'bpp_late_erasure_execute'
@@ -214,16 +217,20 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def due_jobs(*, now: datetime, limit: int, execution: bool = False, firestore_client: Any = None) -> list:
+def due_jobs(
+    *, now: datetime, limit: int, execution: bool = False, firestore_client: Any = None, after: Any = None
+) -> list:
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     field = 'execute_at' if execution else 'due_at'
-    return list(
+    query = (
         client.collection(COLLECTION)
         .where(filter=firestore.FieldFilter(field, '<=', now))
         .order_by(field)
-        .limit(limit)
-        .stream()
+        .order_by(FieldPath.document_id())
     )
+    if after is not None:
+        query = query.start_after(after)
+    return list(query.limit(limit).stream())
 
 
 def _matches(snapshot, data, uid, reason, source, changed_at, create_time=None):
@@ -836,6 +843,21 @@ def _admitted(event, reasons: frozenset[str] | None) -> bool:
     return lever_enabled(EXECUTE_LEVER, uid if isinstance(uid, str) else None)
 
 
+def _execution_candidates(client, now, cap, reasons):
+    """Due execution rows the reason restriction and owner share admit, oldest first."""
+    filtered = reasons is not None or lever_percent(EXECUTE_LEVER) < 100
+    size = max(cap, RESTRICTED_EXECUTE_SCAN) if filtered else cap
+    after = None
+    for _ in range(RESTRICTED_EXECUTE_PAGES if filtered else 1):
+        page = due_jobs(now=now, limit=size, execution=True, firestore_client=client, after=after)
+        for event in page:
+            if _admitted(event, reasons):
+                yield event
+        if len(page) < size:
+            return
+        after = page[-1]
+
+
 def _execute(client, event, stop_at, steps, counts) -> None:
     steps[0] -= 1
     outcome = _step(client, event, _now(), counts)
@@ -935,16 +957,10 @@ def reconcile_batch_privacy_late_sweeps(
     if lever_percent(EXECUTE_LEVER) > 0:
         stop_at = _clock() + execute_budget_seconds
         taken = 0
-        reasons = _execute_reasons()
-        # Rows outside the reason restriction or the owner share are skipped without a
-        # new date, so a filtered pass scans past them and they use no execution slot.
-        filtered = reasons is not None or lever_percent(EXECUTE_LEVER) < 100
-        scan = max(cap, RESTRICTED_EXECUTE_SCAN) if filtered else cap
-        for event in due_jobs(now=now, limit=scan, execution=True, firestore_client=client):
+        # Rows outside the reason restriction or the owner share use no execution slot.
+        for event in _execution_candidates(client, now, cap, _execute_reasons()):
             if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
                 break
-            if not _admitted(event, reasons):
-                continue
             taken += 1
             _execute(client, event, stop_at, steps, counts)
     # Proof is a few reads and one guarded write and erases nothing, so it
