@@ -174,6 +174,8 @@ func routeConfig(message, param string) *rules.Failure {
 // so two owners that pick the same key can not land on one provider cache entry. A request
 // with no owner may not use a routing key at all.
 func scopeCache(request rules.Value, caller rules.Caller) rules.Value {
+	// The policy plane's private annotation never leaves the gateway.
+	request = without(request, "_gateway_cache_policy")
 	key, ok := request.Get("prompt_cache_key")
 	if !ok || key.Kind != rules.KindString {
 		return request
