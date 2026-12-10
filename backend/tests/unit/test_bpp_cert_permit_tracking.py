@@ -23,7 +23,7 @@ import pytest
 
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
-from tests.unit.test_bpp_cert import UID, World, count
+from tests.unit.test_bpp_cert import EPOCH, UID, World, count
 from tests.unit.test_bpp_cert_dispatch import model_handler, openai_client, revoke, summarize, token_reads
 from utils import executor_marks, executors
 from utils.other import request_deadline
@@ -490,3 +490,139 @@ def test_a_non_provider_task_under_a_shadow_permit_never_reads(w, pool, now, mon
         assert isinstance(future.exception(timeout=WAIT), openai.InternalServerError)
     assert len(calls) == 1 and w.reads == [] and permit.rechecks == 0
     assert settled_inflight() == 0
+
+
+# --- F1 (#28023 panel): per-request external hold & frozen-epoch refusal for unheld exports --------------
+def test_a_non_provider_tail_holds_external_count_only_while_its_http_request_is_in_flight(w, pool, now):
+    """Queued export holds 0; actual outbound HTTP holds 1 until response handling ends (every send)."""
+    import httpx
+
+    permit = summary_permit(w)
+    started, release_start = threading.Event(), threading.Event()
+    in_flight, release_http = threading.Event(), threading.Event()
+    seen_inflight: list[int] = []
+
+    def transport_handler(request: httpx.Request) -> httpx.Response:
+        seen_inflight.append(cert.inflight('external'))
+        in_flight.set()
+        assert release_http.wait(WAIT)
+        return httpx.Response(200, json={'ok': True})
+
+    @executor_marks.no_provider_call
+    def export_twice():
+        started.set()
+        assert release_start.wait(WAIT)
+        with httpx.Client(transport=httpx.MockTransport(transport_handler)) as client:
+            assert client.post('https://example.test/export-1').status_code == 200
+            # Second request inside the 5 s window still acquires its own per-request hold.
+            assert client.post('https://example.test/export-2').status_code == 200
+
+    with permit:
+        future = executors.submit_with_context(pool, export_twice)
+        assert started.wait(WAIT)
+    assert cert.inflight('external') == 0 and external_gauge() == 0, 'queued export holds nothing'
+    release_start.set()
+    assert in_flight.wait(WAIT)
+    assert cert.inflight('external') == 1 and external_gauge() == 1, 'in-flight HTTP request is held'
+    release_http.set()
+    future.result(WAIT)
+    assert seen_inflight == [1, 1], 'both outbound requests were held while in flight'
+    assert settled_inflight() == 0 and external_gauge() == 0
+
+
+def test_a_non_provider_tail_refuses_to_dispatch_while_the_global_epoch_is_frozen(w, pool, now):
+    """Queued export waking during a global epoch freeze is refused before sending a single byte."""
+    import httpx
+
+    permit = summary_permit(w)
+    started, release = threading.Event(), threading.Event()
+    sent: list[str] = []
+
+    @executor_marks.no_provider_call
+    def export_once():
+        started.set()
+        assert release.wait(WAIT)
+        with httpx.Client(
+            transport=httpx.MockTransport(lambda req: (sent.append(str(req.url)), httpx.Response(200))[1])
+        ) as client:
+            return client.post('https://example.test/export')
+
+    with permit:
+        future = executors.submit_with_context(pool, export_once)
+        assert started.wait(WAIT)
+    try:
+        assert cert.inflight('external') == 0
+        # Freeze the global epoch (advancing seq, as bpp_cert_epoch.py freeze does) and expire cache TTL.
+        w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': True}
+        now[0] += cert.EPOCH_CACHE_SECONDS + 1
+    finally:
+        release.set()
+    error = future.exception(timeout=WAIT)
+    assert isinstance(error, privacy.BatchPrivacyBlocked), f'expected BatchPrivacyBlocked, got {error!r}'
+    assert sent == [], 'frozen epoch must refuse the export before sending'
+    assert settled_inflight() == 0
+
+
+# --- F3 (#28023 panel): dev webhook privacy refusal never retries, DLQs, or books a delivery failure ----
+def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monkeypatch):
+    import asyncio
+    from unittest.mock import MagicMock
+    import utils.webhooks as webhooks
+
+    dlq_calls: list[dict] = []
+    failure_calls: list[tuple] = []
+    post_attempts: list[str] = []
+
+    class FakeClient:
+        async def post(self, url, **kwargs):
+            post_attempts.append(url)
+            raise privacy.BatchPrivacyBlocked('conversation_deleted')
+
+    class FakeBreaker:
+        def __init__(self):
+            self.failures = 0
+
+        def allow_request(self):
+            return True
+
+        def record_failure(self):
+            self.failures += 1
+
+    breaker = FakeBreaker()
+    monkeypatch.setattr(
+        webhooks,
+        'safe_request_targets',
+        lambda _url: [
+            ('https://93.184.216.34/hook', {'headers': {'Host': 'example.test'}, 'extensions': {}}),
+            ('https://93.184.216.35/hook', {'headers': {'Host': 'example.test'}, 'extensions': {}}),
+        ],
+    )
+    monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: FakeClient())
+    monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', lambda **kw: dlq_calls.append(kw))
+    monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda _uid, _t: True)
+    monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda _uid, _t: 'https://example.test/hook')
+    monkeypatch.setattr(webhooks, 'get_webhook_circuit_breaker', lambda _url: breaker)
+    monkeypatch.setattr(webhooks, 'record_dev_webhook_failure', lambda *a, **kw: failure_calls.append(a) or False)
+    monkeypatch.setattr(
+        webhooks, '_build_conversation_webhook_payload_sync', lambda _uid, _m: {'id': 'c1', 'secret': 'text'}
+    )
+
+    with pytest.raises(privacy.BatchPrivacyBlocked):
+        asyncio.run(
+            webhooks._post_dev_webhook(
+                'memory_created_webhook',
+                'https://example.test/hook',
+                retry_delays=(0.01, 0.01),
+                json={'id': 'c1'},
+                headers={'Content-Type': 'application/json'},
+                dlq_uid='u1',
+            )
+        )
+    assert len(post_attempts) == 1, 'must not retry across pinned addresses or retry schedule on privacy refusal'
+    assert dlq_calls == [], 'refused conversation payload must never be written to the dev-webhook DLQ'
+
+    post_attempts.clear()
+    asyncio.run(webhooks.conversation_created_webhook('u1', MagicMock(id='c1', is_locked=False, client_platform=None)))
+    assert len(post_attempts) == 1
+    assert dlq_calls == []
+    assert failure_calls == [] and breaker.failures == 0, 'privacy refusal must not penalize webhook health'

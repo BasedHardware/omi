@@ -450,6 +450,16 @@ def _export_epoch(key: str, entry: _EpochEntry) -> None:
         pass
 
 
+def _epoch_frozen(client) -> bool:
+    """True when this process's cached global epoch entry is explicitly frozen."""
+    key = _epoch_key(client)
+    if key is None:
+        return False
+    with _epoch_lock:
+        entry = _epochs.get(key)
+    return entry is not None and entry.state == 'frozen'
+
+
 def _current_seqs() -> set[int]:
     return {entry.seq for entry in _epochs.values() if entry.seq is not None}
 
@@ -945,41 +955,48 @@ class Permit:
     def _covered(self) -> bool:
         """A hold counts a request sent now from this thread under the current authority.
 
-        Authority that is not a certificate needs no hold. Under a certificate: the
-        open scope's hold counts its own thread and its tracked workers, never an
-        unheld task; after the scope ended, only an open hold that tracks this
-        still-running worker does (every hold open when a worker was tracked, and
-        every hold renewed while it ran, tracks it).
+        Authority that is not a certificate needs no hold for the scope's own
+        thread or tracked workers. An enforcing unheld task (``no_provider_call``)
+        is never covered by the scope's hold, so every outbound request it sends
+        checks the global epoch, walks live, and holds a per-request external
+        count only while the request is in flight. After a certificate scope
+        ends, only an open hold that tracks this still-running worker covers it.
         """
+        if self.enforce and self._unheld_worker():
+            return False
         if self.source != 'certificate':
             return True
-        if self._unheld_worker():
-            return False
         if not self._closed:
             return True
         return self._tracked_worker() and any(hold.open for hold in self._holds)
 
-    def at_dispatch(self) -> None:
-        """Right before one outbound request. Raises (enforcing) when it must not be sent."""
+    def at_dispatch(self) -> ExternalHold | None:
+        """Right before one outbound request. Raises (enforcing) when it must not be sent.
+
+        Returns a per-request ``ExternalHold`` when the caller (an unheld task or
+        an untracked post-close thread) owns its own hold for the duration of this
+        single HTTP request; the dispatch hook closes it in ``finally``.
+        """
         if self._check is None or _IN_RECHECK.get():
-            return
+            return None
         with self._lock:
             if self._closed and not self.enforce:
                 # Observing only: a worker that outlived the scope is recorded, never read for or blocked.
                 _dispatched(self.site, 'after_close')
-                return
+                return None
             if self.denied is not None:
                 _dispatched(self.site, 'refused')
                 raise self.denied
             fresh = self.fresh()
             if fresh and self._covered():
                 _dispatched(self.site, 'fresh')
-                return
+                return None
             if not fresh:
                 fallback(self.site or 'other', 'precall_stale')
             # A renewed certificate hold is kept only by the open scope or a tracked worker;
-            # anything else (an unheld task, an untracked thread after the scope) checks live,
-            # which holds nothing.
+            # anything else (an unheld task, an untracked thread after the scope) checks live
+            # (refusing while the global epoch is frozen) and holds a per-request ExternalHold
+            # only for the duration of this outbound HTTP call.
             unheld = self._unheld_worker()
             certificate = not unheld and (not self._closed or self._tracked_worker())
             token = _IN_RECHECK.set(True)
@@ -997,6 +1014,12 @@ class Permit:
                 _IN_RECHECK.reset(token)
             self.rechecks += 1
             _dispatched(self.site, 'rechecked')
+            if not certificate:
+                # Preserve scope_ended source transition without clobbering an open certificate scope
+                # when a concurrent unheld task runs a per-request live check.
+                if not unheld:
+                    self.deadline, self.source, self.enforce = renewed.deadline, renewed.source, renewed.enforce
+                return renewed.hold
             self.deadline, self.source, self.enforce = renewed.deadline, renewed.source, renewed.enforce
             if renewed.hold is not None:
                 self._holds.append(renewed.hold)
@@ -1005,19 +1028,19 @@ class Permit:
                         renewed.hold.track(future)
                 if self._closed:
                     renewed.hold.close()  # no scope owns it: only the tracked workers keep it
+            return None
 
-    async def at_dispatch_async(self) -> None:
+    async def at_dispatch_async(self) -> ExternalHold | None:
         if self._check is None or _IN_RECHECK.get():
-            return
+            return None
         if self.denied is not None or (self._closed and not self.enforce):
-            self.at_dispatch()  # raises the latched refusal, or records an observed late dispatch
-            return
+            return self.at_dispatch()  # raises the latched refusal, or records an observed late dispatch
         if self.fresh() and self._covered():
             _dispatched(self.site, 'fresh')
-            return
+            return None
         from utils.executors import db_executor, run_blocking
 
-        await run_blocking(db_executor, self.at_dispatch)
+        return await run_blocking(db_executor, self.at_dispatch)
 
     def __enter__(self) -> 'Permit':
         if self._check is not None:
@@ -1075,15 +1098,21 @@ def _install_dispatch_hook() -> None:
 
         def send(self, request, *args, **kwargs):
             permit = _dispatch_permit(request)
-            if permit is not None:
-                permit.at_dispatch()
-            return sync_send(self, request, *args, **kwargs)
+            hold = permit.at_dispatch() if permit is not None else None
+            try:
+                return sync_send(self, request, *args, **kwargs)
+            finally:
+                if hold is not None:
+                    hold.close()
 
         async def asend(self, request, *args, **kwargs):
             permit = _dispatch_permit(request)
-            if permit is not None:
-                await permit.at_dispatch_async()
-            return await async_send(self, request, *args, **kwargs)
+            hold = await permit.at_dispatch_async() if permit is not None else None
+            try:
+                return await async_send(self, request, *args, **kwargs)
+            finally:
+                if hold is not None:
+                    hold.close()
 
         for wrapper, original in ((send, sync_send), (asend, async_send)):
             wrapper.__wrapped__ = original  # type: ignore[attr-defined]
@@ -1223,6 +1252,13 @@ def _authorize(
         fallback(site, evaluation.reason)
     else:
         HITS.labels(site, current).inc()
+    if not certificate and current == 'on':
+        # Queued unheld exports / post-close threads must never start an outbound
+        # request while the global epoch is frozen, and must hold an external count
+        # for the duration of the outbound request when an epoch is active.
+        epoch = global_epoch(client)
+        if _epoch_frozen(client):
+            raise BatchPrivacyBlocked('privacy_epoch_frozen')
     live_sent = time.monotonic()
     try:
         assert_batch_write_allowed(
@@ -1241,7 +1277,14 @@ def _authorize(
         raise
     if current in COHORTS:
         decision(site, 'agree', current)
-    return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live', site=site, check=check)
+    request_hold = None
+    if not certificate and current == 'on' and epoch is not None:
+        with _epoch_lock:
+            acquired = _acquire_locked(client, epoch, 'external')
+            request_hold = ExternalHold(epoch.seq) if acquired else None
+        if request_hold is None and _epoch_frozen(client):
+            raise BatchPrivacyBlocked('privacy_epoch_frozen')
+    return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live', request_hold, site=site, check=check)
 
 
 def ensure_precall(client: Any, uid: str, conversation_ids, site: str, permit: Permit | None, **kwargs) -> Permit:
