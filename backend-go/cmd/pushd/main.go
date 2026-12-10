@@ -17,7 +17,23 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "drain" {
+		os.Exit(drain())
+	}
 	os.Exit(serve())
+}
+
+// drain runs the preStop hook against this pod's own server.
+func drain() int {
+	addr := ":8080"
+	if v, ok := os.LookupEnv("PUSHD_ADDR"); ok && v != "" {
+		addr = v
+	}
+	if err := requestDrain(context.Background(), addr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
 }
 
 // serve returns the process exit code, so every deferred cleanup runs before os.Exit.

@@ -26,7 +26,7 @@ Python's `_validate_static_capabilities` refuses a revision that cannot finalize
 | Replies | A close control answers `206 unsupported`. A finalization runs at process scope and may answer `201`. | `TestCloseControlAnswersAndFinalizationRepliesWith201` |
 | Failure closes | An invalid frame or a text frame closes 1003. A frame over `PUSHD_MAX_FRAME_BYTES` closes 1009. No frame for `PUSHD_RECEIVE_TIMEOUT` (300 s) closes 1011. | `TestInvalidFrameClosesWith1003`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
-| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, drains their queues and waits up to `PUSHD_FINALIZE_TIMEOUT` for finalizations. | `TestShutdownRefusesNewSocketsClosesOpenOnes1012AndWaitsForFinalization`, `TestShutdownReportsAStuckFinalization`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains` |
+| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, drains their queues and waits up to `PUSHD_FINALIZE_TIMEOUT` for finalizations. | `TestShutdownRefusesNewSocketsClosesOpenOnes1012AndWaitsForFinalization`, `TestShutdownReportsAStuckFinalization`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains` |
 | Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. | `TestHundredsOfSessionsFitTheMemoryBudget` |
 | Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
 | Serve gate | `PUSHD_MODE=serve` needs live settings and live developer webhooks, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks are refused in shadow mode. | `TestServeIsRefusedUntilEveryPortHasAProductionAdapter`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
@@ -69,17 +69,28 @@ delivery adapters below.
    graduated warn/disable actions, `record_app_usage`, `add_app_message` and the
    `proactive_message:listen` publish, and proactive notifications, which call an LLM,
    embeddings and the vector index. This is the second-largest piece after custody.
-4. **Finalization** (`finalizer`): `process_conversation_task`, or a handoff to the Go
-   finalization owner in `cmd/workerd` keyed by `finalization_job_id`/`dispatch_generation`.
-   The `201` result bytes come from that owner.
-5. **Speaker learning** (`speakerLearner`): `run_authorized_person_learning`.
-6. **Private-cloud custody**: the durable PCM window commits, `203` ACKs, the record barrier,
-   record-close v2 (`204`/`206`) and the projection queue. This is the largest piece. Until it
-   lands, pushd must not serve a user with private cloud sync on. Its sessions are counted in
+4. **Finalization** (`finalizer`): not started. Python's `process_conversation_task` is not
+   an enqueue: it claims the Firestore finalization job (`claim_finalization_job`, keyed by
+   `finalization_job_id`/`dispatch_generation`), runs `finalize_persisted_conversation`
+   inline (LLM processing, BYOK keys), then marks the job completed, retryable or
+   dead-lettered and answers `201`. pushd should hand the claimed job to the Go finalization
+   owner (`internal/finalization`, run by `cmd/workerd`) rather than port the pipeline; that
+   handoff, its result protocol and a DESIGN note for the job-state writes come first.
+5. **Speaker learning** (`speakerLearner`): not started. `run_authorized_person_learning`
+   reads conversation audio and calls the speaker-embedding service; it belongs with the
+   same owner as finalization.
+6. **Private-cloud custody**: not started. The durable PCM window commits (`audio_outbox`,
+   GCS chunk uploads with content-conflict checks), `203` ACKs, the record barrier,
+   record-close v2 (`204`/`206`), the projection queue and the storage budget. This is the
+   largest piece, and the tree has no fenced GCS writer yet (`objectlake` only reads), so
+   its DESIGN note comes before any code. Until it lands, pushd must not serve a user with
+   private cloud sync on — and `get_user_private_cloud_sync_enabled` defaults to **true**
+   for a user without the field, so most users have it on. Its sessions are counted in
    `omi_pushd_unported_sessions_total{capability="private_cloud_custody"}`.
-7. **Deploy**: Helm chart, image target, Cloud Monitoring scrape, and a preStop hook that
-   curls `/__internal/drain`. `terminationGracePeriodSeconds` must cover
-   `PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT + PUSHD_FINALIZE_TIMEOUT` (60 s by default).
+7. **Deploy**: done for the shadow steps. The workerd image carries `/pushd`; the chart is
+   [`deploy/pushd`](../../deploy/pushd/README.md) (off by default; enabled, zero replicas, no
+   Service, shadow mode, PodMonitoring on `/metrics`, preStop `/pushd drain`). Not done: the
+   release workflow entry that installs it, and the listen-side mirror and route.
 
 ## DESIGN: developer webhook delivery (`devwebhook`)
 

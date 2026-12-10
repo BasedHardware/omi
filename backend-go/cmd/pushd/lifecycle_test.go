@@ -112,8 +112,8 @@ func TestHealthReadyAndLoopbackOnlyDrain(t *testing.T) {
 	if rec.Code != http.StatusForbidden || h.srv.draining.Load() {
 		t.Fatal("an off-pod peer must not drain the pod")
 	}
-	if code := h.do(t, http.MethodPost, "/__internal/drain"); code != http.StatusOK {
-		t.Fatalf("loopback drain: %d", code)
+	if err := requestDrain(t.Context(), strings.TrimPrefix(h.http.URL, "http://127.0.0.1")); err != nil {
+		t.Fatalf("pushd drain over loopback: %v", err)
 	}
 	if get("/ready") != http.StatusServiceUnavailable || get("/health") != 200 {
 		t.Fatal("drain must fail readiness and keep liveness")
