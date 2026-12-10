@@ -53,9 +53,12 @@ carries only `action_id`; the audit document has the error type).
 
 ## Legal holds and the staging bucket
 
-`gs://based-hardware-batch-pipeline-staging` deletes every object at day 60 by
-lifecycle rule (`deploy/storage-lifecycle/retention_contract.json`); a Firestore
-hold alone does not stop that. `hold place` therefore sets `temporary_hold` and
+`gs://based-hardware-batch-pipeline-staging` no longer deletes the whole bucket
+at day 60: since 2026-12-09 objects move to COLDLINE at day 60 (STANDARD/REGIONAL,
+at least 128 KiB), but `session-staging/` keeps its 7-day Delete, and pipeline
+cleanup and erasure still delete objects
+(`deploy/storage-lifecycle/retention_contract.json`). A Firestore hold alone
+stops none of those object deletes. `hold place` therefore sets `temporary_hold` and
 `legal_hold_owner=support_legal_hold`, `legal_hold_uid`, `legal_hold_ticket`,
 `legal_hold_placed_at`, `legal_hold_prior_temporary_hold` on every live object
 under the account's owner prefixes (`batch-pipeline/<ns>/owners/<sha256(uid)>/`
