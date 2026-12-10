@@ -17,11 +17,14 @@ logger = logging.getLogger(__name__)
 _PCM16_16K_BYTES_PER_SEC = 16000 * 2
 
 
-def _retry_owed(retry_on: Optional[Callable[[BaseException], bool]], error: BaseException) -> bool:
-    """Whether a strict caller retries this store failure (the error, or the infrastructure error it wraps)."""
+def retry_owed(retry_on: Optional[Callable[[BaseException], bool]], error: BaseException) -> bool:
+    """Whether a strict caller retries this store failure: the error, the infrastructure error it wraps
+    (``__cause__``), or the last attempt an exhausted SDK retry carries (``RetryError.cause``). Callers that
+    later decide whether to keep retrying must use this same test."""
     if retry_on is None:
         return False
-    return retry_on(error) or (error.__cause__ is not None and retry_on(error.__cause__))
+    links = (error, error.__cause__, getattr(error, 'cause', None))
+    return any(isinstance(link, BaseException) and retry_on(link) for link in links)
 
 
 def _strict(retry_on: Optional[Callable[[BaseException], bool]]) -> dict[str, Any]:
@@ -92,7 +95,7 @@ def store_partial_merge_survivor_audio(
             )
         del pcm
     except Exception as e:
-        if _retry_owed(retry_on, e):
+        if retry_owed(retry_on, e):
             raise
         logger.warning(
             f'sync: failed to store partial merge survivor audio for {conversation_id}@{file_timestamp}: {e}'
@@ -138,7 +141,7 @@ def store_sync_audio_chunk(
             **_strict(retry_on),
         )
     except Exception as error:
-        if _retry_owed(retry_on, error):
+        if retry_owed(retry_on, error):
             raise
         logger.warning('sync: failed to store audio chunk for %s@%s: %s', conversation_id, timestamp, error)
 

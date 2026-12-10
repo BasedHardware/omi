@@ -1717,22 +1717,49 @@ def test_cancelled_task_does_not_count_a_dropped_requeue(followup):
     assert _requeues() == before and not f.runner.pending and f.runner.closed
 
 
+def _wrapped_transient():
+    from google.api_core.exceptions import ServiceUnavailable
+    from database.legal_holds import LegalHoldAuthorityUnavailable
+
+    error = LegalHoldAuthorityUnavailable('authority is unreadable')
+    error.__cause__ = ServiceUnavailable('firestore 503')
+    return error
+
+
+def _exhausted_sdk_retry():
+    from google.api_core.exceptions import RetryError, ServiceUnavailable
+
+    return RetryError('deadline exceeded', ServiceUnavailable('gcs 503'))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'blocked_hours, error, closes',
+    'blocked_hours, make_error, closes',
     [
-        (None, TimeoutError('transient'), False),
-        (23, TimeoutError('transient'), False),
-        (25, TimeoutError('transient'), True),
-        (None, RuntimeError('poison'), True),
+        (None, lambda: TimeoutError('transient'), False),
+        (23, lambda: TimeoutError('transient'), False),
+        (None, _wrapped_transient, False),
+        (None, _exhausted_sdk_retry, False),
+        (25, lambda: TimeoutError('transient'), True),
+        (25, _wrapped_transient, True),
+        (None, lambda: RuntimeError('poison'), True),
     ],
-    ids=['fresh_transient_retries', 'inside_bound_retries', 'past_24h_bound_closes', 'non_transient_closes'],
+    ids=[
+        'fresh_transient_retries',
+        'inside_bound_retries',
+        'wrapped_transient_retries',
+        'exhausted_sdk_retry_retries',
+        'past_24h_bound_closes',
+        'wrapped_past_bound_closes',
+        'non_transient_closes',
+    ],
 )
-async def test_async_playback_failure_takes_the_head_retry_bound(followup, caplog, blocked_hours, error, closes):
+async def test_async_playback_failure_takes_the_head_retry_bound(followup, caplog, blocked_hours, make_error, closes):
     from dataclasses import replace
 
     f = followup
     now = 1_800_000_000.0
+    error = make_error()
     f.projector.clock = lambda: now
     f.projector.store.note_head_blocked = Mock()
     binding = replace(f.binding, native_record=False, record_origin=True)
@@ -1756,7 +1783,7 @@ async def test_async_playback_failure_takes_the_head_retry_bound(followup, caplo
     else:
         with pytest.raises(type(error)):
             await finish
-        f.projector.store.note_head_blocked.assert_called_once_with('head', now, 'TimeoutError')
+        f.projector.store.note_head_blocked.assert_called_once_with('head', now, projection.error_type(error))
         f.projector.store.mark_enrichment.assert_not_called()
 
 

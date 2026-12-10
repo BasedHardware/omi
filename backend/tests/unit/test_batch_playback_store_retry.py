@@ -134,6 +134,17 @@ def test_fence_read_failure_wrapping_a_transient_error_retries(world):
     assert calls.ready == []
 
 
+def test_exhausted_sdk_retry_on_upload_retries(world):
+    from google.api_core.exceptions import RetryError
+
+    projector, calls = world
+    calls.error = RetryError('deadline exceeded', ServiceUnavailable('gcs 503'))
+
+    with pytest.raises(RetryError):
+        _finish(projector)
+    assert calls.ready == []
+
+
 @pytest.mark.parametrize(
     'make_error',
     [

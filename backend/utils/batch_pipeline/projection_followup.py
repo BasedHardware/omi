@@ -52,12 +52,13 @@ from utils.batch_pipeline.projection import (
     error_site_field,
     error_type,
     fence_reason_field,
-    head_holds_without_retry,
     head_retry_bound_exceeded,
     projection_block_reason,
+    projection_exception_transient,
     projection_phase,
 )
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync.merge_audio import retry_owed
 from utils.executors import db_executor, postprocess_executor, run_blocking, start_background_task
 from utils.batch_pipeline.projection_closing_retry import (
     RETRIED,
@@ -1175,16 +1176,18 @@ class ProjectionFollowups:
                             self.completed_probes.setdefault(probe_page, {})[binding] = proof
 
     async def playback_retry_closed(self, segment_id, job, entry, error) -> bool:
-        """The sync walk's poison-head predicates for a failed playback step, so the async retry is bounded.
+        """The walk's poison-head rule for a failed playback step, so the async retry is bounded.
 
-        A transient failure stamps the head's first failure time (one write per episode) and keeps
-        retrying. A non-transient failure, or one past the existing 24 h head bound, closes this
-        playback attempt so the committed receipt can finish. No disposition is written: the receipt
-        is already committed, and the walk's hold on it is at best a replay.
+        Retryability is the playback store's own test (``retry_owed``: the error, its cause, or an
+        exhausted SDK retry's last attempt), so a failure the store re-raised is never closed as poison.
+        A retryable failure stamps the head's first failure time (one write per episode) and keeps
+        retrying. Anything else, or a failure past the existing 24 h head bound, closes this playback
+        attempt so the committed receipt can finish. No disposition is written: the receipt is already
+        committed, and the walk's hold on it is at best a replay.
         """
         projector = self.projector
         now = projector.clock()
-        if head_holds_without_retry(error, job, now=now) or head_retry_bound_exceeded(entry, now):
+        if not retry_owed(projection_exception_transient, error) or head_retry_bound_exceeded(entry, now):
             logger.warning(
                 'event=batch_projection_followup action=playback outcome=closed unit=%s exception_type=%s',
                 self.unit_key(segment_id),
