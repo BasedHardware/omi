@@ -123,7 +123,7 @@ def test_owner_pin_protects_audio_before_the_go_ledger_bind():
 def test_a_cleaned_receipt_with_no_uri_is_retired_without_reading_its_job(monkeypatch):
     """SCA-7909: a cleaned `results` receipt kept its reservation and raised KeyError on every pass."""
     store = MemoryStore()
-    deadline = datetime(2026, 11, 3, 4, 15, tzinfo=timezone.utc)
+    deadline = NOW - ORPHAN_GRACE - timedelta(days=30)
     store.rows['artifacts', 'cleaned'] = {
         'segment_id': 'segment',
         'owner_id': 'synthetic-owner',

@@ -16,6 +16,7 @@ from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/backfill imports
 from utils.batch_pipeline import overflow_pump as pump
 from utils.batch_pipeline import vendor_health as vh
+from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt import ProviderSttStage, SLOT_RETRY_SECONDS
@@ -340,9 +341,29 @@ def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
     monkeypatch.setattr(
         store, 'aged_ready', lambda now, limit, **cursor: pages.append(cursor) or real(now, limit, **cursor)
     )
-    # Slots run out first: the rows left behind wait for a slot, they are not stuck.
-    assert run(store, Outbox(), health(limits={'modulate': 2}), vendors=('modulate',)).moved == 2
+    h = health(limits={'modulate': 2})
+    for service in sorted(contracts.VENDOR_SERVICES - {'modulate'}):
+        for slot in range(1000):
+            if h.reserve_slot(service, f'elsewhere-{slot}') is None:
+                break
+    # Every slot runs out first: the rows left behind wait for a slot, they are not stuck.
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 2
     assert pages == [{}]
+
+
+def test_rows_held_for_a_full_vendor_do_not_hide_rows_another_vendor_can_take(store):
+    # SCA-7909: a candidate whose vendor is full is held, and the pass reads on for the vendor with a slot.
+    for index in range(AGED_READY_SCAN_LIMIT + 5):
+        gpu_unit(
+            store, f'a-held-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
+        )
+    gpu_unit(store, 'b-english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    vendors = {'es': ('soniox',), 'en': ('modulate',)}
+    h = health(limits={'soniox': 1, 'modulate': 4})
+    assert h.reserve_slot('soniox', 'elsewhere') is not None  # Soniox is full.
+    result = pump.run_pass(store, Outbox(), h, now=NOW, vendors_for=vendors.get, in_cohort=lambda job: True)
+    assert (result.moved, result.scanned) == (1, AGED_READY_SCAN_LIMIT + 6)
+    assert store.get('jobs', 'b-english')['state'] == PENDING
 
 
 def test_the_stuck_scan_is_bounded_and_the_next_pass_resumes_past_it(store, monkeypatch):

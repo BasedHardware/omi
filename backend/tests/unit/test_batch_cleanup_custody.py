@@ -173,9 +173,12 @@ def test_hold_kill_switch_and_delete_failure_keep_original_reference(cleanup, mo
     artifact = row(capture_at=None, duration_seconds=None)
     assert run([artifact])[0] == 1
     artifact.reference.reset_mock()
-    with pytest.raises(RuntimeError, match='storage unavailable'):
-        run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))
-    artifact.reference.update.assert_not_called()
+    # A failed delete is that row's error (SCA-7909): the pass continues, the URI stays, and the
+    # receipt only moves its due time an hour on, conditionally.
+    assert run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))[0] == 0
+    (changes,), kwargs = artifact.reference.update.call_args
+    assert set(changes) == {'cleanup_after', 'cleanup_retry_error', 'cleanup_retry_at'}
+    assert kwargs['option']._last_update_time == artifact.update_time
 
 
 def test_deleted_metadata_is_never_recreated_by_hold(cleanup):
