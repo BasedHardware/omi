@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -67,9 +68,13 @@ func QueryInt(p IntParam, values []string) (int, *FieldError) {
 			Msg: "Unable to parse input string as an integer, exceeded maximum size",
 		}
 	}
-	value, fits := 0, len(digits) <= boundDigits
-	if fits {
-		value, _ = strconv.Atoi("0" + digits)
+	// Up to boundDigits digits always fit an int; anything longer is only compared with
+	// the bounds by its sign.
+	value, fits := 0, false
+	if len(digits) <= boundDigits {
+		if parsed, err := strconv.Atoi("0" + digits); err == nil {
+			value, fits = parsed, true
+		}
 		if negative {
 			value = -value
 		}
@@ -123,7 +128,7 @@ func QueryLiteral(name string, values []string, allowed []string, fallback strin
 		}
 		return fallback, nil
 	}
-	if contains(allowed, raw) {
+	if slices.Contains(allowed, raw) {
 		return raw, nil
 	}
 	return "", literalError([]any{"query", name}, allowed, raw)

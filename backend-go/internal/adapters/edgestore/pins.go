@@ -103,7 +103,10 @@ func paste(canvas, sprite *image.NRGBA, left, top int) {
 			alpha := uint32(src[3])
 			for channel := range 3 {
 				mixed := uint32(dst[channel])*(255-alpha) + uint32(src[channel])*alpha + 128
-				dst[channel] = uint8(((mixed >> 8) + mixed) >> 8)
+				// The blend of two 8-bit values is at most 255.
+				if blended := ((mixed >> 8) + mixed) >> 8; blended <= math.MaxUint8 {
+					dst[channel] = uint8(blended)
+				}
 			}
 		}
 	}

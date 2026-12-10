@@ -70,8 +70,7 @@ func TestResolveSurfaceMatchesPythonOnEveryVector(t *testing.T) {
 		}
 		for j, flag := range got {
 			want := v.Flags[j]
-			variant, _ := want[2].(string)
-			payload, _ := want[3].(string)
+			variant, payload := text(want[2]), text(want[3])
 			if flag.Key != want[0] || flag.Enabled != want[1] || flag.Variant != variant || flag.Payload != payload {
 				t.Errorf("request %d flag %d = %+v, Python %v", i, j, flag, want)
 			}

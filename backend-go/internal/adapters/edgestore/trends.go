@@ -56,9 +56,9 @@ func (t *Trends) Categories(ctx context.Context, call apix.Call) ([]rules.TrendC
 		}
 		for _, row := range rows {
 			category := rules.TrendCategory{}
-			category.ID, _ = row.Fields["id"].(string)
-			category.Category, _ = row.Fields["category"].(string)
-			category.Type, _ = row.Fields["type"].(string)
+			category.ID = text(row.Fields["id"])
+			category.Category = text(row.Fields["category"])
+			category.Type = text(row.Fields["type"])
 			if at, isTime := row.Fields["created_at"].(time.Time); isTime {
 				category.CreatedAt = rules.PyISOTime(at, "+00:00")
 			}
@@ -95,8 +95,8 @@ func (t *Trends) Topics(ctx context.Context, call apix.Call, categoryID string) 
 		}
 		for _, row := range rows {
 			topic := rules.TrendTopic{Memories: mentions(row.Fields["memory_ids"])}
-			topic.ID, _ = row.Fields["id"].(string)
-			topic.Topic, _ = row.Fields["topic"].(string)
+			topic.ID = text(row.Fields["id"])
+			topic.Topic = text(row.Fields["topic"])
 			out = append(out, topic)
 		}
 		if len(rows) < scanPage {
@@ -108,6 +108,14 @@ func (t *Trends) Topics(ctx context.Context, call apix.Call, categoryID string) 
 
 // mentions is len(memory_ids or []): a missing field, written by an interrupted save, is
 // zero (database/trends.py:38-43).
+// text is a stored string field, or "" when the field is absent or another type.
+func text(value any) string {
+	if s, isString := value.(string); isString {
+		return s
+	}
+	return ""
+}
+
 func mentions(value any) int {
 	switch v := value.(type) {
 	case []any:

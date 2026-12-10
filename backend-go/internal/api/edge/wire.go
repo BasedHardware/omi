@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"maps"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -130,9 +131,7 @@ func encodeTrends(categories []trendAnswer) apix.Output {
 // through Stream: docs/ports/edge/requests/apix-raw-body.md asks for a plain form.
 func raw(contentType string, body []byte, header map[string]string) apix.Output {
 	out := map[string]string{"Content-Type": contentType}
-	for name, value := range header {
-		out[name] = value
-	}
+	maps.Copy(out, header)
 	return apix.Output{Header: out, Stream: func(_ context.Context, w apix.StreamWriter) error {
 		_, err := w.Write(body)
 		return err

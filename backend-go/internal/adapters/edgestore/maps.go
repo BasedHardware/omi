@@ -122,7 +122,19 @@ func (m *Maps) fetch(ctx context.Context, req edge.RenderRequest) ([]byte, error
 		// The transport error names the URL, and the URL holds the key: it is dropped.
 		return nil, edge.ErrMapProviderUnreachable
 	}
-	defer drain(response.Body)
+	body, err := accepted(response)
+	// Empty what was not read so the connection can be reused, then close it. As in
+	// internal/platform/httpx, a body that cannot be closed is a transport failure.
+	_, drainErr := io.Copy(io.Discard, io.LimitReader(response.Body, renderLimit))
+	closeErr := response.Body.Close()
+	if err == nil && (drainErr != nil || closeErr != nil) {
+		return nil, edge.ErrMapProviderUnreachable
+	}
+	return body, err
+}
+
+// accepted returns the image bytes of a provider response, or why it is refused.
+func accepted(response *http.Response) ([]byte, error) {
 	if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), "image/") {
 		return nil, edge.ErrMapProviderRejected
 	}
@@ -139,12 +151,4 @@ func (m *Maps) fetch(ctx context.Context, req edge.RenderRequest) ([]byte, error
 		return nil, edge.ErrMapProviderRejected
 	}
 	return body, nil
-}
-
-// drain empties and closes a response body so its connection can be reused.
-func drain(body io.ReadCloser) {
-	_, copyErr := io.Copy(io.Discard, io.LimitReader(body, renderLimit))
-	if closeErr := body.Close(); copyErr != nil || closeErr != nil {
-		return
-	}
 }

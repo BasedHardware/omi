@@ -75,7 +75,7 @@ func TestRetiredAndStubRoutesAreMarkedDeprecated(t *testing.T) {
 
 func TestReasonsAreListedOnceAndNoneIsTheShells(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]bool{}
+	seen := make(map[apix.Reason]bool)
 	for _, reason := range apix.ShellReasons() {
 		seen[reason] = true
 	}

@@ -245,5 +245,6 @@ Requests to shared owners, each a file under `requests/`:
 | `apix-header-values.md` | `gp-01-apix` | a repeated `X-App-Platform` or `X-App-Build` may be read where Python ignores it |
 | `harness-binary-bodies.md`, `harness-case-config.md` | `wave0-cloud-harness` | 17 cases wait under `pending-cases/` |
 | `retired-route-manifest-rate-limits.md` | captain | `CheckPolicies` will report the retired routes |
+| `lint-sha1-rollout-bucket.md` | captain | `make lint` reports G401 and G505 on `internal/api/edge/hash.go`, the PostHog-compatible rollout bucket |
 
 ETA: 9 hours (rules 2, adapters 3, handlers and shell wiring 2, oracle corpus and documents 2), of which the shell wiring and the recorded oracle wait on `go-port/integration`.

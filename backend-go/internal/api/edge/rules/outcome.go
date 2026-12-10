@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -129,7 +130,7 @@ func checkLiteral(fields map[string]json.RawMessage, name string, allowed []stri
 	switch {
 	case !present:
 		return &FieldError{Loc: []any{"body", name}, Type: "missing", Msg: msgMissing, Input: whole}
-	case !isString || !contains(allowed, value):
+	case !isString || !slices.Contains(allowed, value):
 		return literalError([]any{"body", name}, allowed, fields[name])
 	}
 	return nil
