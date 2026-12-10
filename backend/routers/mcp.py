@@ -113,6 +113,9 @@ router = APIRouter(route_class=_McpRoute)
 # uses memories.read but does not read canonical memories or require a grant.
 get_uid_with_mcp_memories_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_user_profile"])
 get_uid_with_mcp_conversations_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_conversations"])
+get_uid_with_mcp_conversations_list_read = require_mcp_scope(
+    TOOL_REQUIRED_SCOPE["get_conversations"], auth_timeout_route="mcp_conversations"
+)
 get_uid_with_mcp_action_items_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_action_items"])
 get_uid_with_mcp_action_items_write = require_mcp_scope(TOOL_REQUIRED_SCOPE["create_action_item"])
 get_uid_with_mcp_goals_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_goals"])
@@ -598,7 +601,7 @@ async def get_conversations(
     updated_since: Optional[str] = None,
     timezone: Optional[str] = None,
     include_transcript: bool = False,
-    uid: str = Depends(get_uid_with_mcp_conversations_read),
+    uid: str = Depends(get_uid_with_mcp_conversations_list_read),
 ):
     logger.info(
         f"get_conversations {uid} {limit} {offset} {start_date} {end_date} {categories} "
@@ -627,11 +630,11 @@ async def get_conversations(
         raise HTTPException(status_code=400, detail=f"Invalid category {str(e)}")
 
     budget = list_read_budget_for_request(request, route='mcp_conversations')
+    start_dt, end_dt, zone = rest_datetime_window(uid, start_date, end_date, timezone)
 
     def read_page() -> Tuple[Union[List[SimpleConversation], JSONResponse], Optional[str]]:
         # Every row read, projection and card conversion stays on one worker of
         # the conversation-list bulkhead, under the request budget.
-        start_dt, end_dt, zone = rest_datetime_window(uid, start_date, end_date, timezone)
         page, next_cursor = mcp_conversation_handlers.conversation_cards_page_core(
             uid,
             limit=limit,
@@ -672,7 +675,10 @@ async def get_conversations(
         # is the same as an empty truncated page, never the middleware's
         # bodyless 504: 200, the truncation header, and the caller's position.
         finish_list_budget(response, budget)
-        _next_cursor_header(response, cursor)
+        retry_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+            uid, offset, start_dt, end_dt, category_list
+        )
+        _next_cursor_header(response, retry_cursor)
         return []
     if isinstance(payload, JSONResponse):
         return payload

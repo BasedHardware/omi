@@ -78,11 +78,16 @@ def test_every_rest_route_has_a_scope_or_documented_firebase_owner_exemption():
                 elif call is dependencies.get_mcp_memory_default_memory_write_context:
                     requirements.append(TOOL_REQUIRED_SCOPE["create_memory"])
                 elif inspect.isfunction(call):
-                    scope = inspect.getclosurevars(call).nonlocals.get("required_scope")
+                    scope = getattr(call, "required_scope", None) or inspect.getclosurevars(call).nonlocals.get(
+                        "required_scope"
+                    )
                     if scope is not None:
                         requirements.append(scope)
             assert requirements == [expected_scope], (operation, requirements, expected_scope)
-            assert dependencies.get_mcp_api_key_auth in calls
+            if operation == ("GET", "/v1/mcp/conversations"):
+                assert rest.get_uid_with_mcp_conversations_list_read in calls
+            else:
+                assert dependencies.get_mcp_api_key_auth in calls
             assert dependencies.get_uid_from_mcp_api_key not in calls
     assert seen == set(REST_TO_TOOL) | set(rest.MCP_REST_SCOPE_EXEMPTIONS)
 
@@ -98,15 +103,23 @@ def scope_client(monkeypatch):
     def verified_auth():
         return dependencies.ApiKeyAuth(uid='scope-user', scopes=state['scopes'], app_id='mcp-api', key_id='scope-key')
 
+    async def verified_list_auth(**kwargs):
+        return verified_auth()
+
     app = FastAPI()
     app.include_router(rest.router)
     app.dependency_overrides[dependencies.get_mcp_api_key_auth] = verified_auth
+    monkeypatch.setattr(dependencies, 'get_mcp_api_key_auth', verified_list_auth)
     handler = Mock(return_value=Response(status_code=204))
+
+    async def async_handler(**kwargs):
+        return handler(**kwargs)
+
     # Replace final business dispatch only. The actual nested dependency graph,
     # request validation, and route exception mapping remain in the request path.
     for route in app.routes:
         if isinstance(route, APIRoute):
-            route.dependant.call = handler
+            route.dependant.call = async_handler if route.path == '/v1/mcp/conversations' else handler
     with TestClient(app) as client:
         yield client, state, budget, handler
 

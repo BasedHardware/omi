@@ -26,6 +26,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import dependencies
 import routers.mcp as rest
 
 
@@ -69,13 +70,14 @@ class _NeverFinishesExecutor:
 def client_factory(monkeypatch):
     clients = []
 
-    def build(*, seconds_ago, executor, budget_seconds=2.0):
+    def build(*, seconds_ago, executor, budget_seconds=2.0, override_auth=True):
         monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', str(budget_seconds))
         monkeypatch.setattr(rest, 'conversation_list_executor', executor)
         app = FastAPI()
         app.add_middleware(_StampRequestStart, seconds_ago=seconds_ago)
         app.include_router(rest.router)
-        app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: 'synthetic-owner'
+        if override_auth:
+            app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: 'synthetic-owner'
         client = TestClient(app)
         client.__enter__()
         clients.append(client)
@@ -86,7 +88,8 @@ def client_factory(monkeypatch):
         client.__exit__(None, None, None)
 
 
-def test_spent_budget_returns_empty_truncated_page_without_reading(client_factory, monkeypatch):
+@pytest.mark.parametrize('offset', [0, 20])
+def test_spent_budget_returns_empty_truncated_page_without_reading(client_factory, monkeypatch, offset):
     def _must_not_read(*args, **kwargs):
         raise AssertionError('a spent budget must not start a page read')
 
@@ -94,11 +97,14 @@ def test_spent_budget_returns_empty_truncated_page_without_reading(client_factor
     executor = _ImmediateExecutor()
     client = client_factory(seconds_ago=5.0, executor=executor)
 
-    response = client.get('/v1/mcp/conversations', params={'limit': 25, 'offset': 0})
+    response = client.get('/v1/mcp/conversations', params={'limit': 25, 'offset': offset})
 
     assert response.status_code == 200, response.text
     assert response.json() == []
     assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Next-Cursor'] == rest.mcp_conversation_handlers.rest_conversation_retry_cursor(
+        'synthetic-owner', offset, None, None, []
+    )
     # The pool is never asked for a worker when the budget is already gone.
     assert executor.calls == 0
 
@@ -177,3 +183,26 @@ def test_bulkhead_wait_is_bounded_by_the_budget_not_the_middleware(client_factor
         asyncio.run(rest._list_page_within_budget(lambda: ([], None), budget))
     assert budget.truncated is True
     assert budget.exhaustion_reason == 'deadline'
+
+
+def test_auth_wait_is_bounded_by_the_request_budget(client_factory, monkeypatch):
+    async def _slow_auth(**kwargs):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(dependencies, 'get_mcp_api_key_auth', _slow_auth)
+    monkeypatch.setattr(
+        rest.mcp_conversation_handlers,
+        'conversation_cards_page_core',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('no page read after auth timeout')),
+    )
+    client = client_factory(seconds_ago=0.0, executor=_ImmediateExecutor(), budget_seconds=0.05, override_auth=False)
+
+    response = client.get(
+        '/v1/mcp/conversations',
+        params={'limit': 25, 'offset': 0},
+        headers={'Authorization': 'Bearer test-key'},
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '1'
+    assert response.json()['detail'] == 'Authentication temporarily unavailable. Try again shortly.'
