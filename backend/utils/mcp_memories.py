@@ -150,8 +150,8 @@ def build_mcp_default_memory_rollout_observability(
     }
 
 
-def parse_mcp_datetime(value: Optional[str], field_name: str) -> Optional[datetime]:
-    if not value:
+def parse_mcp_datetime(value: Any, field_name: str) -> Optional[datetime]:
+    if value is None or value == '':
         return None
     if not isinstance(value, str):
         # Hosted MCP arguments are raw JSON: an epoch number must be a typed

@@ -25,7 +25,7 @@ from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
 
 UID = "uid-due-date-types"
-NON_STRINGS = [20260601, 2026.0601, ["2026-06-01"], {"date": "2026-06-01"}]
+NON_STRINGS = [20260601, 2026.0601, ["2026-06-01"], {"date": "2026-06-01"}, 0, False, [], {}]
 
 
 @pytest.mark.parametrize("value", NON_STRINGS)

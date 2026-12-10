@@ -33,7 +33,7 @@ from utils.mcp_server.handlers import memories as memories_handler
 from utils.mcp_server.handlers import sync as sync_handler
 
 UID = "uid-timestamp-types"
-NON_STRINGS = [1733800000, 1733800000.5, ["2026-06-01T00:00:00Z"], {"ts": "2026-06-01T00:00:00Z"}]
+NON_STRINGS = [1733800000, 1733800000.5, ["2026-06-01T00:00:00Z"], {"ts": "2026-06-01T00:00:00Z"}, 0, False, [], {}]
 
 
 @pytest.mark.parametrize("value", NON_STRINGS)
@@ -59,6 +59,7 @@ def test_string_inputs_unchanged():
     "handler,arguments",
     [
         (action_items_handler.get_action_items, {"updated_since": 1733800000}),
+        (action_items_handler.get_action_items, {"updated_since": 0}),
         (sync_handler.get_deleted_conversations, {"deleted_since": 1733800000}),
         (memories_handler.get_memories, {"updated_after": 1733800000}),
     ],
