@@ -227,7 +227,7 @@ void main() {
     tester.view.physicalSize = const Size(402, 300);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final holdout = wire.GeneratedYearlySwitchResponse(eligible: false, reason: 'holdout', experimentArm: 'holdout');
+    const holdout = wire.GeneratedYearlySwitchResponse(eligible: false, reason: 'holdout', experimentArm: 'holdout');
     await _pump(tester, monthly: paidMonthlyFromYearlySwitch(holdout));
 
     expect(_row, findsOneWidget);
