@@ -270,7 +270,7 @@ class _Redis:
 def test_claim_allows_one_search_per_owner_per_day_and_honours_the_kill_switch(monkeypatch):
     heal = subscription_utils.stripe_uid_heal
     redis = _Redis()
-    monkeypatch.setattr(heal.redis_db, 'r', redis)
+    monkeypatch.setattr(heal.redis_db, 'request_deadline_redis_client', lambda: redis)
     monkeypatch.delenv(heal.GUARD, raising=False)
     assert heal.claim('uid-1') is True
     assert heal.claim('uid-1') is False
@@ -283,7 +283,7 @@ def test_claim_skips_the_search_when_redis_is_down(monkeypatch):
     heal = subscription_utils.stripe_uid_heal
     fallbacks = []
     monkeypatch.delenv(heal.GUARD, raising=False)
-    monkeypatch.setattr(heal.redis_db, 'r', _Redis(error=ConnectionError('down')))
+    monkeypatch.setattr(heal.redis_db, 'request_deadline_redis_client', lambda: _Redis(error=ConnectionError('down')))
     monkeypatch.setattr(heal, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs['to_mode']))
     assert heal.claim('uid-1') is False
     assert fallbacks == ['skip_search']
@@ -291,3 +291,15 @@ def test_claim_skips_the_search_when_redis_is_down(monkeypatch):
 
 def test_search_query_escapes_the_uid():
     assert subscription_utils.stripe_uid_heal.query("a'b") == "metadata['uid']:'a\\'b'"
+
+
+def test_claim_uses_the_bounded_client_inside_the_billing_scope(monkeypatch):
+    """#27914 review F2: inside read_billing_db's bounded scope the claim must use the 1s-bounded client."""
+    heal = subscription_utils.stripe_uid_heal
+    bounded, shared = _Redis(), _Redis()
+    monkeypatch.delenv(heal.GUARD, raising=False)
+    monkeypatch.setattr(heal.redis_db, '_REQUEST_DEADLINE_REDIS_CLIENT', bounded)
+    monkeypatch.setattr(heal.redis_db, 'r', shared)
+    with heal.redis_db.bounded_redis():
+        assert heal.claim('uid-1') is True
+    assert 'billing:uid_heal:uid-1' in bounded.keys and not shared.keys

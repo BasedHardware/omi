@@ -29,7 +29,10 @@ def claim(uid: str) -> bool:
     if not default_on(GUARD):
         return False
     try:
-        return bool(redis_db.r.set(f'billing:uid_heal:{uid}', '1', nx=True, ex=INTERVAL_SECONDS))
+        # Inside read_billing_db's bounded scope this is the 1s-bounded client, so a stalled Redis reaches
+        # the skip below instead of holding a worker.
+        client = redis_db.request_deadline_redis_client()
+        return bool(client.set(f'billing:uid_heal:{uid}', '1', nx=True, ex=INTERVAL_SECONDS))
     except Exception as e:
         logger.warning('Stripe uid heal skipped: %s', type(e).__name__)
         record_fallback(
