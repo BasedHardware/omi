@@ -766,8 +766,13 @@ def _mark_remote_erasure_transaction(
         raise DestructiveGateTakeover("remote erasure no longer owns the account gate")
     if inflight and gate.get("expires_at") is not None and now >= gate["expires_at"]:
         raise DestructiveGateTakeover("unit gate expired before its remote erasure was sent")
-    if not inflight and unit is not None and gate.get("remote_unit") not in (None, unit):
-        raise DestructiveGateTakeover("remote erasure mark belongs to another unit")
+    if gate.get("remote_inflight") and (unit is not None or gate.get("remote_unit") is not None):
+        if inflight:
+            # An unresolved erasure (identified, or one an identified unit would overwrite) must be
+            # settled before another unit may mark: overwriting it would lose its only record.
+            raise DestructiveGateTakeover("an unresolved remote erasure still holds the gate")
+        if gate.get("remote_unit") != unit:
+            return  # Only a unit's own mark is cleared; another unit's stays for its settlement.
     identity = {}
     if unit is not None or "remote_unit" in gate:
         # Identified units (journal erasure) let recovery claim and settle one exact unit.
@@ -1007,6 +1012,7 @@ class UnitAuthority:
         self.uid, self.kind, self.token, self.client = uid, kind, token, client
         self._ceiling = ceiling
         self.unresolved = False
+        self.remote_ran = False
 
     def fence(self, transaction: Any) -> None:
         """Re-prove, in the caller's erasing transaction, no active hold and this unit's gate token."""
@@ -1036,6 +1042,7 @@ class UnitAuthority:
         erasure on the gate so recovery can claim and settle exactly it.
         """
         identity = {} if unit is None else {"unit": unit}
+        self.remote_ran = True
         mark_remote_erasure(
             self.uid,
             kind=self.kind,
@@ -1164,7 +1171,14 @@ def bounded_destructive_unit(
     finally:
         _ACTIVE_GATE.reset(reset)
         if not authority.unresolved:
-            _release_bounded_unit(uid, kind, token, outcome, client, started + UNIT_HOLD_SECONDS)
+            release_by = started + UNIT_HOLD_SECONDS
+            if authority.remote_ran:
+                # A remote erasure may outlast the hold window; its gate already outlived the expiry
+                # through the in-flight mark, so release it now rather than leave it until expiry.
+                release_by = max(release_by, rpc_deadline.now() + UNIT_REMOTE_CLEAR_SECONDS)
+                if ceiling is not None:
+                    release_by = min(release_by, ceiling)
+            _release_bounded_unit(uid, kind, token, outcome, client, release_by)
 
 
 def _release_bounded_unit(uid: str, kind: str, token: str, outcome: str, client: Any, deadline: float) -> None:

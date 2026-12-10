@@ -168,6 +168,7 @@ def _prefer_merge_head(
                 (linked['conversation_id'],) if linked.get('conversation_id') else (),
                 linked.get('privacy_generation'),
             )
+            tx.check_journal(linked['owner_id'], linked.get('journal_generation'))
     except BatchPrivacyBlocked:
         return job
     if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
@@ -766,6 +767,7 @@ class Scheduler:
                             (job['conversation_id'],) if job.get('conversation_id') else (),
                             job.get('privacy_generation'),
                         )
+                        tx.check_journal(job['owner_id'], job.get('journal_generation'))
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -794,6 +796,7 @@ class Scheduler:
                                     (job['conversation_id'],) if job.get('conversation_id') else (),
                                     job.get('privacy_generation'),
                                 )
+                                tx.check_journal(job['owner_id'], job.get('journal_generation'))
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:

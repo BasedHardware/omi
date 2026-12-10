@@ -58,6 +58,12 @@ def persisted_bucket(name, configured=None):
 
 def batch_input(uid, uri, stage):
     """The persisted batch input locator, on the bucket its URI names (see ``persisted_bucket``)."""
+    bucket_name, path = _input_locator(uid, uri, stage)
+    return persisted_bucket(bucket_name), BatchInput(path)
+
+
+def _input_locator(uid, uri, stage):
+    """(bucket name, object path) of this owner's batch input in ``stage``; ValueError otherwise. No I/O."""
     from utils.sync.stage import current_stage
 
     address = urlsplit(uri)
@@ -75,7 +81,7 @@ def batch_input(uid, uri, stage):
         or not re.fullmatch(r'[0-9a-f]{64}/[0-9a-f-]+\.enc', path[len(prefix) :])
     ):
         raise ValueError('invalid registered journal batch input')
-    return persisted_bucket(address.netloc), BatchInput(path)
+    return address.netloc, path
 
 
 def revoke_journal_recordings(uid, *, delete_recordings):
@@ -100,16 +106,7 @@ def revoke_journal_recordings(uid, *, delete_recordings):
 
 def erase_owner(uid, *, client=None, bucket=None, revoke=False, expected=None, stage=None):
     pending = _begin_erasure(uid, client=client, revoke=revoke, expected=expected, stage=stage)
-    if not pending:
-        # No generation left to erase can still leave a gate held by an earlier lost outcome.
-        from database._client import get_data_plane_firestore_client
-
-        client = get_data_plane_firestore_client() if client is None else client
-        bucket = _journal_bucket(bucket)
-        for name in ('prod', 'dev') if stage is None else (stage,):
-            settle_stuck_erasure(uid, client=client, bucket=bucket, stage=name)
-        return
-    _erase_pending(uid, pending, bucket)
+    _erase_pending(uid, pending, bucket, client=client, stages=('prod', 'dev') if stage is None else (stage,))
 
 
 def _begin_erasure(uid, *, client, revoke, expected, stage):
@@ -206,8 +203,11 @@ def _erase_through(storage, locator, deadline):
     raise JournalErasureIncomplete('journal erasure reached its deadline before the final proof')
 
 
-def _parse_target(uid, target):
-    """('archive', bucket, (owner_key, name)) or ('input', None, uri) for a target this code wrote, else None."""
+def _parse_target(uid, target, stage):
+    """('archive', bucket, (owner_key, name)) or ('input', None, uri) for a target this code wrote, else None.
+
+    An input target matches only the stage whose namespace it names, so another stage never claims it.
+    """
     if not target.startswith(_TARGET):
         return None
     place, _, rest = target[len(_TARGET) :].partition(':')
@@ -216,7 +216,11 @@ def _parse_target(uid, target):
         if not name or owner_key != privacy_owner_key(uid) or not _BUCKET_NAME.fullmatch(bucket_name):
             return None
         return place, bucket_name, (owner_key, name)
-    if place == 'input' and rest.startswith('gs://'):
+    if place == 'input':
+        try:
+            _input_locator(uid, rest, stage)
+        except ValueError:
+            return None
         return place, None, rest
     return None
 
@@ -257,7 +261,7 @@ def settle_stuck_erasure(uid, *, client, bucket, stage):
         own = bound == (kind, stuck['token'])
         if bound is not None and not (own and kind == 'account_deletion'):
             continue  # Never settle from inside another live gate.
-        parsed = _parse_target(uid, stuck['target'])
+        parsed = _parse_target(uid, stuck['target'], stage)
         if parsed is None:
             continue  # Not a locator this code wrote for this owner; leave the gate held.
         unit = dict(kind=kind, token=stuck['token'], target=stuck['target'], unit=stuck['unit'])
@@ -284,10 +288,20 @@ def settle_stuck_erasure(uid, *, client, bucket, stage):
     return settled
 
 
-def _erase_pending(uid, requests, bucket):
+def _erase_pending(uid, requests, bucket, *, client=None, stages=('prod', 'dev')):
+    # The gate is per account, shared by both stages: settle every stage before erasing any, so a unit
+    # stuck in one stage cannot block another stage's erasure. This also runs with nothing pending.
+    if client is None:
+        if requests:
+            client = requests[0][0].client
+        else:
+            from database._client import get_data_plane_firestore_client
+
+            client = get_data_plane_firestore_client()
+    bucket = _journal_bucket(bucket)
+    for name in stages:
+        settle_stuck_erasure(uid, client=client, bucket=bucket, stage=name)
     for repo, root, pending, generation in requests:
-        bucket = _journal_bucket(bucket)
-        settle_stuck_erasure(uid, client=repo.client, bucket=bucket, stage=repo.stage)
         _erase_generation(uid, root.id, repo, root, pending, generation, bucket)
 
 

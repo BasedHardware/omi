@@ -10,7 +10,6 @@ from google.api_core.exceptions import PreconditionFailed
 from database import legal_holds
 from database import pendant_journal_erasure as erasure
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
-from tests.unit.test_conversation_delete_gate_wait import _Client as _GateClient
 
 UID = 'synthetic-owner'
 OWNER = privacy_owner_key(UID)
@@ -18,6 +17,28 @@ NAME = hashlib.sha256(b'attempt').hexdigest()
 BUCKET = SimpleNamespace(name='archive-bucket')
 ARCHIVE = f'pendant-journal:archive:archive-bucket:{OWNER}:{NAME}'
 GATE = f'{legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION}/{UID}'
+
+
+class _GateDoc:
+    def __init__(self, client, path):
+        self.client, self.path = client, path
+
+    def get(self, transaction=None):
+        payload = self.client.docs.get(self.path)
+        return SimpleNamespace(exists=payload is not None, to_dict=lambda: dict(payload or {}))
+
+
+class _GateClient:
+    """Just the gate documents; transactions apply their writes inline."""
+
+    def __init__(self):
+        self.docs = {}
+
+    def document(self, path):
+        return _GateDoc(self, path)
+
+    def transaction(self):
+        return SimpleNamespace(set=lambda ref, payload: self.docs.__setitem__(ref.path, dict(payload)))
 
 
 @pytest.fixture
@@ -213,14 +234,56 @@ def test_settlement_re_proves_the_exact_unit_and_claim(monkeypatch, gates):
     assert gates.docs[GATE]['state'] == 'running' and gates.docs[GATE]['remote_unit'] == 'u2'
 
 
-def test_a_unit_never_clears_another_units_mark(gates):
-    _seed(gates, unit='u2')
-    now = datetime.now(timezone.utc)
+def _mark(gates, inflight, *, unit=None, target=None):
+    legal_holds._mark_remote_erasure_transaction(
+        gates.transaction(),
+        gates,
+        UID,
+        'pendant_original_erasure',
+        't1',
+        inflight,
+        datetime.now(timezone.utc),
+        target,
+        **({} if unit is None else {'unit': unit}),
+    )
+
+
+@pytest.mark.parametrize('clearing_unit', [None, 'u1'], ids=['unitless-go-erase-clear', 'another-unit'])
+def test_a_clear_never_removes_another_units_mark(gates, clearing_unit):
+    # A retried account wipe re-runs the Go queue erase's unitless clear after a journal unit (u2)
+    # lost its outcome under the same gate: the journal mark must survive until it is settled.
+    _seed(gates, unit='u2', age=1)
+    _mark(gates, False, unit=clearing_unit, target='go_queue_erase')
+    gate = gates.docs[GATE]
+    assert gate['remote_inflight'] is True and gate['remote_unit'] == 'u2' and gate['remote_target'] == ARCHIVE
+
+
+def test_an_identified_unit_never_clears_an_unidentified_mark(gates):
+    _seed(gates, unit=None, target='go_queue_erase', age=1)
+    _mark(gates, False, unit='u1')
+    assert gates.docs[GATE]['remote_inflight'] is True and gates.docs[GATE]['remote_target'] == 'go_queue_erase'
+
+
+@pytest.mark.parametrize('held_unit, new_unit', [('u1', 'u2'), ('u1', None), (None, 'u2')])
+def test_no_unit_marks_over_an_unresolved_identified_erasure(gates, held_unit, new_unit):
+    _seed(gates, unit=held_unit, age=1)
     with pytest.raises(legal_holds.DestructiveGateTakeover):
-        legal_holds._mark_remote_erasure_transaction(
-            gates.transaction(), gates, UID, 'pendant_original_erasure', 't1', False, now, None, unit='u1'
-        )
-    assert gates.docs[GATE]['remote_inflight'] is True
+        _mark(gates, True, unit=new_unit, target=ARCHIVE)
+    assert gates.docs[GATE]['remote_unit'] == held_unit
+
+
+def test_unidentified_consumers_keep_re_marking_their_own_erasures(gates):
+    _seed(gates, unit=None, target='gs://bucket/owners/a', age=1)
+    del gates.docs[GATE]['remote_unit']
+    _mark(gates, True, target='gs://bucket/owners/b')
+    _mark(gates, False)
+    assert gates.docs[GATE]['remote_inflight'] is False and 'remote_unit' not in gates.docs[GATE]
+
+
+def test_a_units_own_clear_releases_its_mark(gates):
+    _seed(gates, unit='u1', age=1)
+    _mark(gates, False, unit='u1')
+    assert gates.docs[GATE]['remote_inflight'] is False and gates.docs[GATE]['remote_unit'] is None
 
 
 def test_unidentified_consumers_write_no_identity_fields(gates):
@@ -297,6 +360,32 @@ def test_erase_owner_settles_even_when_nothing_is_pending(monkeypatch):
     )
     erasure.erase_owner(UID, client=object(), bucket=BUCKET)
     assert settled == [('archive-bucket', 'prod'), ('archive-bucket', 'dev')]
+
+
+def test_every_stage_settles_before_any_stage_erases(monkeypatch):
+    events = []
+    client = object()
+    repos = [SimpleNamespace(client=client, stage=name) for name in ('prod', 'dev')]
+    requests = [(repo, SimpleNamespace(id=OWNER), object(), 3) for repo in repos]
+    monkeypatch.setattr(erasure, '_begin_erasure', lambda uid, **k: requests)
+    monkeypatch.setattr(
+        erasure, 'settle_stuck_erasure', lambda uid, *, client, bucket, stage: events.append(('settle', stage))
+    )
+    monkeypatch.setattr(erasure, '_erase_generation', lambda uid, key, repo, *a: events.append(('erase', repo.stage)))
+    erasure.erase_owner(UID, client=client, bucket=BUCKET)
+    assert events == [('settle', 'prod'), ('settle', 'dev'), ('erase', 'prod'), ('erase', 'dev')]
+
+
+def test_an_input_target_is_claimed_only_by_its_own_stage(monkeypatch, gates):
+    from utils.sync import stage as sync_stage
+
+    monkeypatch.setattr(sync_stage, 'current_stage', lambda: 'dev')
+    path = f'batch-pipeline/batch_pipeline_dev/owners/{OWNER}/audio/{"a" * 64}/{"b" * 8}.enc'
+    _seed(gates, target=f'pendant-journal:input:gs://batch-bucket/{path}')
+    monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('replayed in the wrong stage'))
+    assert erasure.settle_stuck_erasure(UID, client=gates, bucket=BUCKET, stage='prod') is False
+    gate = gates.docs[GATE]
+    assert _held(gate) and 'remote_recovery_reason' not in gate  # never claimed by prod
 
 
 def test_batch_inputs_are_erased_on_their_persisted_bucket(monkeypatch):
@@ -585,3 +674,39 @@ def test_projection_account_reason_wins_over_a_revoked_journal(monkeypatch):
 def test_projection_reads_no_journal_state_for_ordinary_results(monkeypatch):
     _projection(monkeypatch, journal_open=False)
     _session({}, lambda *a, **k: None)._prepare_privacy(object())
+
+
+def test_pull_transaction_skips_the_journal_probe_on_stores_without_the_flush_fence():
+    from utils.batch_pipeline.queue_transaction import PullTransaction
+
+    PullTransaction(SimpleNamespace()).check_journal(UID, 5)  # e.g. Postgres: no journal flush fence
+
+
+# --- a bounded unit that ran a slow remote erasure still releases its gate promptly ---
+
+
+@pytest.mark.parametrize('remote', [True, False])
+def test_bounded_unit_release_window_follows_a_slow_remote_erasure(monkeypatch, remote):
+    from database import rpc_deadline
+
+    clock = SimpleNamespace(now=100.0)
+    releases = []
+    monkeypatch.setattr(rpc_deadline, 'now', lambda: clock.now)
+    monkeypatch.setattr(legal_holds, '_acquire_with_same_kind_wait', lambda *a, **k: clock.now)
+    monkeypatch.setattr(legal_holds, 'mark_remote_erasure', lambda *a, **k: None)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **k: object())
+    monkeypatch.setattr(rpc_deadline, 'bind_firestore_client', lambda client: client)
+    monkeypatch.setattr(
+        legal_holds,
+        '_release_bounded_unit',
+        lambda uid, kind, token, outcome, client, deadline: releases.append(deadline),
+    )
+
+    def slow():
+        clock.now += 9.0  # past UNIT_HOLD_SECONDS, inside UNIT_EXPIRY_SECONDS
+
+    with legal_holds.bounded_destructive_unit(UID, kind='pendant_original_erasure') as unit:
+        if remote:
+            unit.remote(slow, target=ARCHIVE, unit='u1')
+    expected = 109.0 + legal_holds.UNIT_REMOTE_CLEAR_SECONDS if remote else 100.0 + legal_holds.UNIT_HOLD_SECONDS
+    assert releases == [expected]
