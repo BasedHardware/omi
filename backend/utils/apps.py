@@ -17,7 +17,8 @@ from database.apps import (
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
-    get_public_approved_apps_db,
+    get_public_approved_apps_cached_db,
+    invalidate_public_approved_apps_cache,
     get_app_by_id_db,
     get_app_usage_history_db,
     set_app_review_in_db,
@@ -438,28 +439,13 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
-    cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     # Cache tester flag per user (30s TTL) to avoid Firestore lookup every 1s (#5439 sub-task 3)
     tester = memory_cache.get_or_fetch(f"is_tester:{uid}", lambda: is_tester(uid), ttl=30)
 
-    def fetch_public_approved() -> List[Dict[str, Any]]:
-        """Fetch from Redis or DB (called only once with singleflight)."""
-        if cached := get_generic_cache(cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
-        logger.info('get_public_approved_apps_data from db')
-        data = get_public_approved_apps_db()
-        # Reduce cache size by excluding large fields
-        reduced_data = [App.reduce_dict(app) for app in data]
-        set_generic_cache(cache_key, reduced_data, 60 * 10)  # 10 minutes cached
-        return reduced_data
-
-    # Singleflight: only ONE request fetches, others wait
-    public_approved_data: List[Dict[str, Any]] = (
-        cast(List[Dict[str, Any]], memory_cache.get_or_fetch(cache_key, fetch_public_approved, ttl=30)) or []
-    )
+    # Shared process copy of the catalog; records are copied below before any per-user field is set.
+    public_approved_data: List[Dict[str, Any]] = get_public_approved_apps_cached_db()
 
     # Cache per-user app slice (private + unapproved + tester apps) with 30s TTL (#5439 sub-task 3)
     def fetch_user_apps_slice() -> Dict[str, Any]:
@@ -610,38 +596,21 @@ def get_private_apps(uid: str) -> List[Dict[str, Any]]:
 
 def invalidate_approved_apps_cache() -> None:
     """Invalidate the approved apps cache across all backend instances (local memory, Redis, and pub/sub)."""
-    memory_cache = get_memory_cache()
-    pubsub_manager = get_pubsub_manager()
-    cache_keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))]
-    for key in cache_keys:
-        memory_cache.delete(key)
-    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
-    pubsub_manager.publish_invalidation(cache_keys)
+    invalidate_public_approved_apps_cache()
 
 
 def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
     # Use separate cache keys for with/without reviews
     cache_key = f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={int(include_reviews)}'
-    redis_cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
-        """Fetch from Redis/DB and process apps (called only once with singleflight)."""
-        # Check Redis cache
-        all_apps: List[Dict[str, Any]]
-        if cached_apps := get_generic_cache(redis_cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            all_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
-        else:
-            # Database query
-            logger.info('get_public_approved_apps_data from db')
-            all_apps = get_public_approved_apps_db()
-            # Reduce cache size by excluding large fields
-            reduced_apps = [App.reduce_dict(app) for app in all_apps]
-            set_generic_cache(redis_cache_key, reduced_apps, 60 * 10)  # 10 minutes cached
-            all_apps = reduced_apps
+        """Build the listing from the shared catalog (called only once with singleflight).
 
-        usable_apps = _records_with_ids(all_apps)
+        The catalog itself stays cached for minutes; this view keeps a 30s TTL so installs and
+        ratings stay as fresh as before.
+        """
+        usable_apps = _records_with_ids(get_public_approved_apps_cached_db())
 
         # Process apps (add installs, reviews, etc.)
         app_ids = [app['id'] for app in usable_apps]
@@ -652,7 +621,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         for app in usable_apps:
             if app.get('disabled'):
                 continue
-            app_dict = app
+            app_dict = dict(app)  # the catalog records are shared; never annotate them in place
             app_dict['installs'] = apps_installs.get(app['id'], 0)
             if include_reviews:
                 reviews = apps_reviews.get(app['id'], {})

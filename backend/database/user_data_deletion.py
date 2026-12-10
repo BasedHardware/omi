@@ -31,6 +31,7 @@ from database.people_generation import generation_ref
 from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
 from database.apps import apps_collection, PUBLIC_APPROVED_APPS_CACHE_KEY, search_apps_db
+from database.apps_catalog_cache import delete_public_approved_apps_cache
 from database.redis_db import delete_app_cache_by_id, delete_generic_cache
 from utils.observability import speaker_evidence_erasure as metrics
 
@@ -134,6 +135,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
     delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
+    delete_public_approved_apps_cache()  # the compressed copy newer revisions read
     for app in search_apps_db(uid, my_apps=True):
         app_id = app.get('id')
         if not isinstance(app_id, str) or not app_id:

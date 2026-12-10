@@ -143,6 +143,18 @@ def _redis_noop(dotted: str):
     return patcher
 
 
+def _memory_cache_passthrough(dotted: str):
+    """Return a patcher replacing a ``get_memory_cache`` binding with one that always fetches."""
+    cache = SimpleNamespace(get_or_fetch=lambda _key, fetch, ttl=None: fetch(), delete=lambda _key: None)
+
+    def patcher(client):
+        module_name, attr = dotted.rsplit('.', 1)
+        module = importlib.import_module(module_name)
+        return unittest.mock.patch.object(module, attr, lambda: cache)
+
+    return patcher
+
+
 def _stub(dotted: str, result: Any):
     """Return a patcher replacing ``dotted`` with a callable returning ``result``."""
 
@@ -269,11 +281,13 @@ BODY_DIGEST = {
     'database.action_items._apply_action_item_date_filters': 'b69dc9810414753e0b0715560b872121566b965f36bdefc5b91869587037336f',
     'database.action_items._harvest_legacy_docs': 'f4b8069a91feae96d257470687bc383bb0652b002a009e79979815be58814f9a',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
+    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
+    # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
+    'database.user_data_deletion.purge_user_subtree': '52c4432360d93168f385acfa7000312663eadadc332b4d90d0359192d80b8ac2',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -994,16 +1008,16 @@ _add(
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
 _add(DriverEntry('database.apps.get_popular_apps_db'))
 _add(DriverEntry('database.apps.get_private_apps_db', base={'uid': UID}))
+_add(DriverEntry('database.apps.get_public_approved_apps_db'))
 _add(
-    DriverEntry(
-        'database.apps.get_public_approved_apps_cached_db',
-        patchers=(
-            _redis_noop('database.apps.get_generic_cache'),
-            _redis_noop('database.apps.set_generic_cache'),
-        ),
+    CoveredByEntry(
+        'database.apps._fetch_public_approved_apps',
+        covered_by=('database.apps.get_public_approved_apps_db',),
+        reason='the catalog cache fill delegates its only stream to get_public_approved_apps_db',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.apps._fetch_public_approved_apps'],
     )
 )
-_add(DriverEntry('database.apps.get_public_approved_apps_db'))
 _add(DriverEntry('database.apps.get_public_unapproved_apps_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_unapproved_public_apps_db'))
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
@@ -1021,8 +1035,9 @@ _add(
             'enabled_app_ids': [None, ['app-1'], ['app-1', 'app-2'], [f'app-{i}' for i in range(31)]],
         },
         patchers=(
-            _redis_noop('database.apps.get_generic_cache'),
-            _redis_noop('database.apps.set_generic_cache'),
+            _memory_cache_passthrough('database.apps.get_memory_cache'),
+            _redis_noop('database.apps.get_public_approved_apps_cache'),
+            _redis_noop('database.apps.set_public_approved_apps_cache'),
         ),
     )
 )
