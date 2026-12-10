@@ -35,8 +35,8 @@ That rollback removes the six-node stockout protection.
 total minimum of 6 and total maximum of 24.**
 Keep the live HPA at min 6 / max 12 while the pool's total maximum is 12
 (read 2026-12-10, with total minimum 6). Apply those bounds by patching the live
-HPA directly when only the bounds need changing. If a full Helm roll is needed
-at that pool size, apply the ceiling of 12 from the start. The chart's ceiling
+HPA directly when only the bounds need changing. A full Helm roll at that pool
+size requires a ceiling of 12 from the start (see below). The chart's ceiling
 of 24 requires the pool's total maximum to reach at least 24 first.
 
 Use `preserve_live_worker: true` for image rolls. It changes only the worker
@@ -102,14 +102,14 @@ the HPA scales in overnight. What 6 gives up is the case made for
   the rates above.
 - **Applying the ceiling.** Before any full Helm roll, verify the node pool's
   total maximum and check the HPA ceiling rendered by the exact values and
-  overrides for that roll. At a pool maximum of 12, set the ceiling in the
-  initial Helm upgrade with `--set autoscaling.maxReplicas=12`. The manual
-  `standard` workflow passes the chart's 24 through without a ceiling override.
-  Wait to use that workflow until the pool's total maximum is at least 24.
-  Raise the pool maximum first, then apply 24 by live HPA patch or Helm. Check
+  overrides for that roll. At a pool maximum of 12, defer full Helm rolls until
+  Release has an approved procedure that applies a ceiling of 12 on the initial
+  upgrade. Use preserve-live for image rolls and a live HPA patch for bounds-only
+  changes. The manual `standard` workflow applies the chart's ceiling of 24, so
+  wait until the pool's total maximum is at least 24 before using it. Check
   demand before raising the ceiling. At the sustained demand seen on 2-9 Dec,
   the HPA could request 24 workers around the clock.
-- **Ceiling rollback.** HPA maximum 12, by a live HPA patch and the values file.
+- **Ceiling rollback.** Set the HPA maximum to 12 with a live HPA patch.
   This is a tuning rollback and keeps the floor of 6. An HPA maximum lowered
   below the live count removes the extra workers at once, not one per 10
   minutes; they drain and their leases retry. The pool maximum may stay at 24.
@@ -164,9 +164,11 @@ Current operator checklist:
    a rollout that waits for every desired replica does not finish while a worker is Pending.
 2. Use the preserve-live path for image rolls. For a full Helm roll, check the
    rendered HPA ceiling against the pool's total maximum before applying it.
-   Use a ceiling of 12 from the start while the pool maximum is 12. Keep chart
-   `replicaCount` and `autoscaling.minReplicas` at 6 and the node minimum equal to
-   the floor. Let Helm preserve the live replica count during an outage.
+   At a pool maximum of 12, defer full Helm rolls until Release has an approved
+   procedure that applies a ceiling of 12 on the initial upgrade. Use a live HPA
+   patch for bounds-only changes. Keep chart `replicaCount` and
+   `autoscaling.minReplicas` at 6 and the node minimum equal to the floor. Let
+   Helm preserve the live replica count during an outage.
 3. Use the current chart's scale-in policy. The older sizing, prices,
    recommendations and scale-in procedures below are dated evidence only.
 
