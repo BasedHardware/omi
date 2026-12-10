@@ -310,28 +310,36 @@ func wireValuesEqual(a, b any) bool {
 		return ok && x.Equal(y)
 	case []any:
 		y, ok := b.([]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for i := range x {
-			if !wireValuesEqual(x[i], y[i]) {
-				return false
-			}
-		}
-		return true
+		return ok && wireSlicesEqual(x, y)
 	case map[string]any:
 		y, ok := b.(map[string]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for key, xv := range x {
-			yv, exists := y[key]
-			if !exists || !wireValuesEqual(xv, yv) {
-				return false
-			}
-		}
-		return true
+		return ok && wireMapsEqual(x, y)
 	default:
 		return false
 	}
+}
+
+func wireSlicesEqual(a, b []any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !wireValuesEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func wireMapsEqual(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, av := range a {
+		bv, exists := b[key]
+		if !exists || !wireValuesEqual(av, bv) {
+			return false
+		}
+	}
+	return true
 }
