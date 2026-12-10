@@ -4,13 +4,17 @@ from database import conversations_v3_leases as leases
 
 from datetime import datetime, timedelta, timezone
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from openai import APIStatusError
 
 from database import conversations_v3 as store
 from database import conversations_v3_backfill_runs as runs
-from utils.conversations.v3 import service
+from routers import conversations as routes
+from utils.conversations.v3 import service, summary
 from utils.conversations import process_conversation as process_pipeline
 from utils.conversations import merge_conversations as merger
 from utils import entity_pages
@@ -182,7 +186,6 @@ async def test_malformed_outline_uses_cached_deterministic_fallback(builder, mon
 @pytest.mark.asyncio
 async def test_malformed_outline_is_published_but_not_cached_and_open_retries(builder, monkeypatch):
     monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
-    from utils.conversations.v3 import summary
 
     committed, _ = builder
     recording = source()
@@ -203,6 +206,63 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
     assert cache_entry['entries'][0]['title'] == 'A plan'
     assert not cache_entry['entries'][0].get('_outline_failed')
     assert committed[1][4][0]['v3_process_pending'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('first_open_gating', [False, True])
+async def test_terminal_flex_timeout_publishes_uncached_outline_and_open_recovery(
+    builder, monkeypatch, first_open_gating
+):
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
+    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'on' if first_open_gating else 'off')
+    committed, standard_prompts = builder
+    end = datetime.now(timezone.utc) - timedelta(minutes=20)
+    recording = source(started_at=end - timedelta(seconds=10), finished_at=end)
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
+    monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    monkeypatch.setattr(leases, 'require_current', lambda *a: None)
+    monkeypatch.setattr(leases, 'mark_llm_preemptible', lambda *a: None)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', lambda *a, **kw: None)
+
+    error = APIStatusError(
+        'synthetic gateway timeout',
+        response=httpx.Response(502, request=httpx.Request('POST', 'https://gateway.invalid/v1/chat/completions')),
+        body={'failure_class': 'timeout_before_output'},
+    )
+    background = AsyncMock(side_effect=error)
+    monkeypatch.setattr(
+        service.models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: SimpleNamespace(ainvoke=background)
+    )
+
+    await service.reconcile('u', background=True)
+    background.assert_awaited_once()
+    assert not standard_prompts
+    (fallback_row,) = committed[0][4]
+    assert fallback_row['structured']['title'] == 'speech for a synthetic plan'
+    assert fallback_row['v3_process_failure_reason'] == 'outline'
+    assert not committed[0][5]
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {fallback_row['id']: fallback_row}, []))
+    monkeypatch.setattr(routes, 'run_blocking', service.run_blocking)
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: committed[-1][4][0])
+    monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
+    monkeypatch.setattr(summary, 'prepare', AsyncMock())
+    response = await routes.conversation_summary_stream(
+        fallback_row['id'], 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'})
+    )
+    assert response.media_type == 'text/event-stream'
+    background.assert_awaited_once()
+    if not first_open_gating:
+        assert not standard_prompts
+        assert len(committed) == 1
+        return
+
+    assert len(standard_prompts) == 1
+    (recovered_row,) = committed[1][4]
+    assert recovered_row['id'] == fallback_row['id']
+    assert recovered_row['structured']['title'] == fallback_row['structured']['title']
+    assert recovered_row['v3_process_pending'] is True
+    assert recovered_row.get('v3_process_failure_reason') is None
+    assert committed[1][5][0]['entries'][0]['title'] == 'A plan'
 
 
 @pytest.mark.parametrize(

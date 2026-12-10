@@ -93,6 +93,38 @@ percentage point, and prints weighted cache hit shares for both arms. Compare re
 matched traffic at the same rate card before booking savings. The Nov 24 baseline
 in SCA-4247 was 9.05% of outline input tokens reported as cache hits.
 
+### Synthetic transport replay
+
+Run from `backend/` using the backend Python environment. Use a fresh
+output directory outside the checkout.
+
+```sh
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/replay-conversation-flex.py conversation-v3-outline "$out/outline.jsonl"
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/replay-conversation-flex.py conversation-v3-summary "$out/summary.jsonl"
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/evaluate-conversation-flex.py conversation-v3-outline "$out/outline.jsonl"
+omi-heavy run --wait 60 --timeout 120 -- .venv/bin/python scripts/evaluate-conversation-flex.py conversation-v3-summary "$out/summary.jsonl"
+```
+
+The replay exercises the gateway's request shaping and scoped dispatch
+with an in-memory upstream. It uses scripted outputs, a virtual clock,
+and modeled publication events. Each arm has its own in-memory state.
+The grader receives only the fixture, output and source revision.
+Receipts include an attempt record even when usage is absent. The aggregate
+includes reported synthetic usage only, and `usage_complete` records gaps.
+Model-quality, live latency, extraction freshness and cost still require
+an authorized provider-backed replay.
+
+The default-off first-open gating configuration is modeled in these
+receipts. A terminal outline timeout publishes a deterministic fallback
+outside the result cache. For the completed fallback row, the recording
+detail route enters the Standard outline builder when first-open gating
+is on. In the route probe, Standard populated the outline cache and
+left the projected title in place while rearming notes processing.
+With first-open gating off, a detail open leaves the fallback in place.
+Verify both settings with
+`test_terminal_flex_timeout_publishes_uncached_outline_and_open_recovery`
+in `tests/unit/test_conversations_v3_review.py`.
+
 ## Gateway readback
 
 Use `sum by (lane_id) (increase(llm_gateway_flex_first_total{outcome="attempt"}[24h]))`
