@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Käsitellään {processed}. {left} ei mahtunut tämän kuun minuutteihin.",
     "heldProcessNoMinutes": "Tämän kuun minuutit on käytetty",
     "heldProcessNothingWaiting": "Mitään ei odota käsittelyä",
-    "onTheWayCloudHeldTitle": "Odotetaan minuuttiesi uusiutumista",
     "cloudHeldAudioStatus": "Käsitellään maksutta, kun minuuttisi uusiutuvat {date}",
-    "heldProcessesFreeAfter": "Käsitellään maksutta {date} jälkeen",
     "heldConversationBody": "Käsitellään maksutta, kun minuuttisi uusiutuvat {date}. Käsittele nyt tämän kuun minuuteilla tai päivitä tilauksesi.",
     "onTheWayCloudHeldSubtitle": "Käsitellään maksutta {date} jälkeen tai päivitä tilauksesi käsitelläksesi nyt",
     "onDeviceChargingOnly": "Lataa vain puhelimen ollessa latauksessa",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "Kalenterin käyttö on poistettu käytöstä. Ota se käyttöön asetuksissa.",
     "deviceCalendarNoCalendars": "Tässä laitteessa ei ole kalentereita.",
     "deviceCalendarOnThisDevice": "Tässä laitteessa",
-    "deviceCalendarSynced": "Kalenteri synkronoitu"
+    "deviceCalendarSynced": "Kalenteri synkronoitu",
+    "heldAudioWaitingTitle": "Odottaa käsittelyä",
+    "heldAudioWaitingStatus": "Odottaa käsittelyä",
+    "heldAudioKeptNotice": "Tallennettu puhelimeesi. Palvelimemme säilyttävät sitä 60 päivää.",
+    "heldAudioUpgradeToProcess": "Päivitä niin käsitellään heti"
 }

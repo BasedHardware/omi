@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "กำลังประมวลผล {processed} ส่วน {left} ไม่พอดีกับนาทีที่เหลือของเดือนนี้",
     "heldProcessNoMinutes": "นาทีของเดือนนี้หมดแล้ว",
     "heldProcessNothingWaiting": "ไม่มีรายการรอประมวลผล",
-    "onTheWayCloudHeldTitle": "รอนาทีของคุณต่ออายุ",
     "cloudHeldAudioStatus": "ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ {date}",
-    "heldProcessesFreeAfter": "ประมวลผลฟรีหลัง {date}",
     "heldConversationBody": "ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ {date} ประมวลผลตอนนี้โดยใช้นาทีของเดือนนี้ หรืออัปเกรด",
     "onTheWayCloudHeldSubtitle": "ประมวลผลฟรีหลัง {date} หรืออัปเกรดเพื่อประมวลผลตอนนี้",
     "onDeviceChargingOnly": "ดาวน์โหลดเฉพาะขณะชาร์จ",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า",
     "deviceCalendarNoCalendars": "ไม่มีปฏิทินในอุปกรณ์นี้",
     "deviceCalendarOnThisDevice": "ในอุปกรณ์นี้",
-    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว"
+    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว",
+    "heldAudioWaitingTitle": "รอการประมวลผล",
+    "heldAudioWaitingStatus": "รอการประมวลผล",
+    "heldAudioKeptNotice": "เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน",
+    "heldAudioUpgradeToProcess": "อัปเกรดเพื่อประมวลผลทันที"
 }

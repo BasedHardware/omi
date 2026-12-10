@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Apstrādā {processed}. {left} neietilpa šī mēneša minūtēs.",
     "heldProcessNoMinutes": "Šajā mēnesī minūtes ir beigušās",
     "heldProcessNothingWaiting": "Nav ierakstu, kas gaidītu apstrādi",
-    "onTheWayCloudHeldTitle": "Gaida minūšu atjaunošanu",
     "cloudHeldAudioStatus": "Bezmaksas apstrāde pēc minūšu atjaunošanas {date}",
-    "heldProcessesFreeAfter": "Bezmaksas apstrāde pēc {date}",
     "heldConversationBody": "Bezmaksas apstrāde pēc minūšu atjaunošanas {date}. Apstrādājiet tagad, izmantojot šī mēneša minūtes, vai jauniniet plānu.",
     "onTheWayCloudHeldSubtitle": "Bezmaksas apstrāde pēc {date}, vai jauniniet plānu, lai apstrādātu tagad",
     "onDeviceChargingOnly": "Lejupielādēt tikai uzlādes laikā",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.",
     "deviceCalendarNoCalendars": "Šajā ierīcē nav kalendāru.",
     "deviceCalendarOnThisDevice": "Šajā ierīcē",
-    "deviceCalendarSynced": "Kalendārs sinhronizēts"
+    "deviceCalendarSynced": "Kalendārs sinhronizēts",
+    "heldAudioWaitingTitle": "Gaida apstrādi",
+    "heldAudioWaitingStatus": "Gaida apstrādi",
+    "heldAudioKeptNotice": "Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.",
+    "heldAudioUpgradeToProcess": "Jauniniet, lai apstrādātu tūlīt"
 }

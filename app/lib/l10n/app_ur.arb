@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "{processed} پروسیس ہو چکا ہے۔ اس ماہ کے منٹس میں {left} کی گنجائش نہیں تھی۔",
     "heldProcessNoMinutes": "اس ماہ کے منٹس ختم ہو گئے",
     "heldProcessNothingWaiting": "پروسیس کرنے کے لیے کچھ انتظار میں نہیں",
-    "onTheWayCloudHeldTitle": "آپ کے منٹس کی تجدید کا انتظار ہے",
     "cloudHeldAudioStatus": "آپ کے منٹس کی {date} کو تجدید کے بعد مفت پروسیس ہوگا",
-    "heldProcessesFreeAfter": "{date} کے بعد مفت پروسیس ہوگا",
     "heldConversationBody": "آپ کے منٹس کی {date} کو تجدید کے بعد مفت پروسیس ہوگا۔ ابھی پروسیس کرنے کے لیے اس ماہ کے منٹس استعمال کریں، یا اپ گریڈ کریں۔",
     "onTheWayCloudHeldSubtitle": "{date} کے بعد مفت پروسیس ہوگا، یا ابھی پروسیس کرنے کے لیے اپ گریڈ کریں",
     "onDeviceChargingOnly": "صرف چارجنگ کے دوران ڈاؤن لوڈ کریں",
@@ -12649,5 +12647,9 @@
     "deviceCalendarAccessOff": "کیلنڈر تک رسائی بند ہے۔ ترتیبات میں اسے آن کریں۔",
     "deviceCalendarNoCalendars": "اس ڈیوائس پر کوئی کیلنڈر نہیں ہے۔",
     "deviceCalendarOnThisDevice": "اس ڈیوائس پر",
-    "deviceCalendarSynced": "کیلنڈر کی ہم وقت سازی مکمل ہو گئی"
+    "deviceCalendarSynced": "کیلنڈر کی ہم وقت سازی مکمل ہو گئی",
+    "heldAudioWaitingTitle": "پروسیسنگ کا انتظار",
+    "heldAudioWaitingStatus": "پروسیسنگ کا انتظار",
+    "heldAudioKeptNotice": "آپ کے فون پر محفوظ ہے۔ ہمارے سرورز اسے 60 دن رکھتے ہیں۔",
+    "heldAudioUpgradeToProcess": "ابھی پروسیسنگ کے لیے اپ گریڈ کریں"
 }

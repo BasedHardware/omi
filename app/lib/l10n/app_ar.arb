@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "جارٍ معالجة {processed}. لم تتسع دقائق هذا الشهر لـ {left}.",
     "heldProcessNoMinutes": "لا توجد دقائق متبقية لهذا الشهر",
     "heldProcessNothingWaiting": "لا شيء بانتظار المعالجة",
-    "onTheWayCloudHeldTitle": "بانتظار تجديد دقائقك",
     "cloudHeldAudioStatus": "ستتم معالجته مجانًا بعد تجديد دقائقك في {date}",
-    "heldProcessesFreeAfter": "ستتم معالجته مجانًا بعد {date}",
     "heldConversationBody": "ستتم معالجته مجانًا بعد تجديد دقائقك في {date}. عالجه الآن باستخدام دقائق هذا الشهر أو رقِّ خطتك.",
     "onTheWayCloudHeldSubtitle": "ستتم معالجته مجانًا بعد {date}، أو رقِّ خطتك لمعالجته الآن",
     "onDeviceChargingOnly": "التنزيل أثناء الشحن فقط",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "الوصول إلى التقويم متوقف. فعّله من الإعدادات.",
     "deviceCalendarNoCalendars": "لا توجد تقويمات على هذا الجهاز.",
     "deviceCalendarOnThisDevice": "على هذا الجهاز",
-    "deviceCalendarSynced": "تمت مزامنة التقويم"
+    "deviceCalendarSynced": "تمت مزامنة التقويم",
+    "heldAudioWaitingTitle": "في انتظار المعالجة",
+    "heldAudioWaitingStatus": "في انتظار المعالجة",
+    "heldAudioKeptNotice": "محفوظ على هاتفك. تحتفظ به خوادمنا لمدة 60 يومًا.",
+    "heldAudioUpgradeToProcess": "الترقية للمعالجة الآن"
 }

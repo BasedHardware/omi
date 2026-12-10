@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "{processed} wordt verwerkt. {left} paste niet binnen de minuten van deze maand.",
     "heldProcessNoMinutes": "Geen minuten meer deze maand",
     "heldProcessNothingWaiting": "Er staat niets klaar om te verwerken",
-    "onTheWayCloudHeldTitle": "Wachten tot je minuten zijn vernieuwd",
     "cloudHeldAudioStatus": "Wordt gratis verwerkt nadat je minuten op {date} zijn vernieuwd",
-    "heldProcessesFreeAfter": "Wordt gratis verwerkt na {date}",
     "heldConversationBody": "Wordt gratis verwerkt nadat je minuten op {date} zijn vernieuwd. Verwerk het nu met de minuten van deze maand of upgrade.",
     "onTheWayCloudHeldSubtitle": "Wordt gratis verwerkt na {date}, of upgrade om het nu te verwerken",
     "onDeviceChargingOnly": "Alleen downloaden tijdens het opladen",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "Agendatoegang staat uit. Zet deze aan in Instellingen.",
     "deviceCalendarNoCalendars": "Geen agenda's op dit apparaat.",
     "deviceCalendarOnThisDevice": "Op dit apparaat",
-    "deviceCalendarSynced": "Agenda gesynchroniseerd"
+    "deviceCalendarSynced": "Agenda gesynchroniseerd",
+    "heldAudioWaitingTitle": "Wacht op verwerking",
+    "heldAudioWaitingStatus": "Wacht op verwerking",
+    "heldAudioKeptNotice": "Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.",
+    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken"
 }

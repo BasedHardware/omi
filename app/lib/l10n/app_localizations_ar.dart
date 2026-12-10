@@ -16331,6 +16331,18 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'في انتظار المعالجة';
+
+  @override
+  String get heldAudioWaitingStatus => 'في انتظار المعالجة';
+
+  @override
+  String get heldAudioKeptNotice => 'محفوظ على هاتفك. تحتفظ به خوادمنا لمدة 60 يومًا.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'الترقية للمعالجة الآن';
+
+  @override
   String get cloudHeldAudioBody => 'تستخدم المعالجة الآن دقائق هذا الشهر، بدءًا بالأحدث.';
 
   @override
@@ -16353,16 +16365,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'لا شيء بانتظار المعالجة';
 
   @override
-  String get onTheWayCloudHeldTitle => 'بانتظار تجديد دقائقك';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'ستتم معالجته مجانًا بعد $date';
   }
 
   @override

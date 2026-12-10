@@ -16488,6 +16488,18 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Feldolgozásra vár';
+
+  @override
+  String get heldAudioWaitingStatus => 'Feldolgozásra vár';
+
+  @override
+  String get heldAudioKeptNotice => 'Elmentve a telefonodon. A szervereinken 60 napig tárolva marad.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Frissíts az azonnali feldolgozásért';
+
+  @override
   String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';
 
   @override
@@ -16510,16 +16522,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
 
   @override
-  String get onTheWayCloudHeldTitle => 'A perceid megújulására vár';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date után ingyen dolgozzuk fel';
   }
 
   @override

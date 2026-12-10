@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "{processed} ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳಲ್ಲಿ {left} ಸೇರಲಿಲ್ಲ.",
     "heldProcessNoMinutes": "ಈ ತಿಂಗಳು ನಿಮಿಷಗಳು ಉಳಿದಿಲ್ಲ",
     "heldProcessNothingWaiting": "ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಯಾವುದೂ ಕಾಯುತ್ತಿಲ್ಲ",
-    "onTheWayCloudHeldTitle": "ನಿಮಿಷಗಳು ನವೀಕರಣಗೊಳ್ಳುವವರೆಗೆ ಕಾಯುತ್ತಿದೆ",
     "cloudHeldAudioStatus": "{date} ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ",
-    "heldProcessesFreeAfter": "{date} ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ",
     "heldConversationBody": "{date} ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ ಅಥವಾ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.",
     "onTheWayCloudHeldSubtitle": "{date} ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ, ಅಥವಾ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ",
     "onDeviceChargingOnly": "ಚಾರ್ಜ್ ಮಾಡುವಾಗ ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
@@ -12649,5 +12647,9 @@
     "deviceCalendarAccessOff": "ಕ್ಯಾಲೆಂಡರ್ ಪ್ರವೇಶವು ಆಫ್ ಆಗಿದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅದನ್ನು ಆನ್ ಮಾಡಿ.",
     "deviceCalendarNoCalendars": "ಈ ಸಾಧನದಲ್ಲಿ ಕ್ಯಾಲೆಂಡರ್‌ಗಳಿಲ್ಲ.",
     "deviceCalendarOnThisDevice": "ಈ ಸಾಧನದಲ್ಲಿ",
-    "deviceCalendarSynced": "ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ"
+    "deviceCalendarSynced": "ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ",
+    "heldAudioWaitingTitle": "ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಕಾಯಲಾಗುತ್ತಿದೆ",
+    "heldAudioWaitingStatus": "ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಕಾಯಲಾಗುತ್ತಿದೆ",
+    "heldAudioKeptNotice": "ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ನಮ್ಮ ಸರ್ವರ್‌ಗಳು ಇದನ್ನು 60 ದಿನಗಳವರೆಗೆ ಇಟ್ಟುಕೊಳ್ಳುತ್ತವೆ.",
+    "heldAudioUpgradeToProcess": "ಈಗ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ"
 }

@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "מעבד {processed}. לא ניתן לכלול {left} בדקות החודש.",
     "heldProcessNoMinutes": "לא נותרו דקות לחודש הזה",
     "heldProcessNothingWaiting": "אין דבר שממתין לעיבוד",
-    "onTheWayCloudHeldTitle": "ממתין לחידוש הדקות שלך",
     "cloudHeldAudioStatus": "יעובד בחינם לאחר חידוש הדקות שלך ב-{date}",
-    "heldProcessesFreeAfter": "יעובד בחינם אחרי {date}",
     "heldConversationBody": "יעובד בחינם לאחר חידוש הדקות שלך ב-{date}. אפשר לעבד עכשיו עם דקות החודש או לשדרג.",
     "onTheWayCloudHeldSubtitle": "יעובד בחינם אחרי {date}, או שדרג כדי לעבד אותו עכשיו",
     "onDeviceChargingOnly": "להוריד רק בזמן טעינה",
@@ -12649,5 +12647,9 @@
     "deviceCalendarAccessOff": "הגישה ליומן כבויה. הפעל אותה בהגדרות.",
     "deviceCalendarNoCalendars": "אין יומנים במכשיר הזה.",
     "deviceCalendarOnThisDevice": "במכשיר הזה",
-    "deviceCalendarSynced": "היומן סונכרן"
+    "deviceCalendarSynced": "היומן סונכרן",
+    "heldAudioWaitingTitle": "בהמתנה לעיבוד",
+    "heldAudioWaitingStatus": "בהמתנה לעיבוד",
+    "heldAudioKeptNotice": "ההקלטה נשמרת בטלפון שלך. השרתים שלנו שומרים אותה 60 ימים.",
+    "heldAudioUpgradeToProcess": "שדרג לעיבוד מיידי"
 }

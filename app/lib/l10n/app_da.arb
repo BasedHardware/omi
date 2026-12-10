@@ -4989,9 +4989,7 @@
     "heldProcessPartial": "Behandler {processed}. Denne måneds minutter rakte ikke til {left}.",
     "heldProcessNoMinutes": "Ingen minutter tilbage denne måned",
     "heldProcessNothingWaiting": "Intet venter på at blive behandlet",
-    "onTheWayCloudHeldTitle": "Venter på, at dine minutter fornyes",
     "cloudHeldAudioStatus": "Behandles gratis, når dine minutter fornyes den {date}",
-    "heldProcessesFreeAfter": "Behandles gratis efter {date}",
     "heldConversationBody": "Behandles gratis, når dine minutter fornyes den {date}. Behandl den nu med denne måneds minutter, eller opgrader.",
     "onTheWayCloudHeldSubtitle": "Behandles gratis efter {date}, eller opgrader for at behandle den nu",
     "onDeviceChargingOnly": "Download kun under opladning",
@@ -5185,5 +5183,9 @@
     "deviceCalendarAccessOff": "Kalenderadgang er slået fra. Slå den til i Indstillinger.",
     "deviceCalendarNoCalendars": "Ingen kalendere på denne enhed.",
     "deviceCalendarOnThisDevice": "På denne enhed",
-    "deviceCalendarSynced": "Kalenderen er synkroniseret"
+    "deviceCalendarSynced": "Kalenderen er synkroniseret",
+    "heldAudioWaitingTitle": "Venter på behandling",
+    "heldAudioWaitingStatus": "Venter på behandling",
+    "heldAudioKeptNotice": "Gemt på din telefon. Vores servere opbevarer den i 60 dage.",
+    "heldAudioUpgradeToProcess": "Opgrader for at behandle nu"
 }

@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "در حال پردازش {processed}. {left} در دقایق این ماه جا نشد.",
     "heldProcessNoMinutes": "دقیقه‌ای برای این ماه باقی نمانده",
     "heldProcessNothingWaiting": "چیزی برای پردازش در انتظار نیست",
-    "onTheWayCloudHeldTitle": "در انتظار تمدید دقایق شما",
     "cloudHeldAudioStatus": "پس از تمدید دقایق شما در {date}، رایگان پردازش می‌شود",
-    "heldProcessesFreeAfter": "پس از {date} رایگان پردازش می‌شود",
     "heldConversationBody": "پس از تمدید دقایق شما در {date}، رایگان پردازش می‌شود. همین حالا با دقایق این ماه پردازش کنید یا ارتقا دهید.",
     "onTheWayCloudHeldSubtitle": "پس از {date} رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید",
     "onDeviceChargingOnly": "فقط هنگام شارژ دانلود شود",
@@ -12649,5 +12647,9 @@
     "deviceCalendarAccessOff": "دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.",
     "deviceCalendarNoCalendars": "هیچ تقویمی در این دستگاه وجود ندارد.",
     "deviceCalendarOnThisDevice": "در این دستگاه",
-    "deviceCalendarSynced": "تقویم همگام‌سازی شد"
+    "deviceCalendarSynced": "تقویم همگام‌سازی شد",
+    "heldAudioWaitingTitle": "در انتظار پردازش",
+    "heldAudioWaitingStatus": "در انتظار پردازش",
+    "heldAudioKeptNotice": "روی گوشی شما ذخیره شده است. سرورهای ما آن را ۶۰ روز نگه می‌دارند.",
+    "heldAudioUpgradeToProcess": "برای پردازش فوری ارتقا دهید"
 }

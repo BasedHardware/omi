@@ -16423,6 +16423,18 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Ootab töötlemist';
+
+  @override
+  String get heldAudioWaitingStatus => 'Ootab töötlemist';
+
+  @override
+  String get heldAudioKeptNotice => 'Salvestatud teie telefonis. Meie serverid säilitavad seda 60 päeva.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Uuendage plaani, et kohe töödelda';
+
+  @override
   String get cloudHeldAudioBody => 'Kohe töötlemine kasutab selle kuu minuteid, alustades uusimatest.';
 
   @override
@@ -16445,16 +16457,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Ootab sinu minutite uuenemist';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Töödeldakse tasuta pärast $date';
   }
 
   @override

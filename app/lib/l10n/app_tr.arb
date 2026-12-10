@@ -4982,9 +4982,7 @@
     "heldProcessPartial": "{processed} işleniyor. {left}, bu ayın dakikalarına sığmadı.",
     "heldProcessNoMinutes": "Bu ay için dakika kalmadı",
     "heldProcessNothingWaiting": "İşlenecek bekleyen kayıt yok",
-    "onTheWayCloudHeldTitle": "Dakikalarınızın yenilenmesi bekleniyor",
     "cloudHeldAudioStatus": "Dakikalarınız {date} tarihinde yenilendikten sonra ücretsiz işlenir",
-    "heldProcessesFreeAfter": "{date} sonrasında ücretsiz işlenir",
     "heldConversationBody": "Dakikalarınız {date} tarihinde yenilendikten sonra ücretsiz işlenir. Şimdi işlemek için bu ayın dakikalarını kullanın veya planınızı yükseltin.",
     "onTheWayCloudHeldSubtitle": "{date} sonrasında ücretsiz işlenir veya şimdi işlemek için planınızı yükseltin",
     "onDeviceChargingOnly": "Yalnızca şarj olurken indir",
@@ -5178,5 +5176,9 @@
     "deviceCalendarAccessOff": "Takvim erişimi kapalı. Ayarlar'dan açın.",
     "deviceCalendarNoCalendars": "Bu cihazda takvim yok.",
     "deviceCalendarOnThisDevice": "Bu cihazda",
-    "deviceCalendarSynced": "Takvim senkronize edildi"
+    "deviceCalendarSynced": "Takvim senkronize edildi",
+    "heldAudioWaitingTitle": "İşlenmeyi bekliyor",
+    "heldAudioWaitingStatus": "İşlenmeyi bekliyor",
+    "heldAudioKeptNotice": "Telefonunuza kaydedildi. Sunucularımız bunu 60 gün saklar.",
+    "heldAudioUpgradeToProcess": "Şimdi işlemek için yükseltin"
 }

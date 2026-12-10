@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "Obdelava {processed}. Za {left} je zmanjkalo minut za ta mesec.",
     "heldProcessNoMinutes": "Za ta mesec ni več minut",
     "heldProcessNothingWaiting": "Nič ne čaka na obdelavo",
-    "onTheWayCloudHeldTitle": "Čakanje na obnovitev minut",
     "cloudHeldAudioStatus": "Brezplačna obdelava po obnovitvi minut {date}",
-    "heldProcessesFreeAfter": "Brezplačna obdelava po {date}",
     "heldConversationBody": "Brezplačna obdelava po obnovitvi minut {date}. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.",
     "onTheWayCloudHeldSubtitle": "Brezplačna obdelava po {date} ali nadgradi paket za takojšnjo obdelavo",
     "onDeviceChargingOnly": "Prenesi samo med polnjenjem",
@@ -12649,5 +12647,9 @@
     "deviceCalendarAccessOff": "Dostop do koledarja je izklopljen. Vklopite ga v nastavitvah.",
     "deviceCalendarNoCalendars": "Na tej napravi ni koledarjev.",
     "deviceCalendarOnThisDevice": "Na tej napravi",
-    "deviceCalendarSynced": "Koledar je sinhroniziran"
+    "deviceCalendarSynced": "Koledar je sinhroniziran",
+    "heldAudioWaitingTitle": "Čaka na obdelavo",
+    "heldAudioWaitingStatus": "Čaka na obdelavo",
+    "heldAudioKeptNotice": "Shranjeno v vašem telefonu. Naši strežniki ga hranijo 60 dni.",
+    "heldAudioUpgradeToProcess": "Nadgradite za takojšnjo obdelavo"
 }

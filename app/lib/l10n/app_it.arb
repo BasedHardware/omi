@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Elaborazione di {processed}. {left} non rientrano nei minuti di questo mese.",
     "heldProcessNoMinutes": "Nessun minuto rimasto per questo mese",
     "heldProcessNothingWaiting": "Non c’è nulla in attesa di elaborazione",
-    "onTheWayCloudHeldTitle": "In attesa del rinnovo dei minuti",
     "cloudHeldAudioStatus": "Elaborazione gratuita dopo il rinnovo dei minuti il {date}",
-    "heldProcessesFreeAfter": "Elaborazione gratuita dopo il {date}",
     "heldConversationBody": "Elaborazione gratuita dopo il rinnovo dei minuti il {date}. Elaboralo ora usando i minuti di questo mese oppure passa a un piano superiore.",
     "onTheWayCloudHeldSubtitle": "Elaborazione gratuita dopo il {date}, oppure passa a un piano superiore per elaborarlo ora",
     "onDeviceChargingOnly": "Scarica solo durante la ricarica",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "L'accesso al calendario è disattivato. Attivalo in Impostazioni.",
     "deviceCalendarNoCalendars": "Nessun calendario su questo dispositivo.",
     "deviceCalendarOnThisDevice": "Su questo dispositivo",
-    "deviceCalendarSynced": "Calendario sincronizzato"
+    "deviceCalendarSynced": "Calendario sincronizzato",
+    "heldAudioWaitingTitle": "In attesa di elaborazione",
+    "heldAudioWaitingStatus": "In attesa di elaborazione",
+    "heldAudioKeptNotice": "Salvata sul tuo telefono. I nostri server la conservano per 60 giorni.",
+    "heldAudioUpgradeToProcess": "Esegui l'upgrade per elaborare ora"
 }

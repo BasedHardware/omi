@@ -16432,6 +16432,18 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Venter på behandling';
+
+  @override
+  String get heldAudioWaitingStatus => 'Venter på behandling';
+
+  @override
+  String get heldAudioKeptNotice => 'Lagret på telefonen din. Serverne våre beholder det i 60 dager.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Oppgrader for å behandle nå';
+
+  @override
   String get cloudHeldAudioBody => 'Behandle nå bruker månedens minutter, med de nyeste opptakene først.';
 
   @override
@@ -16454,16 +16466,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Ingenting venter på behandling';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Venter på at minuttene dine fornyes';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Behandles gratis når minuttene dine fornyes $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Behandles gratis etter $date';
   }
 
   @override

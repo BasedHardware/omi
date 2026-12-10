@@ -16474,6 +16474,18 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Wacht op verwerking';
+
+  @override
+  String get heldAudioWaitingStatus => 'Wacht op verwerking';
+
+  @override
+  String get heldAudioKeptNotice => 'Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade om nu te verwerken';
+
+  @override
   String get cloudHeldAudioBody =>
       'Nu verwerken gebruikt de minuten van deze maand, te beginnen met de nieuwste opnames.';
 
@@ -16497,16 +16509,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Er staat niets klaar om te verwerken';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Wachten tot je minuten zijn vernieuwd';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Wordt gratis verwerkt nadat je minuten op $date zijn vernieuwd';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Wordt gratis verwerkt na $date';
   }
 
   @override

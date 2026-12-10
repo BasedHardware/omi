@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "{processed} ची प्रक्रिया सुरू आहे. {left} या महिन्याच्या मिनिटांमध्ये बसले नाही.",
     "heldProcessNoMinutes": "या महिन्यासाठी मिनिटे शिल्लक नाहीत",
     "heldProcessNothingWaiting": "प्रक्रियेसाठी काहीही प्रतीक्षेत नाही",
-    "onTheWayCloudHeldTitle": "मिनिटे रीसेट होण्याची प्रतीक्षा",
     "cloudHeldAudioStatus": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल",
-    "heldProcessesFreeAfter": "{date} नंतर मोफत प्रक्रिया होईल",
     "heldConversationBody": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.",
     "onTheWayCloudHeldSubtitle": "{date} नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा",
     "onDeviceChargingOnly": "चार्जिंग सुरू असतानाच डाउनलोड करा",
@@ -12649,5 +12647,9 @@
     "deviceCalendarAccessOff": "कॅलेंडर अ‍ॅक्सेस बंद आहे. सेटिंग्जमध्ये तो चालू करा.",
     "deviceCalendarNoCalendars": "या डिव्हाइसवर कॅलेंडर नाहीत.",
     "deviceCalendarOnThisDevice": "या डिव्हाइसवर",
-    "deviceCalendarSynced": "कॅलेंडर सिंक झाला"
+    "deviceCalendarSynced": "कॅलेंडर सिंक झाला",
+    "heldAudioWaitingTitle": "प्रक्रियेसाठी प्रतीक्षा",
+    "heldAudioWaitingStatus": "प्रक्रियेसाठी प्रतीक्षा",
+    "heldAudioKeptNotice": "आपल्या फोनवर साठवले आहे. आमचे सर्व्हर ते 60 दिवस साठवून ठेवतात.",
+    "heldAudioUpgradeToProcess": "आता प्रक्रिया करण्यासाठी अपग्रेड करा"
 }

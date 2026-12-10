@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "{processed}を処理中。{left}は今月分では処理できませんでした。",
     "heldProcessNoMinutes": "今月分の残りはありません",
     "heldProcessNothingWaiting": "処理待ちの録音はありません",
-    "onTheWayCloudHeldTitle": "今月の利用分の更新待ち",
     "cloudHeldAudioStatus": "{date}に今月の利用分が更新された後、無料で処理されます",
-    "heldProcessesFreeAfter": "{date}以降、無料で処理されます",
     "heldConversationBody": "{date}に今月の利用分が更新された後、無料で処理されます。今月分を使って今すぐ処理するか、アップグレードしてください。",
     "onTheWayCloudHeldSubtitle": "{date}以降は無料で処理されます。今すぐ処理するにはアップグレードしてください",
     "onDeviceChargingOnly": "充電中のみダウンロード",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "カレンダーへのアクセスがオフです。設定で有効にしてください。",
     "deviceCalendarNoCalendars": "このデバイスにカレンダーがありません。",
     "deviceCalendarOnThisDevice": "このデバイス",
-    "deviceCalendarSynced": "カレンダーを同期しました"
+    "deviceCalendarSynced": "カレンダーを同期しました",
+    "heldAudioWaitingTitle": "処理待ち",
+    "heldAudioWaitingStatus": "処理待ち",
+    "heldAudioKeptNotice": "お使いの端末に保存されています。サーバーでは60日間保管されます。",
+    "heldAudioUpgradeToProcess": "アップグレードして今すぐ処理"
 }

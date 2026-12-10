@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Memproses {processed}. {left} tidak muat dalam minit bulan ini.",
     "heldProcessNoMinutes": "Tiada minit berbaki bulan ini",
     "heldProcessNothingWaiting": "Tiada apa-apa yang menunggu untuk diproses",
-    "onTheWayCloudHeldTitle": "Menunggu minit anda diperbaharui",
     "cloudHeldAudioStatus": "Diproses secara percuma selepas minit anda diperbaharui pada {date}",
-    "heldProcessesFreeAfter": "Diproses secara percuma selepas {date}",
     "heldConversationBody": "Diproses secara percuma selepas minit anda diperbaharui pada {date}. Proses sekarang menggunakan minit bulan ini atau naik taraf.",
     "onTheWayCloudHeldSubtitle": "Diproses secara percuma selepas {date}, atau naik taraf untuk memprosesnya sekarang",
     "onDeviceChargingOnly": "Muat turun hanya semasa mengecas",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "Akses kalendar dimatikan. Hidupkannya dalam Tetapan.",
     "deviceCalendarNoCalendars": "Tiada kalendar pada peranti ini.",
     "deviceCalendarOnThisDevice": "Pada peranti ini",
-    "deviceCalendarSynced": "Kalendar disegerakkan"
+    "deviceCalendarSynced": "Kalendar disegerakkan",
+    "heldAudioWaitingTitle": "Menunggu untuk diproses",
+    "heldAudioWaitingStatus": "Menunggu untuk diproses",
+    "heldAudioKeptNotice": "Disimpan dalam telefon anda. Pelayan kami menyimpannya selama 60 hari.",
+    "heldAudioUpgradeToProcess": "Naik taraf untuk memproses sekarang"
 }

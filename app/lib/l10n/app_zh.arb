@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "正在处理 {processed}。{left} 超出本月剩余分钟数。",
     "heldProcessNoMinutes": "本月没有剩余分钟数",
     "heldProcessNothingWaiting": "没有待处理内容",
-    "onTheWayCloudHeldTitle": "等待分钟数续订",
     "cloudHeldAudioStatus": "您的分钟数将于 {date} 续订，之后录音会免费处理",
-    "heldProcessesFreeAfter": "{date} 后免费处理",
     "heldConversationBody": "您的分钟数将于 {date} 续订，之后录音会免费处理。您可以使用本月分钟数立即处理，或升级。",
     "onTheWayCloudHeldSubtitle": "{date} 后免费处理，或升级以立即处理",
     "onDeviceChargingOnly": "仅在充电时下载",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "日历访问权限已关闭。请在设置中开启。",
     "deviceCalendarNoCalendars": "此设备上没有日历。",
     "deviceCalendarOnThisDevice": "此设备上",
-    "deviceCalendarSynced": "日历已同步"
+    "deviceCalendarSynced": "日历已同步",
+    "heldAudioWaitingTitle": "等待处理",
+    "heldAudioWaitingStatus": "等待处理",
+    "heldAudioKeptNotice": "已保存在您的手机上。我们的服务器会保留 60 天。",
+    "heldAudioUpgradeToProcess": "升级以立即处理"
 }

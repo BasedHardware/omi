@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Обработват се {processed}. Минутите за този месец не стигнаха за {left}.",
     "heldProcessNoMinutes": "Няма останали минути за този месец",
     "heldProcessNothingWaiting": "Няма нищо в изчакване за обработка",
-    "onTheWayCloudHeldTitle": "В изчакване на подновяването на минутите ви",
     "cloudHeldAudioStatus": "Ще бъде обработен безплатно след подновяване на минутите ви на {date}",
-    "heldProcessesFreeAfter": "Ще бъде обработен безплатно след {date}",
     "heldConversationBody": "Ще бъде обработен безплатно след подновяване на минутите ви на {date}. Обработете го сега с минутите за този месец или надстройте плана.",
     "onTheWayCloudHeldSubtitle": "Ще бъде обработен безплатно след {date} или надстройте плана, за да го обработите сега",
     "onDeviceChargingOnly": "Изтегляй само при зареждане",
@@ -5143,5 +5141,9 @@
     "deviceCalendarAccessOff": "Достъпът до календара е изключен. Включете го в Настройки.",
     "deviceCalendarNoCalendars": "Няма календари на това устройство.",
     "deviceCalendarOnThisDevice": "На това устройство",
-    "deviceCalendarSynced": "Календарът е синхронизиран"
+    "deviceCalendarSynced": "Календарът е синхронизиран",
+    "heldAudioWaitingTitle": "Изчаква обработка",
+    "heldAudioWaitingStatus": "Изчаква обработка",
+    "heldAudioKeptNotice": "Запазено на телефона ви. Сървърите ни го пазят 60 дни.",
+    "heldAudioUpgradeToProcess": "Надградете, за да се обработи сега"
 }
