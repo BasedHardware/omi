@@ -11043,13 +11043,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingVoiceReplyGenericHeadphones => 'ヘッドフォン';
 
   @override
-  String get usageListened => 'Listened';
+  String get usageListened => '聞いた時間';
 
   @override
   String get usageWordsHeard => '聞き取った単語数';
 
   @override
-  String get usageTasksNotes => 'Tasks & notes';
+  String get usageTasksNotes => 'タスクとメモ';
 
   @override
   String get usagePeakHour => 'ピーク時間';
@@ -11067,7 +11067,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get usageMinutes => '分';
 
   @override
-  String get usageWords => 'Words';
+  String get usageWords => '単語';
 
   @override
   String get usageTasks => 'タスク';
@@ -11082,7 +11082,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get usageAll => '全期間';
 
   @override
-  String get usageNow => 'now';
+  String get usageNow => '現在';
 
   @override
   String get usageChatThisMonth => '今月のチャット';
@@ -12899,7 +12899,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallLoadError => 'プランを読み込めませんでした。接続を確認して、もう一度お試しください。';
 
   @override
-  String get paywallPlans => 'Plans';
+  String get paywallPlans => 'プラン';
 
   @override
   String get firstCaptureTitle => 'どのように記録しますか？';
@@ -13019,7 +13019,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firstCaptureShortWarning => 'もう数文あると、Omi があなたをより理解できます。約30秒が理想的です。';
 
   @override
-  String get firstCaptureCancelTitle => 'この録音を離れますか？';
+  String get firstCaptureCancelTitle => 'この録音を中止しますか？';
 
   @override
   String get firstCaptureCancelWarning => '戻るとこの録音は停止します。Omi がもう少し理解できるよう、話し続けてください。';
