@@ -24,6 +24,7 @@ HOME_SETTLED_EMPTY_WIRE_ENABLED_ENV = 'HOME_SETTLED_EMPTY_WIRE_ENABLED'
 DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS = 21600
 HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV = 'HOME_FAILURE_AGE_CUTOFF_ENABLED'
 HOME_FAILURE_AGE_CUTOFF_SECONDS_ENV = 'HOME_FAILURE_AGE_CUTOFF_SECONDS'
+HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV = 'HOME_RECEIPT_KNOWN_DIRTY_SKIP'
 DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS = 7 * 86400
 
 
@@ -40,6 +41,14 @@ def home_neutral_minimum_titles_enabled() -> bool:
 def home_step_projection_enabled() -> bool:
     """Default-on Home row contract field on list reads; off omits ``home_step``."""
     return modes_default_on(HOME_STEP_PROJECTION_ENV)
+
+
+def home_receipt_known_dirty_skip_enabled() -> bool:
+    """Default-on: the Commit hook drops a dirty-receipt upsert its transaction proved is already dirty.
+
+    Off restores the unconditional ``episode_links/{cid}`` ``home_dirty`` upsert on every conversation write.
+    """
+    return modes_default_on(HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV)
 
 
 def home_empty_output_noise_enabled() -> bool:

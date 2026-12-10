@@ -89,3 +89,28 @@ def empty_output_backoff_seconds() -> int:
 
 def settle_seconds() -> int:
     return max(1, min(86400, int(os.getenv('SYNC_REPROCESS_SETTLE_SECONDS', '600'))))
+
+
+STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV = 'ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF'
+# Each stuck-custody poll waits a quarter of the time the episode has already
+# waited: the resume delay this adds is at most 25% of the wait so far.
+STUCK_DEFER_BACKOFF_FRACTION = 0.25
+STUCK_DEFER_LONG_EPISODE_SECONDS = 24 * 3600
+STUCK_DEFER_LONG_POLL_SECONDS = 6 * 3600
+
+
+def stuck_defer_wait_seconds(episode_age: float, grace_seconds: float, poll_seconds: float) -> float:
+    """The least wait before the next poll of a stuck custody deferral that is ``episode_age`` old.
+
+    Default: ``episode_age * 0.25``, capped at ``poll_seconds`` until the episode is a day old
+    and at six hours after that. The caller's own requested wake stays a floor, so a fresh
+    episode keeps its 30-120 s cadence for its first minutes. The poll is the only resume path
+    for these causes; the backoff bounds the added delay instead of removing it.
+
+    ``ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF`` set to a false word restores the cliff: no
+    extra wait inside ``grace_seconds``, then ``poll_seconds`` (read on every call).
+    """
+    if not default_on(STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV):
+        return poll_seconds if episode_age >= grace_seconds else 0.0
+    cap = poll_seconds if episode_age < STUCK_DEFER_LONG_EPISODE_SECONDS else STUCK_DEFER_LONG_POLL_SECONDS
+    return min(max(episode_age, 0.0) * STUCK_DEFER_BACKOFF_FRACTION, cap)

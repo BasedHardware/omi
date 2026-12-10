@@ -629,7 +629,14 @@ def is_purchasable_price_id(price_id: str) -> bool:
 
 
 def validate_stripe_price_ids():
-    """Validate configured Stripe price IDs at startup outside the dev environment."""
+    """Check that each configured Stripe price ID resolves, outside the dev environment.
+
+    Operator/test use only. Do not call this at import or startup: every booting container would
+    issue one ``stripe.Price.retrieve`` per configured price, and a fleet-wide Cloud Run rollout
+    exhausts the account's shared Stripe rate limit (429s that also reach user requests). Plan
+    identity comes from the local catalog, and ``/v1/payments/available-plans`` handles Stripe
+    errors per request.
+    """
     if os.getenv('OMI_ENV_STAGE', '').strip().lower() == 'dev':
         record_fallback(
             component='other',
@@ -651,8 +658,8 @@ def validate_stripe_price_ids():
                 stripe.Price.retrieve(price_id)
             except Exception as e:
                 logger.error(
-                    f"STARTUP: Stripe price validation failed for {definition['plan_id']} {interval} "
-                    f"(price_id={price_id}): {sanitize(str(e))} — this plan will be invisible to users"
+                    f"Stripe price validation failed for {definition['plan_id']} {interval} "
+                    f"(price_id={price_id}): {sanitize(str(e))}"
                 )
 
 

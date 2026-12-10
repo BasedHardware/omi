@@ -41,7 +41,7 @@ from config.summary_guarantee import (
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
-from config.sync_reprocess import settle_seconds
+from config.sync_reprocess import settle_seconds, stuck_defer_wait_seconds
 from utils.enrichment import age_gate
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
@@ -73,9 +73,9 @@ OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
 # never resolves, a missing row, or a live target/bridge that never settles. On
 # 2026-11-01 about 1.7k such rows, most of them days old, were re-polled every
-# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. Once one reason
-# has deferred a row past the grace (``deferred_since``), it polls hourly;
-# custody, sweep repair and the eventual resume are unchanged.
+# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. Each poll of one
+# reason's episode (``deferred_since``) waits a quarter of its age, at most hourly
+# (6 h past a day): ``stuck_defer_wait_seconds``. Custody and sweep repair are unchanged.
 STUCK_DEFER_REASONS = frozenset(
     {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
 )
@@ -118,11 +118,11 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 
 
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
-    """Next wake for a callback custody deferral; long-stuck causes poll hourly."""
+    """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
     due = context.get('defer_until', now + LIVE_DEFER_SECONDS)
-    if context.get('defer_reason') in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS:
-        return max(due, now + STUCK_DEFER_POLL_SECONDS)
-    return due
+    stuck = context.get('defer_reason') in STUCK_DEFER_REASONS
+    wait = stuck and stuck_defer_wait_seconds(now - deferred_since, STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS)
+    return max(due, now + wait) if wait else due
 
 
 def _is_document_size_limit(error: BaseException) -> bool:
