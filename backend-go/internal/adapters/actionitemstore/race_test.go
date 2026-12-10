@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -73,59 +74,61 @@ func TestNoWriteCommitsAfterTheDeletionMarkerDoes(t *testing.T) {
 }
 
 // Python checks "is this item deleted or locked" before its write and outside any
-// transaction (backend/routers/action_items.py:1075-1094). Go makes the decision inside the
-// transaction that writes, so an update can never land on a row that a concurrent request
-// already retired.
+// transaction (backend/routers/action_items.py:771-791). Go's update route makes the decision
+// again inside the transaction that writes, so an update can never land on a row that a
+// concurrent request already retired. The rename below goes through the route's handler.
 func TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem(t *testing.T) {
 	t.Parallel()
-	b := open(t)
-	const rows = 12
+	a := serve(t, options{})
+	const rows = 24
 	for i := range rows {
-		b.seed(t, fmt.Sprintf("row%02d", i), map[string]any{"description": "original", "completed": false})
+		a.seed(t, fmt.Sprintf("row%02d", i), map[string]any{"description": "original", "completed": false})
 	}
 	retire := func(_ string, _ bool, current rules.Fields) (rules.Write, error) {
 		// The retirement records the description it retired, in the same transaction.
 		patch := rules.Fields{"deleted": true, "description_at_retirement": current["description"]}
 		return rules.Write{Fields: patch, Changed: true}, nil
 	}
-	rename := func(_ string, found bool, current rules.Fields) (rules.Write, error) {
-		if rules.Admit(found, current) != rules.AccessAllowed {
-			return rules.Write{}, errMissing
-		}
-		return rules.Update(current, rules.Fields{"description": "renamed"}, b.now), nil
-	}
-	settle := func(mutation rules.Mutation, id string, decide actionitemstore.Decide) error {
-		for {
-			_, err := b.store.Mutate(t.Context(), b.call, mutation, []string{id}, nil, decide)
-			if !errors.Is(err, actionitemstore.ErrContention) {
-				return err
-			}
-		}
-	}
 	var group sync.WaitGroup
 	renamed := make([]error, rows)
 	for i := range rows {
 		id := fmt.Sprintf("row%02d", i)
 		group.Go(func() {
-			if err := settle(rules.MutationUpdate, id, retire); err != nil {
-				t.Errorf("retire %s: %v", id, err)
+			for {
+				_, err := a.store.Mutate(t.Context(), a.call, rules.MutationUpdate, []string{id}, nil, retire)
+				if !errors.Is(err, actionitemstore.ErrContention) {
+					if err != nil {
+						t.Errorf("retire %s: %v", id, err)
+					}
+					return
+				}
 			}
 		})
-		group.Go(func() { renamed[i] = settle(rules.MutationUpdate, id, rename) })
+		group.Go(func() {
+			rename := item(id)
+			rename.body = `{"description":"renamed"}`
+			for {
+				_, renamed[i] = a.do(t, a.call, "PATCH /v1/action-items/{action_item_id}", rename)
+				if response, known := errors.AsType[*apix.Error](renamed[i]); !known || response.Status != 503 {
+					return
+				}
+			}
+		})
 	}
 	group.Wait()
 	refused := 0
 	for i := range rows {
 		id := fmt.Sprintf("row%02d", i)
-		got := b.stored(t, id)
+		got := a.stored(t, id)
 		if got["deleted"] != true || got["description"] != got["description_at_retirement"] {
 			t.Errorf("%s: description %q, but it was retired as %q: an update landed on a retired row", id, got["description"], got["description_at_retirement"])
 		}
+		response, known := errors.AsType[*apix.Error](renamed[i])
 		switch {
-		case errors.Is(renamed[i], errMissing):
+		case known && response.Status == 404:
 			refused++
 			if got["description"] != "original" {
-				t.Errorf("%s: the rename was refused but the description is %q", id, got["description"])
+				t.Errorf("%s: the rename was answered 404 but the description is %q", id, got["description"])
 			}
 		case renamed[i] != nil:
 			t.Errorf("rename %s: %v", id, renamed[i])
@@ -133,7 +136,7 @@ func TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem(t *testing.T) {
 			t.Errorf("%s: the rename was accepted but the description is %q", id, got["description"])
 		}
 	}
-	t.Logf("%d of %d renames lost the race and were refused", refused, rows)
+	t.Logf("%d of %d renames lost the race and were answered 404", refused, rows)
 }
 
 // A completion and a delete of the same row, at once. Whichever order Firestore picks, the
