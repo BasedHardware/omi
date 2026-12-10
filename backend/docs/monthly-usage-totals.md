@@ -63,18 +63,15 @@ shipped at **0** because an old instance can write hourly usage without
 maintaining totals. A mixed-writer rollout would undercount paid/Free allowance.
 This accounting risk requires writer qualification before adding reader scope.
 
-Source declaration at preparation of the usage-month qualification PR (not live attestation):
+Declared production Cloud Run settings from the runtime overlay and composed manifest:
 
-| Reader surface | Enable percent | `FSR_USAGE_MONTH_TOTAL_EPOCH` |
+| Reader surface | Cache / total enable percent | `FSR_USAGE_MONTH_TOTAL_EPOCH` |
 | --- | --- | --- |
-| Prod Cloud Run backend, backend-sync-backfill, backend-integration | 0 (intentional WQ31 exclusions retained) | `c2fs_20261026_r1` (inactive) |
-| Prod Cloud Run backend-sync | 100 (sync-only restoration, `3eaf4ccf`) | `c2fs_20261026_r1` |
-| Base, listen/pusher in both environments, jobs, desktop backend, all dev services | 0 | `v1` (inactive) |
+| backend, backend-sync, backend-integration, backend-projection-pump | 100 / 100 | `c2fs_20261026_r1` |
+| backend-sync-backfill | 0 / 0 | `c2fs_20261026_r1` (inactive) |
 
-The October 24 initial rollout schedule is superseded by this scope and sequence.
-The four Cloud Run declarations preserve the existing reader scope; this is a
-source contract, not fresh attestation of serving writer coverage. Other readers
-stay off and cannot seed/restamp totals. Do not enable a `v1` reader against the
+Verify the serving artifacts and settings before using these declarations as
+rollout evidence. Do not enable a `v1` reader against the
 shared production totals. See [the runtime train](../deploy/runtime_env/README.md)
 for the complete replacement-literal policy and the independent people ramp.
 
@@ -129,7 +126,6 @@ JSON input fields (missing evidence fails closed):
   `old_writers_since_initialization`: explicitly false only when established.
   If true or unknown, `previous_epoch` must name the old epoch and differ from
   the new common epoch. Requalify every writer and align readers at 0 before use.
-  The pending patch preserves the existing epoch; it cannot perform this repair.
 - `writers`: entries for `listen`, `pusher`, `backend`, `sync`, `backfill`,
   `integration`, `desktop`, `operator`, `migration`. Each names `artifact`, `ref`,
   `started_at`, `ended_at`, `valid_until` (timezone-aware ISO timestamps),
@@ -174,24 +170,17 @@ existing results; it does not rerun usage arithmetic. This is source equivalence
 evidence, separate from the service's two-hour soak receipt. Do not fabricate a
 PASS report to fill an unavailable proof.
 
-The single unapplied config change is
-`backend/deploy/runtime_env/pending/usage-month-enable-5.patch`. It changes only
-`usage_month_cache` and `usage_month_total` from 0 to **5** in the three production
-Cloud Run service literals, preserving every other lever and epoch and leaving
-backend-sync at 100/100. It is outside the composer's input files. After lead2's
-ruling and qualification, the lead may apply it and regenerate the manifest:
+After writer qualification and lead2 approval, prepare a fresh config change
+from current main for any proposed `backend-sync-backfill` ramp. For the first
+stage, change only that service's `usage_month_cache` and `usage_month_total`
+from 0 to 5 in `backend/deploy/runtime_env/prod.overlay.yaml`, using the
+qualified common epoch. Regenerate the manifest with
+`python backend/deploy/compose_runtime_env.py` and review the composed diff before
+release. If the epoch needs repair, complete the common epoch cutover before
+enabling backfill.
 
-```sh
-git apply --check backend/deploy/runtime_env/pending/usage-month-enable-5.patch
-git apply backend/deploy/runtime_env/pending/usage-month-enable-5.patch
-python backend/deploy/compose_runtime_env.py
-```
-
-Re-review against current main if the patch no longer applies. Activation is a
-separate reviewed config commit and release; neither is performed by this PR.
-The runbook's clean two-hour gate precedes any lead expansion from 5 to 100.
-Rollback changes only these six percentages back to 0 and recomposes, preserving
-epochs, backend-sync, and all other levers. No savings are claimed by qualification.
+Require the clean two-hour gate before expanding backfill from 5 to 100. To
+roll back the backfill ramp, return its two percentages to 0 and recompose.
 
 ## Attribution and expected economics
 
