@@ -521,7 +521,7 @@ def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
         "|| (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" in backend_unit_tests
     )
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in backend_unit_tests
-    # openapi-contract keeps per-run main isolation: its runs are cheap and
+    # openapi-contract keeps per-run manual isolation: its runs are cheap and
     # path-filtered, and its pending-run accounting is not release evidence.
     openapi_contract = (repo / ".github/workflows/openapi-contract.yml").read_text(encoding="utf-8")
     assert "concurrency:" in openapi_contract
@@ -539,7 +539,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
     measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
-    the smallest shard count with a 20% cushion under the existing wall budget;
+    the smallest shard count with a 40% cushion under the existing wall budget;
     full-CI paths keep eight. The weighted partitions still cover the selected
     file list exactly, and the literal-named gate preserves the required check.
     """
@@ -563,8 +563,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow
-    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
-    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
+    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.6\"" in workflow
+    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow
     # The gate keeps the exact check name and fails closed on any shard or
     # guardrail result that is not a plain success.
@@ -651,6 +651,98 @@ def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
     assert f"shards={expected_shards}" in outputs
     assert f"history_required={expected_history}" in outputs
     assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (changed_path)
+
+
+def test_backend_unit_merge_group_uses_exact_head_diff_and_dynamic_matrix(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    backend_scripts = repo / "backend/scripts"
+    backend_scripts.mkdir(parents=True)
+    (repo / "backend/tests").mkdir(parents=True)
+    os.symlink(BACKEND_DIR / "tests/unit", repo / "backend/tests/unit")
+    changed_files = repo / "scripts/changed-files"
+    changed_files.write_text(
+        "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"$CHANGED_ARGS_FILE\"\n"
+        "printf '%s\\n' 'backend/tests/unit/test_backend_unit_sharding.py'\n",
+        encoding="utf-8",
+    )
+    changed_files.chmod(0o755)
+    for name in (
+        "select_backend_unit_tests.py",
+        "backend_unit_sharding.py",
+        "backend_unit_shard_weights.tsv",
+        "needs-typecheck.sh",
+    ):
+        os.symlink(BACKEND_DIR / "scripts" / name, backend_scripts / name)
+
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+        check=True,
+    )
+    base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "merge group head",
+        ],
+        check=True,
+    )
+    head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+    runner_temp = tmp_path / "runner"
+    output = tmp_path / "github-output"
+    args_file = tmp_path / "changed-files-args"
+    result = subprocess.run(
+        ["bash", str(BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "APPLIES": "true",
+            "BACKEND_UNIT_GRAPH_SELECTION": "1",
+            "CHANGED_ARGS_FILE": str(args_file),
+            "FULL_CI": "false",
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(runner_temp),
+            "UNIT_GROUP_BASE": base,
+            "UNIT_GROUP_HEAD": head,
+            "UNIT_MODE": "merge_group",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    outputs = output.read_text(encoding="utf-8")
+    assert "mode=merge_group" in outputs
+    assert "shard_count=1" in outputs
+    assert "shards=[1]" in outputs
+    assert args_file.read_text(encoding="utf-8").splitlines() == [base, head]
+    assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (
+        "backend/tests/unit/test_backend_unit_sharding.py"
+    )
 
 
 def test_backend_test_runner_defaults_python_to_utf8():
@@ -1055,6 +1147,90 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
     return env
 
 
+@pytest.mark.parametrize(
+    "workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes",
+    [
+        (
+            "backend-hermetic-e2e.yml",
+            "merge-gate",
+            "Backend Hermetic Merge Gate",
+            [
+                "hermetic-e2e-merge-group",
+                "listen-pusher-stack-gauntlet-merge-group",
+                "sync-cloud-tasks-stack-gauntlet-merge-group",
+            ],
+            {"SCOPE_RESULT": "skipped"},
+            ["MG_HERMETIC", "MG_LISTEN", "MG_SYNC"],
+        ),
+        (
+            "desktop-swift-ci.yml",
+            "desktop-swift",
+            "Desktop Swift Build & Tests",
+            ["desktop-swift-verify", "desktop-swift-release-compile"],
+            {
+                "CHANGES_RESULT": "success",
+                "FULL_CI": "true",
+                "SHOULD_RUN": "true",
+                "STATIC_REQUIRED": "true",
+                "TESTS_REQUIRED": "true",
+                "COMPILE_REQUIRED": "true",
+                "RELEASE_REQUIRED": "true",
+            },
+            ["VERIFY", "RELEASE"],
+        ),
+    ],
+)
+def test_merge_group_cancellation_is_isolated_and_fails_closed(
+    workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes, tmp_path
+):
+    path = BACKEND_DIR.parent / ".github/workflows" / workflow
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert "write" not in document["permissions"].values()
+    jobs = document["jobs"]
+    assert {job_id for job_id, job in jobs.items() if job.get("permissions", {}).get("actions") == "write"} == {
+        f"cancel-failed-{work_id}" for work_id in work_ids
+    }
+    for work_id in work_ids:
+        coordinator = jobs[f"cancel-failed-{work_id}"]
+        condition = "github.event_name == 'merge_group' && failure()"
+        if "needs" in jobs[work_id]:
+            condition += f" && needs.{work_id}.result == 'failure'"
+        assert coordinator["if"] == "${{ " + condition + " }}"
+        assert coordinator["needs"] == work_id
+        assert coordinator["permissions"] == {"actions": "write"}
+        assert coordinator["timeout-minutes"] == 1
+        assert coordinator["steps"] == [
+            {
+                "name": "Cancel this merge-group run",
+                "env": {"GH_TOKEN": "${{ github.token }}"},
+                "run": 'gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"',
+            }
+        ]
+
+    gate = jobs[gate_id]
+    assert gate["name"] == gate_name
+    assert "always()" in gate["if"]
+    assert set(work_ids) <= set(gate["needs"])
+    step = gate["steps"][0]
+    assert step["if"] in {
+        "${{ always() }}",
+        "${{ github.event_name == 'merge_group' || !cancelled() }}",
+    }
+    env = {"EVENT_NAME": "merge_group", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"), **scope_env}
+    for prefix in result_prefixes:
+        env[f"{prefix}_RESULT"] = "success"
+        if prefix.startswith("MG_"):
+            env[f"{prefix}_SCOPE_READY"] = "true"
+            env[f"{prefix}_SELECTED"] = "true"
+    # The default Actions bash runner enables errexit.
+    script = "set -e\n" + step["run"]
+    passed, _ = _run_step(script, env, {}, tmp_path)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    for prefix in result_prefixes:
+        cancelled, _ = _run_step(script, env | {f"{prefix}_RESULT": "cancelled"}, {}, tmp_path)
+        assert cancelled.returncode != 0, cancelled.stdout + cancelled.stderr
+
+
 def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
     step = _workflow_run_step("mobile-app-checks.yml", "Aggregate conditional mobile checks")
     run = step["run"]
@@ -1179,7 +1355,9 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     # `pull_request: branches: main` skipped the entire run for #14358.
     header = mobile_checks.split("jobs:", 1)[0]
     dispatcher = yaml.safe_load((BACKEND_DIR.parent / ".github/workflows/mobile-pr-checks.yml").read_text())
-    assert dispatcher[True]["pull_request"] is None
+    pull_request = dispatcher[True]["pull_request"] or {}
+    assert "branches" not in pull_request
+    assert "ready_for_review" in pull_request.get("types", [])
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "pull_request:" not in header
     assert "push:" not in header
@@ -1459,10 +1637,25 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert '-f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY"' in helm_script
     assert "--set-string image.tag= --set-string" in helm_script
     assert '--atomic --wait --timeout 15m' in helm_script
+    assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
+    assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
+    assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
     assert "rollout_timeout=900s" in verify_step["run"]
+    assert "hpa/$TARGET_RELEASE" not in verify_step["run"]
+    assert "/apis/external.metrics.k8s.io/" not in verify_step["run"]
+    deploy_helper = (BACKEND_DIR.parent / ".github/scripts/deploy_diarizer_batch.py").read_text(encoding="utf-8")
+    assert "def _wait_for_steady_release(" in deploy_helper
+    assert "_wait_for_steady_release(" in deploy_helper[deploy_helper.index("def deploy(") :]
+    assert "production steady release still contains" in deploy_helper
+    runbook = (BACKEND_DIR / "scripts/diarization_eval/batch_install.md").read_text(encoding="utf-8")
+    manual_helper_index = runbook.index("python3 .github/scripts/deploy_diarizer_batch.py")
+    manual_diagnostics = runbook[manual_helper_index : runbook.index("```", manual_helper_index)]
+    assert "|| true" in manual_diagnostics
+    assert "jq -e" not in manual_diagnostics
 
 
 def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():
@@ -1708,6 +1901,7 @@ _SYNTHETIC_GATE = """      - uses: actions/checkout@v7
         with:
           source_sha: ${{ github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 """
@@ -2259,6 +2453,7 @@ def test_firestore_gate_checkouts_are_sparse():
         '            .github/actions/firestore-readiness\n'
         '            backend/scripts\n'
         '            backend/database\n'
+        '            backend/deploy\n'  # trusted runtime_env.yaml names the production data plane
     )
     gated = 0
     for path in (repo / '.github/workflows').glob('*.yml'):
@@ -2772,6 +2967,7 @@ def _composite_control_root(tmp_path: Path) -> Path:
         '__init__.py',
         'firestore_index_registry.py',
         'firestore_query_types.py',
+        'firestore_target.py',
         'home_feed_queries.py',
         'mcp_read_queries.py',
         'review_queries.py',
@@ -2815,6 +3011,8 @@ def _run_composite(
     head_sha=None,
     verify_credential_project='false',
     run_validate_step=False,
+    project='dev-project',
+    database='(default)',
 ):
     workspace = tmp_path / 'ws'
     control = _composite_control_root(tmp_path)
@@ -2848,8 +3046,8 @@ def _run_composite(
 
     substitutions = {
         'inputs.source_sha': source_sha,
-        'inputs.project_id': 'dev-project',
-        'inputs.database': '(default)',
+        'inputs.project_id': project,
+        'inputs.database': database,
         'inputs.verify_credential_project': verify_credential_project,
         'inputs.artifact_suffix': '',
         'runner.temp': str(runner_temp),
@@ -2932,6 +3130,10 @@ def test_firestore_readiness_composite_executes_hermetically(tmp_path):
     check, _ = _run_composite(tmp_path / 'mismatch', live_indexes=ready_live, head_sha='0' * 40)
     assert check.returncode == 1
     assert 'Firestore source mismatch' in check.stdout
+
+    check, _ = _run_composite(tmp_path / 'stale-prod', live_indexes=[], project='based-hardware')
+    assert check.returncode == 1
+    assert 'Invalid production Firestore database' in check.stdout
 
 
 def test_notifications_job_deploy_restores_singleton_before_action_and_reattaches():

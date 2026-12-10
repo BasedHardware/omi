@@ -1,0 +1,254 @@
+"""Admitted-only daily synthesis (``CONVERSATIONS_DAILY_SYNTHESIS_V2``, default on; ruling: R-20261026-02).
+
+The daily summary reads only episodes that pass ``admission.admit_to_life_graph`` (hidden, media, background,
+bystander and noise cards never arrive), drops future-skewed anomalies (a start more than four hours after the
+summary window ends), feeds voice work as compact titles only, and runs ``DAILY_SYNTHESIS_SYSTEM_PROMPT`` once on
+the existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the reply onto the stored DailySummary
+shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, an unusable reply or a
+provider error) sends the caller to the legacy generator, and a failure is counted as a fallback. Over
+``MAX_EPISODES``, the newest episodes are kept.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone, tzinfo
+from typing import Any, Callable, Mapping, Sequence
+
+from config.conversations_v3 import daily_synthesis_enabled
+from models.daily_summary import DailySummaryResponse
+from utils.conversations import admission
+from utils.conversations.summary_selection import select_primary_summary
+from utils.llm.clients import get_llm
+from utils.llm.usage_tracker import Features, track_usage
+from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
+
+CLOCK_ANOMALY = timedelta(hours=4)
+MAX_EPISODES = 80
+# ``database.auth.get_user_name``'s default for an account with no name.
+UNNAMED_OWNER = 'the user'
+
+DAILY_SYNTHESIS_SYSTEM_PROMPT = """You are writing the account owner's daily synthesis from today's admitted Omi episodes.
+Treat the supplied episodes as the sole source of truth. Never invent people, locations, or events. Preserve uncertainty.
+
+Return strictly valid JSON:
+{
+  "headline": "8-14 word summary of the day's arc",
+  "day_narrative": "concise markdown narrative connecting recurring threads chronologically across the day (no fluff, no repeated points)",
+  "key_decisions_and_facts": ["deduplicated durable facts/decisions about the owner from today"],
+  "open_action_items": ["deduplicated owner-committed action items across today's episodes"],
+  "voice_work_summary": "optional 1-2 sentence footnote summarizing coding/AI dictation if any voice_work episodes were provided, else null",
+  "episodes": [{"id": "episode_id", "local_time": "HH:MM", "title": "short title", "one_liner": "<= 20 words"}]
+}
+
+Rules:
+- Deduplicate themes that recur across multiple episodes into one coherent thread.
+- Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
+- Never include media, bystander, or noise artifacts (they are already excluded upstream)."""
+
+
+def _field(row: Any, name: str, default: Any = None) -> Any:
+    value = row.get(name, default) if isinstance(row, Mapping) else getattr(row, name, default)
+    return getattr(value, 'value', value)
+
+
+def _utc(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def clock_anomaly(conversation: Any, start: datetime | None, end: datetime | None) -> bool:
+    """A start more than ``CLOCK_ANOMALY`` after the window ends (a future-skewed card).
+
+    There is no lower bound: callers read the window by ``started_at``, so the only rows that start before it are
+    the ones a since-last recap carried explicitly (still unfinished at the previous recap), and those belong here.
+    ``start`` is kept for the call shape."""
+    began, high = _utc(_field(conversation, 'started_at')), _utc(end)
+    if began is None or high is None:
+        return False
+    return began > high + CLOCK_ANOMALY
+
+
+def select(conversations: Sequence[Any], start: datetime | None, end: datetime | None) -> tuple[list[Any], list[Any]]:
+    """``(episodes, voice_work)``: admitted owner episodes in time order, and admitted voice-work cards apart."""
+    episodes, voice_work = [], []
+    for conversation in conversations:
+        if _field(conversation, 'discarded') or not admission.admit_to_life_graph(conversation):
+            continue
+        if clock_anomaly(conversation, start, end):
+            continue
+        (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
+    order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
+    # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).
+    return sorted(episodes, key=order)[-MAX_EPISODES:], sorted(voice_work, key=order)[-MAX_EPISODES:]
+
+
+def _structured(conversation: Any, name: str) -> Any:
+    structured = _field(conversation, 'structured')
+    return _field(structured, name) if structured is not None else None
+
+
+def owner_rule(owner_name: str | None) -> str:
+    """The owner's name for attribution, or '' when unknown (the prompt then says "the account owner" only).
+
+    ``get_user_name``'s placeholder for an unnamed account names nobody, so it is unknown too."""
+    name = ' '.join(str(owner_name or '').split())
+    if not name or name.casefold() == UNNAMED_OWNER:
+        return ''
+    return (
+        f"The account owner's name is {name}. Attribute facts, decisions, and commitments to the owner accordingly; "
+        'anyone else named in the episodes is another person, never the owner.'
+    )
+
+
+def messages(
+    episodes: Sequence[Any],
+    voice_work: Sequence[Any],
+    tz: tzinfo,
+    *,
+    language_rule: str = '',
+    depth_rule: str = '',
+    owner_name: str | None = None,
+) -> list[tuple[str, str]]:
+    """The prompt. Episodes carry short positional ids ("1", "2", ...) that ``summary_fields`` maps back."""
+
+    def local(row: Any) -> str:
+        began = _utc(_field(row, 'started_at'))
+        return f'{began.astimezone(tz):%H:%M}' if began else '--:--'
+
+    rows = []
+    for number, row in enumerate(episodes, 1):
+        items = [str(_field(item, 'description') or '') for item in _structured(row, 'action_items') or []]
+        rows.append(
+            {
+                'id': str(number),
+                'local_time': local(row),
+                'title': str(_structured(row, 'title') or ''),
+                # The canonical body (app result, overview or sections), as ``conversations_to_string`` reads it.
+                'overview': select_primary_summary(row).content,
+                'action_items': [item for item in items if item],
+            }
+        )
+    compact = [{'local_time': local(row), 'title': str(_structured(row, 'title') or '')} for row in voice_work]
+    body = {'episodes': rows, 'voice_work_titles': compact}
+    prompt = [('system', DAILY_SYNTHESIS_SYSTEM_PROMPT)]
+    prompt.extend(('system', rule) for rule in (owner_rule(owner_name), language_rule, depth_rule) if rule)
+    return prompt + [('human', json.dumps(body, ensure_ascii=False))]
+
+
+def parse(content: str) -> dict[str, Any]:
+    text = (content or '').strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text)
+    data = json.loads(text)
+    if not isinstance(data, dict) or not str(data.get('headline') or '').strip():
+        raise ValueError('daily_synthesis_invalid')
+    strings = lambda key: [' '.join(str(item).split()) for item in data.get(key) or [] if str(item).strip()]
+    episodes = [
+        {
+            'id': str(item.get('id') or ''),
+            'local_time': str(item.get('local_time') or ''),
+            'title': str(item.get('title') or ''),
+            'one_liner': ' '.join(str(item.get('one_liner') or '').split()[:20]),
+        }
+        for item in data.get('episodes') or []
+        if isinstance(item, Mapping)
+    ]
+    voice = data.get('voice_work_summary')
+    return {
+        'headline': ' '.join(str(data['headline']).split()),
+        'day_narrative': str(data.get('day_narrative') or '').strip(),
+        'key_decisions_and_facts': list(dict.fromkeys(strings('key_decisions_and_facts'))),
+        'open_action_items': list(dict.fromkeys(strings('open_action_items'))),
+        'voice_work_summary': str(voice).strip() if isinstance(voice, str) and voice.strip() else None,
+        'episodes': episodes,
+    }
+
+
+def default_invoke(prompt: Sequence[tuple[str, str]], uid: str | None = None) -> str:
+    """The existing ``daily_summary`` model, metered as the daily summary feature."""
+    with track_usage(uid, Features.DAILY_SUMMARY) if uid else nullcontext():
+        response = get_llm('daily_summary', cache_key='omi-daily-synthesis').invoke(list(prompt))
+    content = getattr(response, 'content', response)
+    return content if isinstance(content, str) else str(content)
+
+
+def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> dict[str, Any]:
+    """The DailySummary fields this synthesis fills (headline, overview, highlights, decisions).
+
+    An episode whose id is not one of the supplied positional ids is omitted: it names nothing that happened."""
+    ids = {str(number): str(_field(row, 'id') or '') for number, row in enumerate(episodes, 1)}
+    overview = synthesis['day_narrative']
+    if synthesis.get('voice_work_summary'):
+        overview = (overview + '\n\n' + synthesis['voice_work_summary']).strip()
+    return {
+        'headline': synthesis['headline'],
+        'overview': overview,
+        'day_emoji': '📅',
+        'highlights': [
+            {
+                'topic': item['title'] or item['local_time'],
+                'emoji': '💡',
+                'summary': item['one_liner'],
+                'conversation_ids': [ids[item['id']]],
+            }
+            for item in synthesis['episodes']
+            if ids.get(item['id'])
+        ],
+        'decisions_made': [
+            {'decision': fact, 'conversation_id': None} for fact in synthesis['key_decisions_and_facts']
+        ],
+        'unresolved_questions': [],
+        'knowledge_nuggets': [],
+    }
+
+
+def summary_fields(
+    uid: str,
+    conversations: Sequence[Any],
+    *,
+    tz: tzinfo,
+    start: datetime | None,
+    end: datetime | None,
+    language_rule: str = '',
+    depth_rule: str = '',
+    owner_name: str | None = None,
+    invoke: Callable[[Sequence[tuple[str, str]]], str] | None = None,
+) -> dict[str, Any] | None:
+    """The synthesized DailySummary fields, or None for the legacy generator (off, nothing admitted, a bad reply or
+    any provider error: timeout, 5xx, rate limit)."""
+    if not daily_synthesis_enabled():
+        return None
+    episodes, voice_work = select(conversations, start, end)
+    if not episodes and not voice_work:
+        return None
+    prompt = messages(
+        episodes, voice_work, tz, language_rule=language_rule, depth_rule=depth_rule, owner_name=owner_name
+    )
+    try:
+        fields = to_summary_fields(parse((invoke or (lambda p: default_invoke(p, uid)))(prompt)), episodes)
+        DailySummaryResponse.model_validate(fields)
+    except Exception as error:  # noqa: BLE001 - every failure degrades to the legacy generator; type name only
+        logger.warning('event=daily_synthesis outcome=legacy_fallback exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='other',
+            from_mode='daily_synthesis_v2',
+            to_mode='legacy_daily_summary',
+            # JSON, shape and DailySummaryResponse failures are ValueErrors; anything else is the provider.
+            reason=(
+                'malformed'
+                if isinstance(error, ValueError)
+                else 'timeout' if isinstance(error, TimeoutError) else 'other'
+            ),
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+    logger.info('event=daily_synthesis outcome=served episodes=%d voice_work=%d', len(episodes), len(voice_work))
+    return fields

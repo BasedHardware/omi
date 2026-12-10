@@ -26,7 +26,7 @@ jobs:
       && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main'
       && github.repository_id == '776121034'
       && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)
-          || github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+          || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252) && github.event.comment.user.type != 'Bot'
              && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))
       && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)
     runs-on: ubuntu-slim
@@ -52,13 +52,14 @@ jobs:
     needs: priority
     name: Request UI approval evaluation
     # Bot comments never carry an approval, and an edit only matters when it
-    # adds or removes a /approve-ui or /reject-ui command. Skipping the rest
-    # keeps chatty bot comments (review summaries that re-edit themselves)
-    # from queueing an evaluation each (SCA-6325).
+    # adds or removes a /approve-ui or /reject-ui command. Issue comments
+    # dispatch only for the approver IDs the resolver accepts (NIK and the actor).
     if: >-
       !cancelled() && (github.event_name == 'merge_group'
       || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref))
-      || (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request
+          && contains(fromJSON('[43514161,9387252]'), github.event.comment.user.id)
+          && github.event.comment.user.type != 'Bot'
           && (github.event.action != 'edited'
               || contains(github.event.comment.body, '-ui ')
               || contains(github.event.changes.body.from, '-ui '))))

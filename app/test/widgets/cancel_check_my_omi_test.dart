@@ -182,15 +182,25 @@ void main() {
 
   for (final entry in reasons.entries) {
     final shows = withLink.contains(entry.key);
-    testWidgets('${entry.key}: Check My Omi ${shows ? 'shows' : 'is absent'}; Continue and Skip unchanged',
+    testWidgets('${entry.key}: Check My Omi ${shows ? 'shows' : 'is absent'}; one action, Skip until typed',
         (tester) async {
       final l10n = await _pumpFlow(tester);
       await _pickReason(tester, entry.value(l10n), l10n);
 
       expect(_link, shows ? findsOneWidget : findsNothing);
       if (shows) expect(find.text('Check My Omi'), findsOneWidget);
-      expect(_button(l10n.continueButton).hitTestable(), findsOneWidget);
+      expect(_button(l10n.continueButton), findsNothing);
       expect(_button(l10n.skipForNow).hitTestable(), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pumpAndSettle();
+      expect(_button(l10n.continueButton), findsNothing, reason: 'blank feedback still offers only Skip');
+      expect(_button(l10n.skipForNow).hitTestable(), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Too many features I do not use');
+      await tester.pumpAndSettle();
+      expect(_button(l10n.skipForNow), findsNothing);
+      expect(_button(l10n.continueButton).hitTestable(), findsOneWidget);
     });
   }
 
@@ -223,19 +233,28 @@ void main() {
     });
   }
 
-  testWidgets('largest text: Continue, Skip For Now and Check My Omi stay readable and reachable', (tester) async {
+  testWidgets('largest text: Skip For Now, Continue and Check My Omi stay readable and reachable', (tester) async {
     final l10n = await _pumpFlow(tester, textScale: 53 / 17);
     await _pickReason(tester, l10n.cancelReasonNotUsing, l10n);
 
-    expect(_button(l10n.continueButton).hitTestable(), findsOneWidget);
-    expect(_button(l10n.skipForNow).hitTestable(), findsOneWidget);
-    for (final label in [l10n.continueButton, l10n.skipForNow, l10n.cancelCheckMyOmi]) {
+    void expectWhole(String label) {
       final text = find.descendant(of: find.byType(OmiButton), matching: find.text(label));
       expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, isFalse, reason: '$label is cut off');
     }
+
+    expect(_button(l10n.skipForNow).hitTestable(), findsOneWidget);
+    expectWhole(l10n.skipForNow);
+    expectWhole(l10n.cancelCheckMyOmi);
     await tester.ensureVisible(_link);
     await tester.pumpAndSettle();
     expect(_link.hitTestable(), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Mic seems off');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_button(l10n.continueButton));
+    await tester.pumpAndSettle();
+    expect(_button(l10n.continueButton).hitTestable(), findsOneWidget);
+    expectWhole(l10n.continueButton);
     expect(tester.takeException(), isNull);
   });
 
@@ -346,8 +365,8 @@ void main() {
       expect(fieldRect.top, lessThan(visibleBottom - 40), reason: 'field not visible above the keyboard');
       expect(fieldRect.bottom, greaterThan(kToolbarHeight + 20 + 40), reason: 'field scrolled under the app bar');
 
-      // Skip last: it ends the scroll, so the render after the loop shows Continue and Skip together.
-      for (final label in [l10n.cancelCheckMyOmi, l10n.continueButton, l10n.skipForNow]) {
+      // Skip last: it ends the scroll, so the render after the loop shows the step's one action.
+      for (final label in [l10n.cancelCheckMyOmi, l10n.skipForNow]) {
         final button = _button(label);
         await tester.ensureVisible(button);
         await tester.pumpAndSettle();

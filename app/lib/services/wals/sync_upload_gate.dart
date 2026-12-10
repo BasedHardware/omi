@@ -86,8 +86,12 @@ class SyncUploadGate {
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
 
-  bool isRecordingWaiting({String? recordingGroup, String? filePath}) =>
-      _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
+
+  bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
+    if (!_recordingWaits.hasActiveWaits) return false;
+    return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  }
 
   static String _defaultAttemptId() => const Uuid().v4();
 
@@ -105,6 +109,7 @@ class SyncUploadGate {
           fileCount: properties['file_count'] as int,
           totalBytes: properties['total_bytes'] as int,
           claimsLiveCapture: properties['claims_live_capture'] as bool,
+          heldForUser: properties['held_for_user'] as bool? ?? false,
         );
         return;
       case RecordingUploadTelemetry.completedEvent:
@@ -114,6 +119,7 @@ class SyncUploadGate {
           fileCount: properties['file_count'] as int,
           totalBytes: properties['total_bytes'] as int,
           claimsLiveCapture: properties['claims_live_capture'] as bool,
+          heldForUser: properties['held_for_user'] as bool? ?? false,
           durationSeconds: properties['duration_seconds'] as double,
           result: properties['result'] as String,
         );
@@ -125,6 +131,7 @@ class SyncUploadGate {
           fileCount: properties['file_count'] as int,
           totalBytes: properties['total_bytes'] as int,
           claimsLiveCapture: properties['claims_live_capture'] as bool,
+          heldForUser: properties['held_for_user'] as bool? ?? false,
           durationSeconds: properties['duration_seconds'] as double,
           failureClass: properties['failure_class'] as String,
         );
@@ -186,6 +193,7 @@ class SyncUploadGate {
     bool claimLiveCapture = false,
     Geolocation? geolocation,
     String telemetrySource = 'unknown',
+    bool heldForUser = false,
   }) async {
     await _uploadMutex.acquire();
     try {
@@ -238,6 +246,7 @@ class SyncUploadGate {
           fileCount: files.length,
           totalBytes: totalBytes,
           claimsLiveCapture: claimLiveCapture,
+          heldForUser: heldForUser,
         ),
       );
       _mirrorUpload(
@@ -276,6 +285,7 @@ class SyncUploadGate {
             fileCount: files.length,
             totalBytes: totalBytes,
             claimsLiveCapture: claimLiveCapture,
+            heldForUser: heldForUser,
             durationSeconds: _durationSeconds(startedAt),
             result: queued ? 'accepted' : 'completed',
           ),
@@ -310,6 +320,7 @@ class SyncUploadGate {
             fileCount: files.length,
             totalBytes: totalBytes,
             claimsLiveCapture: claimLiveCapture,
+            heldForUser: heldForUser,
             startedAt: startedAt,
             telemetrySource: telemetrySource,
           );
@@ -369,6 +380,7 @@ class SyncUploadGate {
             fileCount: files.length,
             totalBytes: totalBytes,
             claimsLiveCapture: claimLiveCapture,
+            heldForUser: heldForUser,
             startedAt: startedAt,
             telemetrySource: telemetrySource,
           );
@@ -401,6 +413,7 @@ class SyncUploadGate {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
     required DateTime startedAt,
     required String telemetrySource,
   }) {
@@ -412,6 +425,7 @@ class SyncUploadGate {
         fileCount: fileCount,
         totalBytes: totalBytes,
         claimsLiveCapture: claimsLiveCapture,
+        heldForUser: heldForUser,
         durationSeconds: _durationSeconds(startedAt),
         failureClass: RecordingUploadTelemetry.failureClass(error),
       ),
@@ -492,6 +506,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
   }) =>
       _basePayload(
         attemptId: attemptId,
@@ -499,6 +514,7 @@ class RecordingUploadTelemetry {
         fileCount: fileCount,
         totalBytes: totalBytes,
         claimsLiveCapture: claimsLiveCapture,
+        heldForUser: heldForUser,
       );
 
   static Map<String, dynamic> completedPayload({
@@ -507,6 +523,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
     required double durationSeconds,
     required String result,
   }) =>
@@ -517,6 +534,7 @@ class RecordingUploadTelemetry {
           fileCount: fileCount,
           totalBytes: totalBytes,
           claimsLiveCapture: claimsLiveCapture,
+          heldForUser: heldForUser,
         ),
         'duration_seconds': durationSeconds < 0 ? 0.0 : durationSeconds,
         'result': result == 'completed' ? 'completed' : 'accepted',
@@ -528,6 +546,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
     required double durationSeconds,
     required String failureClass,
   }) =>
@@ -538,6 +557,7 @@ class RecordingUploadTelemetry {
           fileCount: fileCount,
           totalBytes: totalBytes,
           claimsLiveCapture: claimsLiveCapture,
+          heldForUser: heldForUser,
         ),
         'duration_seconds': durationSeconds < 0 ? 0.0 : durationSeconds,
         'failure_class': _failureClasses.contains(failureClass) ? failureClass : 'unknown',
@@ -582,6 +602,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
   }) =>
       {
         'upload_attempt_id': attemptId,
@@ -589,6 +610,8 @@ class RecordingUploadTelemetry {
         'file_count': fileCount < 0 ? 0 : fileCount,
         'total_bytes': totalBytes < 0 ? 0 : totalBytes,
         'claims_live_capture': claimsLiveCapture,
+        // A Transcribe Later recording the person sent, apart from automatic sync.
+        'held_for_user': heldForUser,
         'upload_source': 'offline_audio_queue',
       };
 }

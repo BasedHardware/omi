@@ -4,8 +4,7 @@ SCA-4247 uses the existing Luna lanes.
 Cloud Tasks CAPTURE_END structure and L1 fanout opt in using the recording
 close time. An admitted phase has at most 57 seconds of gateway time, with
 Standard reserves of 40 seconds for structure and 24 for L1. A phase with a
-positive budget too short for Flex uses Standard within that budget. V3 summary
-uses Standard by default, following main commit `8b3cc87cef7`.
+positive budget too short for Flex uses Standard within that budget.
 With the default-on switch, interactive, catch-up, pusher socket, sync
 finalization, silent backfill, server recovery and derive calls use Standard
 unless they enter an eligible durable scope with time remaining. Tool turns,
@@ -40,12 +39,27 @@ the close + 2h deadline, and net spend against matched Standard traffic. Margin
 checks the first full 24-hour cohort window before authorizing expansion.
 Set either key to `off` to roll its arm back.
 
+SCA-6906 also uses the outline Flex switch for V3 summaries. Only eligible
+finished background summaries in bounded Cloud Tasks deliveries can send a
+Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
+An explicit recording detail open can take over the model lease and use the
+Standard summary-open lane. The previous token cannot persist a result. The gateway requires the
+summary-specific budget header, which old backends do not send. Roll the
+foreground backend services to the preemption-capable revision before the
+background task handler starts sending the new header.
+`LLM_GATEWAY_FLEX_FIRST_LANES` does not admit either V3 summary lane.
+First-open generation gating is independent. Keep both the backend and gateway
+Flex switches off to roll back scoped V3 summary and outline dispatch.
+
 The gateway now applies an explicit cache policy to
 `omi:auto:conversation-v3-outline` on its own (`backend/llm_gateway/config/cache_policies.yaml`),
 whatever `OMI_OUTLINE_CACHE_PREFIX` says. That key still controls only the
 backend's stable outline prompt and its caller-supplied cache fields. To roll
-back gateway outline caching, set `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the
-gateway; the lane then uses implicit caching. No redeploy of new code is needed.
+back all outline explicit caching, set `OMI_OUTLINE_CACHE_PREFIX=off` in the
+backend and `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the gateway.
+Both V3 summary lanes use explicit caching for the system instructions and
+schema. The user transcript follows the cache breakpoint. Restore their previous implicit mode by reverting the two lane
+entries in `cache_policies.yaml` and rolling the gateway.
 
 ## Offline gate
 

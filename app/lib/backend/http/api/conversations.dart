@@ -224,11 +224,14 @@ Future<List<ServerConversation>> getConversations({
   return result.items;
 }
 
+const _homeListTranscriptHeader = 'X-Omi-Home-List-Transcript';
+
 // Same as [getConversations] but reports whether the request actually
 // succeeded. An empty `items` with `ok == false` means the fetch failed
 // (no response / non-200, e.g. auth token not ready right after a cold
 // start) — which callers must NOT treat as "the user has no conversations".
 Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversationsResult({
+  bool acceptHomeListTranscriptEvidence = false,
   Map<String, List<ServerConversation>> heldHomeEpisodes = const {},
   void Function(int)? onStorageCount,
   void Function(ConversationPageHeaders)? onPageHeaders,
@@ -270,6 +273,7 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
       url: url,
       headers: {
         'X-Omi-Home-Ownership': '1',
+        if (acceptHomeListTranscriptEvidence) _homeListTranscriptHeader: '1',
         if (pairs.isNotEmpty) 'X-Omi-Home-Episode-Ids': pairs.join(','),
         if (homeMode != null) ConversationPageHeaders.homeModeHeader: homeMode,
       },
@@ -808,6 +812,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
     List<ConversationStatus> statuses = const [],
@@ -823,6 +828,7 @@ class ConversationApi {
     String? homeMode,
   }) =>
       _listHomeConversations(this,
+          acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,
           cursor: cursor,
@@ -1186,20 +1192,16 @@ final _walCoverageWaits = WalCoverageWaits(
   (key, value) => SharedPreferencesUtil().saveString(key, value),
 );
 
+bool syncWalHasAnyCoverageWaits() => _walCoverageWaits.hasAnyTracked(SharedPreferencesUtil().uid);
+
 bool syncWalHasUnresolvedCoverage(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.hasTrackedName(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.hasTrackedFilePath(SharedPreferencesUtil().uid, filePath);
 
 bool syncWalCoverageRecoveryDue(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.recoveryDue(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.recoveryDueForFilePath(SharedPreferencesUtil().uid, filePath);
 
 bool syncWalCoverageIsPaced(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.isPacedFilePath(SharedPreferencesUtil().uid, filePath);
 
 Future<String?> _probeWalCoverage(
     String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
@@ -1567,8 +1569,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }
+            final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
-              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled()),
+              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
+              ...UploadTrace.instance.holdSplitHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
               ...UploadTrace.instance.measurementHeadersAtSend(uploadTrace),
             };
           },
@@ -2041,18 +2045,4 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
     Logger.debug('mergeConversations error: ${response.statusCode} - ${response.body}');
     return null;
   }
-}
-
-/// Creates the "Get Started with Omi" conversation that opens the `pocket` onboarding's Home.
-/// Idempotent on the server; false on any failure (Home then simply starts empty).
-Future<bool> seedOnboardingConversation() async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/onboarding/seed-conversation',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('seedOnboardingConversation: ${response.statusCode}');
-  return response.statusCode == 200 || response.statusCode == 201;
 }

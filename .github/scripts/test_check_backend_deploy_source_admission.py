@@ -415,9 +415,10 @@ class WorkflowContractTests(unittest.TestCase):
                 "workerd helm must retain RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
             ),
             (
-                "refusing a rollback that would enable private intake.",
+                'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
                 "continuing.",
-                "workerd helm must retain refusing a rollback that would enable private intake.",
+                'workerd helm must retain check-intake-transition.sh "$ACTION" '
+                '"$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
             ),
             (
                 'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
@@ -430,14 +431,9 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain if [[ "$REVISION" == 0 ]]; then',
             ),
             (
-                "refusing $ACTION while private intake is live.",
+                'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
                 "continuing.",
-                "workerd helm must retain refusing $ACTION while private intake is live.",
-            ),
-            (
-                "not restoring it automatically.",
-                "restoring.",
-                "workerd helm must retain not restoring it automatically.",
+                'workerd helm must retain check-intake-transition.sh restore "" "$install_values" "$prior_values"',
             ),
             (
                 'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',

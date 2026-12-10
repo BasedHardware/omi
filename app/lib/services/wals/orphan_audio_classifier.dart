@@ -359,6 +359,8 @@ int _strictFrameCount(
       }
     }
     return bytes == expectedBytes && remaining == 0 && headerHave == 0 ? frames : 0;
+  } on RecordingCensusCancelled {
+    rethrow;
   } catch (_) {
     return 0;
   } finally {

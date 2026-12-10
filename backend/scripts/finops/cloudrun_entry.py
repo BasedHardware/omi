@@ -13,7 +13,9 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
   * FINOPS_SPEND_BACKFILL_FROM = YYYY-MM-DD reloads ONLY the spend ledger (spend_daily, its
               source tables and the margin_daily view) for that date through the frontier in
               one windowed run (run_unit_cost.py --spend-only): no users snapshot, gateway
-              ledger, Firestore, unit-cost or plan-revenue rows. Exclusive with the two above;
+              ledger, Firestore, unit-cost driver or plan-revenue MRR rows. It does refresh the
+              four trial columns on existing plan_revenue_daily rows and re-pins the existing
+              unit_cost_daily ledger plan allocations for the restated dates. Exclusive with the two above;
               at most SPEND_BACKFILL_CAP days. Remove the env override after the one-off run.
   * overlap = one producer run per date, globally. A GCS lease object
               (``gs://<FINOPS_LOCK_BUCKET>/locks/unit-cost/<date>.lock``) is created

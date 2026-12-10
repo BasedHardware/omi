@@ -612,7 +612,10 @@ def test_spending_metering_and_enrichment_do_not_follow_the_served_class():
 def test_the_upload_route_hands_the_decision_to_the_admission_thread():
     source = ' '.join(inspect.getsource(intake.accept_upload).split())
     # One place, on the thread that runs the admission transaction: the route itself gains no branch or hop.
-    assert source.count('fresh_class.') == 1 and 'fresh_class.admit_served, admit, store, items, binding,' in source
+    assert source.count('fresh_class.') == 1 and (
+        'await run_blocking( db_executor, fresh_class.admit_served, '
+        'partial(go_engine.attempt_python_admission, admit), store, items, binding,' in source
+    )
     # Vendor route, automatic release, repair re-drive, and an upload held to be combined (its age is stale).
     rework = 'provider, release, repair_job_id, _coalescing_group'
     assert f'served=(lane, recording_age_seconds, seed.priority, {rework}),' in source

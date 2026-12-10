@@ -419,9 +419,9 @@ class QuarantineRecovery:
         """Adopt a predecessor upload that finished after its missing-object probe."""
         for entry in job['recovery'].get('missing_result_history', []):
             previous = entry['token']
-            uri = self.artifacts.find_recovery_result(item, previous)
-            if uri:
-                payload = self.artifacts.load_result(item, uri)
+            recovered = self.artifacts.recover_result(item, previous)
+            if recovered is not None:
+                uri, payload = recovered
                 outcome = result_outcome(payload)
                 measured = result_vad_evidence(payload)
                 floor_limit = speech_floor_limit_seconds(payload)
@@ -508,9 +508,9 @@ class QuarantineRecovery:
             item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
             token = job['recovery']['token']
             if job['recovery_state'] == 'running':
-                uri = self.artifacts.find_recovery_result(item, token)
-                if uri:
-                    payload = self.artifacts.load_result(item, uri)
+                recovered = self.artifacts.recover_result(item, token)
+                if recovered is not None:
+                    uri, payload = recovered
                     outcome = result_outcome(payload)
                     measured = result_vad_evidence(payload)
                     floor_limit = speech_floor_limit_seconds(payload)

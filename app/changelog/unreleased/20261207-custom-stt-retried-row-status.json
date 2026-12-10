@@ -1,0 +1,3 @@
+{
+  "change": "A recording that a Sync already tried now says automatic upload is off, instead of retrying or uploading, when you use your own transcription provider or turned Auto-Sync off."
+}

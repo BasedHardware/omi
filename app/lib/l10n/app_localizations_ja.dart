@@ -8278,6 +8278,14 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '無料トライアルは$dateまで続きます。それまでは料金はかかりません。';
+  }
+
+  @override
+  String get keepMyTrial => 'トライアルを続ける';
+
+  @override
   String get ifYouCancel => 'キャンセルすると：';
 
   @override
@@ -8930,6 +8938,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => '同期を待機中';
+
+  @override
+  String get syncStatusAutoUploadOff => '自動アップロードはオフ';
+
+  @override
+  String get autoUploadOffCustomStt => 'ご自身の文字起こしプロバイダーを使用しているため、自動アップロードはオフです。「同期」でこれらの録音を Omi に送信します。';
+
+  @override
+  String get autoUploadOffAutoSync => '「自動同期」がオフのため、自動アップロードはオフです。「同期」でこれらの録音を Omi に送信します。';
 
   @override
   String get syncStatusRetrying => '処理できませんでした — 再試行中';
@@ -14974,6 +14991,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omiのプランは開始されませんでした。カードを更新すると有効になります。';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$planを再開するにはカードを更新してください';
   }
@@ -15579,6 +15599,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairingConnected => '接続済み';
+
+  @override
+  String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
+
+  @override
+  String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';
+
+  @override
+  String get pairingClosedCheckNear => 'デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
 
   @override
   String get pairingPickerClosed => 'ペアリング画面が閉じられました。';
@@ -16428,6 +16457,267 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceLinkNotNearbyHint => '近くに置くか、充電を確認してください';
 
   @override
+  String get yourDaysTitle => 'あなたの日々';
+
+  @override
+  String get yourDaysPreviousWeek => '前の週';
+
+  @override
+  String get yourDaysNextWeek => '次の週';
+
+  @override
+  String get yourDaysPreviousMonth => '前の月';
+
+  @override
+  String get yourDaysNextMonth => '次の月';
+
+  @override
+  String get yourDaysLoadFailed => '日々を読み込めませんでした';
+
+  @override
+  String get yourDaysCountsPartial => 'これらの集計には一部の会話が含まれていない可能性があります';
+
+  @override
+  String get yourDaysAskAboutWeek => 'この週について質問';
+
+  @override
+  String get yourDaysTodaySoFar => '今日のこれまで';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return '今夜$timeにまとめ';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'まとめはまだありません';
+
+  @override
+  String get yourDaysWriteRecap => 'まとめを作成';
+
+  @override
+  String get yourDaysWriting => '作成中…';
+
+  @override
+  String get yourDaysNothingRecorded => '録音なし';
+
+  @override
+  String get yourDaysLight => '少ない';
+
+  @override
+  String get yourDaysBusy => '多い';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count日',
+      one: '1日',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'この日々を要約';
+
+  @override
+  String get yourDaysAsk => 'この日々について質問';
+
+  @override
+  String get yourDaysSeeConversations => '会話を表示';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return '私の日々（$range）を要約してください：何が起きて、何を決めて、何がまだ残っているか。';
+  }
+
+  @override
+  String get activityLogTitle => 'アクティビティログ';
+
+  @override
+  String get activityLogChangesTitle => 'Omiが行った変更';
+
+  @override
+  String get activityLogHistoryTitle => '処理履歴';
+
+  @override
+  String get activityLogHistoryEmpty => '表示するものはありません';
+
+  @override
+  String get activityLogAllChanges => 'すべての変更';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count人の人物を整理しました',
+      one: '1人の人物を整理しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の記憶を更新しました',
+      one: '1件の記憶を更新しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のタスクを更新しました',
+      one: '1件のタスクを更新しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のスペルを修正しました',
+      one: '1件のスペルを修正しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の会話を更新しました',
+      one: '1件の会話を更新しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の変更を行いました',
+      one: '1件の変更を行いました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return '録音 · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dreamが$count人の人物を整理しました',
+      one: 'Dreamが1人の人物を整理しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dreamが$count件の変更を行いました',
+      one: 'Dreamが1件の変更を行いました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'この電話のみの録音が$count件',
+      one: 'この電話のみの録音が1件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$dateまでに送信';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'タップして再試行';
+
+  @override
+  String get phoneOnlyRecordingPaused => '録音を一時停止中';
+
+  @override
+  String get phoneOnlySheetTitle => 'この電話のみ';
+
+  @override
+  String get phoneOnlySheetBody => 'Omiは60日前までの音声を文字起こしできます。';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '残り$count日',
+      one: '残り1日',
+      zero: '最終日',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'すべて文字起こし';
+
+  @override
+  String get phoneOnlyTranscribeBoth => '両方を文字起こし';
+
+  @override
+  String get phoneOnlyRemindLater => '3日後にリマインド';
+
+  @override
+  String get phoneOnlySaveAudio => '音声を保存';
+
+  @override
+  String get phoneOnlySaveAll => 'すべて保存';
+
+  @override
+  String get phoneOnlySaveFailed => '音声を保存できませんでした。';
+
+  @override
+  String get phoneOnlyTooOld => '文字起こしの期限を過ぎています';
+
+  @override
+  String get yourDaysAskWeekDraft => '今週を要約して';
+
+  @override
+  String get yourDaysAskDaysDraft => 'これらの日を要約して';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '他$count件',
+      one: '他1件',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'OmiをAIエージェントに接続';
 
   @override
@@ -16573,4 +16863,28 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'バジルがしおれていると言っていましたね。水やりをお知らせしますか？';
+
+  @override
+  String get homeListeningHintMessage => 'いつも通り話してください。話し終えて数分後に要約が表示されます。';
+
+  @override
+  String get homeSampleConversationTitle => 'Omiとの最初の1日';
+
+  @override
+  String get homeSampleConversationLabel => 'サンプル';
+
+  @override
+  String get homeSampleConversationSummary => '歯医者から、木曜日のクリーニングの予約を変更したいと連絡がありました。金曜日の10時が空いていて、水曜日までに折り返せば確保してくれます。';
+
+  @override
+  String get homeSampleConversationTask => '水曜日までに歯医者に電話して金曜日10時を確定する';
+
+  @override
+  String get homeSampleConversationLine1 => 'こんにちは、歯科医院です。木曜日のクリーニングの予約を変更させていただけますか。';
+
+  @override
+  String get homeSampleConversationLine2 => '金曜日なら大丈夫かもしれません。確認して折り返します。';
+
+  @override
+  String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 }

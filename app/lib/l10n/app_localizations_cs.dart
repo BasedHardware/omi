@@ -8398,6 +8398,14 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaše bezplatná zkušební verze běží do $date. Do té doby nic neplatíte.';
+  }
+
+  @override
+  String get keepMyTrial => 'Ponechat zkušební verzi';
+
+  @override
   String get ifYouCancel => 'Pokud zrušíte:';
 
   @override
@@ -9055,6 +9063,17 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Čeká na synchronizaci';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatické nahrávání vypnuto';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatické nahrávání je vypnuté, protože používáte vlastního poskytovatele přepisu. „Synchronizovat“ odešle tyto nahrávky do Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatické nahrávání je vypnuté, protože je vypnutá volba „Automatická synchronizace“. „Synchronizovat“ odešle tyto nahrávky do Omi.';
 
   @override
   String get syncStatusRetrying => 'Zpracování selhalo — opakuji';
@@ -15194,6 +15213,9 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Aktualizujte kartu a obnovte $plan';
   }
@@ -15809,6 +15831,15 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Připojeno';
+
+  @override
+  String get pairingClosedCheckLight => 'Nesvítí? Jednou stiskněte tlačítko a zapněte ho.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Pořád nesvítí? Nabíjejte ho pár minut.';
+
+  @override
+  String get pairingClosedCheckNear => 'Přidržte zařízení u telefonu a zkuste to znovu.';
 
   @override
   String get pairingPickerClosed => 'Okno párování bylo zavřeno.';
@@ -16677,6 +16708,267 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Přibližte jej nebo zkontrolujte, zda je nabitý';
 
   @override
+  String get yourDaysTitle => 'Vaše dny';
+
+  @override
+  String get yourDaysPreviousWeek => 'Předchozí týden';
+
+  @override
+  String get yourDaysNextWeek => 'Další týden';
+
+  @override
+  String get yourDaysPreviousMonth => 'Předchozí měsíc';
+
+  @override
+  String get yourDaysNextMonth => 'Další měsíc';
+
+  @override
+  String get yourDaysLoadFailed => 'Nepodařilo se načíst vaše dny';
+
+  @override
+  String get yourDaysCountsPartial => 'V těchto počtech mohou chybět některé konverzace';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Zeptat se na tento týden';
+
+  @override
+  String get yourDaysTodaySoFar => 'Dnes zatím';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'souhrn dnes večer v $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Zatím bez souhrnu';
+
+  @override
+  String get yourDaysWriteRecap => 'Napsat souhrn';
+
+  @override
+  String get yourDaysWriting => 'Zapisuje se…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nic nenahráno';
+
+  @override
+  String get yourDaysLight => 'Málo';
+
+  @override
+  String get yourDaysBusy => 'Hodně';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dny',
+      one: '1 den',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Shrnout tyto dny';
+
+  @override
+  String get yourDaysAsk => 'Zeptat se na ně';
+
+  @override
+  String get yourDaysSeeConversations => 'Zobrazit konverzace';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Shrň mé dny ($range): co se stalo, jaká rozhodnutí padla a co ještě zůstává otevřené.';
+  }
+
+  @override
+  String get activityLogTitle => 'Záznam aktivit';
+
+  @override
+  String get activityLogChangesTitle => 'Změny od Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Historie zpracování';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nic k zobrazení';
+
+  @override
+  String get activityLogAllChanges => 'Všechny změny';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Urovnáno $count osob',
+      one: 'Urovnána 1 osoba',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aktualizováno $count vzpomínek',
+      one: 'Aktualizována 1 vzpomínka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aktualizováno $count úkolů',
+      one: 'Aktualizován 1 úkol',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Opraveno $count pravopisů',
+      one: 'Opraven 1 pravopis',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aktualizováno $count konverzací',
+      one: 'Aktualizována 1 konverzace',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Provedeno $count změn',
+      one: 'Provedena 1 změna',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Nahrávka · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream urovnal $count osob',
+      one: 'Dream urovnal 1 osobu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream provedl $count změn',
+      one: 'Dream provedl 1 změnu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nahrávek jen v tomto telefonu',
+      one: '1 nahrávka jen v tomto telefonu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Odeslat do $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Klepnutím to zkusíte znovu';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Nahrávání pozastaveno';
+
+  @override
+  String get phoneOnlySheetTitle => 'Jen v tomto telefonu';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi dokáže přepsat zvuk až 60 dní po nahrání.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Zbývá $count dní',
+      one: 'Zbývá 1 den',
+      zero: 'Poslední den',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Přepsat vše';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Přepsat obě';
+
+  @override
+  String get phoneOnlyRemindLater => 'Připomenout za 3 dny';
+
+  @override
+  String get phoneOnlySaveAudio => 'Uložit zvuk';
+
+  @override
+  String get phoneOnlySaveAll => 'Uložit vše';
+
+  @override
+  String get phoneOnlySaveFailed => 'Uložení zvuku se nezdařilo.';
+
+  @override
+  String get phoneOnlyTooOld => 'Příliš staré pro přepis';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Shrň tento týden';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Shrň tyto dny';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count dalších',
+      one: '+1 další',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Propojte Omi se svými AI agenty';
 
   @override
@@ -16824,4 +17116,29 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Zmínili jste, že bazalka vadne. Připomenout zalévání?';
+
+  @override
+  String get homeListeningHintMessage => 'Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte.';
+
+  @override
+  String get homeSampleConversationTitle => 'Váš první den s Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Ukázka';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zubní ordinace musí přesunout vaše čištění ze čtvrtka. Nabídli pátek v 10 a podrží ho, když jim do středy zavoláte.';
+
+  @override
+  String get homeSampleConversationTask => 'Zavolat do zubní ordinace do středy a potvrdit pátek v 10';
+
+  @override
+  String get homeSampleConversationLine1 => 'Dobrý den, tady zubní ordinace. Musíme přesunout vaše čištění ve čtvrtek.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Pátek by mohl jít. Podívám se a zavolám vám zpátky.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
 }

@@ -42,6 +42,9 @@ func (c *config) readEraseConfig(lookup lookupEnv) error {
 	if !projectID.MatchString(project) || !markerDatabaseID.MatchString(database) {
 		return errors.New("queue erase listener requires ERASE_FIRESTORE_PROJECT and ERASE_FIRESTORE_DATABASE")
 	}
+	if project == prodFirestoreProject && !prodNamedDatabases[database] {
+		return errors.New("ERASE_FIRESTORE_DATABASE must name a listed production database in based-hardware")
+	}
 	c.erase = eraseConfig{
 		port: port, audience: audience, subject: subject, cert: cert, key: key,
 		markerProject: project, markerDatabase: database,

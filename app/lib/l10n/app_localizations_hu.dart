@@ -8439,6 +8439,14 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Az ingyenes próbaidőszakod $date-ig tart. Addig nem fizetsz semmit.';
+  }
+
+  @override
+  String get keepMyTrial => 'Próbaidőszak megtartása';
+
+  @override
   String get ifYouCancel => 'Ha lemondod:';
 
   @override
@@ -9096,6 +9104,17 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Szinkronizálásra vár';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatikus feltöltés kikapcsolva';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Az automatikus feltöltés ki van kapcsolva, mert saját átírási szolgáltatót használsz. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Az automatikus feltöltés ki van kapcsolva, mert az „Automatikus szinkronizálás” ki van kapcsolva. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
 
   @override
   String get syncStatusRetrying => 'A feldolgozás sikertelen — újrapróbálkozás';
@@ -15250,6 +15269,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Az Omi-csomagja nem indult el. Frissítse a kártyáját a bekapcsoláshoz.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Frissítse a kártyát a(z) $plan visszaállításához';
   }
@@ -15866,6 +15888,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Csatlakoztatva';
+
+  @override
+  String get pairingClosedCheckLight => 'Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Még mindig nincs fény? Töltsd néhány percig.';
+
+  @override
+  String get pairingClosedCheckNear => 'Tartsd az eszközt a telefonod mellé, majd próbáld újra.';
 
   @override
   String get pairingPickerClosed => 'A párosítási ablak bezárult.';
@@ -16739,6 +16770,267 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Hozd közelebb, vagy ellenőrizd, hogy fel van-e töltve';
 
   @override
+  String get yourDaysTitle => 'Napjaid';
+
+  @override
+  String get yourDaysPreviousWeek => 'Előző hét';
+
+  @override
+  String get yourDaysNextWeek => 'Következő hét';
+
+  @override
+  String get yourDaysPreviousMonth => 'Előző hónap';
+
+  @override
+  String get yourDaysNextMonth => 'Következő hónap';
+
+  @override
+  String get yourDaysLoadFailed => 'Nem sikerült betölteni a napjaidat';
+
+  @override
+  String get yourDaysCountsPartial => 'Előfordulhat, hogy néhány beszélgetés hiányzik ezekből a számadatokból';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Kérdezz erről a hétről';
+
+  @override
+  String get yourDaysTodaySoFar => 'Ma eddig';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'összefoglaló ma este $time-kor';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Még nincs összefoglaló';
+
+  @override
+  String get yourDaysWriteRecap => 'Összefoglaló írása';
+
+  @override
+  String get yourDaysWriting => 'Írás…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nem készült felvétel';
+
+  @override
+  String get yourDaysLight => 'Kevés';
+
+  @override
+  String get yourDaysBusy => 'Sok';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nap',
+      one: '1 nap',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Ezen napok összefoglalása';
+
+  @override
+  String get yourDaysAsk => 'Kérdezz róluk';
+
+  @override
+  String get yourDaysSeeConversations => 'Beszélgetések megtekintése';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Foglald össze a napjaimat ($range): mi történt, mit döntöttem el, és mi maradt még nyitva.';
+  }
+
+  @override
+  String get activityLogTitle => 'Tevékenységnapló';
+
+  @override
+  String get activityLogChangesTitle => 'Omi által végrehajtott módosítások';
+
+  @override
+  String get activityLogHistoryTitle => 'Feldolgozási előzmények';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nincs megjeleníthető elem';
+
+  @override
+  String get activityLogAllChanges => 'Összes módosítás';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rendbe tett $count személyt',
+      one: 'Rendbe tett 1 személyt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Frissített $count emléket',
+      one: 'Frissített 1 emléket',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Frissített $count feladatot',
+      one: 'Frissített 1 feladatot',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kijavított $count helyesírást',
+      one: 'Kijavított 1 helyesírást',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Frissített $count beszélgetést',
+      one: 'Frissített 1 beszélgetést',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Végrehajtott $count módosítást',
+      one: 'Végrehajtott 1 módosítást',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Felvétel · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A Dream $count személyt rendbe tett',
+      one: 'A Dream 1 személyt rendbe tett',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'A Dream $count módosítást hajtott végre',
+      one: 'A Dream 1 módosítást hajtott végre',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count felvétel csak ezen a telefonon',
+      one: '1 felvétel csak ezen a telefonon',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Elküldés $date előtt';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Koppints az újrapróbálkozáshoz';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Felvétel szünetel';
+
+  @override
+  String get phoneOnlySheetTitle => 'Csak ezen a telefonon';
+
+  @override
+  String get phoneOnlySheetBody => 'Az Omi legfeljebb 60 napos hanganyagot tud átírni.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nap maradt',
+      one: '1 nap maradt',
+      zero: 'Utolsó nap',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Összes átírása';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Mindkettő átírása';
+
+  @override
+  String get phoneOnlyRemindLater => 'Emlékeztess 3 nap múlva';
+
+  @override
+  String get phoneOnlySaveAudio => 'Hang mentése';
+
+  @override
+  String get phoneOnlySaveAll => 'Összes mentése';
+
+  @override
+  String get phoneOnlySaveFailed => 'A hang mentése sikertelen.';
+
+  @override
+  String get phoneOnlyTooOld => 'Túl régi az átíráshoz';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Foglald össze ezt a hetet';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Foglald össze ezeket a napokat';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count további',
+      one: '+1 további',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Kapcsold össze az Omit az AI-ügynökeiddel';
 
   @override
@@ -16888,4 +17180,31 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Mondtad, hogy hervad a bazsalikom. Emlékeztesselek a locsolásra?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló.';
+
+  @override
+  String get homeSampleConversationTitle => 'Az első napod az Omival';
+
+  @override
+  String get homeSampleConversationLabel => 'Minta';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'A fogorvosi rendelőnek át kell tennie a csütörtöki fogkőeltávolításodat. Péntek 10 órát ajánlották, és megtartják, ha szerdáig visszahívod őket.';
+
+  @override
+  String get homeSampleConversationTask => 'Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.';
+
+  @override
+  String get homeSampleConversationLine2 => 'A péntek jó lehet. Megnézem, és visszahívom.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 }

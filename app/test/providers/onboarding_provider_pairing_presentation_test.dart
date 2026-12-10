@@ -22,6 +22,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
+import '../helpers/real_fonts.dart';
 import '../widgets/onboarding_polish_test.dart' as polish;
 
 typedef Reason = DeviceConnectFailureShownFailureReason;
@@ -140,7 +141,7 @@ void main() {
     final live = DiscoveryDeviceProvider(device: device, connected: true, battery: 3);
     addTearDown(live.dispose);
     final render = Platform.environment['FIRST_CHARGE_RENDER'] == '1';
-    if (render) await tester.runAsync(polish.loadFonts);
+    if (render) await tester.runAsync(loadFonts);
     tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.resetPhysicalSize);
@@ -435,7 +436,7 @@ void main() {
 
   testWidgets('render real empty-scan result on iOS and Android with real fonts', (tester) async {
     if (Platform.environment['ONB_POLISH_RENDER'] != '1') return;
-    await tester.runAsync(polish.loadFonts);
+    await tester.runAsync(loadFonts);
     const boundary = Key('provider-empty-render');
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       debugDefaultTargetPlatformOverride = platform;

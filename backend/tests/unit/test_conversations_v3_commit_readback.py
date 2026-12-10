@@ -162,6 +162,8 @@ def test_an_external_change_between_batches_still_conflicts_and_names_the_field(
 
 
 def test_commit_stamped_fields_match_what_the_home_hook_adds():
+    from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION
+
     owner = 'projects/p/databases/(default)/documents/users/u'
     source = Write(
         update=Document(
@@ -170,6 +172,13 @@ def test_commit_stamped_fields_match_what_the_home_hook_adds():
         ),
         update_mask=DocumentMask(field_paths=['transcript_segments', 'status']),
     )
+    augmented = home_feed_writer.augment_home_writes([source])
+    # A transcript write without compact evidence has no binding to stamp.
+    assert set(augmented[0].update.fields) - set(source.update.fields) == (
+        COMMIT_STAMPED_FIELDS - {LIST_TRANSCRIPT_SOURCE_VERSION}
+    )
+    source.update.fields[LIST_TRANSCRIPT] = Value(string_value='encrypted-receipt')
+    source.update_mask.field_paths.append(LIST_TRANSCRIPT)
     augmented = home_feed_writer.augment_home_writes([source])
     assert set(augmented[0].update.fields) - set(source.update.fields) == COMMIT_STAMPED_FIELDS
     metadata = Write(
@@ -319,3 +328,13 @@ def test_many_unplanned_shorts_fit_the_final_write_budget_and_drain(strict, monk
             == remaining
         )
         assert strict.rows[R]['v3_pending'] is bool(remaining)
+
+
+def test_every_conversation_the_commit_reads_is_offered_to_the_home_receipt_hint(strict, monkeypatch):
+    """The commit names each source it read in its own transaction, with exactly the stored row it read."""
+    noted = []
+    monkeypatch.setattr(store, 'note_stored_conversation', lambda tx, ref, row: noted.append((tx, ref.path, row)))
+    commit(strict, planned(1))
+    [(tx, path, row)] = [entry for entry in noted if entry[1] == R]
+    assert row['recording'] is True and 'claims' not in row  # the pre-commit snapshot, not the result
+    assert tx is not None

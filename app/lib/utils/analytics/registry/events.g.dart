@@ -2605,7 +2605,8 @@ enum PaywallOpenedSource {
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  heldAudio("held_audio");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2698,7 +2699,8 @@ enum UpgradePlanSelectedSource {
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  heldAudio("held_audio");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -2767,7 +2769,10 @@ enum CheckoutOpenedSource {
   onDeviceAtCap("on_device_at_cap"),
   macosChat("macos_chat"),
   mobileMcpCap("mobile_mcp_cap"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  settings("settings"),
+  mobileChat("mobile_chat"),
+  onDeviceOverflow("on_device_overflow");
   const CheckoutOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2988,13 +2993,14 @@ enum SubscriptionCancelConfirmedReason {
 }
 
 final class SubscriptionCancelConfirmed extends RegisteredEvent {
-  const SubscriptionCancelConfirmed({required this.reason, required this.hasDetails});
+  const SubscriptionCancelConfirmed({required this.reason, required this.hasDetails, this.trialNotice});
   final SubscriptionCancelConfirmedReason reason;
   final bool hasDetails;
+  final int? trialNotice;
   @override
   String get wireName => "Subscription Cancel Confirmed";
   @override
-  Map<String, Object> get properties => {"reason": reason.wireName, "has_details": hasDetails};
+  Map<String, Object> get properties => {"reason": reason.wireName, "has_details": hasDetails, if (trialNotice != null) "trial_notice": trialNotice!};
 }
 
 enum SubscriptionCancelKeptPlanReason {
@@ -3012,13 +3018,14 @@ enum SubscriptionCancelKeptPlanReason {
 }
 
 final class SubscriptionCancelKeptPlan extends RegisteredEvent {
-  const SubscriptionCancelKeptPlan({required this.step, required this.reason});
+  const SubscriptionCancelKeptPlan({required this.step, required this.reason, this.trialNotice});
   final int step;
   final SubscriptionCancelKeptPlanReason reason;
+  final int? trialNotice;
   @override
   String get wireName => "Subscription Cancel Kept Plan";
   @override
-  Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
+  Map<String, Object> get properties => {"step": step, "reason": reason.wireName, if (trialNotice != null) "trial_notice": trialNotice!};
 }
 
 enum SubscriptionCancelAbandonedReason {
@@ -3036,18 +3043,20 @@ enum SubscriptionCancelAbandonedReason {
 }
 
 final class SubscriptionCancelAbandoned extends RegisteredEvent {
-  const SubscriptionCancelAbandoned({required this.step, required this.reason});
+  const SubscriptionCancelAbandoned({required this.step, required this.reason, this.trialNotice});
   final int step;
   final SubscriptionCancelAbandonedReason reason;
+  final int? trialNotice;
   @override
   String get wireName => "Subscription Cancel Abandoned";
   @override
-  Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
+  Map<String, Object> get properties => {"step": step, "reason": reason.wireName, if (trialNotice != null) "trial_notice": trialNotice!};
 }
 
 enum SubscriptionYearlySwitchShownSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchShownSurface(this.wireName);
   final String wireName;
 }
@@ -3063,7 +3072,8 @@ final class SubscriptionYearlySwitchShown extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchOpenedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchOpenedSurface(this.wireName);
   final String wireName;
 }
@@ -3079,7 +3089,8 @@ final class SubscriptionYearlySwitchOpened extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchConfirmedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchConfirmedSurface(this.wireName);
   final String wireName;
 }
@@ -3095,7 +3106,8 @@ final class SubscriptionYearlySwitchConfirmed extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchSucceededSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchSucceededSurface(this.wireName);
   final String wireName;
 }
@@ -3111,7 +3123,8 @@ final class SubscriptionYearlySwitchSucceeded extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchFailedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchFailedSurface(this.wireName);
   final String wireName;
 }
@@ -3137,7 +3150,8 @@ final class SubscriptionYearlySwitchFailed extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchDismissedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchDismissedSurface(this.wireName);
   final String wireName;
 }
@@ -3295,7 +3309,8 @@ enum PaywallVariantShownVariant {
   control("control"),
   outline("outline"),
   web("web"),
-  trial("trial");
+  trial("trial"),
+  superwall("superwall");
   const PaywallVariantShownVariant(this.wireName);
   final String wireName;
 }
@@ -3329,7 +3344,8 @@ enum PaywallVariantShownSource {
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  heldAudio("held_audio");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }
@@ -3404,6 +3420,66 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   String get wireName => "Paywall Monthly Fallback Dismissed";
   @override
   Map<String, Object> get properties => {"trial": trial};
+}
+
+final class SuperwallPaywallShown extends RegisteredEvent {
+  const SuperwallPaywallShown({required this.experimentId, required this.variantId});
+  final int experimentId;
+  final int variantId;
+  @override
+  String get wireName => "Superwall Paywall Shown";
+  @override
+  Map<String, Object> get properties => {"experiment_id": experimentId, "variant_id": variantId};
+}
+
+enum SuperwallPaywallActionAction {
+  buyYearly("buy_yearly"),
+  buyMonthly("buy_monthly"),
+  restore("restore"),
+  close("close");
+  const SuperwallPaywallActionAction(this.wireName);
+  final String wireName;
+}
+
+enum SuperwallPaywallActionOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed"),
+  pending("pending"),
+  alreadyPaid("already_paid"),
+  none("none");
+  const SuperwallPaywallActionOutcome(this.wireName);
+  final String wireName;
+}
+
+final class SuperwallPaywallAction extends RegisteredEvent {
+  const SuperwallPaywallAction({required this.action, required this.outcome, required this.experimentId, required this.variantId});
+  final SuperwallPaywallActionAction action;
+  final SuperwallPaywallActionOutcome outcome;
+  final int experimentId;
+  final int variantId;
+  @override
+  String get wireName => "Superwall Paywall Action";
+  @override
+  Map<String, Object> get properties => {"action": action.wireName, "outcome": outcome.wireName, "experiment_id": experimentId, "variant_id": variantId};
+}
+
+enum SuperwallPaywallFallbackReason {
+  notReady("not_ready"),
+  timeout("timeout"),
+  skipped("skipped"),
+  error("error");
+  const SuperwallPaywallFallbackReason(this.wireName);
+  final String wireName;
+}
+
+final class SuperwallPaywallFallback extends RegisteredEvent {
+  const SuperwallPaywallFallback({required this.reason});
+  final SuperwallPaywallFallbackReason reason;
+  @override
+  String get wireName => "Superwall Paywall Fallback";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
 final class PaywallProofShown extends RegisteredEvent {
@@ -3788,27 +3864,30 @@ final class WalUploadRefused extends RegisteredEvent {
 }
 
 final class SubscriptionPaymentIssueShown extends RegisteredEvent {
-  const SubscriptionPaymentIssueShown();
+  const SubscriptionPaymentIssueShown({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssueUpdateTapped extends RegisteredEvent {
-  const SubscriptionPaymentIssueUpdateTapped();
+  const SubscriptionPaymentIssueUpdateTapped({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Update Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssuePortalOpened extends RegisteredEvent {
-  const SubscriptionPaymentIssuePortalOpened();
+  const SubscriptionPaymentIssuePortalOpened({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Portal Opened";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssueMonthlyShown extends RegisteredEvent {
@@ -4651,4 +4730,99 @@ final class HomeAgentCardDismissed extends RegisteredEvent {
   String get wireName => "Home Agent Card Dismissed";
   @override
   Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationShown extends RegisteredEvent {
+  const HomeSampleConversationShown();
+  @override
+  String get wireName => "Home Sample Conversation Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationOpened extends RegisteredEvent {
+  const HomeSampleConversationOpened();
+  @override
+  String get wireName => "Home Sample Conversation Opened";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationDismissed extends RegisteredEvent {
+  const HomeSampleConversationDismissed();
+  @override
+  String get wireName => "Home Sample Conversation Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum AccessorySetupMigrationReason {
+  noPendingCandidates("no_pending_candidates"),
+  activationTimeout("activation_timeout"),
+  sessionInvalidated("session_invalidated"),
+  migrationAttemptsExhausted("migration_attempts_exhausted"),
+  migrationDeferredBusy("migration_deferred_busy"),
+  noMigrationItems("no_migration_items"),
+  migrationComplete("migration_complete"),
+  migrationError("migration_error"),
+  migrationTimeout("migration_timeout"),
+  pickerDismissed("picker_dismissed"),
+  dismissed("dismissed"),
+  error("error"),
+  unknown("unknown");
+  const AccessorySetupMigrationReason(this.wireName);
+  final String wireName;
+}
+
+enum AccessorySetupMigrationBluetoothPermission {
+  allowed("allowed"),
+  denied("denied"),
+  restricted("restricted"),
+  notDetermined("not_determined"),
+  unknown("unknown");
+  const AccessorySetupMigrationBluetoothPermission(this.wireName);
+  final String wireName;
+}
+
+final class AccessorySetupMigration extends RegisteredEvent {
+  const AccessorySetupMigration({required this.reason, required this.migratedCount, required this.remainingCount, required this.attempts, required this.pickerStarted, this.error, required this.bluetoothPermission, this.authorizedCount});
+  final AccessorySetupMigrationReason reason;
+  final int migratedCount;
+  final int remainingCount;
+  final int attempts;
+  final bool pickerStarted;
+  final int? error;
+  final AccessorySetupMigrationBluetoothPermission bluetoothPermission;
+  final int? authorizedCount;
+  @override
+  String get wireName => "Accessory Setup Migration";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "migrated_count": migratedCount, "remaining_count": remainingCount, "attempts": attempts, "picker_started": pickerStarted, if (error != null) "error": error!, "bluetooth_permission": bluetoothPermission.wireName, if (authorizedCount != null) "authorized_count": authorizedCount!};
+}
+
+final class ConnectAccessorySavedDevice extends RegisteredEvent {
+  const ConnectAccessorySavedDevice({required this.savedDeviceAuthorized});
+  final bool savedDeviceAuthorized;
+  @override
+  String get wireName => "Connect Accessory Saved Device";
+  @override
+  Map<String, Object> get properties => {"saved_device_authorized": savedDeviceAuthorized};
+}
+
+enum ConnectAccessoryListedDeviceOutcome {
+  connected("connected"),
+  failed("failed"),
+  timeout("timeout"),
+  stopped("stopped");
+  const ConnectAccessoryListedDeviceOutcome(this.wireName);
+  final String wireName;
+}
+
+final class ConnectAccessoryListedDevice extends RegisteredEvent {
+  const ConnectAccessoryListedDevice({required this.outcome});
+  final ConnectAccessoryListedDeviceOutcome outcome;
+  @override
+  String get wireName => "Connect Accessory Listed Device";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName};
 }

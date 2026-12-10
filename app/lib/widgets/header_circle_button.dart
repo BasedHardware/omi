@@ -23,6 +23,7 @@ class HeaderCircleButton extends StatelessWidget {
     this.diameter = kHeaderCircleDiameter,
     this.badgeCount = 0,
     this.showDot = false,
+    this.dotColor,
   });
 
   final Widget icon;
@@ -41,6 +42,9 @@ class HeaderCircleButton extends StatelessWidget {
   /// (an app update behind the Settings gear). Visual only, like [badgeCount]: say it in
   /// [semanticLabel] too. A [badgeCount] above zero wins.
   final bool showDot;
+
+  /// The dot's colour; accent when null. Orange marks something the reader needs to act on.
+  final Color? dotColor;
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +65,7 @@ class HeaderCircleButton extends StatelessWidget {
           right: badgeCount > 0 ? 0 : 5,
           child: IgnorePointer(
             child: ExcludeSemantics(
-              child: badgeCount > 0 ? HeaderCountBadge(count: badgeCount) : const HeaderDot(),
+              child: badgeCount > 0 ? HeaderCountBadge(count: badgeCount) : HeaderDot(color: dotColor),
             ),
           ),
         ),
@@ -105,7 +109,10 @@ class HeaderCountBadge extends StatelessWidget {
 
 /// The dot on a [HeaderCircleButton]: accent, ringed in the page surface like [HeaderCountBadge].
 class HeaderDot extends StatelessWidget {
-  const HeaderDot({super.key});
+  const HeaderDot({super.key, this.color});
+
+  /// Accent when null.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +121,7 @@ class HeaderDot extends StatelessWidget {
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        color: OmiColors.accent,
+        color: color ?? OmiColors.accent,
         shape: BoxShape.circle,
         border: Border.all(color: OmiColors.surface0, width: 2),
       ),

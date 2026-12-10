@@ -8432,6 +8432,14 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Безплатният ви пробен период е до $date. Дотогава не плащате нищо.';
+  }
+
+  @override
+  String get keepMyTrial => 'Запази пробния период';
+
+  @override
   String get ifYouCancel => 'Ако отмените:';
 
   @override
@@ -9091,6 +9099,17 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Чака синхронизация';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Автоматичното качване е изключено';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Автоматичното качване е изключено, защото използвате собствен доставчик за транскрипция. „Синхронизирай“ изпраща тези записи към Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Автоматичното качване е изключено, защото „Автоматична синхронизация“ е изключена. „Синхронизирай“ изпраща тези записи към Omi.';
 
   @override
   String get syncStatusRetrying => 'Неуспешна обработка — нов опит';
@@ -15244,6 +15263,9 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Вашият план Omi не стартира. Обновете картата си, за да го включите.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновете картата, за да възстановите $plan';
   }
@@ -15862,6 +15884,15 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Свързано';
+
+  @override
+  String get pairingClosedCheckLight => 'Няма светлина? Натиснете бутона веднъж, за да го включите.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Все още няма светлина? Заредете го за няколко минути.';
+
+  @override
+  String get pairingClosedCheckNear => 'Доближете устройството до телефона си и опитайте отново.';
 
   @override
   String get pairingPickerClosed => 'Прозорецът за сдвояване беше затворен.';
@@ -16737,6 +16768,267 @@ class AppLocalizationsBg extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Доближете устройството или проверете дали е заредено';
 
   @override
+  String get yourDaysTitle => 'Вашите дни';
+
+  @override
+  String get yourDaysPreviousWeek => 'Предходна седмица';
+
+  @override
+  String get yourDaysNextWeek => 'Следваща седмица';
+
+  @override
+  String get yourDaysPreviousMonth => 'Предходен месец';
+
+  @override
+  String get yourDaysNextMonth => 'Следващ месец';
+
+  @override
+  String get yourDaysLoadFailed => 'Вашите дни не можаха да се заредят';
+
+  @override
+  String get yourDaysCountsPartial => 'В тези бройки може да липсват някои разговори';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Запитайте за тази седмица';
+
+  @override
+  String get yourDaysTodaySoFar => 'Днес до момента';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'обобщение тази вечер в $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Все още няма обобщение';
+
+  @override
+  String get yourDaysWriteRecap => 'Напишете обобщение';
+
+  @override
+  String get yourDaysWriting => 'Пише се…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Нищо не е записано';
+
+  @override
+  String get yourDaysLight => 'Малко';
+
+  @override
+  String get yourDaysBusy => 'Много';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count дни',
+      one: '1 ден',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Обобщете тези дни';
+
+  @override
+  String get yourDaysAsk => 'Запитайте за тях';
+
+  @override
+  String get yourDaysSeeConversations => 'Вижте разговорите';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Обобщи дните ми ($range): какво се случи, какво реших и какво още остава отворено.';
+  }
+
+  @override
+  String get activityLogTitle => 'Дневник на активността';
+
+  @override
+  String get activityLogChangesTitle => 'Промени от Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'История на обработката';
+
+  @override
+  String get activityLogHistoryEmpty => 'Няма какво да се покаже';
+
+  @override
+  String get activityLogAllChanges => 'Всички промени';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Подреди $count човека',
+      one: 'Подреди 1 човек',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Актуализира $count спомена',
+      one: 'Актуализира 1 спомен',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Актуализира $count задачи',
+      one: 'Актуализира 1 задача',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Поправи $count правописа',
+      one: 'Поправи 1 правопис',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Актуализира $count разговора',
+      one: 'Актуализира 1 разговор',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Направи $count промени',
+      one: 'Направи 1 промяна',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Запис · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream подреди $count човека',
+      one: 'Dream подреди 1 човек',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream направи $count промени',
+      one: 'Dream направи 1 промяна',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count записа само на този телефон',
+      one: '1 запис само на този телефон',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Изпратете преди $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Докоснете, за да опитате отново';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Записът е на пауза';
+
+  @override
+  String get phoneOnlySheetTitle => 'Само на този телефон';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi може да транскрибира аудио до 60 дни след записа.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Остават $count дни',
+      one: 'Остава 1 ден',
+      zero: 'Последен ден',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Транскрибирайте всички';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Транскрибирайте и двата';
+
+  @override
+  String get phoneOnlyRemindLater => 'Напомнете ми след 3 дни';
+
+  @override
+  String get phoneOnlySaveAudio => 'Запази аудио';
+
+  @override
+  String get phoneOnlySaveAll => 'Запази всички';
+
+  @override
+  String get phoneOnlySaveFailed => 'Неуспешно запазване на аудио.';
+
+  @override
+  String get phoneOnlyTooOld => 'Твърде старо за транскрибиране';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Обобщи тази седмица';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Обобщи тези дни';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+още $count',
+      one: '+още 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Свържете Omi с вашите AI агенти';
 
   @override
@@ -16889,4 +17181,31 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Казахте, че босилекът вехне. Да ви напомня ли да го полеете?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Говорете както обикновено. Резюмето се появява няколко минути след като приключите.';
+
+  @override
+  String get homeSampleConversationTitle => 'Първият ви ден с Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Пример';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Зъболекарският кабинет трябва да премести почистването ви от четвъртък. Предложиха петък в 10 и ще го запазят, ако се обадите до сряда.';
+
+  @override
+  String get homeSampleConversationTask => 'Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Петък може да ми е удобно. Ще проверя и ще ви се обадя.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
 }

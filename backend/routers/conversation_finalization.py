@@ -18,7 +18,6 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from database import conversation_finalization_jobs as jobs_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
-from routers import sync_finalization_reference
 from services.conversation_finalization import (
     final_attempt_failed,
     get_listen_finalization_tasks_max_attempts_for_worker,
@@ -50,7 +49,6 @@ from utils.workers.retry import retry_response
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-router.include_router(sync_finalization_reference.router)
 
 
 def _parse_task_payload(payload: Any) -> tuple[str, int] | None:
@@ -287,12 +285,7 @@ async def run_listen_finalization_job(
 
         try:
             trigger = trigger_for_finalization_job(job)
-            with finalization_notes_operation(
-                job_id,
-                job.get('notes_gateway_protocol'),
-                job.get('created_at'),
-                handback=claim.get('interrupted_notes_receipt'),
-            ):
+            with finalization_notes_operation(job_id, job.get('notes_gateway_protocol'), job.get('created_at')):
                 disposition = await finalize_persisted_conversation(
                     job['uid'],
                     job['conversation_id'],

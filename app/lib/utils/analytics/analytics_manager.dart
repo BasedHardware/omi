@@ -1077,6 +1077,7 @@ class AnalyticsManager {
     required int totalBytes,
     required bool claimsLiveCapture,
     String? recordingId,
+    bool heldForUser = false,
   }) =>
       track(
         'Recording Upload Started',
@@ -1086,6 +1087,7 @@ class AnalyticsManager {
           'file_count': fileCount,
           'total_bytes': totalBytes,
           'claims_live_capture': claimsLiveCapture,
+          'held_for_user': heldForUser,
           'upload_source': 'offline_audio_queue',
         },
       );
@@ -1098,6 +1100,7 @@ class AnalyticsManager {
     required double durationSeconds,
     required String result,
     String? recordingId,
+    bool heldForUser = false,
   }) =>
       track(
         'Recording Upload Completed',
@@ -1107,6 +1110,7 @@ class AnalyticsManager {
           'file_count': fileCount,
           'total_bytes': totalBytes,
           'claims_live_capture': claimsLiveCapture,
+          'held_for_user': heldForUser,
           'upload_source': 'offline_audio_queue',
           'duration_seconds': durationSeconds,
           'result': result,
@@ -1121,6 +1125,7 @@ class AnalyticsManager {
     required double durationSeconds,
     required String failureClass,
     String? recordingId,
+    bool heldForUser = false,
   }) =>
       track(
         'Recording Upload Failed',
@@ -1130,6 +1135,7 @@ class AnalyticsManager {
           'file_count': fileCount,
           'total_bytes': totalBytes,
           'claims_live_capture': claimsLiveCapture,
+          'held_for_user': heldForUser,
           'upload_source': 'offline_audio_queue',
           'duration_seconds': durationSeconds,
           'failure_class': failureClass,
@@ -1933,7 +1939,8 @@ class AnalyticsManager {
         ),
       );
 
-  void subscriptionCancelConfirmed({required String reason, String? details}) => const TypedEvents().emit(
+  void subscriptionCancelConfirmed({required String reason, String? details, bool trialNotice = false}) =>
+      const TypedEvents().emit(
         SubscriptionCancelConfirmed(
           reason: _closedEnum(
             SubscriptionCancelConfirmedReason.values,
@@ -1942,10 +1949,12 @@ class AnalyticsManager {
             (value) => value.wireName,
           ),
           hasDetails: details?.isNotEmpty == true,
+          trialNotice: trialNotice ? 1 : null,
         ),
       );
 
-  void subscriptionCancelKeptPlan({required int step, String? reason}) => const TypedEvents().emit(
+  void subscriptionCancelKeptPlan({required int step, String? reason, bool trialNotice = false}) =>
+      const TypedEvents().emit(
         SubscriptionCancelKeptPlan(
           step: step,
           reason: _closedEnum(
@@ -1954,10 +1963,12 @@ class AnalyticsManager {
             SubscriptionCancelKeptPlanReason.unknown,
             (value) => value.wireName,
           ),
+          trialNotice: trialNotice ? 1 : null,
         ),
       );
 
-  void subscriptionCancelAbandoned({required int step, String? reason}) => const TypedEvents().emit(
+  void subscriptionCancelAbandoned({required int step, String? reason, bool trialNotice = false}) =>
+      const TypedEvents().emit(
         SubscriptionCancelAbandoned(
           step: step,
           reason: _closedEnum(
@@ -1966,6 +1977,7 @@ class AnalyticsManager {
             SubscriptionCancelAbandonedReason.unknown,
             (value) => value.wireName,
           ),
+          trialNotice: trialNotice ? 1 : null,
         ),
       );
 
@@ -2163,8 +2175,8 @@ class AnalyticsManager {
   }
 
   // Homepage Events
-  void recordingMuteToggled({required bool isMuted, required String recordingType}) {
-    track('Recording Mute Toggled', properties: {'is_muted': isMuted, 'recording_type': recordingType});
+  void recordingMuteToggled({required bool muted, required String recordingType, required String source}) {
+    track('Recording Mute Toggled', properties: {'is_muted': muted, 'recording_type': recordingType, 'source': source});
   }
 
   void deletedConversationsFilterToggled(bool showDeleted) {
@@ -2860,6 +2872,44 @@ class AnalyticsManager {
   void dailySummaryTestGenerationFailed({required String date, String? error}) {
     track('Daily Summary Test Generation Failed', properties: {'date': date, 'failure_class': 'unknown'});
   }
+
+  // ============================================================================
+  // Your days (Home's calendar), the phone-only alert card and the Activity log
+  // ============================================================================
+
+  /// [view]: week | month.
+  void yourDaysOpened({required String view}) => track('Your Days Opened', properties: {'view': view});
+
+  void yourDaysDayCardTapped({required bool hasRecap}) =>
+      track('Your Days Day Card Tapped', properties: {'has_recap': hasRecap});
+
+  void yourDaysRangeSelected({required int days}) => track('Your Days Range Selected', properties: {'days': days});
+
+  /// [action]: summarize | ask | ask_week | conversations.
+  void yourDaysRangeAction({required String action, required int days}) =>
+      track('Your Days Range Action', properties: {'action': action, 'days': days});
+
+  /// [outcome]: written | failed.
+  void recapWrittenOnDemand({required String outcome}) =>
+      track('Recap Written On Demand', properties: {'outcome': outcome});
+
+  /// [trigger]: storage | aging | failed.
+  void phoneOnlyAlertShown({required String trigger}) =>
+      track('Phone Only Alert Shown', properties: {'trigger': trigger});
+
+  void phoneOnlyAlertTapped({required String trigger}) =>
+      track('Phone Only Alert Tapped', properties: {'trigger': trigger});
+
+  /// [via]: swipe (old audio only) | remind (Remind Me in 3 Days).
+  void phoneOnlyAlertDismissed({required String trigger, required String via}) =>
+      track('Phone Only Alert Dismissed', properties: {'trigger': trigger, 'via': via});
+
+  /// A save of phone-only audio reached the share sheet. [source]: row | all.
+  void phoneOnlyAudioSaved({required int count, required String source}) =>
+      track('Phone Only Audio Saved', properties: {'count': count, 'source': source});
+
+  /// [source]: settings | home_toast | day_page.
+  void activityLogOpened({required String source}) => track('Activity Log Opened', properties: {'source': source});
 
   void recapTabOpened() => const TypedEvents().emit(const RecapTabOpened());
 

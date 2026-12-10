@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "name": "c-b04-invalid-duration-and-untrusted-target",
+  "tier": "C",
+  "rules": [
+    "B04"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 7200,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b04-invalid-duration-and-untrusted-target-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 0,
+      "sha256": "d556fb4755433205499fe48c4dc03e69703aad7cb9b8385d2e41be7e536b3701"
+    },
+    {
+      "ref": "a-u2",
+      "generator": "silence",
+      "seconds": 0,
+      "seed": 1,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "ref": "a-u3",
+      "generator": "silence",
+      "seconds": 7200.0000625,
+      "seed": 2,
+      "sha256": "28bc368442059c74f87b31f6a4ab59ba35c0a6ce6c1238cf7eb589f25da3295a"
+    },
+    {
+      "ref": "a-u4",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 3,
+      "sha256": "e12fcf9e065fa84e4f3d0561bb532f9067dd23d7446cce02740be17d0eb95589"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b04-invalid-duration-and-untrusted-target-c-u1",
+      "device": "d1",
+      "duration_override": "NaN"
+    },
+    {
+      "ref": "u2",
+      "owner": "o1",
+      "audio": [
+        "a-u2"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b04-invalid-duration-and-untrusted-target-c-u2",
+      "device": "d1",
+      "duration_override": 0
+    },
+    {
+      "ref": "u3",
+      "owner": "o1",
+      "audio": [
+        "a-u3"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b04-invalid-duration-and-untrusted-target-c-u3",
+      "device": "d1",
+      "duration_override": 7200.0000625
+    },
+    {
+      "ref": "u4",
+      "owner": "o1",
+      "audio": [
+        "a-u4"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b04-invalid-duration-and-untrusted-target-c-u4",
+      "device": "d1",
+      "source_authority": true,
+      "capture_time_trust": "untrusted"
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "upload",
+      "upload": "u2"
+    },
+    {
+      "do": "upload",
+      "upload": "u3"
+    },
+    {
+      "do": "upload",
+      "upload": "u4"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "wire_overrides"
+  ]
+}

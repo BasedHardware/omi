@@ -13,7 +13,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
@@ -371,22 +370,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   }
 
   Widget _background() {
-    final media = MediaQuery.of(context);
     return FadeTransition(
       opacity: _backgroundFadeAnimation,
-      child: Container(
-        height: media.size.height,
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            image: ResizeImage(
-              AssetImage(Assets.images.onboardingBg2.path),
-              width: (media.size.width * media.devicePixelRatio).round(),
-              height: (media.size.height * media.devicePixelRatio).round(),
-            ),
-            fit: BoxFit.cover,
-          ),
-        ),
-      ),
+      child: OnboardingBackground(assetPath: OnboardingBackdrop.welcome.assetPath),
     );
   }
 

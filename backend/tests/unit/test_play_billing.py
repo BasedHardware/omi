@@ -8,6 +8,8 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -665,7 +667,7 @@ def _byok_subscription_json(monkeypatch, platform, build):
     monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
     monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
     monkeypatch.setattr(users.play_subscriptions_db, 'remember_account_once', lambda *a: None)
-    response = users.get_user_subscription_endpoint(
+    response = read_subscription_endpoint(
         request=Request({'type': 'http', 'headers': []}),
         uid=UID,
         x_app_platform=platform,

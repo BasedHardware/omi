@@ -153,11 +153,10 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
     monkeypatch.setattr(record_seal_budget, 'SweepBudget', lambda seconds: budget)
     docs = []
     for cid in ['a', 'b', 'c']:
-        ref = Mock(update=Mock(return_value=SimpleNamespace(update_time='attempt')))
         docs.append(
             SimpleNamespace(
                 id=projection.jobs.marker_id('u', cid),
-                reference=ref,
+                reference=Mock(),
                 update_time='old',
                 to_dict=lambda cid=cid: {'owner_id': 'u', 'conversation_id': cid, 'kind': projection.jobs.KIND},
             )
@@ -165,7 +164,10 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
     client = Mock()
     client.collection.return_value.limit.return_value.count.return_value.get.return_value = [[SimpleNamespace(value=3)]]
     monkeypatch.setattr(projection.jobs, 'retire_terminal', lambda *args, **kwargs: False)
-    client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = docs
+    collection = client.collection.return_value
+    collection.document.return_value.get.return_value.to_dict.return_value = {}
+    ordered = collection.order_by.return_value
+    ordered.order_by.return_value.end_at.return_value.limit.return_value.stream.return_value = docs
     monkeypatch.setattr(projection, 'get_firestore_client', lambda: client)
 
     def rebuild(uid, cid):
@@ -184,7 +186,8 @@ def test_partial_projection_counts_include_only_finished_markers(monkeypatch):
     docs[0].reference.delete.assert_called_once()
     assert woken == ['a']
     docs[1].reference.delete.assert_not_called()
-    docs[2].reference.update.assert_not_called()
+    for doc in docs:
+        doc.reference.update.assert_not_called()
 
 
 def test_disabled_prepass_preserves_existing_disabled_exit_report(cron, monkeypatch):

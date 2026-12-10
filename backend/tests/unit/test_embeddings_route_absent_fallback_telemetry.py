@@ -248,7 +248,7 @@ def test_byok_key_failure_keeps_its_existing_fallback_labels(monkeypatch, fallba
     _gateway_mode(monkeypatch)
     calls: list[dict] = []
 
-    def gateway_call(texts, *, byok_api_key=None):
+    def gateway_call(texts, *, byok_api_key=None, retry_connect=True):
         calls.append({'texts': texts, 'byok': byok_api_key})
         if len(calls) == 1:
             raise httpx.HTTPStatusError('Client error 401', request=MagicMock(), response=MagicMock(status_code=401))

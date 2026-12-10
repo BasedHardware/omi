@@ -8430,6 +8430,14 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ $date ವರೆಗೆ ಇರುತ್ತದೆ. ಅದಕ್ಕೂ ಮೊದಲು ನೀವು ಏನನ್ನೂ ಪಾವತಿಸುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String get keepMyTrial => 'ಪ್ರಯೋಗವನ್ನು ಉಳಿಸಿ';
+
+  @override
   String get ifYouCancel => 'ನೀವು ರದ್ದುಗೊಳಿಸಿದರೆ:';
 
   @override
@@ -9088,6 +9096,17 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'ಸಿಂಕ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get syncStatusAutoUploadOff => 'ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'ನೀವು ನಿಮ್ಮ ಸ್ವಂತ ಪ್ರತಿಲೇಖನ ಪೂರೈಕೆದಾರರನ್ನು ಬಳಸುತ್ತಿರುವುದರಿಂದ ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“ಸ್ವಯಂಚಾಲಿತ ಸಿಂಕ್” ಆಫ್ ಆಗಿರುವುದರಿಂದ ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
 
   @override
   String get syncStatusRetrying => 'ಪ್ರಕ್ರಿಯೆ ವಿಫಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲಾಗುತ್ತಿದೆ';
@@ -15243,6 +15262,10 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ';
   }
@@ -15862,6 +15885,15 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingConnected => 'ಸಂಪರ್ಕಗೊಂಡಿದೆ';
+
+  @override
+  String get pairingClosedCheckLight => 'ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.';
+
+  @override
+  String get pairingClosedCheckCharge => 'ಇನ್ನೂ ಬೆಳಕು ಇಲ್ಲವೇ? ಕೆಲವು ನಿಮಿಷ ಚಾರ್ಜ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingClosedCheckNear => 'ನಿಮ್ಮ ಸಾಧನವನ್ನು ಫೋನ್‌ನ ಪಕ್ಕದಲ್ಲಿ ಹಿಡಿದು ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get pairingPickerClosed => 'ಜೋಡಣೆ ವಿಂಡೋವನ್ನು ಮುಚ್ಚಲಾಗಿದೆ.';
@@ -16731,6 +16763,267 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'ಅದನ್ನು ಹತ್ತಿರ ತನ್ನಿ ಅಥವಾ ಚಾರ್ಜ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ';
 
   @override
+  String get yourDaysTitle => 'ನಿಮ್ಮ ದಿನಗಳು';
+
+  @override
+  String get yourDaysPreviousWeek => 'ಹಿಂದಿನ ವಾರ';
+
+  @override
+  String get yourDaysNextWeek => 'ಮುಂದಿನ ವಾರ';
+
+  @override
+  String get yourDaysPreviousMonth => 'ಹಿಂದಿನ ತಿಂಗಳು';
+
+  @override
+  String get yourDaysNextMonth => 'ಮುಂದಿನ ತಿಂಗಳು';
+
+  @override
+  String get yourDaysLoadFailed => 'ನಿಮ್ಮ ದಿನಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ';
+
+  @override
+  String get yourDaysCountsPartial => 'ಈ ಎಣಿಕೆಗಳಲ್ಲಿ ಕೆಲವು ಸಂವಾದಗಳು ಕಾಣೆಯಾಗಿರಬಹುದು';
+
+  @override
+  String get yourDaysAskAboutWeek => 'ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ';
+
+  @override
+  String get yourDaysTodaySoFar => 'ಇಂದಿನವರೆಗೆ';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'ಇಂದು ರಾತ್ರಿ $timeಗೆ ಸಾರಾಂಶ';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'ಇನ್ನೂ ಸಾರಾಂಶವಿಲ್ಲ';
+
+  @override
+  String get yourDaysWriteRecap => 'ಸಾರಾಂಶ ಬರೆಯಿರಿ';
+
+  @override
+  String get yourDaysWriting => 'ಬರೆಯಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get yourDaysNothingRecorded => 'ಏನೂ ರೆಕಾರ್ಡ್ ಆಗಿಲ್ಲ';
+
+  @override
+  String get yourDaysLight => 'ಕಡಿಮೆ';
+
+  @override
+  String get yourDaysBusy => 'ಹೆಚ್ಚು';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ದಿನಗಳು',
+      one: '1 ದಿನ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'ಈ ದಿನಗಳನ್ನು ಸಾರಾಂಶಗೊಳಿಸಿ';
+
+  @override
+  String get yourDaysAsk => 'ಅವುಗಳ ಬಗ್ಗೆ ಕೇಳಿ';
+
+  @override
+  String get yourDaysSeeConversations => 'ಸಂವಾದಗಳನ್ನು ನೋಡಿ';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'ನನ್ನ ದಿನಗಳ ($range) ಸಾರಾಂಶ: ಏನಾಗಿತ್ತು, ನಾನು ಏನು ನಿರ್ಧರಿಸಿದೆ, ಏನು ಇನ್ನೂ ಉಳಿದಿದೆ.';
+  }
+
+  @override
+  String get activityLogTitle => 'ಚಟುವಟಿಕೆ ದಿನಚರಿ';
+
+  @override
+  String get activityLogChangesTitle => 'Omi ಮಾಡಿದ ಬದಲಾವಣೆಗಳು';
+
+  @override
+  String get activityLogHistoryTitle => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿದ ಇತಿಹಾಸ';
+
+  @override
+  String get activityLogHistoryEmpty => 'ತೋರಿಸಲು ಏನೂ ಇಲ್ಲ';
+
+  @override
+  String get activityLogAllChanges => 'ಎಲ್ಲಾ ಬದಲಾವಣೆಗಳು';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ವ್ಯಕ್ತಿಗಳನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ',
+      one: '1 ವ್ಯಕ್ತಿಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಸ್ಮೃತಿಗಳನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ',
+      one: '1 ಸ್ಮೃತಿಯನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಕಾರ್ಯಗಳನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ',
+      one: '1 ಕಾರ್ಯವನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಕಾಗುಣಿತಗಳನ್ನು ಸರಿಪಡಿಸಲಾಗಿದೆ',
+      one: '1 ಕಾಗುಣಿತವನ್ನು ಸರಿಪಡಿಸಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಸಂವಾದಗಳನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ',
+      one: '1 ಸಂವಾದವನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಬದಲಾವಣೆಗಳನ್ನು ಮಾಡಲಾಗಿದೆ',
+      one: '1 ಬದಲಾವಣೆ ಮಾಡಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'ರೆಕಾರ್ಡಿಂಗ್ · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count ವ್ಯಕ್ತಿಗಳನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಿದೆ',
+      one: 'Dream 1 ವ್ಯಕ್ತಿಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count ಬದಲಾವಣೆಗಳನ್ನು ಮಾಡಿದೆ',
+      one: 'Dream 1 ಬದಲಾವಣೆ ಮಾಡಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ಈ ಫೋನ್‌ನಲ್ಲಿ ಮಾತ್ರ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು',
+      one: 'ಈ ಫೋನ್‌ನಲ್ಲಿ ಮಾತ್ರ 1 ರೆಕಾರ್ಡಿಂಗ್',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date ಮೊದಲು ಕಳುಹಿಸಿ';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'ಮರುಪ್ರಯತ್ನಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'ರೆಕಾರ್ಡಿಂಗ್ ವಿರಾಮದಲ್ಲಿದೆ';
+
+  @override
+  String get phoneOnlySheetTitle => 'ಈ ಫೋನ್‌ನಲ್ಲಿ ಮಾತ್ರ';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi 60 ದಿನಗಳವರೆಗೆ ಹಳೆಯದಾದ ಆಡಿಯೋವನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಬಲ್ಲದು.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ದಿನ ಉಳಿದಿವೆ',
+      one: '1 ದಿನ ಉಳಿದಿದೆ',
+      zero: 'ಕೊನೆಯ ದಿನ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'ಎಲ್ಲವನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಿ';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'ಎರಡನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಿ';
+
+  @override
+  String get phoneOnlyRemindLater => '3 ದಿನಗಳಲ್ಲಿ ನೆನಪಿಸಿ';
+
+  @override
+  String get phoneOnlySaveAudio => 'ಆಡಿಯೋ ಸಂರಕ್ಷಿಸಿ';
+
+  @override
+  String get phoneOnlySaveAll => 'ಎಲ್ಲವನ್ನೂ ಸಂರಕ್ಷಿಸಿ';
+
+  @override
+  String get phoneOnlySaveFailed => 'ಆಡಿಯೋ ಉಳಿಸಲು ವಿಫಲವಾಗಿದೆ.';
+
+  @override
+  String get phoneOnlyTooOld => 'ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ತುಂಬಾ ಹಳೆಯದು';
+
+  @override
+  String get yourDaysAskWeekDraft => 'ಈ ವಾರದ ಸಾರಾಂಶ ನೀಡಿ';
+
+  @override
+  String get yourDaysAskDaysDraft => 'ಈ ದಿನಗಳ ಸಾರಾಂಶ ನೀಡಿ';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count ಇನ್ನಷ್ಟು',
+      one: '+1 ಇನ್ನಷ್ಟು',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ';
 
   @override
@@ -16881,4 +17174,31 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'ತುಳಸಿ ಬಾಡುತ್ತಿದೆ ಎಂದಿದ್ದಿರಿ. ನೀರು ಹಾಕಲು ನೆನಪಿಸಲೇ?';
+
+  @override
+  String get homeListeningHintMessage => 'ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi ಜೊತೆ ನಿಮ್ಮ ಮೊದಲ ದಿನ';
+
+  @override
+  String get homeSampleConversationLabel => 'ಮಾದರಿ';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'ದಂತ ಚಿಕಿತ್ಸಾಲಯವು ನಿಮ್ಮ ಗುರುವಾರದ ಹಲ್ಲು ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ. ಅವರು ಶುಕ್ರವಾರ 10 ಗಂಟೆಯನ್ನು ನೀಡಿದ್ದಾರೆ, ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿದರೆ ಅದನ್ನು ಉಳಿಸುತ್ತಾರೆ.';
+
+  @override
+  String get homeSampleConversationTask => 'ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಚಿತಪಡಿಸಲು ಬುಧವಾರದೊಳಗೆ ದಂತ ಚಿಕಿತ್ಸಾಲಯಕ್ಕೆ ಕರೆ ಮಾಡಿ';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.';
+
+  @override
+  String get homeSampleConversationLine2 => 'ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
 }

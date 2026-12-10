@@ -72,6 +72,48 @@ void main() {
     expect(File('${dir.path}/wals.journal').existsSync(), isFalse);
   });
 
+  test(
+    'SCA-7309: repeated unchanged saves verify the main by its stat, and a same-size edit still re-hashes',
+    () async {
+      final worker = await WalFileManager.createIndexWorker();
+      addTearDown(worker.close);
+      final wal = Wal(
+        codec: BleAudioCodec.opus,
+        timerStart: 1,
+        seconds: 1,
+        totalFrames: 1,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'device',
+        filePath: 'audio_device_opus_16000_1_fs160_1.bin',
+      );
+      final index = File('${dir.path}/wals.json');
+      await worker.apply({0: wal.toJson()}, []);
+      final writes = <Map<String, Object?>>[];
+      WalIndexSaveMeter.sinkForTesting = (_, fields) => writes.add(fields);
+
+      await worker.apply({0: wal.toJson()}, []);
+      expect(worker.mainRehashesForTesting, 1, reason: 'the first unchanged save reads the whole main once');
+      for (var i = 0; i < 5; i++) {
+        await worker.apply({0: wal.toJson()}, []);
+      }
+      expect(writes.map((w) => w['kind']), everyElement('unchanged'));
+      expect(worker.mainRehashesForTesting, 1, reason: 'an unchanged stat needs no re-read and re-hash');
+      expect(worker.mainStatHitsForTesting, 5);
+
+      // Another writer edits the main in place, keeping its length, without advancing .writer.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final bytes = await index.readAsBytes();
+      final edited = utf8.encode(utf8.decode(bytes).replaceFirst('"seconds":1', '"seconds":7'));
+      expect(edited.length, bytes.length);
+      await index.writeAsBytes(edited, flush: true);
+
+      await worker.apply({0: wal.toJson()}, []);
+      expect(worker.mainRehashesForTesting, 2, reason: 'a changed stat forces the full read');
+      expect(writes.last['kind'], 'snapshot', reason: 'the foreign main is never acknowledged as unchanged');
+    },
+  );
+
   test('external wals.json replacement without advancing .writer bypasses unchanged shortcut', () async {
     final worker = await WalFileManager.createIndexWorker();
     addTearDown(worker.close);

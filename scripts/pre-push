@@ -208,16 +208,18 @@ changed_matches() {
   return 1
 }
 
-CI_PREDICTION_SELECTION=$("$PYTHON_BIN" scripts/pre_push_ci_prediction.py --changed-files "$CHANGED_FILES_LIST" --base "$BASE_REF")
-if ci_prediction_selected "app-ci-only"; then
-  ci_prediction_note_deferred "full Flutter analyzer/tests and platform compiles"
-fi
-if ci_prediction_selected "desktop-ci-only"; then
-  ci_prediction_note_deferred "full desktop harness, release builds, and platform packaging"
-fi
-if ci_prediction_selected "windows-kgworker-native-closure"; then
-  ci_prediction_note_deferred "Windows packaged build and real asar worker proof"
-fi
+workflow_files_only() {
+  local file
+
+  [ "${#CHANGED_FILES[@]}" -gt 0 ] || return 1
+  for file in "${CHANGED_FILES[@]}"; do
+    case "$file" in
+      .github/workflows/*/*) return 1 ;;
+      .github/workflows/*.yml) ;;
+      *) return 1 ;;
+    esac
+  done
+}
 
 # Runs first: a missing local prerequisite (unresolved app dependencies, no
 # backend/.venv, a SwiftPM .build whose recorded artifacts are gone) otherwise
@@ -599,6 +601,11 @@ check_backend_unit_tests_if_needed() {
   local reason
   local file
 
+  if workflow_files_only; then
+    echo "Skipping backend unit tests for a workflow-only diff."
+    return
+  fi
+
   if [ "${PRE_PUSH_SKIP_BACKEND_UNIT_TESTS:-}" = "1" ]; then
     echo "Skipping backend unit tests because PRE_PUSH_SKIP_BACKEND_UNIT_TESTS=1."
     return
@@ -879,6 +886,42 @@ check_gauntlet_evidence_if_needed() {
 
   desktop/macos/scripts/check-gauntlet-evidence-at-head.sh warn
 }
+
+# The validators read the checkout. Use the narrow lane only when it represents
+# every pushed tip, and keep the regular preflight for dirty trees and other refs.
+workflow_checkout_matches_push() {
+  local head update untracked
+  head=$(git rev-parse HEAD) || return 1
+  for update in "${PUSH_UPDATES[@]}"; do
+    [ "${update%%:*}" = "$head" ] || return 1
+  done
+  git diff --quiet HEAD -- || return 1
+  untracked=$(git ls-files --others --exclude-standard) || return 1
+  [ -z "$untracked" ]
+}
+
+if workflow_files_only && workflow_checkout_matches_push && [ "${PRE_PUSH_SKIP_PR_PREFLIGHT:-}" != "1" ]; then
+  echo "Workflow-only push: running workflow contracts and validators. Backend unit tests are deferred to CI."
+  run_step check_workflows_if_needed
+  run_step "$PYTHON_BIN" .github/scripts/check-desktop-prod-promotion-policy.py
+  run_step "$PYTHON_BIN" .github/scripts/check-deployment-concurrency.py --self-test
+  run_step "$PYTHON_BIN" .github/scripts/check-deployment-concurrency.py
+  run_step check_backend_runtime_env_if_needed
+  run_step "$PYTHON_BIN" scripts/pre-push-workflow-checks.py "$CHANGED_FILES_LIST" "$BASE_REF" "$CURRENT_BRANCH"
+  echo "Bounded pre-push gate passed; CI remains the full test authority."
+  exit 0
+fi
+
+CI_PREDICTION_SELECTION=$("$PYTHON_BIN" scripts/pre_push_ci_prediction.py --changed-files "$CHANGED_FILES_LIST" --base "$BASE_REF")
+if ci_prediction_selected "app-ci-only"; then
+  ci_prediction_note_deferred "full Flutter analyzer/tests and platform compiles"
+fi
+if ci_prediction_selected "desktop-ci-only"; then
+  ci_prediction_note_deferred "full desktop harness, release builds, and platform packaging"
+fi
+if ci_prediction_selected "windows-kgworker-native-closure"; then
+  ci_prediction_note_deferred "Windows packaged build and real asar worker proof"
+fi
 
 run_step check_worktree_env
 start_backend_typecheck_if_needed

@@ -15,6 +15,10 @@ from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
 CALENDAR = ("week", "month")
+# First NY day after the 2026-12-05T23:37Z nam5 -> omi-uc1 cutover (SCA-6184).
+# Re-reading earlier days from omi-uc1 would overwrite stored pre-cutover history with copy timestamps.
+CUTOVER_FLOOR = datetime(2026, 12, 6, tzinfo=NY)
+CUTOVER_FLOOR_EPOCH = int(CUTOVER_FLOOR.timestamp())
 
 
 def local_midnight(epoch):
@@ -43,6 +47,12 @@ def window_start(end_midnight, days, previous=None):
         return int(default.timestamp())
     stored_from = local_midnight(history_start(previous))
     resume = min(default, local_midnight(previous["cutoff"]))
+    if end_midnight >= CUTOVER_FLOOR:
+        floor = max(stored_from, CUTOVER_FLOOR)
+        if resume <= floor:
+            return int(floor.timestamp())
+        aligned = min(period_start(grain, resume) for grain in CALENDAR)
+        return int(max(aligned, floor).timestamp())
     if resume <= stored_from:
         return int(resume.timestamp())
     aligned = min(period_start(grain, resume) for grain in CALENDAR)
@@ -55,7 +65,10 @@ def _kept_calendar(grain, start_epoch, run_start, stored_from, stored_until):
         return False
     if period_end(grain, start_epoch) <= run_start:
         return True
-    # The run reads only the end of this period. The stored row must already be final.
+    # The run reads only the end of this period. The stored row must already be final,
+    # unless the run was clamped at the Firestore cutover floor to preserve pre-cutover history.
+    if start_epoch < CUTOVER_FLOOR_EPOCH and run_start == CUTOVER_FLOOR_EPOCH:
+        return True
     if max(start_epoch, stored_from) >= run_start:
         return False
     if period_end(grain, start_epoch) <= stored_until:
@@ -78,7 +91,8 @@ def merge(previous_series, previous_latency, series, latency):
         raise ValueError("The stored history is newer than this run")
     if run_start <= stored_from:
         return {**series, "history_start": run_start}, latency
-    if stored_until < run_start:
+    cutover_seam = run_start == CUTOVER_FLOOR_EPOCH and stored_until >= int((CUTOVER_FLOOR - timedelta(days=1)).timestamp())
+    if stored_until < run_start and not cutover_seam:
         raise ValueError("The new window starts after the stored history ends; widen it with --days")
 
     def keep(period, start_epoch):

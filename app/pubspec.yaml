@@ -48,6 +48,7 @@ dependencies:
 
   # Analytics and Support
   intercom_flutter: 9.6.22
+  klaviyo_flutter_sdk: ^0.5.0
   posthog_flutter: ^5.24.0
 
   # Logging
@@ -148,6 +149,7 @@ dependencies:
   in_app_review: ^2.0.12
   cryptography: ^2.9.0
   qr_flutter: ^4.1.0
+  superwallkit_flutter: ^2.9.0
 
 dependency_overrides:
   js: ^0.7.1
@@ -240,7 +242,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/models/silero_vad.onnx
-    - assets/images/stars.png
     - assets/images/herologo.png
     - assets/images/
     - assets/test/tts_progressive_probe.mp3

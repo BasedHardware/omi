@@ -40,8 +40,6 @@ COHORT_ENVS = {
     'prepaid-code-redeem': lambda: '',
     'messaging-telegram': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
     'messaging-imessage': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
-    # Go ordinary-sync finalization (SCA-3883): runtime membership only, no env fallback.
-    'go-finalization': lambda: '',
 }
 
 
@@ -100,9 +98,6 @@ def in_rollout_cohort(uid: str, name: str, *, legacy_members=None, legacy_all=Fa
     if _membership_resolver is None:
         if name == 'dream-agent':
             raise RolloutCohortUnavailable('dream cohort resolver is unbound')
-        if name == 'go-finalization':
-            # Go admission reports an unknown membership as a fallback, never as a plain miss.
-            raise RolloutCohortUnavailable('go finalization cohort resolver is unbound')
         if name == V3_HOLDOUT_COHORT:
             # Unknown holdout membership admits as a counted fallback (v3_intake_held_out), never a plain miss.
             raise RolloutCohortUnavailable('conversations v3 holdout cohort resolver is unbound')

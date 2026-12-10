@@ -90,7 +90,7 @@ It measures reaching Continue on the voice step, not a saved voice profile.
 | `Desktop Recording Stopped` | macOS desktop capture | Once when desktop transcription stops: [`PostHogManager.transcriptionStopped`](../../../desktop/macos/Desktop/Sources/PostHogManager.swift) | Closed `platform=macos` and non-negative `word_count`. A positive word count is a successful transcribed-speech output proxy; `Desktop Recording Started` alone is only an attempt. | Not alerted; successful capture-output numerator for the Omi TV usage panel. |
 | `Recording Completed` | Flutter mobile capture | Exactly once when a started phone-mic or pendant capture stops, including controller disposal: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | Start-event fields plus non-negative `duration_seconds` and closed `reason=user_stopped|user_discarded|device_disconnected|mode_changed|pipeline_closed|unknown` (`user_discarded`: Undo on Home's recording bar). | Not alerted; terminal completion joined by `recording_id`. |
 | `Recording Start Failed` | Flutter mobile capture | Exactly once when an ID was prepared but capture could not start; no `Recording Started` event is emitted for that attempt: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | `recording_id`, `recording_source`, and closed `failure_class=permission_denied|capture_unavailable|pipeline_unavailable|pipeline_closed|user_discarded|unknown`. No raw errors. | Not alerted; start-failure numerator joined by `recording_id`. |
-| `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
+| `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, boolean `held_for_user` (a Transcribe Later recording the person sent, as opposed to automatic sync), and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
 | `Recording Upload Completed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request returns HTTP 200 (completed) or 202 (accepted): [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `result=accepted|completed`. | Not alerted; terminal success numerator joined by `upload_attempt_id`. |
 | `Recording Upload Failed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request throws; admission blocks do not masquerade as network attempts: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `failure_class=rate_limited|timeout|network|authentication|server|unknown`. Never includes raw errors. | Not alerted; terminal failure numerator joined by `upload_attempt_id`. |
 | `Transcript Started` | Backend `/v4/listen` provider lane | Once, when an Omi-owned live STT attempt receives its first nontrivial audio frame: [`LiveSTTAttempt`](../../../backend/utils/observability/transcription.py) | `recording_id`, `conversation_id` when allocated, closed `transcription_source`, bounded `stt_provider`, configured `stt_model`, `transcript_language`, and bounded `app_platform`. `uid` is only the PostHog `distinct_id`. No transcript content. | Not alerted; live transcription denominator. |
@@ -194,6 +194,36 @@ the file can still sample it. `$` events (except `$rageclick`) and names
 containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
 `plan`, `pricing`, `upgrade`, `signup`, `sign up`, `sign in`, `login` or
 `experiment` pass by a rule in the keep-list function's source, not its inputs.
+
+### iOS AccessorySetupKit upgrade and Connect
+
+- `Accessory Setup Migration` is a process-launch summary for installs with saved BLE
+  peripherals. Read `reason` with `picker_started` and the bounded persisted attempt
+  count. `remaining_count` counts unresolved migration candidates. An absent
+  `authorized_count` means activation did not yield an active session. `error`, when
+  present, is an AccessorySetupKit numeric code.
+- `Connect Accessory Saved Device` records `saved_device_authorized` once per Connect
+  panel visit with a saved BLE device and an active ASK snapshot. The comparison
+  includes every authorized accessory, even when its descriptor cannot produce a row.
+- `Connect Accessory Listed Device` records one terminal outcome per row attempt.
+  `timeout` is the pairing flow's deadline, `failed` includes failures returned by
+  the connection layer, and `stopped` covers leaving the flow or stopping its attempt.
+  Pairing a new device is measured separately by `Connect Accessory Picker`.
+
+SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
+aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,
+counted 99 retained events in the complete UTC days Dec 1 through Dec 7.
+Weighting by `100 / omi_sample_pct` gave 4,950 events, rounded up to
+708 per day for the contract.
+
+The [HogQL outcomes query](../../../contracts/analytics/consumers/ios-accessory-setup-outcomes.sql)
+groups the four events by app namespace, build, and their outcome fields.
+The three new events inherit the 2% default. Measure seven complete days
+after release before proposing full coverage. Keeping the migration diagnostic
+above 2% also requires an unexpired waiver signed by David Zhang. #27681
+retains that event-level requirement under the $700 monthly ceiling.
+The cost model omits events with no measured volume, so its current
+estimate does not price the three new streams.
 
 ### Reading sampled events
 
