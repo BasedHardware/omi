@@ -1715,3 +1715,64 @@ def test_cancelled_task_does_not_count_a_dropped_requeue(followup):
     before = _requeues()
     f.runner.finished('x', SimpleNamespace(cancelled=lambda: True))
     assert _requeues() == before and not f.runner.pending and f.runner.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'blocked_hours, error, closes',
+    [
+        (None, TimeoutError('transient'), False),
+        (23, TimeoutError('transient'), False),
+        (25, TimeoutError('transient'), True),
+        (None, RuntimeError('poison'), True),
+    ],
+    ids=['fresh_transient_retries', 'inside_bound_retries', 'past_24h_bound_closes', 'non_transient_closes'],
+)
+async def test_async_playback_failure_takes_the_head_retry_bound(followup, caplog, blocked_hours, error, closes):
+    from dataclasses import replace
+
+    f = followup
+    now = 1_800_000_000.0
+    f.projector.clock = lambda: now
+    f.projector.store.note_head_blocked = Mock()
+    binding = replace(f.binding, native_record=False, record_origin=True)
+    receipt = {**f.receipts['head'], 'audio_required': True}
+    entry = {'projection': receipt}
+    if blocked_hours is not None:
+        entry[projection.PROJECTION_HEAD_BLOCKED_SINCE] = now - blocked_hours * 3600
+
+    def failing_playback(*_args):
+        raise error
+
+    f.projector.playback = failing_playback
+    item = WorkItem(**{k: v for k, v in f.jobs['head'].items() if k in WorkItem.__dataclass_fields__})
+    finish = f.runner.finish_part(item, binding, receipt, None, head=(f.jobs['head'], entry))
+    if closes:
+        with caplog.at_level(logging.WARNING, logger=projection_followup.__name__):
+            await finish
+        assert 'action=playback outcome=closed' in caplog.text and 'poison' not in caplog.text
+        f.projector.store.note_head_blocked.assert_not_called()
+        f.projector.store.mark_enrichment.assert_called_once()
+    else:
+        with pytest.raises(type(error)):
+            await finish
+        f.projector.store.note_head_blocked.assert_called_once_with('head', now, 'TimeoutError')
+        f.projector.store.mark_enrichment.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_async_playback_failure_without_head_keeps_retrying(followup):
+    from dataclasses import replace
+
+    f = followup
+    f.projector.store.note_head_blocked = Mock()
+    binding = replace(f.binding, native_record=False, record_origin=True)
+
+    def failing_playback(*_args):
+        raise RuntimeError('poison')
+
+    f.projector.playback = failing_playback
+    item = WorkItem(**{k: v for k, v in f.jobs['head'].items() if k in WorkItem.__dataclass_fields__})
+    with pytest.raises(RuntimeError):
+        await f.runner.finish_part(item, binding, {**f.receipts['head'], 'audio_required': True}, None)
+    f.projector.store.note_head_blocked.assert_not_called()

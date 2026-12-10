@@ -17,6 +17,18 @@ logger = logging.getLogger(__name__)
 _PCM16_16K_BYTES_PER_SEC = 16000 * 2
 
 
+def _retry_owed(retry_on: Optional[Callable[[BaseException], bool]], error: BaseException) -> bool:
+    """Whether a strict caller retries this store failure (the error, or the infrastructure error it wraps)."""
+    if retry_on is None:
+        return False
+    return retry_on(error) or (error.__cause__ is not None and retry_on(error.__cause__))
+
+
+def _strict(retry_on) -> dict:
+    """A strict caller's uploads never overwrite a differing chunk and surface verification-read failures."""
+    return {'strict': True} if retry_on is not None else {}
+
+
 def pcm16_16k_slice(pcm: bytes, start_s: float, end_s: float) -> bytes:
     """Return a sample-aligned PCM16 mono 16 kHz slice for [start_s, end_s)."""
     start_b = max(0, int(float(start_s) * _PCM16_16K_BYTES_PER_SEC))
@@ -46,8 +58,9 @@ def store_partial_merge_survivor_audio(
     data_protection_level: Optional[str],
     survivors: list,
     playback_clock_offset: float = 0.0,
+    retry_on: Optional[Callable[[BaseException], bool]] = None,
 ) -> None:
-    """Upload one private-cloud chunk per survivor range. Best-effort.
+    """Upload one private-cloud chunk per survivor range. Best-effort unless ``retry_on`` claims the error.
 
     Call only when some incoming lines were dropped and at least one survived.
     Survivors must still carry chunk-relative start/end and absolute timestamp
@@ -75,9 +88,12 @@ def store_partial_merge_survivor_audio(
                 chunk_ts,
                 data_protection_level,
                 playback_start=chunk_ts - playback_clock_offset,
+                **_strict(retry_on),
             )
         del pcm
     except Exception as e:
+        if _retry_owed(retry_on, e):
+            raise
         logger.warning(
             f'sync: failed to store partial merge survivor audio for {conversation_id}@{file_timestamp}: {e}'
         )
@@ -93,8 +109,12 @@ def store_sync_audio_chunk(
     playback_start: Optional[float] = None,
     decode_audio: Callable[[Optional[bytes]], Optional[bytes]] | None = None,
     upload_audio: Callable[..., str] | None = None,
+    retry_on: Optional[Callable[[BaseException], bool]] = None,
 ) -> None:
     """Legacy best-effort full chunk persistence with stable replay naming.
+
+    ``retry_on`` (batch playback) re-raises the store failures it classifies as retryable and makes the
+    upload strict; every other failure keeps the best-effort warning.
 
     ``playback_start`` is the server-clock (skew-normalized) start persisted
     beside the chunk for playback wall math; the blob key keeps the raw
@@ -108,8 +128,18 @@ def store_sync_audio_chunk(
         pcm = (decode_audio or _wav_bytes_to_pcm16_16k)(audio_bytes)
         if not pcm:
             return
-        upload_audio(pcm, uid, conversation_id, float(timestamp), data_protection_level, playback_start=playback_start)
+        upload_audio(
+            pcm,
+            uid,
+            conversation_id,
+            float(timestamp),
+            data_protection_level,
+            playback_start=playback_start,
+            **_strict(retry_on),
+        )
     except Exception as error:
+        if _retry_owed(retry_on, error):
+            raise
         logger.warning('sync: failed to store audio chunk for %s@%s: %s', conversation_id, timestamp, error)
 
 
@@ -127,17 +157,26 @@ def store_intake_audio(
     playback_clock_offset: float = 0.0,
     store_full: Callable[..., None] | None = None,
     store_partial: Callable[..., None] | None = None,
+    retry_on: Optional[Callable[[BaseException], bool]] = None,
 ) -> None:
     """One shared legacy/batch full-vs-partial retained-audio policy.
 
     The playback timing pair follows the retained audio: the full chunk gets
     the caller's normalized ``playback_start``; survivor slices normalize
     their own chunk timestamps against ``playback_clock_offset``.
+    ``retry_on`` is threaded to the chosen store; the legacy caller omits it and stays best-effort.
     """
+    strict = {'retry_on': retry_on} if retry_on is not None else {}
     if private_cloud_sync_enabled and survivors:
         if len(survivors) == transcript_segment_count:
             (store_full or store_sync_audio_chunk)(
-                uid, conversation_id, timestamp, audio_bytes, data_protection_level, playback_start=playback_start
+                uid,
+                conversation_id,
+                timestamp,
+                audio_bytes,
+                data_protection_level,
+                playback_start=playback_start,
+                **strict,
             )
         else:
             (store_partial or store_partial_merge_survivor_audio)(
@@ -148,4 +187,5 @@ def store_intake_audio(
                 data_protection_level=data_protection_level,
                 survivors=survivors,
                 playback_clock_offset=playback_clock_offset,
+                **strict,
             )
