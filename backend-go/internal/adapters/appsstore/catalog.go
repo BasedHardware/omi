@@ -15,7 +15,7 @@ func (s *Store) scan(ctx context.Context, filters []docstore.Filter) ([]map[stri
 	var records []map[string]any
 	after := ""
 	for {
-		rows, err := s.docs.ScanCollection(ctx, docstore.GroupScan{
+		rows, err := s.docs.ScanGlobal(ctx, docstore.GroupScan{
 			Collection: appsCollection, Filters: filters, Fields: appscatalog.ListFields(), AfterPath: after, Limit: scanPage,
 		})
 		if err != nil {
@@ -31,8 +31,13 @@ func (s *Store) scan(ctx context.Context, filters []docstore.Filter) ([]map[stri
 	}
 }
 
-// ByID reads one app with its detail fields, inside the viewer's deletion fence.
+// ByID reads one app with its detail fields. The catalog belongs to no account, so this is a
+// global read: one document, no transaction. The viewer's own deletion fence is the shell's
+// gate, which every route that calls this declares.
 func (s *Store) ByID(ctx context.Context, call apix.Call, id string) (appscatalog.App, bool, error) {
+	if err := call.Err(); err != nil {
+		return appscatalog.App{}, false, err
+	}
 	ref, err := docstore.Doc(appsCollection, id)
 	if errors.Is(err, docstore.ErrPath) {
 		return appscatalog.App{}, false, nil
@@ -41,14 +46,8 @@ func (s *Store) ByID(ctx context.Context, call apix.Call, id string) (appscatalo
 		return appscatalog.App{}, false, err
 	}
 	var fields map[string]any
-	var exists bool
-	err = s.docs.FencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
-		var readErr error
-		fields, exists = nil, false
-		exists, readErr = tx.Get(ref, &fields)
-		return readErr
-	})
-	if err != nil || !exists {
+	found, err := s.docs.ReadGlobal(ctx, ref, &fields)
+	if err != nil || !found {
 		return appscatalog.App{}, false, err
 	}
 	app, ok := appscatalog.BuildApp(appscatalog.Redact(fields))

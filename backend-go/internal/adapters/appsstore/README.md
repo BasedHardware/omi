@@ -6,9 +6,10 @@ Python's: `plugins_data`, `testers`, `account_deletions`, the Redis keys
 `users:{uid}:enabled_plugins`, `users:{uid}:paid_apps:{id}`, `apps:{id}:money_made`,
 `apps:{id}:usage_count`. It writes only the two shared catalog cache keys.
 
-The catalog is not tenant data. It is read with `docstore.Store.ScanCollection`, projected
-to the list fields, a page of 500 at a time. A viewer's own documents (`testers/{uid}`, the
-detail read) go through `Store.FencedRead`.
+The catalog is not tenant data. Lists are read with `docstore.Store.ScanGlobal`, projected
+to the list fields, a page of 500 at a time, and one app with `Store.ReadGlobal`; neither can
+address `users` or `account_deletions`. The viewer's own document (`testers/{uid}`) goes
+through `Store.FencedRead`.
 
 | Rule | Test |
 | --- | --- |
