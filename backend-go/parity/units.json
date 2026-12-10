@@ -1,0 +1,273 @@
+{
+  "note": "Seed written by the swarm planner 2026-12-10 from the lane briefs. The captain lane commits it as backend-go/parity/units.json and is its only editor; routes are filled from backend/scripts/route_policy_inventory.py, rules from each unit's DESIGN note.",
+  "units": {
+    "action-items": {
+      "case_floor": 40,
+      "go_paths": [
+        "internal/api/actionitems/**",
+        "internal/adapters/actionitemstore/**",
+        "cmd/apid/mount_actionitems.go",
+        "docs/ports/action-items/**",
+        "parity/corpus/action-items/**",
+        "cmd/parityd/unit_action-items.go"
+      ],
+      "kind": "http",
+      "lane": "gp-16-actionitems",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/database/action_items_cache.py",
+        "backend/database/action_item_fence.py",
+        "backend/models/action_item.py",
+        "backend/utils/action_items_list_guard.py",
+        "backend/utils/other/list_budget.py"
+      ],
+      "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "apps-catalog": {
+      "case_floor": 40,
+      "go_paths": [
+        "internal/api/appscatalog/**",
+        "internal/adapters/appsstore/**",
+        "cmd/apid/mount_appscatalog.go",
+        "docs/ports/apps-catalog/**",
+        "parity/corpus/apps-catalog/**",
+        "cmd/parityd/unit_apps-catalog.go"
+      ],
+      "kind": "http",
+      "lane": "gp-17-appscatalog",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/cache.py",
+        "backend/utils/apps.py",
+        "backend/models/app.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "authsession": {
+      "case_floor": 30,
+      "go_paths": [
+        "internal/api/authsession/**",
+        "internal/adapters/authsessionstore/**",
+        "internal/adapters/oauthproviders/**",
+        "cmd/apid/mount_authsession.go",
+        "docs/ports/authsession/**",
+        "parity/corpus/authsession/**",
+        "cmd/parityd/unit_authsession.go"
+      ],
+      "kind": "http",
+      "lane": "gp-15-authsession",
+      "python_sources": [
+        "backend/routers/auth.py"
+      ],
+      "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "edge": {
+      "case_floor": 20,
+      "go_paths": [
+        "internal/api/edge/**",
+        "internal/adapters/edgestore/**",
+        "cmd/apid/mount_edge.go",
+        "docs/ports/edge/**",
+        "parity/corpus/edge/**",
+        "cmd/parityd/unit_edge.go"
+      ],
+      "kind": "http",
+      "lane": "gp-12-edge",
+      "python_sources": [
+        "backend/routers/other.py",
+        "backend/routers/static_map.py",
+        "backend/routers/metrics.py",
+        "backend/routers/retired_app_client_contracts.py",
+        "backend/routers/proactivity.py",
+        "backend/routers/omi_flags.py",
+        "backend/routers/trends.py",
+        "backend/utils/static_map.py",
+        "backend/utils/omi_flags.py",
+        "backend/database/omi_flags.py",
+        "backend/database/trends.py",
+        "backend/config/proactivity_v2.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "folders": {
+      "case_floor": 25,
+      "go_paths": [
+        "internal/api/folders/**",
+        "internal/adapters/folderstore/**",
+        "cmd/apid/mount_folders.go",
+        "docs/ports/folders/**",
+        "parity/corpus/folders/**",
+        "cmd/parityd/unit_folders.go"
+      ],
+      "kind": "http",
+      "lane": "gp-19-folders",
+      "python_sources": [
+        "backend/routers/folders.py",
+        "backend/database/folders.py",
+        "backend/database/ports/folders.py",
+        "backend/models/folder.py"
+      ],
+      "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "gateway": {
+      "case_floor": 30,
+      "go_paths": [
+        "internal/api/gateway/**",
+        "internal/adapters/gatewayproviders/**",
+        "internal/adapters/gatewaystore/**",
+        "internal/adapters/gatewaypolicybridge/**",
+        "cmd/gatewayd/**",
+        "docs/ports/gateway/**",
+        "parity/corpus/gateway/**",
+        "cmd/parityd/unit_gateway.go"
+      ],
+      "kind": "http",
+      "lane": "gp-11-gateway-http",
+      "python_sources": [
+        "backend/llm_gateway/main.py",
+        "backend/llm_gateway/routers",
+        "backend/llm_gateway/gateway"
+      ],
+      "recoverable": true,
+      "repo_paths_outside_backend_go": [
+        "backend/testing/go_port_vectors/gateway_http"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "phone-calls": {
+      "case_floor": 25,
+      "go_paths": [
+        "internal/api/phonecalls/**",
+        "internal/adapters/phonecallstore/**",
+        "internal/adapters/twilio/**",
+        "cmd/apid/mount_phonecalls.go",
+        "docs/ports/phone-calls/**",
+        "parity/corpus/phone-calls/**",
+        "cmd/parityd/unit_phone-calls.go"
+      ],
+      "kind": "http",
+      "lane": "gp-20-phonecalls",
+      "python_sources": [
+        "backend/routers/phone_calls.py",
+        "backend/database/phone_calls.py",
+        "backend/utils/phone_calls.py",
+        "backend/utils/twilio_service.py"
+      ],
+      "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "pilot": {
+      "case_floor": 12,
+      "go_paths": [
+        "internal/api/pilot/**",
+        "internal/adapters/pilotstore/**",
+        "cmd/parityd/unit_pilot.go",
+        "parity/corpus/pilot/**",
+        "docs/ports/pilot/**"
+      ],
+      "kind": "http",
+      "lane": "wave0-cloud-harness",
+      "note": "Harness pilot only (the v3 memories create and list routes). A fixture, not a port: it is deleted when unit U-07 memories is ported.",
+      "python_sources": [
+        "backend/routers/memories.py",
+        "backend/database/memories.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "scheduled-jobs": {
+      "case_floor": 12,
+      "go_paths": [
+        "internal/messagingmaint/**",
+        "internal/adapters/messagingstore/**",
+        "cmd/maintd/**",
+        "docs/ports/scheduled-jobs/**",
+        "parity/corpus/scheduled-jobs/**",
+        "cmd/parityd/unit_scheduled-jobs.go"
+      ],
+      "kind": "job",
+      "lane": "gp-18-scheduledjobs",
+      "python_sources": [
+        "backend/utils/messaging/maintenance.py",
+        "backend/database/messaging.py"
+      ],
+      "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "telemetry": {
+      "case_floor": 30,
+      "go_paths": [
+        "internal/api/telemetry/**",
+        "internal/adapters/telemetrystore/**",
+        "cmd/apid/mount_telemetry.go",
+        "docs/ports/telemetry/**",
+        "parity/corpus/telemetry/**",
+        "cmd/parityd/unit_telemetry.go"
+      ],
+      "kind": "http",
+      "lane": "gp-14-telemetry",
+      "python_sources": [
+        "backend/routers/client_telemetry.py",
+        "backend/routers/fleet_telemetry.py",
+        "backend/routers/mobile_feedback.py",
+        "backend/routers/csat.py",
+        "backend/routers/email_preferences.py",
+        "backend/routers/announcements.py",
+        "backend/config/client_telemetry.py",
+        "backend/config/fleet_telemetry.py",
+        "backend/database/client_telemetry.py",
+        "backend/database/client_telemetry_ops.py",
+        "backend/database/announcements.py",
+        "backend/utils/email/lifecycle.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "updates": {
+      "case_floor": 30,
+      "go_paths": [
+        "internal/api/updates/**",
+        "internal/adapters/updatesstore/**",
+        "internal/adapters/githubreleases/**",
+        "cmd/apid/mount_updates.go",
+        "docs/ports/updates/**",
+        "parity/corpus/updates/**",
+        "cmd/parityd/unit_updates.go"
+      ],
+      "kind": "http",
+      "lane": "gp-13-updates",
+      "python_sources": [
+        "backend/routers/firmware.py",
+        "backend/routers/updates.py",
+        "backend/utils/github_releases.py",
+        "backend/utils/desktop_update_resolver.py",
+        "backend/utils/maintenance_notice.py",
+        "backend/database/desktop_update_channels.py",
+        "backend/database/desktop_update_policy.py",
+        "backend/database/desktop_previews.py",
+        "backend/database/desktop_beta_breakglass.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    }
+  },
+  "version": 1
+}
