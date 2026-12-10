@@ -72,14 +72,14 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 		{enabled, ":125:byok:platform", http.StatusUnauthorized, ""},
 		{enabled, ":125:already_paid", http.StatusUnauthorized, ""},
 	} {
-		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
-		request.Header.Set("X-Omi-Session-Owner", proof(http.MethodPost, request.URL.Path, subject+tc.claim))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+		req.Header.Set("X-Omi-Session-Owner", proof(http.MethodPost, req.URL.Path, subject+tc.claim))
 		response := httptest.NewRecorder()
 		var funded session.Funding
 		tc.edge.authFunded(func(w http.ResponseWriter, _ *http.Request, proof sessionOwnerProof) {
 			funded = proof.funding
 			w.WriteHeader(http.StatusNoContent)
-		})(response, request)
+		})(response, req)
 		if response.Code != tc.status || funded != tc.funding {
 			t.Errorf("%q byok=%t admission = %d %q, want %d %q", tc.claim, tc.edge.byok, response.Code, funded, tc.status, tc.funding)
 		}

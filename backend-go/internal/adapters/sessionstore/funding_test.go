@@ -68,7 +68,7 @@ func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
 		t.Fatalf("chunks split across sessions: %q %q", platform.SessionID, byok.SessionID)
 	}
 	var platformDeadline, byokDeadline bool
-	if err := s.pool.QueryRow(ctx, `SELECT bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$1),
+	if err = s.pool.QueryRow(ctx, `SELECT bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$1),
 		bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$2) FROM session_chunks`,
 		platform.Key, byok.Key).Scan(&platformDeadline, &byokDeadline); err != nil {
 		t.Fatal(err)
@@ -82,19 +82,19 @@ func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
 	}
 	settle := func(c session.Chunk, token string, seconds float64) {
 		t.Helper()
-		err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		settleErr := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 			a := sc.Admitting()
-			if granted, err := s.Authorize(ctx, a, c.Key, token); err != nil || !granted {
-				t.Fatalf("authorize %s = %t, %v", c.Key, granted, err)
+			if granted, authErr := s.Authorize(ctx, a, c.Key, token); authErr != nil || !granted {
+				t.Fatalf("authorize %s = %t, %v", c.Key, granted, authErr)
 			}
 			result := session.Result{SpeechSeconds: seconds, Paid: true, Payload: []byte(`{"speech_seconds":1}`)}
-			if changed, err := s.Settle(ctx, a, c.Key, token, result); err != nil || !changed {
-				t.Fatalf("settle %s = %t, %v", c.Key, changed, err)
+			if changed, chunkErr := s.Settle(ctx, a, c.Key, token, result); chunkErr != nil || !changed {
+				t.Fatalf("settle %s = %t, %v", c.Key, changed, chunkErr)
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
+		if settleErr != nil {
+			t.Fatal(settleErr)
 		}
 	}
 	settle(byok, claims[0].Reservation(), .75)
@@ -102,7 +102,7 @@ func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
 		t.Fatalf("BYOK settlement metered %v seconds and %d calls", seconds, calls)
 	}
 	var row session.Chunk
-	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+	if err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		var lookupErr error
 		row, lookupErr = s.Lookup(ctx, sc.Admitting(), byok.Key)
 		return lookupErr
@@ -145,25 +145,25 @@ func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
 	err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		a := sc.Admitting()
 		for _, lease := range []Lease{vendor[0], gpu[0]} {
-			if granted, err := s.Authorize(ctx, a, lease.Chunk.Key, lease.Reservation()); err != nil || !granted {
-				t.Fatalf("authorize = %t, %v", granted, err)
+			if granted, authErr := s.Authorize(ctx, a, lease.Chunk.Key, lease.Reservation()); authErr != nil || !granted {
+				t.Fatalf("authorize = %t, %v", granted, authErr)
 			}
 		}
 		result := session.Result{SpeechSeconds: 1, Paid: true, Payload: []byte(`{"speech_seconds":1}`)}
-		if changed, err := s.Settle(ctx, a, vendor[0].Chunk.Key, vendor[0].Reservation(), result); err != nil || !changed {
-			t.Fatalf("vendor settle = %t, %v", changed, err)
+		if changed, settleErr := s.Settle(ctx, a, vendor[0].Chunk.Key, vendor[0].Reservation(), result); settleErr != nil || !changed {
+			t.Fatalf("vendor settle = %t, %v", changed, settleErr)
 		}
-		_, err := s.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=clock_timestamp() WHERE chunk_key=$1", gpu[0].Chunk.Key)
-		return err
+		_, execErr := s.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=clock_timestamp() WHERE chunk_key=$1", gpu[0].Chunk.Key)
+		return execErr
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ExpireAuthorized(ctx); err != nil {
+	if err = s.ExpireAuthorized(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var paid int
-	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE uid='owner' AND paid").Scan(&paid); err != nil || paid != 2 {
+	if err = s.pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE uid='owner' AND paid").Scan(&paid); err != nil || paid != 2 {
 		t.Fatalf("paid chunk evidence = %d, %v", paid, err)
 	}
 	if seconds, calls := ownerUsage(t, s); seconds != 0 || calls != 0 {

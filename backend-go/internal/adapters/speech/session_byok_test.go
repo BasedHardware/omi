@@ -68,17 +68,22 @@ func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 			t.Errorf("%s %s authenticated with %q", r.Method, r.URL.Path, got)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		var body string
 		switch r.Method + " " + r.URL.Path {
 		case "POST " + modulatePath:
-			_, _ = w.Write([]byte(`{"duration_ms":1000,"utterances":[{"text":"hi","start_ms":0,"duration_ms":500,"speaker":1}]}`))
+			body = `{"duration_ms":1000,"utterances":[{"text":"hi","start_ms":0,"duration_ms":500,"speaker":1}]}`
 		case "POST /files":
-			_, _ = w.Write([]byte(`{"id":"6d644ac2-4406-4c0c-9216-f42c460f3138"}`))
+			body = `{"id":"6d644ac2-4406-4c0c-9216-f42c460f3138"}`
 		case "POST /transcriptions":
-			_, _ = w.Write([]byte(`{"id":"0b8a1c1e-58c7-4d65-9d44-8f1b0f0e6d11","status":"completed"}`))
+			body = `{"id":"0b8a1c1e-58c7-4d65-9d44-8f1b0f0e6d11","status":"completed"}`
 		case "GET /transcriptions/0b8a1c1e-58c7-4d65-9d44-8f1b0f0e6d11/transcript":
-			_, _ = w.Write([]byte(`{"text":"hi","tokens":[{"text":"hi","start_ms":0,"end_ms":500,"speaker":"1","is_final":true}]}`))
+			body = `{"text":"hi","tokens":[{"text":"hi","start_ms":0,"end_ms":500,"speaker":"1","is_final":true}]}`
 		default:
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if _, writeErr := w.Write([]byte(body)); writeErr != nil {
+			t.Errorf("write %s %s: %v", r.Method, r.URL.Path, writeErr)
 		}
 	}))
 	defer server.Close()
