@@ -4316,6 +4316,13 @@ export interface PaymentUpgradeSubscriptionResponse {
   subscription: PaymentSubscriptionResponse;
 }
 
+export interface PaywallDeclineOfferResponse {
+  arm?: string | null;
+  experiment: string;
+  new_owner_offer?: NewOwnerOfferResponse | null;
+  trial_days?: number | null;
+}
+
 export interface PaywallStatusResponse {
   paywalled: boolean;
 }
@@ -7562,6 +7569,7 @@ export interface OmiApiSchemas {
   "PaymentStatusMessageResponse": PaymentStatusMessageResponse;
   "PaymentSubscriptionResponse": PaymentSubscriptionResponse;
   "PaymentUpgradeSubscriptionResponse": PaymentUpgradeSubscriptionResponse;
+  "PaywallDeclineOfferResponse": PaywallDeclineOfferResponse;
   "PaywallStatusResponse": PaywallStatusResponse;
   "PendantStopFeedbackRequest": PendantStopFeedbackRequest;
   "PendingSyncResponse": PendingSyncResponse;
@@ -11230,6 +11238,16 @@ export interface OmiApiPaths {
       operationId: "payment_issue_monthly_switch_endpoint_v1_payments_payment_issue_monthly_switch_post";
       responses: {
         "200": PaymentStatusMessageResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/paywall-decline-offer": {
+    post: {
+      operationId: "paywall_decline_offer_endpoint_v1_payments_paywall_decline_offer_post";
+      responses: {
+        "200": PaywallDeclineOfferResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20051,6 +20069,27 @@ export async function payment_issue_monthly_switch_endpoint_v1_payments_payment_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function paywall_decline_offer_endpoint_v1_payments_paywall_decline_offer_post(header: { X_App_Platform?: string, X_App_Build?: string | null, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<PaywallDeclineOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/paywall-decline-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
+      ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function verify_play_purchase_v1_payments_play_purchases_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: PlayPurchaseRequest, init?: OmiApiClientInit): Promise<PlayPurchaseResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/play/purchases`;
@@ -23200,10 +23239,13 @@ export async function get_training_data_opt_in_status_v1_users_training_data_opt
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function set_training_data_opt_in_status_v1_users_training_data_opt_in_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserStatusResponse> {
+export async function set_training_data_opt_in_status_v1_users_training_data_opt_in_post(query: { enable_cloud_sync?: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/training-data-opt-in`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "POST",
     headers: {
@@ -24990,4 +25032,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 567 client methods generated.
+// Total: 568 client methods generated.

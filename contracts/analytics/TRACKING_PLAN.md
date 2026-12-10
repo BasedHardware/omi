@@ -273,6 +273,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
 | connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
 | connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
+| paywallDeclineOfferShown | Paywall Decline Offer Shown | arm | active | paywall-decline-offer |
+| paywallDeclineOfferAccepted | Paywall Decline Offer Accepted | arm, outcome | active | paywall-decline-offer |
+| paywallDeclineOfferDismissed | Paywall Decline Offer Dismissed | arm | active | paywall-decline-offer |
 
 ## App Review Opportunity decisions
 

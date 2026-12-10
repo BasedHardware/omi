@@ -24,8 +24,8 @@ abstract final class SuperwallPaywallExperiment {
   static const control = 'control';
   static const superwall = 'superwall';
 
-  /// How long the onboarding paywall waits for the enrollment answer; after that the reader is not
-  /// enrolled and gets today's paywall.
+  /// How long the onboarding paywall waits for the one fresh read an enrolled account gets; after
+  /// that the reader is not enrolled and gets today's paywall.
   static const readTimeout = Duration(seconds: 3);
 
   /// Debug builds only: `--dart-define=OMI_SUPERWALL_PAYWALL=1` puts every run in [superwall].
@@ -38,57 +38,57 @@ abstract final class SuperwallPaywallExperiment {
   static String armFor(String uid) =>
       sha256.convert(utf8.encode('$enabledFlag:arm:$uid')).bytes.first.isEven ? superwall : control;
 
+  static bool _readCached(String key) => AnalyticsManager().isBooleanFeatureEnabledCached(key);
+
   static Future<bool> _readFresh(String key) =>
       AnalyticsManager().refreshBooleanFeatureFlag(key, requireSuccessfulReload: true);
 
-  static Future<bool> _enrolled(
-    String uid,
-    Future<bool> Function(String key) readFresh,
-    ValueListenable<String?> settled,
-  ) async {
-    if (settled.value != uid) {
-      // Wait briefly for the analytics identity to settle on this account: a read under the
-      // anonymous id would answer for someone else.
-      final done = Completer<void>();
-      void listener() {
-        if (settled.value == uid && !done.isCompleted) done.complete();
-      }
+  static String? _warmed;
 
-      settled.addListener(listener);
-      try {
-        await done.future.timeout(readTimeout);
-      } on TimeoutException {
-        return false;
-      } finally {
-        settled.removeListener(listener);
-      }
+  /// Fills the flag cache for [uid] off the critical path (the consent screen), so [arm] can answer
+  /// from it at the paywall. Once per account; waits for the analytics identity to settle on [uid].
+  /// [reload] and [identity] are injectable for tests.
+  static void warm(String uid, {Future<void> Function()? reload, ValueListenable<String?>? identity}) {
+    if (uid.isEmpty || _warmed == uid) return;
+    _warmed = uid;
+    final settled = identity ?? AnalyticsManager.settledIdentity;
+    final run = reload ?? () async => AnalyticsManager().reloadFeatureFlags();
+    void listener() {
+      if (settled.value != uid) return;
+      settled.removeListener(listener);
+      unawaited(run().catchError((_) {}));
     }
-    try {
-      final on = await readFresh(enabledFlag);
-      return on && settled.value == uid;
-    } catch (_) {
-      return false;
-    }
+
+    settled.addListener(listener);
+    listener();
   }
 
+  @visibleForTesting
+  static void resetWarmForTesting() => _warmed = null;
+
   /// The arm for [uid], or null when the account is not enrolled (the shipped paywall, no
-  /// exposure). The caller checks [eligible] first, so an ineligible reader never costs a flag
-  /// read. [readFresh] and [identity] are injectable for tests.
+  /// exposure). Answers from the cached flag with no wait: an account the cache leaves out (or
+  /// whose identity has not settled) gets today's paywall at once. Only an account the cache says
+  /// is enrolled costs one fresh read, capped at [readTimeout], so a rule turned off since the
+  /// cache filled enrolls nobody. The caller checks [eligible] first. [readCached], [readFresh] and
+  /// [identity] are injectable for tests.
   static Future<String?> arm(
     String uid, {
+    bool Function(String key)? readCached,
     Future<bool> Function(String key)? readFresh,
     ValueListenable<String?>? identity,
   }) async {
     if (uid.isEmpty) return null;
     if (debugOverrideActive) return superwall;
-    bool enrolled;
+    final settled = identity ?? AnalyticsManager.settledIdentity;
+    if (settled.value != uid) return null;
     try {
-      enrolled = await _enrolled(uid, readFresh ?? _readFresh, identity ?? AnalyticsManager.settledIdentity)
-          .timeout(readTimeout);
+      if (!(readCached ?? _readCached)(enabledFlag)) return null;
+      final on = await (readFresh ?? _readFresh)(enabledFlag).timeout(readTimeout);
+      return on && settled.value == uid ? armFor(uid) : null;
     } catch (_) {
-      enrolled = false;
+      return null;
     }
-    return enrolled ? armFor(uid) : null;
   }
 
   /// Who may be enrolled at all. Readers who buy through Google Play, whose billing provider is

@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Rezervne kopije sačuvanih razgovora",
     "homeLockedTitle": "{count, plural, =1{1 snimak čeka} other{{count} snimaka čeka}}",
     "homeLockedSubtitle": "Sigurno sačuvano · otključajte za čitanje",
-    "homeLockedSubtitleNoPlans": "Sigurno sačuvano dok se vaše ograničenje ne obnovi",
+    "homeLockedSubtitleNoPlans": "Sigurno sačuvani · nadogradite za obradu",
     "homeTakingLonger": "Traje duže nego obično",
     "homeFinishingOpensWhenReady": "Otvoriće se čim bude spreman",
     "activityOnThisPhone": "Na ovom telefonu",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "Obrađuje se {processed}. Minute za ovaj mjesec nisu bile dovoljne za {left}.",
     "heldProcessNoMinutes": "Nema više minuta za ovaj mjesec",
     "heldProcessNothingWaiting": "Ništa ne čeka na obradu",
-    "onTheWayCloudHeldTitle": "Čeka se obnova vaših minuta",
     "cloudHeldAudioStatus": "Biće obrađen besplatno nakon obnove vaših minuta {date}",
-    "heldProcessesFreeAfter": "Biće obrađen besplatno nakon {date}",
     "heldConversationBody": "Biće obrađen besplatno nakon obnove vaših minuta {date}. Obradite ga sada koristeći minute za ovaj mjesec ili nadogradite paket.",
     "onTheWayCloudHeldSubtitle": "Biće obrađen besplatno nakon {date}, ili nadogradite paket da ga obradite sada",
     "onDeviceChargingOnly": "Preuzimaj samo tokom punjenja",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10",
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
-    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga."
+    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "heldAudioWaitingTitle": "Čeka obradu",
+    "heldAudioWaitingStatus": "Čeka obradu",
+    "heldAudioKeptNotice": "Sačuvano na vašem telefonu. Naši serveri ga čuvaju 60 dana.",
+    "heldAudioUpgradeToProcess": "Nadogradite da biste odmah obradili"
 }

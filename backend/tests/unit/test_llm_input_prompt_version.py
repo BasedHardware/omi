@@ -43,6 +43,7 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
         'utils/llm/conversation_processing.py',
+        'utils/conversations/followups_section.py',
         'utils/prompts.py',
         'models/structured.py',
         'models/structured_extraction.py',
@@ -96,8 +97,10 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-13': '11abd3db2138577df401c16faf8dc5a3555e08c46905c9290793358974ca9e74',
         # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
         'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
-        # notes-15 applies the selected output language to note titles as well as body fields.
-        'notes-15': 'c86072a6e4dd6aa3e8d88f8587f2b96edef93f67648c4ebe8fcf06aca5a02cc1',
+        # notes-15 adds the voice-work task rule and the "Follow-ups mentioned" section (followups_section.py).
+        'notes-15': '91c5330abb9f170896c8b053906807dd473ae246b615da52142c0389dff21aa1',
+        # notes-16 combines the notes-15 follow-ups contract with the selected output language rule.
+        'notes-16': '24192507f37b809adf925edc140c702446246feee1ed1ab389cb0b7298cc8427',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

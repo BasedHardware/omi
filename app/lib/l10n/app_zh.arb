@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "已保存对话的备份副本",
     "homeLockedTitle": "{count, plural, =1{1 条录音等待中} other{{count} 条录音等待中}}",
     "homeLockedSubtitle": "已妥善保存 · 解锁后可阅读",
-    "homeLockedSubtitleNoPlans": "已妥善保存，直到您的额度重置",
+    "homeLockedSubtitleNoPlans": "已妥善保存 · 升级后处理",
     "homeTakingLonger": "耗时比平时更长",
     "homeFinishingOpensWhenReady": "准备好后会立即打开",
     "activityOnThisPhone": "在此手机上",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "正在处理 {processed}。{left} 超出本月剩余分钟数。",
     "heldProcessNoMinutes": "本月没有剩余分钟数",
     "heldProcessNothingWaiting": "没有待处理内容",
-    "onTheWayCloudHeldTitle": "等待分钟数续订",
     "cloudHeldAudioStatus": "您的分钟数将于 {date} 续订，之后录音会免费处理",
-    "heldProcessesFreeAfter": "{date} 后免费处理",
     "heldConversationBody": "您的分钟数将于 {date} 续订，之后录音会免费处理。您可以使用本月分钟数立即处理，或升级。",
     "onTheWayCloudHeldSubtitle": "{date} 后免费处理，或升级以立即处理",
     "onDeviceChargingOnly": "仅在充电时下载",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "周三前给牙科诊所回电，确认周五上午 10 点",
     "homeSampleConversationLine1": "你好，这里是牙科诊所。我们需要改一下你周四的洗牙预约。",
     "homeSampleConversationLine2": "周五可能可以。我确认一下再给你回电。",
-    "homeSampleConversationLine3": "好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。"
+    "homeSampleConversationLine3": "好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。",
+    "heldAudioWaitingTitle": "等待处理",
+    "heldAudioWaitingStatus": "等待处理",
+    "heldAudioKeptNotice": "已保存在您的手机上。我们的服务器会保留 60 天。",
+    "heldAudioUpgradeToProcess": "升级以立即处理"
 }

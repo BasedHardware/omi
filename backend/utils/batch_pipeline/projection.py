@@ -1442,8 +1442,7 @@ class Projector:
             output = io.BytesIO()
             sliced.export(output, format='wav')
             audio = output.getvalue()
-        # Deliberately share the legacy audio persistence and partial-overlap
-        # policy; its stable chunk timestamps make replay an overwrite.
+        # Shared legacy full/partial policy; stable keys make replay idempotent and transient failures retry.
         from utils.sync.merge_audio import store_intake_audio
 
         store_intake_audio(
@@ -1455,6 +1454,7 @@ class Projector:
             receipt['incoming_segment_count'],
             True,
             canonical,
+            retry_on=projection_exception_transient,
         )
         from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 

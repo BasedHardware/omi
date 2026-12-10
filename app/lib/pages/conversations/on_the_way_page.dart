@@ -93,12 +93,11 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final processing = context.watch<ConversationProvider?>()?.processingConversations ?? const [];
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
-        final localeName = OmiDateFormat.of(context).localeName;
         final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
         final work = _PendingWork.collect(p, processing, store.pending, l,
             nowSeconds: nowSeconds,
             uploadOff: uploadOff,
-            heldStatus: (capturedAt) => heldRecordingStatus(l, localeName, capturedAt, now));
+            heldStatus: (capturedAt) => heldRecordingStatus(l, capturedAt, now));
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
@@ -167,8 +166,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 const SizedBox(height: OmiSpacing.lg),
               ],
               // Audio kept on this phone, and audio waiting in the cloud: where it is and what the
-              // reader can do (SCA-6157 C). Held cloud audio processes free after the minutes renew
-              // (contract v5).
+              // reader can do (SCA-6157 C).
               const HeldAudioSection(padding: EdgeInsets.only(bottom: OmiSpacing.lg)),
               // A server that does not describe its held audio yet: the uploads still say what
               // happens to them, with the way out.
@@ -176,9 +174,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
-                    title: l.onTheWayCloudHeldTitle,
-                    subtitle:
-                        l.onTheWayCloudHeldSubtitle(heldFreeDateLabel(dates.localeName, heldFreeProcessingDate(now))),
+                    title: l.heldAudioWaitingTitle,
+                    subtitle: l.heldAudioKeptNotice,
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),
@@ -298,7 +295,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
 class _PendingWork {
   _PendingWork(this.dated, this.undated);
 
-  /// The latest date by which allowance-held uploads will process, or 0 when none is held.
+  /// The latest hold timestamp reported by the upload receipts, or 0 when none is held.
   int get allowanceHeldUntil =>
       [...dated, ...undated].fold(0, (latest, item) => math.max(latest, item.allowanceHeldUntil));
 
@@ -349,7 +346,7 @@ class _PendingWork {
         item = heldUntil > nowSeconds
             ? _PendingItem.block(block,
                 start: start,
-                label: heldStart == null ? l.onTheWayCloudHeldTitle : heldStatus(heldStart),
+                label: heldStart == null ? l.heldAudioWaitingStatus : heldStatus(heldStart),
                 step: 2,
                 allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block,

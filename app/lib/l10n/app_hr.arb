@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Sigurnosne kopije spremljenih razgovora",
     "homeLockedTitle": "{count, plural, =1{1 snimka čeka} other{{count} snimaka čeka}}",
     "homeLockedSubtitle": "Sigurno spremljeno · otključaj za čitanje",
-    "homeLockedSubtitleNoPlans": "Sigurno spremljeno dok se ne obnovi tvoja kvota",
+    "homeLockedSubtitleNoPlans": "Sigurno sačuvane · nadogradi za obradu",
     "homeTakingLonger": "Traje dulje nego obično",
     "homeFinishingOpensWhenReady": "Otvorit će se čim bude spreman",
     "activityOnThisPhone": "Na ovom telefonu",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "Obrađuje se {processed}. {left} nije stalo u minute ovog mjeseca.",
     "heldProcessNoMinutes": "Nema više minuta za ovaj mjesec",
     "heldProcessNothingWaiting": "Ništa ne čeka obradu",
-    "onTheWayCloudHeldTitle": "Čeka se obnova tvojih minuta",
     "cloudHeldAudioStatus": "Besplatno se obrađuje nakon obnove tvojih minuta {date}",
-    "heldProcessesFreeAfter": "Besplatno se obrađuje nakon {date}",
     "heldConversationBody": "Besplatno se obrađuje nakon obnove tvojih minuta {date}. Obradi odmah uz minute ovog mjeseca ili nadogradi plan.",
     "onTheWayCloudHeldSubtitle": "Besplatno se obrađuje nakon {date} ili nadogradi plan za trenutačnu obradu",
     "onDeviceChargingOnly": "Preuzimaj samo tijekom punjenja",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10",
     "homeSampleConversationLine1": "Dobar dan, ovdje stomatološka ordinacija. Moramo pomaknuti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
-    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga."
+    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "heldAudioWaitingTitle": "Čeka obradu",
+    "heldAudioWaitingStatus": "Čeka obradu",
+    "heldAudioKeptNotice": "Spremljeno na tvom telefonu. Na našim serverima se čuva 60 dana.",
+    "heldAudioUpgradeToProcess": "Nadogradi za trenutačnu obradu"
 }

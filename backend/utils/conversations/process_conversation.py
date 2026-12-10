@@ -104,7 +104,7 @@ from utils.conversations import admission as life_graph_admission, l1_admission,
 from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
-from utils.conversations.minimum_derived import is_server_minimum
+from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
 from utils.llm.output_language import normalize_language, resolve_output_language
 from utils.conversations.deterministic_minimum import (
     build_deterministic_minimum_structured,
@@ -1193,7 +1193,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if is_server_minimum(conversation):
+    if skip_goal_call(conversation):
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -1298,7 +1298,7 @@ def extract_memories(
 
     Finalization workers and legacy async callers share this admission boundary.
     """
-    if is_server_minimum(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
+    if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
     # The deployment-wide capability fence is mandatory even when this
     # account's non-compatibility writer delegates formation to the sweep.
@@ -3392,7 +3392,7 @@ def _process_conversation_steps(
 
     def derived_effects_steps() -> Steps[None]:
         assigned_folder_id = None
-        if not discarded and not is_reprocess and not conversation.folder_id and not is_server_minimum(conversation):
+        if not discarded and not is_reprocess and not conversation.folder_id and not no_side_calls(conversation):
             try:
                 user_folders = folders_db.get_folders(uid)
                 if not user_folders:

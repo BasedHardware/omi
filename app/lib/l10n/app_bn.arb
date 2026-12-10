@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "সংরক্ষিত কথোপকথনের ব্যাকআপ কপি",
     "homeLockedTitle": "{count, plural, =1{1টি রেকর্ডিং অপেক্ষমাণ} other{{count}টি রেকর্ডিং অপেক্ষমাণ}}",
     "homeLockedSubtitle": "নিরাপদে সংরক্ষিত · পড়তে আনলক করুন",
-    "homeLockedSubtitleNoPlans": "আপনার সীমা রিসেট হওয়া পর্যন্ত নিরাপদে সংরক্ষিত",
+    "homeLockedSubtitleNoPlans": "নিরাপদে সংরক্ষিত · প্রক্রিয়া করতে আপগ্রেড করুন",
     "homeTakingLonger": "সাধারণের চেয়ে বেশি সময় নিচ্ছে",
     "homeFinishingOpensWhenReady": "প্রস্তুত হওয়ামাত্রই খুলে যাবে",
     "activityOnThisPhone": "এই ফোনে",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "{processed} প্রসেস হচ্ছে। এই মাসের মিনিটে {left} করা যাবে না।",
     "heldProcessNoMinutes": "এই মাসে আর কোনো মিনিট বাকি নেই",
     "heldProcessNothingWaiting": "প্রসেস করার জন্য কিছু অপেক্ষায় নেই",
-    "onTheWayCloudHeldTitle": "আপনার মিনিট রিনিউ হওয়ার অপেক্ষায়",
     "cloudHeldAudioStatus": "{date}-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে",
-    "heldProcessesFreeAfter": "{date}-এর পরে বিনামূল্যে প্রসেস হবে",
     "heldConversationBody": "{date}-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে। এই মাসের মিনিট ব্যবহার করে এখনই প্রসেস করুন, অথবা আপগ্রেড করুন।",
     "onTheWayCloudHeldSubtitle": "{date}-এর পরে বিনামূল্যে প্রসেস হবে, অথবা এখনই প্রসেস করতে আপগ্রেড করুন",
     "onDeviceChargingOnly": "শুধু চার্জ দেওয়ার সময় ডাউনলোড করুন",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "শুক্রবার ১০টা নিশ্চিত করতে বুধবারের মধ্যে ডেন্টাল অফিসে ফোন করুন",
     "homeSampleConversationLine1": "হ্যালো, ডেন্টাল অফিস থেকে বলছি। আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে।",
     "homeSampleConversationLine2": "শুক্রবার হতে পারে। আমি দেখে আপনাকে ফোন করছি।",
-    "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।"
+    "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।",
+    "heldAudioWaitingTitle": "প্রসেস হওয়ার অপেক্ষায়",
+    "heldAudioWaitingStatus": "প্রসেস হওয়ার অপেক্ষায়",
+    "heldAudioKeptNotice": "আপনার ফোনে সংরক্ষিত। আমাদের সার্ভার এটিকে ৬০ দিন রাখে।",
+    "heldAudioUpgradeToProcess": "এখনই প্রসেস করতে আপগ্রেড করুন"
 }

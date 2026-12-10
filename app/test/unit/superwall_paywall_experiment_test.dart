@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -46,37 +49,91 @@ void main() {
     expect(_eligible(platformSupported: false), isFalse, reason: 'no Superwall key for this platform');
   });
 
-  test('an enrolled account gets its hashed arm', () async {
+  test('an account the cached flag enrolls gets its hashed arm after one fresh read', () async {
     final identity = ValueNotifier<String?>('uid-a');
-    final arm = await SuperwallPaywallExperiment.arm('uid-a', readFresh: (_) async => true, identity: identity);
-    expect(arm, SuperwallPaywallExperiment.armFor('uid-a'));
-  });
-
-  test('a rule that says no, a failed read or another identity enrolls nobody', () async {
-    final identity = ValueNotifier<String?>('uid-a');
-    expect(await SuperwallPaywallExperiment.arm('uid-a', readFresh: (_) async => false, identity: identity), isNull);
-    expect(
-      await SuperwallPaywallExperiment.arm('uid-a',
-          readFresh: (_) async => throw StateError('offline'), identity: identity),
-      isNull,
-    );
-    // The identity moved to another account while the read ran.
-    expect(
-      await SuperwallPaywallExperiment.arm('uid-a', readFresh: (_) async {
-        identity.value = 'uid-b';
-        return true;
-      }, identity: identity),
-      isNull,
-    );
-  });
-
-  test('the read asks the experiment key', () async {
     final asked = <String>[];
-    await SuperwallPaywallExperiment.arm('uid-a', readFresh: (key) async {
-      asked.add(key);
+    final arm = await SuperwallPaywallExperiment.arm('uid-a', readCached: (key) {
+      asked.add('cached:$key');
       return true;
-    }, identity: ValueNotifier<String?>('uid-a'));
-    expect(asked, ['onboarding-superwall-paywall']);
+    }, readFresh: (key) async {
+      asked.add('fresh:$key');
+      return true;
+    }, identity: identity);
+    expect(arm, SuperwallPaywallExperiment.armFor('uid-a'));
+    expect(asked, ['cached:onboarding-superwall-paywall', 'fresh:onboarding-superwall-paywall']);
+  });
+
+  test('an account the cache leaves out gets today\'s paywall at once, with no request', () async {
+    var fresh = 0;
+    final arm = await SuperwallPaywallExperiment.arm('uid-a',
+        readCached: (_) => false,
+        readFresh: (_) async {
+          fresh++;
+          return true;
+        },
+        identity: ValueNotifier<String?>('uid-a'));
+    expect(arm, isNull);
+    expect(fresh, 0, reason: 'unenrolled readers must not wait on /v1/flags');
+  });
+
+  test('an identity that has not settled on the account is not waited for', () async {
+    var asked = 0;
+    final arm = await SuperwallPaywallExperiment.arm('uid-a', readCached: (_) {
+      asked++;
+      return true;
+    }, readFresh: (_) async {
+      asked++;
+      return true;
+    }, identity: ValueNotifier<String?>(null));
+    expect(arm, isNull);
+    expect(asked, 0);
+  });
+
+  test('a rule turned off since the cache filled, a failed or slow read, or another identity enrolls nobody', () async {
+    final identity = ValueNotifier<String?>('uid-a');
+    Future<String?> arm(Future<bool> Function(String key) readFresh) =>
+        SuperwallPaywallExperiment.arm('uid-a', readCached: (_) => true, readFresh: readFresh, identity: identity);
+    expect(await arm((_) async => false), isNull);
+    expect(await arm((_) async => throw StateError('offline')), isNull);
+    expect(
+        await arm((_) async {
+          identity.value = 'uid-b';
+          return true;
+        }),
+        isNull);
+  });
+
+  test('the fresh read is capped at the read timeout', () {
+    fakeAsync((async) {
+      String? result = 'unset';
+      SuperwallPaywallExperiment.arm('uid-a',
+              readCached: (_) => true,
+              readFresh: (_) => Completer<bool>().future,
+              identity: ValueNotifier<String?>('uid-a'))
+          .then((value) => result = value);
+      async.elapse(SuperwallPaywallExperiment.readTimeout - const Duration(milliseconds: 1));
+      expect(result, 'unset');
+      async.elapse(const Duration(milliseconds: 2));
+      expect(result, isNull);
+    });
+  });
+
+  test('warming fills the cache once per account, after its identity settles', () async {
+    SuperwallPaywallExperiment.resetWarmForTesting();
+    final identity = ValueNotifier<String?>(null);
+    var reloads = 0;
+    Future<void> reload() async => reloads++;
+    SuperwallPaywallExperiment.warm('uid-a', reload: reload, identity: identity);
+    expect(reloads, 0, reason: 'a read under the anonymous id would answer for someone else');
+    identity.value = 'uid-a';
+    await Future<void>.delayed(Duration.zero);
+    expect(reloads, 1);
+    SuperwallPaywallExperiment.warm('uid-a', reload: reload, identity: identity);
+    identity.value = 'uid-b';
+    identity.value = 'uid-a';
+    await Future<void>.delayed(Duration.zero);
+    expect(reloads, 1);
+    SuperwallPaywallExperiment.resetWarmForTesting();
   });
 
   test('exposure is recorded under the experiment key with the arm', () {
