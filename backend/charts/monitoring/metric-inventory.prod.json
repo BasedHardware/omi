@@ -2464,7 +2464,10 @@
   },
   "admission_holds": {
     "omi-sync-intake-fragmented": "Paused live 2026-10-13: each evaluation pages 30m of raw Cloud Logging lines (thousands per window), timed out with context deadline exceeded, dropped ticks and loaded Grafana into 502s. Re-admit only on a bounded signal: a log-based counter metric or the omi_sync_intake_total counter once backend-sync exports it.",
-    "omi-queue-oldest-ready": "memory_outbox (230k pending, no prod consumer), vector_repair_outbox and candidate_integration_outbox (3.3k failed, no retry worker) exceed the sampler cap, so sample_unknown=1 on every publisher; admit after their consumers and an ordered age sampler land."
+    "omi-queue-oldest-ready": "memory_outbox (230k pending, no prod consumer), vector_repair_outbox and candidate_integration_outbox (3.3k failed, no retry worker) exceed the sampler cap, so sample_unknown=1 on every publisher; admit after their consumers and an ordered age sampler land.",
+    "omi-pipeline-ledger-stuck": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)",
+    "omi-pipeline-ledger-sample-stale": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)",
+    "omi-pipeline-projection-drain-stall": "Retired while the projection pump is off by design (backend-projection-pump at 0 instances, BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=false). Its progress inputs, the log metrics omi_pipeline_owner_drain_advanced and omi_pipeline_owner_drain_claim_busy (batch-projection/log-metrics.json), were never created in prod, so the rule reduced to 'projection debt exists' and paged daily on 173 rows unchanged since 2026-11-14. Returns with the pump, after those two log metrics are created (SCA-7910, David Zhang 2026-12-09)."
   },
   "datasource_metrics": {
     "gmp-cloud-run": {

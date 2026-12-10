@@ -26033,7 +26033,8 @@
       "evaluated_good": "Synthetic recovery below the strict threshold; no held rows or no projection debt.",
       "unpause_criteria": "After #24731 projection drain work reaches production, require fresh projection-debt samples and complete delayed turn metrics continuously for 24h: either no pending projection debt, or claim_busy share <=0.5 and progress >=10 rows/s. The drain owner must approve a separate unpause change; missing or stale samples do not count as healthy.",
       "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.",
-      "page_review_by": "2026-12-08"
+      "page_review_by": "2026-12-08",
+      "retired": "Retired while the projection pump is off by design (backend-projection-pump at 0 instances, BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=false). Its progress inputs, the log metrics omi_pipeline_owner_drain_advanced and omi_pipeline_owner_drain_claim_busy (batch-projection/log-metrics.json), were never created in prod, so the rule reduced to 'projection debt exists' and paged daily on 173 rows unchanged since 2026-11-14. Returns with the pump, after those two log metrics are created (SCA-7910, David Zhang 2026-12-09)."
     },
     "labels": {
       "alert_identity": "omi-pipeline-projection-drain-stall",
@@ -26045,7 +26046,7 @@
       "audience": "human",
       "owner": "omi-pipeline"
     },
-    "isPaused": false,
+    "isPaused": true,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -26959,7 +26960,7 @@
             {
               "evaluator": {
                 "params": [
-                  6000
+                  20000
                 ],
                 "type": "gt"
               },
@@ -27002,7 +27003,7 @@
       "scope": "Cloud Tasks enrichment queue, project based-hardware; native Cloud Monitoring gauge, not an exported DELTA.",
       "verification": "Run the exact query in this rule on its declared datasource and compare sample freshness and the replay coverage in the runbook.",
       "safe_next_action": "Inspect dispatch health, worker responses and drain rate before changing capacity. Repair errors or scheduling limits and retain queued tasks.",
-      "threshold": ">6000 tasks for 15m using the 5m maximum. Retained Nov1 max 1216, Nov2 max 5261, Nov3 max 22552; 6000 clears both reference-day maxima.",
+      "threshold": ">20000 tasks for 15m using the 5m maximum (SCA-7910, David Zhang 2026-12-09). Since 2026-12-03 the queue runs at its 25 tasks/s dispatch cap with 8,500-13,500 queued (about 9 minutes of work), so 6000 paged continuously. Replay of 20000 on GMP 2026-12-02 to 12-09: no fire; the 2026-11-03/04 incident (22,552 and 23,817) still fires. Saturation below 20000 belongs to a ticket-tier rule (SCA-6639).",
       "runbook": "backend/charts/monitoring/critical-failures.md"
     },
     "labels": {
@@ -31168,7 +31169,8 @@
       "verification": "Run the operator explain read for one affected conversation, then the stage runbook. A missing sample is covered by the sample-stale rule, not a healthy zero.",
       "safe_next_action": "Redrive or settle the row through the stage runbook. This alert authorizes no runtime change.",
       "runbook": "backend/charts/monitoring/batch-projection/pipeline-alerts.md",
-      "threshold": "$A > 0 for 10m"
+      "threshold": "$A > 0 for 10m",
+      "retired": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)"
     },
     "labels": {
       "alert_identity": "omi-pipeline-ledger-stuck",
@@ -31180,7 +31182,7 @@
       "audience": "human",
       "owner": "pipeline-driver"
     },
-    "isPaused": false,
+    "isPaused": true,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
@@ -31270,7 +31272,8 @@
       "verification": "Check the operator census route and its service-OIDC audience/invoker configuration. Do not read a stale gauge as zero.",
       "safe_next_action": "Restore the census read; the gate fails closed while the sample is stale.",
       "runbook": "backend/charts/monitoring/batch-projection/pipeline-alerts.md",
-      "threshold": "$A >= 900 for 5m"
+      "threshold": "$A >= 900 for 5m",
+      "retired": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)"
     },
     "labels": {
       "alert_identity": "omi-pipeline-ledger-sample-stale",
@@ -31282,7 +31285,7 @@
       "audience": "human",
       "owner": "pipeline-driver"
     },
-    "isPaused": false,
+    "isPaused": true,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
