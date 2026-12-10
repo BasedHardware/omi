@@ -767,7 +767,7 @@ def test_first_year_arm_switch_charges_the_previewed_amount_with_the_coupon_once
     mocks.schedule_create.assert_not_called()
 
 
-@pytest.mark.parametrize("arm", [None, "full_price", "holdout"])
+@pytest.mark.parametrize("arm", [None, "control", "holdout"])
 def test_only_the_first_year_arm_can_ask_for_the_coupon(payment_router, arm):
     router = payment_router
     _ys_stored(router)
@@ -849,15 +849,15 @@ def test_the_holdout_cannot_switch_now_but_keeps_the_scheduled_plan_change(payme
     assert result["schedule_id"] == "sub_sched_new"
 
 
-def test_the_full_price_arm_switches_at_full_price_and_is_labelled(payment_router):
+def test_the_control_arm_switches_at_full_price_and_is_labelled(payment_router):
     router = payment_router
     _ys_stored(router)
     with _ys_patches(router, _ys_stripe_sub(), {"return_value": _fy_switched()}) as mocks, ExitStack() as s:
-        coupon = _fy_patches(router, s, "full_price")
+        coupon = _fy_patches(router, s, "control")
         router.upgrade_subscription_endpoint(_ys_request(router), uid="u1")
 
     coupon.assert_not_called()
     kwargs = mocks.modify.call_args.kwargs
     assert "discounts" not in kwargs and "discounts" not in mocks.preview.call_args.kwargs
-    assert kwargs["metadata"]["omi_yearly_switch_arm"] == "full_price"
+    assert kwargs["metadata"]["omi_yearly_switch_arm"] == "control"
     assert kwargs["idempotency_key"] == f"omi-yearly-switch-sub_monthly-{_YS_PRORATION}"

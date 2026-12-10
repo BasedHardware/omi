@@ -43264,7 +43264,7 @@
                 "type": "null"
               }
             ],
-            "description": "yearly-switch-price-test arm (full_price, first_year_199, holdout) of an eligible reader it enrolls.",
+            "description": "yearly-switch-price-test arm (control, first_year_199, holdout) of an eligible reader it enrolls.",
             "title": "Experiment Arm"
           },
           "first_billing_period": {

@@ -4,14 +4,14 @@
     {
       "file": "001-mobile-ios-arm-a-full-price-entry-points.png",
       "platform": "mobile-ios",
-      "description": "Arm A (full_price): the Home row, the Settings row and the Plans & Billing row for an Omi Pro monthly payer, unchanged from today (\"Save US$89.97 a year\"), light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
+      "description": "Arm A (control): the Home row, the Settings row and the Plans & Billing row for an Omi Pro monthly payer, unchanged from today (\"Save US$89.97 a year\"), light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "002-mobile-ios-arm-a-full-price-confirm-sheet.png",
       "platform": "mobile-ios",
-      "description": "Arm A (full_price): the switch confirm sheet, unchanged from today (plan at US$269.91 a year, due today US$249.92 for a payer 10 days into the month, renews Dec 9, 2027), light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
+      "description": "Arm A (control): the switch confirm sheet, unchanged from today (plan at US$269.91 a year, due today US$249.92 for a payer 10 days into the month, renews Dec 9, 2027), light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture); section captions are part of the render page only.",
       "captured_by": "agent",
       "source": "visual-audit"
     },

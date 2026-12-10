@@ -186,9 +186,9 @@ def test_not_enrolled_gets_todays_offer(monkeypatch, stored):
     assert body.eligible and body.experiment_arm is None and body.first_year_amount is None and not first_year
 
 
-def test_full_price_arm_gets_todays_offer_labelled(monkeypatch, stored):
-    body, first_year = _endpoint(monkeypatch, 'full_price', True)
-    assert body.eligible and body.experiment_arm == 'full_price' and body.first_year_amount is None
+def test_control_arm_gets_todays_offer_labelled(monkeypatch, stored):
+    body, first_year = _endpoint(monkeypatch, 'control', True)
+    assert body.eligible and body.experiment_arm == 'control' and body.first_year_amount is None
     assert not first_year
 
 
@@ -208,7 +208,7 @@ def test_holdout_gets_no_offer_on_any_build_and_learns_its_arm(monkeypatch, stor
     assert body.savings_amount is None and body.price_id is None
 
 
-@pytest.mark.parametrize('arm', ['full_price', 'first_year_199', 'holdout'])
+@pytest.mark.parametrize('arm', ['control', 'first_year_199', 'holdout'])
 def test_an_ineligible_reader_is_not_reported_in_any_arm(monkeypatch, stored, arm):
     body, _ = _endpoint(monkeypatch, arm, True, eligible=False)
     assert (body.eligible, body.reason, body.experiment_arm) == (False, 'status', None)

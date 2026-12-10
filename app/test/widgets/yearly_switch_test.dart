@@ -855,12 +855,12 @@ void main() {
       expect(backend.firstYearOffers, [true, false]);
     });
 
-    testWidgets('full_price: today\'s rows and sheet, a plain switch and the exposure', (tester) async {
-      final backend = _Backend(offer: _offer(experimentArm: 'full_price'));
+    testWidgets('control: today\'s rows and sheet, a plain switch and the exposure', (tester) async {
+      final backend = _Backend(offer: _offer(experimentArm: 'control'));
       await _pump(tester, YearlySwitchPlansRow(load: backend.load, apply: backend.apply));
       final l10n = _l10n(tester);
       expect(find.text(l10n.yearlySwitchRowSavings('US\$89.97')), findsOneWidget);
-      expect(exposures, [(arm, 'full_price')]);
+      expect(exposures, [(arm, 'control')]);
 
       await tester.tap(find.byKey(const Key('yearly_switch_plans_row')));
       await tester.pumpAndSettle();
@@ -1009,8 +1009,8 @@ void main() {
       await captureRenderFrame(tester, '$name-confirm-sheet');
     }
 
-    testWidgets('A full_price', (tester) async {
-      await render(tester, 'test4-a-full-price', _offer(experimentArm: 'full_price'), 24992);
+    testWidgets('A control', (tester) async {
+      await render(tester, 'test4-a-full-price', _offer(experimentArm: 'control'), 24992);
     });
 
     testWidgets('B first_year_199', (tester) async {

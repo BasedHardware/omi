@@ -4,7 +4,7 @@ The switch offer (``utils.yearly_switch``) is shown to eligible monthly payers i
 under ``mobile-yearly-switch-prompt``, on Home and in Settings. This test changes what an enrolled
 monthly payer is offered, in all three places at once:
 
-- ``full_price``: today's offer, Omi Pro yearly at the catalog price.
+- ``control``: today's offer, Omi Pro yearly at the catalog price (the PostHog experiment's baseline).
 - ``first_year_199``: the first year for US$199 (coupon ``COUPON_ID``, a one-time amount off the yearly
   invoice), then the catalog price. Only an app that can say so asks for it (``first_year_offer``);
   an older app gets the full-price offer.
@@ -39,10 +39,10 @@ TEST_FLAG_KEY = 'yearly-switch-price-test'
 # Salt for the arm hash, distinct from the rollout hash (``omi_flags`` buckets on ``TEST_FLAG_KEY``).
 ARM_HASH_KEY = 'yearly-switch-price-test-arm'
 
-FULL_PRICE = 'full_price'
+CONTROL = 'control'
 FIRST_YEAR = 'first_year_199'
 HOLDOUT = 'holdout'
-ARMS = (FULL_PRICE, FIRST_YEAR, HOLDOUT)
+ARMS = (CONTROL, FIRST_YEAR, HOLDOUT)
 
 # Live Stripe coupon made for this test only, so its redemptions are told apart from the new-owner offer's.
 COUPON_ID = 'omi-yearly-switch-first-year-199'

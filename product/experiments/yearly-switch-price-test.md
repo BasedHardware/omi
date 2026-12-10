@@ -30,7 +30,8 @@ reported in an arm, so the three arms see the same readers.
 **Arms.** Equal thirds by `sha1("yearly-switch-price-test-arm.{uid}")`, independent of the rollout
 hash, so a rollout change never moves a reader. Each arm applies to all three entry points at once
 (Home row, Settings row, Plans & Billing row) and the confirm sheet.
-- `full_price` (A): today's offer, Omi Pro yearly at US$269.91.
+- `control` (A): today's offer, Omi Pro yearly at US$269.91. Named `control` so the PostHog
+  experiment (draft 708396) has its baseline.
 - `first_year_199` (B): headline "Yearly: US$16.58/mo for the first year" (per month, Nik 2026-12-09),
   then "Billed yearly: US$199.00 for the first year, then US$269.91 a year"; the confirm sheet adds
   "First year: US$16.58/mo, US$199.00 billed yearly" and "Renews <date> at US$269.91". The switch applies live Stripe
@@ -70,7 +71,7 @@ Stripe paid invoices net of refunds on subscriptions whose `metadata.uid` is the
 
 **Secondary / guardrails.** Switch rate per exposed subscriber; monthly cancellations; refunds and
 disputes on switch invoices; tenure split of `first_year_199` switchers (from `omi_monthly_paid_days`)
-against `full_price` switchers and against the exposed population, to see long-tenure payers who would
+against `control` switchers and against the exposed population, to see long-tenure payers who would
 have stayed monthly taking the discount.
 
 **Sample size.** About 366 per arm at 100% from today's 1,097, plus new monthly payers. With a 0.8%
@@ -79,7 +80,7 @@ two-sided); revenue per subscriber at 60-90 days reads only a large difference. 
 day 60 for the first enrolled.
 
 **Decision rule.** Keep `first_year_199` for everyone only if its day-90 revenue per exposed
-subscriber beats `full_price` by at least 5% relative and the long-tenure share of its switchers is not
+subscriber beats `control` by at least 5% relative and the long-tenure share of its switchers is not
 above the exposed population's; keep the prompt (A) only if A beats the holdout. Nik decides any ship.
 
 **Safety stop.** Set the rule inactive if refunds or disputes on switch invoices exceed 3% of

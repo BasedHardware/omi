@@ -33,7 +33,7 @@ class YearlySwitchResponse(BaseModel):
     )
     experiment_arm: Optional[str] = Field(
         default=None,
-        description='yearly-switch-price-test arm (full_price, first_year_199, holdout) of an eligible reader it enrolls.',
+        description='yearly-switch-price-test arm (control, first_year_199, holdout) of an eligible reader it enrolls.',
     )
 
 
