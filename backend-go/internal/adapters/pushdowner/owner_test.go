@@ -136,3 +136,23 @@ func TestCheckWriteHonoursTheLegalHoldGateLikePython(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCommittedRefusesInFlightLegalHoldGate(t *testing.T) {
+	t.Parallel()
+	b, s := bench(t)
+	uid := "inflight-gate"
+	if err := s.CheckWrite(t.Context(), uid, "c1"); err != nil {
+		t.Fatalf("pre-write CheckWrite() = %v, want nil", err)
+	}
+	deleted, err := s.CheckCommitted(t.Context(), uid, "c1")
+	if err != nil || deleted {
+		t.Fatalf("clear CheckCommitted() = (%v, %v), want (false, nil)", deleted, err)
+	}
+	// A legal-hold deletion gate starts while the upload is in flight, with the
+	// account deletion marker and conversation tombstone still absent.
+	put(t, b, gateCollection+"/"+uid, gate("running", "account_erase", testNow.Add(-time.Minute), nil))
+	deleted, err = s.CheckCommitted(t.Context(), uid, "c1")
+	if err != nil || !deleted {
+		t.Fatalf("in-flight gate CheckCommitted() = (%v, %v), want (true, nil)", deleted, err)
+	}
+}

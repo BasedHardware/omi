@@ -115,14 +115,12 @@ func (s Store) CheckWrite(ctx context.Context, uid, conversationID string) error
 }
 
 // CheckCommitted is the post-write re-check. It reports true when the conversation was
-// tombstoned during the upload, so the writer erases the exact generation it created, and
-// an error when the account began deletion or the authority cannot be read: either way no
-// receipt is issued.
+// tombstoned or a rival legal-hold deletion gate became active during the upload, so the
+// writer erases the exact generation it created, and an error when the account began
+// deletion or the authority cannot be read: either way no receipt is issued.
 func (s Store) CheckCommitted(ctx context.Context, uid, conversationID string) (bool, error) {
-	err := s.Docs.FencedRead(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
-		return tombstoned(tx, uid, conversationID)
-	})
-	if errors.Is(err, ErrConversationDeleted) {
+	err := s.CheckWrite(ctx, uid, conversationID)
+	if errors.Is(err, ErrConversationDeleted) || errors.Is(err, ErrDestructiveOperation) {
 		return true, nil
 	}
 	return false, err

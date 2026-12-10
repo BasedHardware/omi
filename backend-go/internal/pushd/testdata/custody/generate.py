@@ -4,7 +4,7 @@
 # It calls audio_custody_ack_frame, commit_pcm_window (with commit_capture stubbed to capture
 # its arguments), append_window_run, provenance and encrypt_audio_chunk with a fixed nonce.
 import os, sys, json, hashlib
-os.environ.setdefault('ENCRYPTION_SECRET', 'omi-test-secret-0123456789abcdefghijklmnop')
+os.environ['ENCRYPTION_SECRET'] = 'omi-test-secret-0123456789abcdefghijklmnop'
 os.environ['AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED'] = 'false'
 sys.path.insert(0, os.getcwd())
 out = {}
@@ -54,5 +54,4 @@ orig = enc.os.urandom
 enc.os.urandom = lambda n: bytes(range(n))
 out['audio_chunk'] = encryption.encrypt_audio_chunk(b'hello custody', 'uid-1').hex()
 enc.os.urandom = orig
-out['secret'] = os.environ['ENCRYPTION_SECRET']
 print(json.dumps(out, indent=1, sort_keys=True))
