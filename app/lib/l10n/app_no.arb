@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Ikke tilgjengelig på Android",
     "pageNotAvailableInApp": "Denne siden er ikke tilgjengelig i appen.",
     "shopOrderPlacedCheckEmail": "Bestillingen er sendt. Sjekk e-posten din for bekreftelsen.",
+    "prepaidCodeOnlyEntry": "Løs inn en forhåndsbetalt kode",
+    "prepaidCodeOnlyDiscountError": "Bare fullt forhåndsbetalte koder kan løses inn her.",
     "prepaidCodeEntry": "Har du en kode?",
     "prepaidCodeTitle": "Løs inn en kode",
     "prepaidCodeFieldHint": "Skriv inn koden din",

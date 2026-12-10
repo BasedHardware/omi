@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Android에서는 사용할 수 없음",
     "pageNotAvailableInApp": "이 페이지는 앱에서 볼 수 없습니다.",
     "shopOrderPlacedCheckEmail": "주문이 완료되었습니다. 확인 메일을 확인하세요.",
+    "prepaidCodeOnlyEntry": "선불 코드 사용하기",
+    "prepaidCodeOnlyDiscountError": "여기에서는 전액 선불 결제된 코드만 사용할 수 있습니다.",
     "prepaidCodeEntry": "코드가 있나요?",
     "prepaidCodeTitle": "코드 사용",
     "prepaidCodeFieldHint": "코드를 입력하세요",

@@ -15602,6 +15602,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Order placed. Check your email for the confirmation.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Redeem a prepaid code';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Only fully prepaid codes can be redeemed here.';
+
+  @override
   String get prepaidCodeEntry => 'Have a code?';
 
   @override

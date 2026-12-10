@@ -15618,6 +15618,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Objednávka byla odeslána. Potvrzení najdete v e-mailu.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Uplatnit předplacený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Zde lze uplatnit pouze plně předplacené kódy.';
+
+  @override
   String get prepaidCodeEntry => 'Máte kód?';
 
   @override

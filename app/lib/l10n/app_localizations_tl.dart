@@ -15744,6 +15744,12 @@ class AppLocalizationsTl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Naipadala na ang order. Tingnan ang email mo para sa kumpirmasyon.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Gumamit ng prepaid code';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Mga code na bayad na nang buo lang ang maaaring gamitin dito.';
+
+  @override
   String get prepaidCodeEntry => 'May code ka?';
 
   @override

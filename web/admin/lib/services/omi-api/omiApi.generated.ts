@@ -3463,6 +3463,7 @@ export interface IntegrationNotificationResponse {
 
 export interface IntegrationResponse {
   app_key: string;
+  available?: boolean | null;
   connected: boolean;
   read_selection_configured?: boolean | null;
 }
