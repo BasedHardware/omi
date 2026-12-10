@@ -1,28 +1,53 @@
 # Experiments registry
 
-Every running or planned test, ours and the Superwall agency's, in one table. Each test is assigned in
-exactly one place, keeps a control group, and is judged in PostHog on paid subscribers and revenue
-per exposed account. A test that is not in this table does not enroll anyone. Prices, paywall terms
-and traffic splits are Nik's call: every arm is shown to him as a rendered screen before its rule
-leaves 0%.
+Every running or planned test, ours and the Superwall agency's, in one table. A test that is not in
+this table enrolls nobody.
+
+## Shared rules
+
+- Each test is assigned in exactly one place and keeps a control group.
+- Judged in PostHog on paid subscribers and Stripe revenue per exposed account.
+- Prices, paywall terms and traffic splits are Nik's call. Every arm is shown to him as a rendered
+  screen, and its rule stays absent or at 0% until he says yes.
+- Every new arm shows a yearly price per month first (for example "US$16.58/mo, US$199 billed
+  yearly"). Nik, Dec 9 2026.
+- The baseline arm reports `control` in its exposure, so PostHog compares every arm against it.
 
 ## Tests
 
-| # | Key | Surface | Platform | Audience | Arms | Assigned in | Mutual exclusions | Owner | Primary metric; guardrails | n per arm (flow/day) | Start; read | Status |
+| Test | Key | Surface | Audience | Arms | Assigned in | Exclusions | Owner | Primary; guardrails | n per arm; flow | Start; read | PostHog | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| #27897 | `paywall-decline-offer` | sheet after a reader leaves the yearly trial checkout | iOS, Android Stripe builds | free, trial-eligible, never billed, USD | `control` monthly 7-day trial / `long_trial` yearly 30-day trial / `first_year_199` first year US$199 | Omi flag store (server, uid hash) | not in `onboarding-superwall-paywall` (either arm); waits for test 1 | Goal: Conversion | Stripe revenue per exposed account at day 45; trial starts, churn, cancellations | 300 (about 50/day at full flow) | after tests 1 and #27899 read, about Jan 20; revenue read about Mar 24 | built, PR open, rule absent |
-| #27899 | `onboarding-superwall-paywall` | onboarding paywall | iOS | free, trial-eligible Stripe buyers | `control` today's paywall / `superwall` Superwall paywall | Omi flag store (enrolment %) + phone 50/50 hash | excludes tests 1, 3 and #27897 | Goal: Conversion | Stripe revenue per exposed account at day 14; trial starts, yearly share, Superwall fallback, cancellations | 780 (80/day enrolled at 50% of iOS) | Nik's OK of the screens + store build, earliest Dec 17; trial read Jan 6, revenue read Jan 20 | built, PR open, rule absent; Nik has not OK'd |
-| agency | inside `superwall` arm | Superwall paywall screens | iOS | the `superwall` arm only | one challenger screen at a time against the current Superwall screen | Superwall campaign 124046 | none outside the arm; never a second arm of #27899 | Superwall agency | trial starts in Superwall; Omi reads it as a breakdown of the `superwall` arm | 780 (about 20/day each at 40/day) | after #27899 starts; about 39 days per challenger | slot reserved |
-| 1 | TBD | onboarding paywall terms: trial only on yearly | iOS, Android | readers not in #27899 | control (trial on both plans) / trial on yearly only | Omi flag store (server, uid hash) | not in #27899; independent of test 3 | test 1 builder | paid subscribers per exposed account at day 14; trial starts, yearly share | 780 (about 87/day) | earliest Dec 17; trial read Dec 26, paid read Jan 9 | building |
-| 3 | TBD (extends `onboarding-trial-paywall-after-connect`) | onboarding paywall placement | iOS, Android | readers not in #27899 | control (paywall at sign-up) / after pairing / at sign-up and at the end | Omi flag store (server, uid hash) | not in #27899; independent of test 1 | test 3 builder | paid subscribers per enrolled account at day 14 (exposure at enrolment, because an arm moves the paywall); trial starts | 780 (about 58/day) | earliest Dec 17; trial read Dec 31, paid read Jan 14 | building |
-| 4 | TBD | monthly to yearly offer (the yearly switch prompt) | iOS, Android | active Stripe monthly payers (about 2,040) | control (today's prompt, full price) / first year US$199 | Omi flag store (server, uid hash) | owns `mobile-yearly-switch-prompt` while it runs | test 4 builder | yearly switches per exposed payer at day 30; revenue at day 30, refunds, churn | 780 (whole base at once, about 1,020) | earliest Dec 17; read Jan 16 if the base sees the offer in week 1 | building |
-| 5 | TBD | cancel-flow offers | iOS, Android | accounts that start a cancel flow | control (today: 50% off 3 months, monthly payers) / new offer set | Omi flag store (server, uid hash) | independent of test 4 (check balance by test-4 arm) | cancel-flow builder | plans kept at day 30; revenue at day 60, refunds | 780 (about 21/day) | earliest Dec 17; save read Jan 23, revenue read Feb 22 | building |
+| 1 | `paywall-trial-yearly-only` | onboarding trial paywall terms | onboarding population (below), iOS + Android | `control` trial on both plans / `yearly_only` | Omi flag store, server, 50/50 | not in #27899 or #27897; independent of test 3; test 5 must not offer `yearly_only` accounts the switch to monthly | tests 1/3 builder (#27917) | revenue per exposed reader, day 14; cancellations, churn, refunds | 1,500; 127/arm/day at 100% | Dec 17 if the build and Nik's yes are in; enrolment ends Dec 29; read Jan 12 | 708394 | built, PR open, no rule |
+| 3 | `onboarding-trial-paywall-after-connect` | onboarding paywall placement | onboarding population, iOS + Android | `control` at sign-up / `after_connect` / `both` | Omi flag store, server, thirds | not in #27899; independent of test 1 | tests 1/3 builder (#27917) | revenue per enrolled account, day 21 (exposure at enrolment, an arm moves the paywall); trial starts | 2,100; 85/arm/day at 100% | Dec 17 if ready; enrolment ends Jan 11; read Feb 1 | 708395 | built, PR open, no rule |
+| 4 | `yearly-switch-price-test` | monthly to yearly switch offer (Home, Settings, Plans & Billing) | eligible Stripe monthly payers: 1,097 today, plus new ones | `control` today's offer / `first_year_199` / `holdout` no offer | Omi flag store, server, thirds | owns `mobile-yearly-switch-prompt` while it runs; report test 5 by test 4 arm | test 4 builder (#27909) | revenue per exposed payer, day 60 and 90; switch rate day 30; churn, refunds | about 366 at once | Dec 17 if ready; switch read Jan 16; revenue read Feb 15 and Mar 17 | 708396 | built, PR open, no rule |
+| 5 | `cancel-offer` (proposed) | cancel flow, set C: "too expensive" gets the first year at US$199 shown per month, other reasons get free time | trial and paid-yearly cancellers (paid monthly keep today's 50% for 3 months) | `control` today's screen / `offer`, half of each group | Omi flag store, server, 50/50 per group | independent of test 4 | cancel-flow builder | revenue per exposed account, day 30; plans kept, refunds | 780; about 18/arm/day | about Dec 22 (being built); enrolment ends about Feb 2; read about Mar 4 | 708397 | building |
+| #27897 | `paywall-decline-offer` | sheet after a reader leaves the yearly trial checkout | free, trial-eligible, USD, Stripe build | `control` monthly 7-day trial / `long_trial` yearly 30-day trial / `first_year_199` | Omi flag store, server, thirds | not in #27899; starts only after test 1 reads, because test 1's `yearly_only` removes its control | Goal: Conversion | revenue per exposed account, day 45; trial starts, churn | 300; about 17/arm/day | not started, needs Nik's yes; not before Jan 12 | 708246 | built, PR open, no rule |
+| #27899 | `onboarding-superwall-paywall` | onboarding paywall drawn by Superwall | iOS share of the onboarding population, size Nik's call | `control` today's paywall / `superwall` | Omi flag store enrolment + phone 50/50 hash | its accounts (both arms) leave tests 1, 3 and #27897 | Goal: Conversion | revenue per exposed account, day 14; trial starts, Superwall fallback | 780; at 50% of iOS about 39/arm/day | not started, needs Nik's yes | 708247 | built, no rule |
+| agency | inside the `superwall` arm | Superwall paywall screens | the `superwall` arm only | one challenger screen at a time vs the current Superwall screen | Superwall campaign 124046 | never a second arm of #27899 | Superwall agency | trial starts in Superwall; read as a breakdown of the `superwall` arm | 780; about 20/day each | after #27899 starts | none (inside 708247) | slot reserved |
 
-Flow per day is measured, not assumed: distinct new accounts that opened the onboarding paywall,
-PostHog, Dec 2-9 2026: iOS 159, Android 96. Counting device owners only, as the Dec 9 brief did
-(iOS 77, Android 34), every onboarding read takes about 2.2 times as long. Cancel flows: 42 accounts
-a day (Nov 25-Dec 9). Monthly payers: Stripe active subscriptions, Dec 9. 780 per arm detects a
-7-point change in trial starts.
+Tests 1 and 3 are split independently, so one account can be in both. They take everyone in the
+onboarding population from day one, because #27899 and #27897 have no start date. If #27899 starts at
+50% of iOS, tests 1 and 3 lose about 78 accounts a day (30%) and their dates move about 40% later.
+
+Dates assume the store builds carrying #27917 and #27909 are live on Dec 17. Christmas brings more new
+owners, so reads may come earlier.
+
+## Where the numbers come from
+
+- Onboarding population: new accounts whose first `Paywall Opened` with `source = onboarding` fell
+  in Nov 26-Dec 9 2026 and that had no `Billing Subscription Started` before it. That is 255 a day
+  (iOS 157, Android 97, iPad 2). Every Android build buys through Stripe (`ANDROID_BILLING=stripe`),
+  so all of Android counts. Counting only device owners (iOS 77, Android 34) would stretch every read
+  about 2.3 times.
+- Pitfall: in HogQL a left join returns 1970-01-01 for a missing row, not null. A
+  `bt is null or bt >= first_open` test therefore counts every never-billed account as billed. That
+  is how one draft got about 80 a day.
+- Per-arm targets: test 1, 1,500 for revenue per viewer (780 detects a 7-point change in trial
+  starts); test 3, 2,100 for paid subscribers per entrant, because only the order changes; #27897,
+  300 to 350; test 5, 780 detects a 7-point change in plans kept.
+- Test 4: Stripe live, Dec 9: 1,341 on the monthly price, 1,097 can switch today.
+- Test 5: Stripe cancel requests, Nov 26-Dec 9, all channels: yearly trial 288, monthly trial 142,
+  paid yearly 89 in 14 days, so about 37 a day.
 
 ## PostHog experiment per test
 
@@ -39,15 +64,9 @@ Assignment stays where the table says. PostHog holds only the results view:
   serve.
 - Launching the experiment in PostHog only starts the results clock. Enrolment is the store rule.
 
-| Test | PostHog experiment | Flag row |
-|---|---|---|
-| `paywall-decline-offer` | 708246 (draft) | 1209481, inactive, 0% |
-| `onboarding-superwall-paywall` | 708247 (draft) | 1209482, inactive, 0% |
-
-Primary metric in both: Stripe revenue per exposed account, from the synced `stripestripe_invoice`
-table joined to the person by email (`amount_paid`, cents). Secondary metrics and guardrails are
-PostHog events (`Billing Subscription Started`, `Billing Subscription Churned`,
-`Billing Subscription Cancellation Scheduled`, and each test's own events).
+All six drafts (708394-708397, 708246, 708247) use Stripe revenue per exposed account as the primary
+metric: the synced `stripestripe_invoice` table joined to the person by email (`amount_paid`, cents).
+Secondary metrics and guardrails are PostHog events.
 
 ## Sampling
 
@@ -58,7 +77,8 @@ keep-list function). An experiment's exposure and outcome events must be kept in
 - Names containing onboard, paywall, subscri, purchase, checkout, trial, plan, pricing, upgrade,
   signup, sign up, sign in, login or experiment pass.
 - Anything else must be listed in the keep-list `events` with a reader, an estimate and
-  `purpose: product`. `Retention Offer Shown` and `Retention Offer Accepted` are listed for test 5.
+  `purpose: product`. `Retention Offer Shown` and `Retention Offer Accepted` are listed for the cancel
+  flow.
 
 Check a new event before enrolment:
 `python3 -c "import sys,json; sys.path.insert(0,'scripts'); import check_posthog_config as c; print(c.effective(json.load(open('contracts/analytics/posthog.json')), '<Event Name>')[0])"`

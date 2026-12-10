@@ -70,11 +70,13 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
 
 
 def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
+    # A `readout` experiment is assigned here; its PostHog row only holds the Experiment results view.
+    if ((registry.get(key) or {}).get('posthog') or {}).get('role') == 'readout':
+        return registry[key]
     entry = registry.get(key)
     if entry is None:
         raise FlagCliError(f'{key}: not a kind: posthog flag in config/feature-flags.yaml')
-    # A `readout` experiment is assigned here; its PostHog row only holds the Experiment results view.
-    if entry.get('lifecycle') == 'experiment' and (entry.get('posthog') or {}).get('role') != 'readout':
+    if entry.get('lifecycle') == 'experiment':
         raise FlagCliError(f'{key}: experiments stay on PostHog until they conclude')
     return entry
 
