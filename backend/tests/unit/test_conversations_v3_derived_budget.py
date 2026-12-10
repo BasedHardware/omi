@@ -744,8 +744,9 @@ async def test_an_empty_seed_lane_does_not_clear_the_other_lanes_overflow(monkey
 async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypatch):
     calls = []
 
-    async def run_fixture(_, fn, uid, *, source, at, wake_key):
-        assert fn is service.enqueue and wake_key == 'pass-token' and source == 'self_unvisited'
+    async def run_fixture(_, fn, uid, *, source, at, **name):
+        # SCA-6050 Phase 1 (C3): named by owner and minute; CONVERSATIONS_V3_WAKE_COALESCE=off names it by token.
+        assert fn is service.enqueue and name == {'continuation': 'unvisited'} and source == 'self_unvisited'
         calls.append((uid, at))
 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
@@ -786,7 +787,7 @@ async def test_reconcile_wakes_unvisited_unlocked_windows_once_per_pass(builder,
     monkeypatch.setattr(triggers, 'enqueue_named_task', lambda queue, url, task_id, *a, **kw: names.append(task_id))
 
     def wake(uid, **kw):
-        if kw.get('wake_key'):
+        if kw.get('wake_key') or kw.get('continuation') == 'unvisited':
             wakes.append(kw['at'])
             triggers.enqueue(uid, **kw)
 
@@ -820,7 +821,9 @@ async def test_parked_paged_pass_wakes_its_unvisited_windows_after_the_backoff(b
     monkeypatch.setattr(store, 'record_blocked', lambda *a, **kw: parked.append(a))
     monkeypatch.setattr(store, 'backoff_state', lambda *a: (until if parked else None, None))
     monkeypatch.setattr(service, '_drain_blocked', AsyncMock())
-    monkeypatch.setattr(service, 'enqueue', lambda uid, **kw: kw.get('wake_key') and wakes.append(kw['at']))
+    monkeypatch.setattr(
+        service, 'enqueue', lambda uid, **kw: (kw.get('wake_key') or kw.get('continuation')) and wakes.append(kw['at'])
+    )
     assert await service.reconcile('synthetic') == 'blocked'
     # The pre-commit continuation lands inside the backoff; a second wake follows its end.
     assert len(wakes) == 2 and wakes[0] < until < wakes[1] <= until + timedelta(seconds=5)

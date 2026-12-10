@@ -496,6 +496,31 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return False
 
 
+def named_task_dispatched(queue: str, task_id: str, *, timeout: float = 1.0) -> Optional[bool]:
+    """Whether a named task has been handed to its target yet: False while it waits undelivered, True once a
+    delivery started (running or retrying), None when no task holds the name (it finished, or never existed).
+
+    BASIC view only (no payload). Any error other than NotFound raises: the caller decides what an unknown
+    answer means.
+    """
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        task = client.get_task(
+            request=tasks_v2.GetTaskRequest(
+                name=client.task_path(project, location, queue, task_id),
+                response_view=tasks_v2.Task.View.BASIC,
+            ),
+            retry=None,
+            timeout=timeout,
+        )
+    except NotFound:
+        return None
+    return bool(task.dispatch_count)
+
+
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:
     """Enqueue one named HTTP task for a sync job.
 

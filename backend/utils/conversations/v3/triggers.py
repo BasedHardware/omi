@@ -5,7 +5,7 @@ import logging
 import math
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from google.api_core.exceptions import NotFound
@@ -16,10 +16,11 @@ from config.conversations_v3 import (
     conversations_v3_enabled,
     settle_older_enabled,
     v3_intake_held_out,
+    wake_coalesce_enabled,
 )
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
-from utils.cloud_tasks import enqueue_named_task
+from utils.cloud_tasks import enqueue_named_task, named_task_dispatched
 from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
 
@@ -27,6 +28,25 @@ logger = logging.getLogger(__name__)
 
 # Reliability experiment instant_live_text: a refused wake is followed up at the end of a slot this long.
 FOLLOW_UP_SLOT_SECONDS = 15
+
+# SCA-6050 Phase 1 (C1, CONVERSATIONS_V3_WAKE_COALESCE). A write to a recording that has been owed for longer
+# than one wake period (its stored v3_pending_since is this far behind) already had a wake due. Its wake is named
+# by that epoch and a slot of this many seconds instead of by the minute: one task per owed epoch per slot, where
+# every minute of writes added another before. A new epoch (a pass cleared or re-armed the marker) and every new
+# slot get a fresh name, so a wake that was lost, refused by a finished same-minute name, or answered busy is
+# replaced within one slot of the next write; the */5 sweep re-wakes anything owed for ten minutes without one.
+OWED_AFTER = timedelta(seconds=90)
+OWED_SLOT_SECONDS = 300
+# Producers whose wake is coalesced while the work is owed. An End, a native ready, a held Finish's landing
+# and every builder continuation are never coalesced.
+OWED_COALESCE_SOURCES = frozenset({'speech_write', 'batch_commit', 'sync_assign'})
+# A paged pass's continuation (C3) is named by owner and minute with its own suffix: an earlier plain-minute
+# task cannot swallow it, and the passes of one minute share it instead of one task per lease token.
+COALESCED_CONTINUATIONS = frozenset({'unvisited', 'backoff'})
+# C4 probes the refused name before a follow-up. A process whose service account may not read tasks stops
+# probing after the first refusal (the follow-up is then created as before), so it does not pay the round trip
+# on every refused write. Process-local and only ever turns probing off; a restart retries it.
+_late_probe_denied = False
 
 RECONCILE_PATH = '/v1/conversations-v3/reconcile'
 MEMORY_PATH = '/v1/conversations-v3/memory'
@@ -124,9 +144,14 @@ def enqueue(
     wake_key=None,
     settlement=False,
     finish_wake=None,
+    owed_since=None,
+    continuation=None,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
-    create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else."""
+    create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
+
+    ``owed_since`` (C1): the owed epoch of a write to already-owed work, named ``-owed-<epoch>-<slot>``.
+    ``continuation`` (C3): ``'unvisited'`` or ``'backoff'``, named ``-<minute>-<continuation>``."""
     if settlement and not settle_older_enabled(uid):
         return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
@@ -158,6 +183,12 @@ def enqueue(
         # only at the same delivery second, including across repeated builder passes.
         task_id = f'{prefix}-settle-{scheduled}'
         payload['trigger'] = 'settlement_deadline'
+    elif owed_since is not None:
+        task_id = f'{prefix}-owed-{int(owed_since.timestamp())}-{scheduled // OWED_SLOT_SECONDS}'
+    elif continuation is not None:
+        if continuation not in COALESCED_CONTINUATIONS:
+            raise ValueError('unknown_continuation')
+        task_id = f'{prefix}-{minute}-{continuation}'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
@@ -195,7 +226,10 @@ def enqueue(
         and not settlement
         and not wake_key
         and finish_wake is None
+        and owed_since is None
+        and continuation is None
         and reliability_experiments.enabled('instant_live_text', uid)
+        and not _refused_task_still_waits(builder_queue, task_id)
     ):
         # Experiment instant_live_text: this minute's name is taken. Its task may have read the owner's
         # speech before this write (it ran or is running) or may be scheduled for later in the minute,
@@ -220,6 +254,35 @@ def enqueue(
             logger.info('event=v3_wake action=late_follow_up outcome=enqueued')
 
     return created
+
+
+def _refused_task_still_waits(queue_name, task_id):
+    """C4: True when the task holding a refused write-driven name has not been delivered yet. It will read
+    this write when it runs, so no ``-late-`` follow-up is owed. Its delivery starting, the name being free
+    (the task finished) or any unknown answer keep the follow-up, as before Phase 1."""
+    global _late_probe_denied
+    if _late_probe_denied or not wake_coalesce_enabled():
+        return False
+    try:
+        dispatched = named_task_dispatched(queue_name, task_id)
+    except Exception as error:
+        if getattr(error, 'code', None) != 403:  # PermissionDenied; any other error keeps the follow-up this time
+            logger.info('event=v3_wake action=late_probe outcome=unknown exception_type=%s', type(error).__name__)
+            return False
+        _late_probe_denied = True
+        logger.warning('event=v3_wake action=late_probe outcome=denied')
+        record_fallback(
+            component='conversations_v3',
+            from_mode='late_probe',
+            to_mode='late_follow_up',
+            reason='auth',
+            outcome='recovered',
+        )
+        return False
+    if dispatched is False:
+        wake_attribution.wake('late_follow_up', 'skipped')
+        return True
+    return False
 
 
 def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECONDS):
@@ -348,7 +411,11 @@ def _wake_held_finish(uid, cid, landed_at):
 def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None):
     """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
     ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
-    if store.mark_pending(uid, cid, manual_end=manual_end):
+    owed = (
+        {} if source in OWED_COALESCE_SOURCES and not manual_end and not wake_key and wake_coalesce_enabled() else None
+    )
+    if store.mark_pending(uid, cid, manual_end=manual_end, **({'owed': owed} if owed is not None else {})):
+        owed_since = (owed or {}).get('since')
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
             return
         enqueue_pending(
@@ -356,16 +423,24 @@ def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_ke
             source=source,
             manual_end_id=cid if manual_end else None,
             **({'wake_key': wake_key} if wake_key else {}),
+            **({'owed_since': owed_since} if _owed(owed_since) else {}),
         )
 
 
-def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None):
+def _owed(since):
+    """C1: the recording was already pending, and since a time one wake period ago or earlier. A stamp in the
+    future is a builder's deferred wake (``preview_wakes``), not owed work: the write keeps its minute wake."""
+    return since is not None and since <= datetime.now(timezone.utc) - OWED_AFTER  # a datetime (store.mark_pending)
+
+
+def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_since=None):
     try:
         enqueue(
             uid,
             source=source,
             **({'manual_end_id': manual_end_id} if manual_end_id else {}),
             **({'wake_key': wake_key} if wake_key else {}),
+            **({'owed_since': owed_since} if owed_since is not None else {}),
         )
     except Exception as error:
         metrics.RECONCILES.labels('dispatch_error').inc()

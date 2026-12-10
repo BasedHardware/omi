@@ -4,8 +4,10 @@
 (``triggers.enqueue``) and of a summary stage task (``triggers.enqueue_summary``) once, by the call site
 that asked for it. The ``instant_live_text`` follow-up (``-late-``) is its own attempt under
 ``late_follow_up``. ``result`` is ``created`` (this call made the task), ``deduped`` (Cloud Tasks
-refused the name: a same-minute or same-name task exists or ran recently) or ``error`` (the create
-raised; the caller's existing handling applies).
+refused the name: a same-minute or same-name task exists or ran recently), ``error`` (the create
+raised; the caller's existing handling applies) or ``skipped`` (SCA-6050 Phase 1 coalescing left out a
+wake that would have been attempted with ``CONVERSATIONS_V3_WAKE_COALESCE`` off: a builder pass's later
+wakes, or an ``instant_live_text`` follow-up whose refused task had not been delivered yet).
 
 ``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
 reconcile route by the shape of its task name, how the route answered, and which Firestore writes the
@@ -56,12 +58,13 @@ WAKE_SOURCES = frozenset(
         'late_follow_up',
     }
 )
-WAKE_RESULTS = ('created', 'deduped', 'error')
+WAKE_RESULTS = ('created', 'deduped', 'error', 'skipped')
 
 WAKES = Counter(
     'omi_conversations_v3_wakes_total',
     'Builder and summary task create attempts by the call site that asked (closed source enum) and '
-    'whether Cloud Tasks created the task, refused its name as a duplicate, or the create raised',
+    'whether Cloud Tasks created the task, refused its name as a duplicate, or the create raised; skipped '
+    'counts wakes Phase 1 coalescing left out',
     ['source', 'result'],
 )
 
@@ -84,6 +87,10 @@ NAME_CLASSES = (
     ('native', re.compile(rf'{_OWNER}-native-(ready|rearm)-{_HEX}-\d+')),
     ('end', re.compile(rf'{_OWNER}-\d+-end-{_HEX}')),
     ('settle', re.compile(rf'{_OWNER}-settle-\d+')),
+    # SCA-6050 Phase 1: a write's wake for owed work (C1) and a paged pass's coalesced continuation (C3).
+    ('owed', re.compile(rf'{_OWNER}-owed-\d+-\d+')),
+    ('unvisited', re.compile(rf'{_OWNER}-\d+-unvisited')),
+    ('backoff', re.compile(rf'{_OWNER}-\d+-backoff')),
     ('minute', re.compile(rf'{_OWNER}-\d+')),
     ('stage', re.compile(r'conversations-v3-summary-[0-9a-f]{32}-[0-9a-f]{16}-\d+-\d+-\d+-\d+')),
 )
