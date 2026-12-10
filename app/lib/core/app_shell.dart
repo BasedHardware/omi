@@ -463,9 +463,9 @@ class _AppShellState extends State<AppShell> {
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
       try {
-        await PlatformManager.instance.intercom.loginIdentifiedUser(SharedPreferencesUtil().uid);
+        await PlatformManager.instance.intercom.syncCurrentUser();
       } catch (e) {
-        Logger.debug('Failed to login to Intercom: $e');
+        Logger.debug('Failed to identify the Intercom user: $e');
       }
 
       if (!mounted) return false;

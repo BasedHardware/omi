@@ -30,6 +30,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
@@ -147,7 +148,8 @@ class SharedPreferencesUtil {
     if (_authTokenCache.isEmpty) {
       _authTokenCache = _instance.getString('authToken');
     }
-    await _syncNativeAuthToken(_authTokenCache);
+    // No token here is not a sign-out (that removes the mirror itself): Android may hold its own renewed one.
+    if (_authTokenCache.isNotEmpty || !_mirrorNativeAuthToken) await _syncNativeAuthToken(_authTokenCache);
   }
 
   /// Pin Light for everyone who never chose an appearance by hand. The Oct 4 2026
@@ -526,7 +528,7 @@ class SharedPreferencesUtil {
     return wrote ?? false;
   }
 
-  static Future<void> _deleteSecureAuthToken() async {
+  static Future<void> _deleteSecureAuthToken({bool keepNativeMirror = false}) async {
     final fallback = _testSecureFallback;
     if (fallback != null) {
       fallback.remove(_authTokenSecureKey);
@@ -543,7 +545,7 @@ class SharedPreferencesUtil {
         });
       }
     }
-    await _syncNativeAuthToken('');
+    if (!keepNativeMirror) await _syncNativeAuthToken('');
   }
 
   /// Native Android still reads SharedPreferences. Mirror the live token there
@@ -554,6 +556,9 @@ class SharedPreferencesUtil {
     if (value.isEmpty || !_mirrorNativeAuthToken) {
       await prefs.remove(_nativeAuthTokenPrefsKey);
     } else {
+      // Android renews the mirror natively while Flutter is gone, so a starting
+      // engine can hold an older token than the one already stored.
+      if (idTokenOutlives(prefs.getString(_nativeAuthTokenPrefsKey) ?? '', value)) return;
       await prefs.setString(_nativeAuthTokenPrefsKey, value);
     }
   }
@@ -1653,6 +1658,13 @@ class SharedPreferencesUtil {
       unawaited(_writeSecureAuthToken(value));
       unawaited(_syncNativeAuthToken(value));
     }
+  }
+
+  /// Forgets a token that expired while its refresh failed for now (offline). Not a sign-out: Android's
+  /// copy stays, because the native streamer renews that one itself and may hold a newer token.
+  void dropExpiredAuthToken() {
+    _authTokenCache = '';
+    unawaited(_deleteSecureAuthToken(keepNativeMirror: true));
   }
 
   int get tokenExpirationTime => getInt('tokenExpirationTime');

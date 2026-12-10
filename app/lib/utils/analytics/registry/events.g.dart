@@ -4826,3 +4826,63 @@ final class ConnectAccessoryListedDevice extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {"outcome": outcome.wireName};
 }
+
+enum PaywallDeclineOfferShownArm {
+  control("control"),
+  longTrial("long_trial"),
+  firstYear199("first_year_199");
+  const PaywallDeclineOfferShownArm(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDeclineOfferShown extends RegisteredEvent {
+  const PaywallDeclineOfferShown({required this.arm});
+  final PaywallDeclineOfferShownArm arm;
+  @override
+  String get wireName => "Paywall Decline Offer Shown";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName};
+}
+
+enum PaywallDeclineOfferAcceptedArm {
+  control("control"),
+  longTrial("long_trial"),
+  firstYear199("first_year_199");
+  const PaywallDeclineOfferAcceptedArm(this.wireName);
+  final String wireName;
+}
+
+enum PaywallDeclineOfferAcceptedOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed");
+  const PaywallDeclineOfferAcceptedOutcome(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDeclineOfferAccepted extends RegisteredEvent {
+  const PaywallDeclineOfferAccepted({required this.arm, required this.outcome});
+  final PaywallDeclineOfferAcceptedArm arm;
+  final PaywallDeclineOfferAcceptedOutcome outcome;
+  @override
+  String get wireName => "Paywall Decline Offer Accepted";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "outcome": outcome.wireName};
+}
+
+enum PaywallDeclineOfferDismissedArm {
+  control("control"),
+  longTrial("long_trial"),
+  firstYear199("first_year_199");
+  const PaywallDeclineOfferDismissedArm(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDeclineOfferDismissed extends RegisteredEvent {
+  const PaywallDeclineOfferDismissed({required this.arm});
+  final PaywallDeclineOfferDismissedArm arm;
+  @override
+  String get wireName => "Paywall Decline Offer Dismissed";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName};
+}

@@ -1,8 +1,50 @@
+import AppKit
 import Foundation
 import OmiSupport
 
 extension DesktopAutomationActionRegistry {
   func registerCaptureRecoveryActions() {
+    register(
+      name: "simulate_capture_interruption",
+      effects: [.localState, .localArtifact, .networkOrModel, .remoteWrite],
+      summary:
+        "Post a process-local lock, unlock or sleep event in a synthetic local profile; does not lock or sleep the Mac",
+      params: ["event"],
+      category: "debug", surfaces: ["capture"]
+    ) { params in
+      CaptureInterruptionAutomation.post(
+        event: params["event"] ?? "",
+        nonProduction: AppBuild.isNonProduction,
+        localProfile: DesktopLocalProfile.isEnabled,
+        post: { name in
+          let center =
+            name == NSWorkspace.willSleepNotification
+            ? NSWorkspace.shared.notificationCenter : NotificationCenter.default
+          center.post(name: name, object: nil)
+        })
+    }
+
+    register(
+      name: "show_capture_resume_notification",
+      effects: [.localState, .localArtifact, .networkOrModel, .remoteWrite],
+      summary: "Deliver the real capture-resume notification to a synthetic local profile for a native click check",
+      category: "debug", surfaces: ["capture"]
+    ) { _ in
+      guard AppBuild.isNonProduction, DesktopLocalProfile.isEnabled else {
+        return ["error": "requires a non-production local harness profile"]
+      }
+      guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else {
+        return ["error": "requires a signed-in synthetic owner"]
+      }
+      NotificationService.shared.sendNotification(
+        ownerID: ownerID,
+        title: NotificationService.screenCaptureConsentTitle,
+        message: "Isolated QA: click to resume screen capture in this test app.",
+        deliverSystemBanner: true,
+        respectFrequency: false)
+      return ["requested": "true"]
+    }
+
     register(
       name: "capture_source_recovery_snapshot", effects: [],
       summary: "Read current capture-source liveness and microphone recovery state without recording content"
@@ -46,6 +88,29 @@ extension DesktopAutomationActionRegistry {
       result["same_mixer"] = "\(state.audioMixer === mixer)"
       return result
     }
+  }
+}
+
+enum CaptureInterruptionAutomation {
+  @MainActor
+  static func post(
+    event: String,
+    nonProduction: Bool,
+    localProfile: Bool,
+    post: (Notification.Name) -> Void
+  ) -> [String: String] {
+    guard nonProduction, localProfile else {
+      return ["error": "requires a non-production local harness profile"]
+    }
+    let name: Notification.Name
+    switch event {
+    case "lock": name = .screenDidLock
+    case "unlock": name = .screenDidUnlock
+    case "sleep": name = NSWorkspace.willSleepNotification
+    default: return ["error": "event must be lock, unlock or sleep"]
+    }
+    post(name)
+    return ["posted": name.rawValue, "scope": "this process only"]
   }
 }
 

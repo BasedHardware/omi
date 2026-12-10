@@ -82,6 +82,7 @@ HELPER_KILL_SWITCHES = {
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
+    'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
@@ -232,6 +233,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'BATCH_IDLE_BACKLOG_LLM_MODE',
         'BATCH_HELD_DEAD_LETTER_ENABLED',
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
+        'BATCH_SCAN_PARKING',
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
@@ -348,6 +350,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['review_by'] == '2026-12-19'
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-01-15'
+        elif name == 'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Churn'
             assert entry['review_by'] == '2027-01-15'
         elif name in {
             'SUMMARY_PROJECTION_DEBT_ENABLED',

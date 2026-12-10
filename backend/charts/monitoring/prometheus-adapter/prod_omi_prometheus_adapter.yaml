@@ -74,10 +74,14 @@ rules:
       resources:
         overrides:
           namespace: { resource: "namespace" }
+    # Successful WebSocket upgrades (101) per pod, as dev counts them. Rejected handshakes
+    # (Cloud Armor 429s, pre-upgrade 403s) were 78% of this counter on 2026-12-10 and held
+    # the fleet at maxReplicas while CPU sat at 35% of its target. `or vector(0)` keeps the metric
+    # present (as zero) when no upgrade lands for five minutes, so the HPA can still scale down.
     - name:
         as: "backend_listen_requests_per_pod"
       seriesQuery: 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"}'
-      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])'
+      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
       resources:
         overrides:
           namespace: { resource: "namespace" }

@@ -1,0 +1,253 @@
+"""Batch playback chunk storage: a transient store failure keeps an audio_required receipt
+unfinished for the existing finish retry; anything else closes as before, and a strict upload
+never overwrites different committed bytes."""
+
+import io
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
+from pydub import AudioSegment
+
+from database import conversations as conversations_db
+from database.legal_holds import LegalHoldAuthorityUnavailable
+from utils.batch_pipeline import projection, record_projection_rebuild
+from utils.batch_pipeline.contracts import Priority, WorkItem
+from utils.other import storage
+from utils.sync import merge_audio
+
+CAPTURE_AT = 1_790_000_000.0
+ITEM = WorkItem(
+    segment_id='seg-1',
+    owner_id='owner-1',
+    capture_at=CAPTURE_AT,
+    audio_uri='gs://bucket/owner/audio/seg-1/' + '0' * 32 + '.enc#1',
+    duration_seconds=30.0,
+    priority=Priority.FRESH,
+    unit_kind='capture_span',
+    conversation_id='conv-1',
+    privacy_generation=0,
+)
+BINDING = SimpleNamespace(owner_id='owner-1', data_protection_level='standard', record_origin=True, native_record=False)
+RECEIPT = {
+    'state': 'persisted',
+    'conversation_id': 'conv-1',
+    'audio_required': True,
+    'enrichment_required': False,
+    'speaker_scope': 'sync:seg-1',
+    'incoming_segment_count': 2,
+}
+
+
+class _Doc:
+    def __init__(self, row):
+        self.row = row
+
+    def get(self):
+        return SimpleNamespace(to_dict=lambda: self.row)
+
+    def collection(self, _name):
+        return self
+
+    def document(self, _key):
+        return self
+
+
+def _wav(seconds=30):
+    out = io.BytesIO()
+    AudioSegment.silent(duration=seconds * 1000, frame_rate=16000).set_channels(1).set_sample_width(2).export(
+        out, format='wav'
+    )
+    return out.getvalue()
+
+
+@pytest.fixture
+def world(monkeypatch):
+    segments = [
+        {'speaker_id_scope': 'sync:seg-1', 'start': 1.0, 'end': 4.0, 'text': 'a'},
+        {'speaker_id_scope': 'sync:seg-1', 'start': 6.0, 'end': 9.0, 'text': 'b'},
+    ]
+    monkeypatch.setattr(conversations_db, 'decode_transcript_segments_verified', lambda *_args: segments)
+    row = {
+        'started_at': datetime.fromtimestamp(CAPTURE_AT, timezone.utc),
+        'transcript_segments': b'',
+        'transcript_segments_compressed': False,
+    }
+    calls = SimpleNamespace(ready=[], uploads=[], projected=[], error=None)
+
+    def upload(*args, **kwargs):
+        calls.uploads.append(kwargs)
+        if calls.error is not None:
+            raise calls.error
+        return 'chunks/path'
+
+    monkeypatch.setattr(storage, 'upload_audio_chunk', upload)
+    monkeypatch.setattr(
+        record_projection_rebuild, 'persist_sync_playback', lambda uid, cid, row: calls.projected.append(cid)
+    )
+    projector = projection.Projector.__new__(projection.Projector)
+    projector.store = SimpleNamespace(
+        client=SimpleNamespace(collection=lambda _name: _Doc(row)),
+        settle_deleted_output=lambda *a, **k: None,
+        ready=lambda *a, **k: calls.ready.append(a[0]),
+    )
+    projector.clock = lambda: CAPTURE_AT + 100
+    projector.playback = None
+    projector.fetch_audio = lambda _item: _wav()
+    return projector, calls
+
+
+def _finish(projector, receipt=RECEIPT):
+    projector.finish_part(ITEM, BINDING, dict(receipt), None, policy=SimpleNamespace(projection_timing=False))
+
+
+@pytest.mark.parametrize(
+    'error',
+    [ServiceUnavailable('gcs 503'), TimeoutError('slow')],
+    ids=['gcs_503', 'timeout'],
+)
+def test_transient_upload_failure_keeps_receipt_persisted(world, error):
+    # Before the fix the warning swallowed this, no chunk existed and the receipt settled ready.
+    projector, calls = world
+    calls.error = error
+
+    with pytest.raises(type(error)):
+        _finish(projector)
+
+    assert calls.uploads and all(kwargs.get('strict') is True for kwargs in calls.uploads)
+    assert calls.projected == [] and calls.ready == []
+
+
+def test_fence_read_failure_wrapping_a_transient_error_retries(world):
+    projector, calls = world
+    try:
+        raise ServiceUnavailable('firestore 503')
+    except ServiceUnavailable as cause:
+        wrapped = LegalHoldAuthorityUnavailable('account deletion authority is unreadable')
+        wrapped.__cause__ = cause
+    calls.error = wrapped
+
+    with pytest.raises(merge_audio.StoreRetryable) as raised:
+        _finish(projector)
+    assert raised.value.__cause__ is wrapped and calls.ready == []
+    # The sync owner walk's head rule must see the same retryable failure, never poison.
+    assert not projection.head_holds_without_retry(raised.value, None)
+
+
+def test_exhausted_sdk_retry_on_upload_retries(world):
+    from google.api_core.exceptions import RetryError
+
+    projector, calls = world
+    calls.error = RetryError('deadline exceeded', ServiceUnavailable('gcs 503'))
+
+    with pytest.raises(merge_audio.StoreRetryable) as raised:
+        _finish(projector)
+    assert isinstance(raised.value.__cause__, RetryError) and calls.ready == []
+    assert not projection.head_holds_without_retry(raised.value, None)
+
+
+@pytest.mark.parametrize(
+    'make_error',
+    [
+        lambda: storage.StoredChunkConflict('stored chunk holds different bytes'),
+        lambda: LegalHoldAuthorityUnavailable('x'),
+    ],
+    ids=['conflict', 'malformed_authority'],
+)
+def test_non_transient_store_failure_closes_as_before(world, caplog, make_error):
+    projector, calls = world
+    calls.error = make_error()
+
+    _finish(projector)
+
+    assert 'sync: failed to store audio chunk' in caplog.text
+    assert calls.projected == ['conv-1'] and calls.ready == ['seg-1']
+
+
+def test_partial_survivor_store_is_strict_and_retries_transient(world):
+    projector, calls = world
+    calls.error = ServiceUnavailable('gcs 503')
+
+    with pytest.raises(ServiceUnavailable):
+        _finish(projector, {**RECEIPT, 'incoming_segment_count': 3})  # 2 of 3 survived: partial path
+    assert calls.uploads == [{'playback_start': CAPTURE_AT + 1.0, 'strict': True}]
+    assert calls.ready == []
+
+
+def test_legacy_intake_store_stays_best_effort_and_non_strict(world, caplog):
+    _projector, calls = world
+    calls.error = ServiceUnavailable('gcs 503')
+
+    merge_audio.store_intake_audio('owner-1', CAPTURE_AT, _wav(), 'standard', [{'start': 0, 'end': 1}], 1, True, 'c')
+
+    assert calls.uploads == [{'playback_start': None}]
+    assert 'sync: failed to store audio chunk' in caplog.text
+
+
+class _Blob:
+    def __init__(self, stored, *, read_error=None):
+        self.stored, self.read_error = stored, read_error
+        self.generation, self.metadata, self.writes = 7, {}, []
+
+    def upload_from_string(self, payload, content_type=None, **kwargs):
+        self.writes.append(kwargs)
+        if kwargs.get('if_generation_match') == 0:
+            raise PreconditionFailed('exists')
+        self.stored = payload
+
+    def reload(self, **_kwargs):
+        if self.read_error is not None:
+            raise self.read_error
+
+    def download_as_bytes(self, **_kwargs):
+        return self.stored
+
+    def patch(self, **_kwargs):
+        pass
+
+
+class _Bucket:
+    def __init__(self, blob):
+        self.target = blob
+
+    def blob(self, _path):
+        return self.target
+
+
+def _upload(monkeypatch, blob, **kwargs):
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: Mock(bucket=lambda _name: _Bucket(blob)))
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: pcm)
+    return storage.upload_audio_chunk(b'\x01\x00' * 8, 'owner-1', 'conv-1', CAPTURE_AT, 'standard', **kwargs)
+
+
+def test_strict_upload_refuses_to_overwrite_different_bytes(monkeypatch):
+    blob = _Blob(b'other writer')
+
+    with pytest.raises(storage.StoredChunkConflict):
+        _upload(monkeypatch, blob, strict=True)
+    assert blob.writes == [{'if_generation_match': 0}] and blob.stored == b'other writer'
+
+
+def test_strict_upload_reraises_a_failed_verification_read(monkeypatch):
+    blob = _Blob(b'other writer', read_error=ServiceUnavailable('gcs 503'))
+
+    with pytest.raises(ServiceUnavailable):
+        _upload(monkeypatch, blob, strict=True)
+    assert blob.writes == [{'if_generation_match': 0}] and blob.stored == b'other writer'
+
+
+def test_strict_upload_accepts_identical_committed_bytes(monkeypatch):
+    blob = _Blob(b'\x01\x00' * 8)
+
+    assert _upload(monkeypatch, blob, strict=True).endswith('.opus')
+    assert blob.writes == [{'if_generation_match': 0}]
+
+
+@pytest.mark.parametrize('read_error', [None, ServiceUnavailable('gcs 503')], ids=['differs', 'read_failed'])
+def test_legacy_upload_keeps_update_in_place(monkeypatch, read_error):
+    blob = _Blob(b'other writer', read_error=read_error)
+
+    _upload(monkeypatch, blob)
+    assert blob.writes == [{'if_generation_match': 0}, {}] and blob.stored == b'\x01\x00' * 8

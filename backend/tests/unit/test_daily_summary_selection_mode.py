@@ -241,9 +241,40 @@ def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
 
         assert len(attempts) == 2
         assert calls == ['summary']
-        assert released == []
+        assert released == [attempts[0]]
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
         assert 'redis down' in caplog.text
+
+
+def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
+        owner: str | None = None
+
+        def acquire(token: str) -> bool:
+            nonlocal owner
+            attempts.append(token)
+            if owner is not None:
+                return False
+            owner = token
+            raise TimeoutError('Redis applied SET but the reply was lost')
+
+        def release(token: str) -> None:
+            nonlocal owner
+            if owner == token:
+                owner = None
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        redis_db.release_notifications_job_run_lock = release
+        calls = _install_send_spies(notifications)
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert calls == ['summary']
+        assert owner is None
+        assert 'notifications_job_run_lock_acquire_failed' in caplog.text
 
 
 def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:

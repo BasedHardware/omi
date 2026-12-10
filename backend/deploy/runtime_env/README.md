@@ -186,6 +186,9 @@ started failing every backend PR; they were renewed unchanged through 2026-11-24
 are renewed through 2026-11-24 under the margin lead's panel F3 disposition to
 retain their excluded scope; percentages and runtime admission do not change.
 An expiry deadline is not permission to expand the rollout.
+The backend unit suite checks these dates against the committed set, not the wall clock, so a
+lapse no longer fails unrelated PRs; `--check` (with an optional `--today YYYY-MM-DD`) enforces the
+live window at renewal.
 Renewal requires an explicit reviewed source change. `base/` and `overlay/`
 identify raw input paths; `runtime/<env>/` identifies both the generated and
 in-memory composed surface; `chart/<env>/` includes Helm default inheritance;
