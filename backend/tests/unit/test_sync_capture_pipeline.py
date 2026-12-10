@@ -310,6 +310,32 @@ def test_empty_retry_recovers_through_original_path_once(pipeline):
     assert outcome['outcome'].value == 'success'
 
 
+@pytest.mark.parametrize('admission_dropped_words', [False, True])
+@pytest.mark.parametrize(
+    'reason, held, verdict',
+    [
+        ('speech_below_threshold', False, True),
+        ('speech_positive_healthy_chain', False, True),
+        ('inspection_unavailable', False, None),
+        ('speech_positive_degraded_chain', True, None),
+    ],
+)
+def test_empty_segment_carries_only_accepted_speech_evidence(
+    pipeline, monkeypatch, admission_dropped_words, reason, held, verdict
+):
+    module, _ = pipeline
+    module.prerecorded = MagicMock(return_value=([{}] if admission_dropped_words else [], 'en'))
+    monkeypatch.setattr(module, 'admit_segments', lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(module.empty_success_guard, 'settle', lambda *_args, **_kwargs: (held, reason))
+    response = {'new_memories': set(), 'updated_memories': set()}
+    outcome = {}
+
+    assert (
+        module.process_segment('1700000000.wav', 'u', response, threading.Lock(), [], deferred_outcome=outcome) is False
+    )
+    assert outcome.get('speech_detected_no_text') is verdict
+
+
 def test_retry_exception_keeps_failure_classification_with_provider_call_phase(pipeline):
     module, store = pipeline
     request = httpx.Request('POST', 'https://stt.invalid/transcribe')

@@ -2252,6 +2252,7 @@ class GeneratedSyncLocalFilesResultResponse {
   final List<GeneratedFrameProcessingRange>? frameOutcomesV1;
   final bool? heldAudio;
   final List<String>? newMemories;
+  final bool? speechDetectedNoText;
   final int totalSegments;
   final List<String>? updatedMemories;
 
@@ -2261,6 +2262,7 @@ class GeneratedSyncLocalFilesResultResponse {
     this.frameOutcomesV1,
     this.heldAudio,
     this.newMemories,
+    this.speechDetectedNoText,
     this.totalSegments = 0,
     this.updatedMemories,
   });
@@ -2272,6 +2274,7 @@ class GeneratedSyncLocalFilesResultResponse {
       frameOutcomesV1: _readFieldValue<List<GeneratedFrameProcessingRange>>(_readField(json, const ["frame_outcomes_v1"]), "frame_outcomes_v1", (value) => _readObjectList(value, GeneratedFrameProcessingRange.fromJson), requiredField: false, nullable: true),
       heldAudio: _readFieldValue<bool>(_readField(json, const ["held_audio"]), "held_audio", _readBool, requiredField: false, nullable: true),
       newMemories: _readFieldValue<List<String>>(_readField(json, const ["new_memories"]), "new_memories", _readStringList, requiredField: false, nullable: true),
+      speechDetectedNoText: _readFieldValue<bool>(_readField(json, const ["speech_detected_no_text"]), "speech_detected_no_text", _readBool, requiredField: false, nullable: true),
       totalSegments: _required(_readFieldValue<int>(_readField(json, const ["total_segments"]), "total_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "total_segments"),
       updatedMemories: _readFieldValue<List<String>>(_readField(json, const ["updated_memories"]), "updated_memories", _readStringList, requiredField: false, nullable: true),
     );
@@ -2284,6 +2287,7 @@ class GeneratedSyncLocalFilesResultResponse {
       'frame_outcomes_v1': frameOutcomesV1?.map((value) => value.toJson()).toList(),
       'held_audio': heldAudio,
       'new_memories': newMemories,
+      'speech_detected_no_text': speechDetectedNoText,
       'total_segments': totalSegments,
       'updated_memories': updatedMemories,
     };
