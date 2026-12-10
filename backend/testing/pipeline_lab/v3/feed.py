@@ -229,8 +229,9 @@ def plan_arrivals(
     return FeedPlan(arrivals=arrivals, skipped=skipped)
 
 
-# Kept beyond chain's capture facts: the capture's own clock and stop marker inputs.
-V3_CAPTURE_FIELDS = CAPTURE_FIELDS | frozenset({'recorded_start', 'recorded_end'})
+# Kept beyond chain's capture facts: the capture's own clock and stop marker inputs, and its stored speaker
+# resolution (the lab cannot repeat it without voiceprints).
+V3_CAPTURE_FIELDS = CAPTURE_FIELDS | frozenset({'recorded_start', 'recorded_end', 'speaker_resolution'})
 
 
 def pre_v3_row(row: Mapping[str, Any]) -> dict[str, Any]:

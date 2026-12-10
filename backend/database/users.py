@@ -37,6 +37,7 @@ from database.batch_account_authority import (
     write_account_authority,
 )
 from database.conversation_effect_fence import (
+    ConversationEffectFenced,
     ConversationEffectSource,
     ProfileConversationInput,
     require_active_account,
@@ -2107,9 +2108,14 @@ def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
         invalidate_subscription(uid)
 
 
+StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
+
+
 @cache_writer('subscription_cache')
-def update_user_subscription(uid: str, subscription_data: dict):
-    """Updates the user's subscription information, removing dynamic fields before storing."""
+def update_user_subscription(
+    uid: str, subscription_data: dict, *, expected_stripe_grace: Subscription | None = None
+) -> StripeGraceWriteOutcome | None:
+    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
     subscription_data_to_store.pop('features', None)
     subscription_data_to_store.pop('limits', None)
@@ -2125,7 +2131,37 @@ def update_user_subscription(uid: str, subscription_data: dict):
         **({'_first_week_paid_since': paid_since_at} if paid_since_at is not None else {}),
     }
 
-    user_ref = db.collection('users').document(uid)
+    client = db
+    if expected_stripe_grace is not None:
+        authority = get_data_plane_firestore_client()
+        if (client.project, client._database) != (authority.project, authority._database):
+            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+    user_ref = client.collection('users').document(uid)
+
+    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
+        if expected_stripe_grace is None:
+            return None
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced:
+            return 'deleting'
+        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+            return 'obsolete'
+        current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
+        if (
+            current.stripe_subscription_id != expected_stripe_grace.stripe_subscription_id
+            or current.provider is not None
+            or current.status != SubscriptionStatus.active
+            or current.plan.value not in PAID_PLAN_IDS
+        ):
+            return 'obsolete'
+        # A new term needs a fresh Stripe decision. Display fields can change without changing entitlement.
+        term_fields = ('plan', 'current_period_start', 'current_period_end', 'prepaid')
+        if any(getattr(current, field) != getattr(expected_stripe_grace, field) for field in term_fields):
+            return 'changed'
+        return None
+
+    guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
         from config.referral_campaign import campaign_enabled
@@ -2133,49 +2169,56 @@ def update_user_subscription(uid: str, subscription_data: dict):
         if campaign_enabled():
             from database.referral_campaign import write_commercial_subscription
 
-            write_commercial_subscription(
+            outcome = write_commercial_subscription(
                 uid,
                 subscription_data_to_store,
-                client=db,
+                client=client,
                 paid_since_context=paid_since_input,
+                guard=guard,
             )
-        else:
+            return outcome if guard is not None else None
+
+        if not feature_enabled and guard is None:
+            user_ref.update({'subscription': subscription_data_to_store})
+            return None
+
+        @transactional
+        def apply_paid_subscription(transaction):
+            fields = ['subscription']
             if feature_enabled:
+                fields.extend(['paid_since', FIRST_WEEK_TRIALING_FIELD, FIRST_WEEK_PENDING_PAID_START_FIELD])
+            data = user_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+            stored = data.get('subscription')
+            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+                return refusal
+            paid_patch = {}
+            pending_patch = {}
+            trialing_patch = {}
+            if feature_enabled:
+                stored_paid_since = data.get('paid_since')
+                stored_trialing = data.get(FIRST_WEEK_TRIALING_FIELD)
+                stored_pending = data.get(FIRST_WEEK_PENDING_PAID_START_FIELD)
+                paid_patch = paid_since_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_first_week_trialing=stored_trialing,
+                    stored_user_pending_paid_start=stored_pending,
+                )
+                pending_patch = pending_paid_start_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_pending_paid_start=stored_pending,
+                )
+                trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            transaction.update(
+                user_ref,
+                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+            )
+            return 'applied' if guard is not None else None
 
-                @transactional
-                def apply_paid_subscription(transaction):
-                    snapshot = user_ref.get(
-                        field_paths=[
-                            'subscription',
-                            'paid_since',
-                            FIRST_WEEK_TRIALING_FIELD,
-                            FIRST_WEEK_PENDING_PAID_START_FIELD,
-                        ],
-                        transaction=transaction,
-                    )
-                    data = snapshot.to_dict() or {}
-                    paid_patch = paid_since_patch(
-                        data.get('subscription'),
-                        paid_since_input,
-                        stored_user_paid_since=data.get('paid_since'),
-                        stored_user_first_week_trialing=data.get(FIRST_WEEK_TRIALING_FIELD),
-                        stored_user_pending_paid_start=data.get(FIRST_WEEK_PENDING_PAID_START_FIELD),
-                    )
-                    pending_patch = pending_paid_start_patch(
-                        data.get('subscription'),
-                        paid_since_input,
-                        stored_user_paid_since=data.get('paid_since'),
-                        stored_user_pending_paid_start=data.get(FIRST_WEEK_PENDING_PAID_START_FIELD),
-                    )
-                    trialing_patch = first_week_trialing_patch(data.get(FIRST_WEEK_TRIALING_FIELD), payment_status)
-                    transaction.update(
-                        user_ref,
-                        {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
-                    )
-
-                run_transactional(db, apply_paid_subscription, transient=True)
-            else:
-                user_ref.update({'subscription': subscription_data_to_store})
+        return run_transactional(client, apply_paid_subscription, transient=True)
     finally:
         invalidate_subscription(uid)
 

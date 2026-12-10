@@ -16,6 +16,7 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from utils import late_subscription_event
+import functools
 import os
 from datetime import datetime, timezone
 
@@ -114,7 +115,7 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_switch, yearly_switch
+from utils import monthly_switch, yearly_switch, yearly_switch_price_test
 import os
 import logging
 
@@ -175,6 +176,8 @@ class UpgradeSubscriptionRequest(BaseModel):
     switch_now: bool = False
     proration_date: Optional[int] = None
     expected_amount_due: Optional[int] = None
+    # The switch price test's first-year price (utils/yearly_switch_price_test.py); only with switch_now.
+    first_year_offer: bool = False
 
 
 class PaymentMutationResponse(BaseModel):
@@ -1259,8 +1262,24 @@ def upgrade_subscription_endpoint(
         if change_error:
             raise HTTPException(status_code=400, detail=change_error)
 
+        # The switch price test: its holdout has no switch offer, and only its first-year arm gets the coupon.
+        switch_arm = yearly_switch_price_test.arm(uid) if request.switch_now else None
+        first_year_coupon = None
+        if request.first_year_offer:
+            if switch_arm != yearly_switch_price_test.FIRST_YEAR:
+                raise HTTPException(status_code=409, detail="This offer has ended.")
+            first_year_coupon = yearly_switch.first_year_coupon(target_price.unit_amount)
+            if first_year_coupon is None:
+                raise HTTPException(status_code=409, detail="This offer has ended.")
+        elif switch_arm == yearly_switch_price_test.FIRST_YEAR:
+            # This switch used the full-price offer, including on older clients.
+            switch_arm = None
+        if switch_arm == yearly_switch_price_test.HOLDOUT:
+            logger.info(f"Yearly switch refused for user {uid}: holdout")
+            raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
+
         # The yearly switch offer's rules: no trial (#23298), past_due, scheduled change or discount.
-        refusal = request.switch_now and yearly_switch.upgrade_refusal(stripe_sub, request)
+        refusal = request.switch_now and yearly_switch.upgrade_refusal(stripe_sub, request, first_year_coupon)
         if refusal:
             logger.info(f"Yearly switch refused for user {uid}: {refusal}")
             raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
@@ -1290,7 +1309,10 @@ def upgrade_subscription_endpoint(
                 modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
             if request.switch_now:
                 modify_params['metadata']['omi_yearly_switch'] = 'in_app'
-                modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date))
+                if switch_arm:
+                    modify_params['metadata'].update(yearly_switch_price_test.switch_metadata(stripe_sub, switch_arm))
+                coupon_id = first_year_coupon[0] if first_year_coupon else None
+                modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date, coupon_id))
 
             updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
             new_subscription = _store_modified_subscription(
@@ -1654,10 +1676,19 @@ async def _schedule_trial_ending_notification(
         return
     items = (subscription_obj.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
-    if subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get('currency'):
-        # A local-currency trial: the charged amount is the Price's currency option (a Stripe read).
+    local_currency_trial = subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get(
+        'currency'
+    )
+    discount = subscription_obj.get('discount') or {}
+    coupon_by_id = isinstance(discount, Mapping) and isinstance(discount.get('coupon'), str)
+    if local_currency_trial or coupon_by_id:
+        # The charged amount needs a Stripe read: the Price's currency option, or a coupon sent as an id.
         body = await run_blocking(
-            stripe_executor, trial_reminder.trial_ending_reminder_body, uid, subscription_obj, int(time.time())
+            stripe_executor,
+            functools.partial(trial_reminder.trial_ending_reminder_body, retrieve_coupon=stripe.Coupon.retrieve),
+            uid,
+            subscription_obj,
+            int(time.time()),
         )
     else:
         body = trial_reminder.trial_ending_reminder_body(uid, subscription_obj, int(time.time()))
@@ -1811,7 +1842,8 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     Acts only when the invoice is the latest invoice of a canceled subscription
     and that subscription is the user's stored paid subscription, so a voided
     invoice that a live subscription superseded (e.g. the monthly switch voiding
-    the old yearly invoice) never changes entitlement.
+    the old yearly invoice) never changes entitlement. The transaction checks
+    both the stored entitlement and deletion authority again before writing.
     """
     invoice = event['data']['object']
     invoice_id = invoice.get('id')
@@ -1846,21 +1878,29 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     if (
         current is None
         or current.stripe_subscription_id != subscription_id
+        or current.provider is not None
         or current.status != SubscriptionStatus.active
         or not is_paid_plan(current.plan)
     ):
         return {"status": "success"}
     basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
     try:
-        await run_blocking(db_executor, users_db.update_user_subscription, uid, basic.model_dump())
+        outcome = await run_blocking(
+            db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
+        )
     except FirestoreNotFound:
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
         return {"status": "success"}
-    await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-    logger.info(
-        f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
-        f"of canceled sub {subscription_id}."
-    )
+    if outcome == 'deleting':
+        return {"status": "success", "message": "Account deletion is in progress."}
+    if outcome == 'changed':
+        raise HTTPException(status_code=503, detail='Subscription term changed while ending invoice grace')
+    if outcome == 'applied':
+        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+        logger.info(
+            f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
+            f"of canceled sub {subscription_id}."
+        )
     return {"status": "success"}
 
 

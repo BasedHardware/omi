@@ -64,6 +64,7 @@ const (
 	causeSchema             checkCause = "schema"
 	causeConnect            checkCause = "connect"
 	causePermissionDenied   checkCause = "permission_denied"
+	causeNoGrant            checkCause = "permission_or_not_found"
 	causeMissingCredentials checkCause = "missing_credentials"
 	causeNotFound           checkCause = "not_found"
 	causeTimeout            checkCause = "timeout"
@@ -100,6 +101,9 @@ var (
 	errProbeSchema      = errors.New("preflight: schema does not match this binary")
 	errProbePermission  = errors.New("preflight: permission not granted")
 	errProbeCredentials = errors.New("preflight: credentials unavailable")
+	// errProbeNoGrant is a resource that answered with no permission at all, which is how
+	// Cloud Tasks reports both a missing grant and a queue that does not exist.
+	errProbeNoGrant = errors.New("preflight: permission not granted or resource not found")
 )
 
 var (
@@ -142,6 +146,7 @@ func livePreflightProbes() preflightProbes {
 type preflightTarget struct {
 	cfg                      config
 	session, emulator        bool
+	sessionValid             bool
 	bucket, namespace        string
 	summaryQueue             string
 	summarySet, summaryValid bool
@@ -150,6 +155,8 @@ type preflightTarget struct {
 
 func readPreflightTarget(lookup lookupEnv, cfg config) preflightTarget {
 	edgeKey, _ := lookup("GO_BATCH_SESSION_EDGE_KEY")
+	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
+	subject, _ := lookup("GO_BATCH_COMPUTE_SUBJECT")
 	emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
 	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
 	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
@@ -164,6 +171,7 @@ func readPreflightTarget(lookup lookupEnv, cfg config) preflightTarget {
 		summarySet:   summaryQueue != "" || handler != "" || invoker != "",
 		summaryValid: strings.HasPrefix(summaryQueue, "projects/") && strings.HasPrefix(handler, "https://") && invoker != "",
 		modulate:     modulate != "", soniox: soniox != "",
+		sessionValid: sessionWiringValid(edgeKey, bucket, namespace, audience, subject),
 	}
 }
 
@@ -176,20 +184,32 @@ func (t preflightTarget) plan(p preflightProbes) []plannedCheck {
 	erase, intake := t.cfg.erase.port != 0, t.cfg.intake.port != 0
 	return []plannedCheck{
 		{checkQueueSchema, func(ctx context.Context) error { return p.queueSchema(ctx, t.cfg) }},
-		{checkSessionSchema, when(t.session, func(ctx context.Context) error { return p.sessionSchema(ctx, t.cfg.databaseURL) })},
+		{checkSessionSchema, when(t.session, t.sessionWired(func(ctx context.Context) error { return p.sessionSchema(ctx, t.cfg.databaseURL) }))},
 		{checkGCPCredentials, when(erase || t.session || !t.emulator, p.credentials)},
 		{checkEraseMarker, when(erase, func(ctx context.Context) error {
 			return p.marker(ctx, t.cfg.erase.markerProject, t.cfg.erase.markerDatabase)
 		})},
-		{checkSessionMarker, when(t.session, func(ctx context.Context) error {
+		{checkSessionMarker, when(t.session, t.sessionWired(func(ctx context.Context) error {
 			return p.marker(ctx, t.cfg.firestoreProject, t.cfg.firestoreDatabase)
-		})},
-		{checkSessionStaging, when(t.session, t.stagingProbe(p))},
-		{checkSummaryQueue, when(t.session && t.summarySet, t.summaryProbe(p))},
+		}))},
+		{checkSessionStaging, when(t.session, t.sessionWired(t.stagingProbe(p)))},
+		{checkSummaryQueue, when(t.session && t.summarySet, t.sessionWired(t.summaryProbe(p)))},
 		{checkModulateKey, when(t.session, present(t.modulate))},
 		{checkSonioxKey, when(t.session, present(t.soniox))},
 		{checkEraseTLS, when(erase, func(context.Context) error { return p.keyPair(t.cfg.erase.cert, t.cfg.erase.key) })},
 		{checkIntakeTLS, when(intake, func(context.Context) error { return p.keyPair(t.cfg.intake.cert, t.cfg.intake.key) })},
+	}
+}
+
+// sessionWired fails a session check as invalid, before any remote call, when the session
+// runtime would refuse its own configuration: workerd would exit at startup whatever the
+// remote systems say.
+func (t preflightTarget) sessionWired(probe func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if !t.sessionValid {
+			return errProbeInvalid
+		}
+		return probe(ctx)
 	}
 }
 

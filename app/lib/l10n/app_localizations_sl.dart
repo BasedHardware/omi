@@ -14644,6 +14644,16 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Letno: $monthly/mes. prvo leto';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Obračun letno: $price za prvo leto, nato $yearly na leto';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Isti paket, plačilo enkrat na leto';
 
   @override
@@ -14655,10 +14665,23 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Prvo leto';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes., $price letno';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Za plačilo danes';
 
   @override
   String get yearlySwitchRenews => 'Podaljšanje';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Vključuje dobropis za preostanek tega meseca.';
@@ -16053,7 +16076,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeLockedSubtitle => 'Varno shranjeno · odklenite za branje';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Varno shranjeno, dokler se vaša omejitev ne obnovi';
+  String get homeLockedSubtitleNoPlans => 'Varno shranjeni · nadgradi za obdelavo';
 
   @override
   String get homeTakingLonger => 'Traja dlje kot običajno';
@@ -16457,6 +16480,18 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Čaka na obdelavo';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čaka na obdelavo';
+
+  @override
+  String get heldAudioKeptNotice => 'Shranjeno v vašem telefonu. Naši strežniki ga hranijo 60 dni.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nadgradite za takojšnjo obdelavo';
+
+  @override
   String get cloudHeldAudioBody => 'Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.';
 
   @override
@@ -16479,16 +16514,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čakanje na obnovitev minut';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Brezplačna obdelava po obnovitvi minut $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Brezplačna obdelava po $date';
   }
 
   @override
@@ -17172,4 +17199,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
+
+  @override
+  String get captureCheckSttKey => 'Preverite ključ API';
+
+  @override
+  String get captureSttAudioRefused => 'Del zvoka ni prepisan';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se segreva, premor';
 }

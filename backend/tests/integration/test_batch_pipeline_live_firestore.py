@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace, asdict
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import asyncio
 import time
 
@@ -28,6 +29,161 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(autouse=True)
 def record_protocol_ready(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'change,legacy_trigger',
+    [
+        (None, False),
+        pytest.param(None, True, id='legacy-capture-end'),
+        ('transcript', False),
+        ('photo', False),
+        ('opt_out', False),
+        ('opt_out_registered', False),
+        ('discard', False),
+    ],
+)
+async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeypatch, change, legacy_trigger):
+    from database.batch_pipeline_store import FirestoreStore
+    from database import conversation_finalization_jobs as jobs
+    from utils.batch_pipeline import live as live_batch
+    from utils.conversations import finalizer, home_step, transcribing_hold
+    from utils.conversations.processing_trigger import ProcessingTrigger, trigger_for_finalization_job
+
+    # The fixture uses an anonymous client in an isolated emulator project.
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    now = datetime.now(timezone.utc)
+    cid, job_id = 'sealed-capture', 'leased-finalization'
+    parent = lane.user.collection('conversations').document(cid)
+    audio = [{'id': 'retained-audio', 'uid': lane.uid, 'conversation_id': cid, 'duration': 60, 'chunk_timestamps': []}]
+    lane.user.update({'private_cloud_sync_enabled': True})
+    parent.set(
+        lane.conversations.encode_conversation_for_write(
+            lane.uid,
+            {
+                'id': cid,
+                'source': 'omi',
+                'started_at': now - timedelta(minutes=1),
+                'created_at': now - timedelta(minutes=1),
+                'finished_at': now,
+                'status': 'processing',
+                'finalization_status': 'queued',
+                'finalization_job_id': job_id,
+                'finalization_revision': 1,
+                'record_lane_owner': 'batch_live_v1',
+                'record_audio_closed': True,
+                'has_content': True,
+                'private_cloud_sync_enabled': True,
+                'audio_files': audio,
+                'transcript_segments': [],
+                'structured': {},
+            },
+            'standard',
+        )
+    )
+    job_ref = lane.client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id)
+    job = {
+        'uid': lane.uid,
+        'conversation_id': cid,
+        'finalization_revision': 1,
+        'force_process': False,
+        'status': 'leased',
+        'lease_epoch': 1,
+        'dispatch_generation': 1,
+        'lease_expires_at': now + timedelta(minutes=5),
+    }
+    if not legacy_trigger:
+        job['processing_trigger'] = ProcessingTrigger.CAPTURE_END.value
+    job_ref.set(job)
+    trigger = trigger_for_finalization_job(job)
+
+    def read(owner, conversation, **kwargs):
+        return get_conversation(owner, conversation, firestore_client=lane.client, **kwargs)
+
+    def forbid_intelligence(*args, **kwargs):
+        pytest.fail('an empty sealed preview must not enter enrichment')
+
+    # Keep real read hydration, the finalizer and both Firestore write owners.
+    monkeypatch.setattr(finalizer.conversations_db, 'get_conversation', read)
+    monkeypatch.setattr(live_batch, 'observe_admitted', lambda *_: None)
+    monkeypatch.setattr(finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
+    monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', AsyncMock())
+    monkeypatch.setattr(finalizer, 'process_conversation', forbid_intelligence)
+    monkeypatch.setattr(jobs, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, 'invalidate_people_stats_cache', lambda *_: None)
+
+    batch_collection = lane.client.collection('batch_pipeline_dev_jobs')
+    _, segment = record_identity(lane.uid, cid)
+    batch_ref = batch_collection.document(segment)
+    if change == 'opt_out_registered':
+        assert live_batch.register_recording(
+            lane.uid,
+            parent.get().to_dict(),
+            store=FirestoreStore('batch_pipeline_dev', firestore_client=lane.client),
+        )
+    previous = batch_ref.get()
+    complete = finalizer.lifecycle_service.complete_server_batch_capture
+    if change:
+
+        def race(*args, **kwargs):
+            if change == 'transcript':
+                parent.update(
+                    {
+                        'transcript_segments': [{'text': 'Synthetic late speech', 'start': 0, 'end': 2}],
+                        'transcript_segments_compressed': False,
+                    }
+                )
+            elif change == 'photo':
+                parent.update({'has_photos': True})
+            elif change in {'opt_out', 'opt_out_registered'}:
+                lane.user.update({'private_cloud_sync_enabled': False})
+            else:
+                parent.update({'discarded': True})
+            return complete(*args, **kwargs)
+
+        monkeypatch.setattr(finalizer.lifecycle_service, 'complete_server_batch_capture', race)
+
+    async def finalize():
+        return await finalizer.finalize_persisted_conversation(
+            lane.uid, cid, finalization_job_id=job_id, dispatch_generation=1, lease_epoch=1, trigger=trigger
+        )
+
+    if change:
+        result = await finalize()
+    else:
+        result, duplicate = await asyncio.gather(finalize(), finalize())
+        assert duplicate is finalizer.ConversationFinalizationDisposition.completed
+    row, job = parent.get().to_dict(), job_ref.get().to_dict()
+    if change:
+        assert row['status'] == 'processing' and row['audio_files'] == audio
+        assert batch_ref.get().update_time == previous.update_time
+        assert 'home_transcription_pending_at' not in row
+        if change == 'transcript':
+            assert row['transcript_segments'][0]['text'] == 'Synthetic late speech'
+        elif change == 'photo':
+            assert row['has_photos']
+        if change in {'transcript', 'photo'}:
+            assert result is finalizer.ConversationFinalizationDisposition.deferred
+            assert job['status'] == 'queued' and job['attempt_count'] == 0
+        else:
+            assert result is finalizer.ConversationFinalizationDisposition.fenced
+        return
+
+    assert result is finalizer.ConversationFinalizationDisposition.completed
+    assert row['status'] == row['finalization_status'] == 'completed'
+    assert not row.get('discarded') and row['audio_files'] == audio
+    assert 'server_batch_only' not in row and 'record_projection_revision' not in row
+    wire = transcribing_hold.project(read(lane.uid, cid), now=now)
+    assert wire['status'] == 'processing' and wire['structured']['title'] == 'Transcribing…'
+    assert home_step.project(wire)['home_step'] == 'transcribing'
+    assert job['status'] == job['fanout_status'] == 'completed'
+    first = batch_ref.get()
+    assert first.to_dict()['state'] == 'record_pending'
+    assert first.to_dict()['conversation_id'] == cid
+    assert await finalize() is finalizer.ConversationFinalizationDisposition.completed
+    assert batch_ref.get().update_time == first.update_time
+    assert [document.id for document in batch_collection.stream()] == [segment]
 
 
 def native(lane, *, status='completed', private=True, custom=False):

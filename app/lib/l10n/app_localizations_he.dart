@@ -14512,6 +14512,16 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'שנתי: $monthly לחודש בשנה הראשונה';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'חיוב שנתי: $price לשנה הראשונה, ואז $yearly לשנה';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'אותה תוכנית, תשלום פעם בשנה';
 
   @override
@@ -14523,10 +14533,23 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'שנה ראשונה';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly לחודש, $price בשנה';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'לתשלום היום';
 
   @override
   String get yearlySwitchRenews => 'מתחדש';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date ב-$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'כולל זיכוי על יתרת החודש.';
@@ -15906,7 +15929,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeLockedSubtitle => 'נשמרה בבטחה · בטל נעילה כדי לקרוא';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'נשמרה בבטחה עד שהמגבלה שלך מתאפסת';
+  String get homeLockedSubtitleNoPlans => 'נשמרות בבטחה · שדרג לעיבוד';
 
   @override
   String get homeTakingLonger => 'לוקח יותר זמן מהרגיל';
@@ -16304,6 +16327,18 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'בהמתנה לעיבוד';
+
+  @override
+  String get heldAudioWaitingStatus => 'בהמתנה לעיבוד';
+
+  @override
+  String get heldAudioKeptNotice => 'ההקלטה נשמרת בטלפון שלך. השרתים שלנו שומרים אותה 60 ימים.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'שדרג לעיבוד מיידי';
+
+  @override
   String get cloudHeldAudioBody => 'עיבוד עכשיו מנצל את דקות החודש, מההקלטות החדשות ביותר.';
 
   @override
@@ -16326,16 +16361,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'אין דבר שממתין לעיבוד';
 
   @override
-  String get onTheWayCloudHeldTitle => 'ממתין לחידוש הדקות שלך';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'יעובד בחינם אחרי $date';
   }
 
   @override
@@ -17013,4 +17040,13 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
+
+  @override
+  String get captureCheckSttKey => 'בדוק מפתח API';
+
+  @override
+  String get captureSttAudioRefused => 'חלק מהאודיו לא מתומלל';
+
+  @override
+  String get capturePhoneWarm => 'הטלפון חם, מושהה';
 }
