@@ -262,10 +262,53 @@ jobs:
         # canceled". Bound each apt network attempt and retry a few times so
         # a stalled mirror fails over quickly, and cap the step itself as a
         # backstop.
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+        #
+        # Some hosted-runner boots expose only packages.microsoft.com: the
+        # Ubuntu mirrorlist at /etc/apt/apt-mirrors.txt is absent, so apt fails
+        # in seconds with "Package 'redis-server' has no installation
+        # candidate" (runs 48410871084 and 48421617055 on 2026-12-09). When the
+        # runner's own sources do not provide the package, install it from the
+        # signed Ubuntu archives through an explicit config, as
+        # backend-emulator-proofs.yml does, instead of trusting that mirrorlist.
+        #
+        # Branch 1 is time-boxed so a stalling mirror cannot spend the whole
+        # step cap: the archives fallback must still get its turn.
+        timeout-minutes: 8
+        run: &install_redis_server |
+          set -euo pipefail
+
+          if command -v redis-server >/dev/null 2>&1; then
+            redis-server --version
+            exit 0
+          fi
+          if timeout --kill-after=5s 90s sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update \
+            && timeout --kill-after=5s 120s sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server; then
+            redis-server --version
+            exit 0
+          fi
+
+          echo "Runner apt sources did not provide redis-server; retrying against the signed Ubuntu archives." >&2
+          . /etc/os-release
+          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
+          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          EOF
+          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --yes redis-server
+          redis-server --version
 
       - name: Run listen to pusher stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
@@ -373,17 +416,12 @@ jobs:
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
         #
-        # apt against the default Azure-mirror apt source on hosted runners
-        # can silently stall (connects but never completes the transfer)
-        # instead of failing, which previously let this step hang until the
-        # job's 20-minute timeout killed it with an opaque "operation was
-        # canceled". Bound each apt network attempt and retry a few times so
-        # a stalled mirror fails over quickly, and cap the step itself as a
-        # backstop.
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+        # Same bounded, mirrorlist-independent install as the listen job above:
+        # the anchored `install_redis_server` script retries a stalled mirror
+        # quickly and falls back to the signed Ubuntu archives when the runner's
+        # own sources cannot provide redis-server.
+        timeout-minutes: 8
+        run: *install_redis_server
 
       - name: Run Sync Cloud Tasks stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
@@ -658,17 +696,12 @@ jobs:
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
         #
-        # apt against the default Azure-mirror apt source on hosted runners
-        # can silently stall (connects but never completes the transfer)
-        # instead of failing, which previously let this step hang until the
-        # job's 20-minute timeout killed it with an opaque "operation was
-        # canceled". Bound each apt network attempt and retry a few times so
-        # a stalled mirror fails over quickly, and cap the step itself as a
-        # backstop.
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+        # Same bounded, mirrorlist-independent install as the listen job above:
+        # the anchored `install_redis_server` script retries a stalled mirror
+        # quickly and falls back to the signed Ubuntu archives when the runner's
+        # own sources cannot provide redis-server.
+        timeout-minutes: 8
+        run: *install_redis_server
 
       - name: Run Phase 0A replay harness feasibility experiment
         env:
