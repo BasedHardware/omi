@@ -4,8 +4,6 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
-import 'package:omi/services/experiments/superwall_paywall_experiment.dart';
-import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -138,7 +136,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
 
   void _showConsent() {
     _lookUpPlacement();
-    _warmSuperwallFlag();
     if (_entryPage == kAiConsentPage) return;
     _stepTelemetry.enter(kAiConsentPage);
     setState(() => _entryPage = kAiConsentPage);
@@ -305,15 +302,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     final uid = SharedPreferencesUtil().uid;
     if (SharedPreferencesUtil().onboardingCompleted || !SignupOffers.undecided(uid)) return;
     _enrollmentWindow = OnboardingTrialPaywallPlacement.lookUp(uid, assign: SignupOffers.assign);
-  }
-
-  /// Fills the flag cache the onboarding paywall's Superwall experiment answers from, while the
-  /// reader is on the consent screen; nothing waits for it.
-  void _warmSuperwallFlag() {
-    if (!SuperwallService.platformSupported || SharedPreferencesUtil().onboardingCompleted) return;
-    final config = PaywallExperiment.current;
-    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
-    SuperwallPaywallExperiment.warm(SharedPreferencesUtil().uid);
   }
 
   /// The reader agreed, or left the consent screen: an answer that arrives from here on assigns
