@@ -4853,7 +4853,7 @@
     "syncDetailsBeingChecked": "Mentett beszélgetések biztonsági másolatai",
     "homeLockedTitle": "{count, plural, =1{1 felvétel várakozik} other{{count} felvétel várakozik}}",
     "homeLockedSubtitle": "Biztonságban tárolva · olvasáshoz oldd fel",
-    "homeLockedSubtitleNoPlans": "Biztonságban tárolva, amíg a kereted vissza nem áll",
+    "homeLockedSubtitleNoPlans": "Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz",
     "homeTakingLonger": "Szokásosnál tovább tart",
     "homeFinishingOpensWhenReady": "Megnyílik, amint elkészül",
     "activityOnThisPhone": "Ezen a telefonon",

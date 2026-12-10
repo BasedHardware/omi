@@ -16078,7 +16078,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get homeLockedSubtitle => 'ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ · ಓದಲು ಅನ್‌ಲಾಕ್ ಮಾಡಿ';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ನಿಮ್ಮ ಮಿತಿ ಮರುಹೊಂದಿಸುವವರೆಗೆ ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ';
+  String get homeLockedSubtitleNoPlans => 'ಸುರಕ್ಷಿತವಾಗಿದೆ · ಪ್ರಕ್ರಿಯೆಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
 
   @override
   String get homeTakingLonger => 'ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ';

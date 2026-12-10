@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "저장된 대화의 백업 사본",
     "homeLockedTitle": "{count, plural, =1{녹음 1개 대기 중} other{녹음 {count}개 대기 중}}",
     "homeLockedSubtitle": "안전하게 보관됨 · 잠금 해제하여 읽기",
-    "homeLockedSubtitleNoPlans": "한도가 초기화될 때까지 안전하게 보관됩니다",
+    "homeLockedSubtitleNoPlans": "안전하게 보관 · 처리하려면 업그레이드",
     "homeTakingLonger": "평소보다 오래 걸리고 있습니다",
     "homeFinishingOpensWhenReady": "준비되는 대로 열립니다",
     "activityOnThisPhone": "이 휴대폰에만 있음",

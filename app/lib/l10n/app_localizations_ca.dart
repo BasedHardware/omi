@@ -16107,7 +16107,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitle => 'Desada amb seguretat · desbloquegeu per llegir';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Desada amb seguretat fins que es restableixi el vostre límit';
+  String get homeLockedSubtitleNoPlans => 'Desades amb seguretat · milloreu el pla per processar-les';
 
   @override
   String get homeTakingLonger => 'Està trigant més del normal';

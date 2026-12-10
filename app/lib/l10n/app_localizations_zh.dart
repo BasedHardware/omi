@@ -15761,7 +15761,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitle => '已妥善保存 · 解锁后可阅读';
 
   @override
-  String get homeLockedSubtitleNoPlans => '已妥善保存，直到您的额度重置';
+  String get homeLockedSubtitleNoPlans => '已妥善保存 · 升级后处理';
 
   @override
   String get homeTakingLonger => '耗时比平时更长';

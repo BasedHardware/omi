@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Copias de seguridad de conversaciones guardadas",
     "homeLockedTitle": "{count, plural, =1{1 grabación en espera} other{{count} grabaciones en espera}}",
     "homeLockedSubtitle": "Guardada de forma segura · desbloquea para leer",
-    "homeLockedSubtitleNoPlans": "Guardada de forma segura hasta que se restablezca tu límite",
+    "homeLockedSubtitleNoPlans": "Guardadas a salvo · mejora tu plan para procesarlas",
     "homeTakingLonger": "Está tardando más de lo habitual",
     "homeFinishingOpensWhenReady": "Se abre en cuanto esté lista",
     "activityOnThisPhone": "En este teléfono",

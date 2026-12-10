@@ -669,6 +669,18 @@
       "reviewed": "2026-11-18"
     },
     {
+      "site": "backend/utils/support/held_uploads.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "internal support API held-upload cancel (approver-gated, David Zhang 2026-12-09) / sync-custody",
+      "unit": "one support held-uploads status or cancel invocation for one account",
+      "reads_per_unit_budget": 5000,
+      "reads_per_day_budget": 50000,
+      "basis": "planning-bound",
+      "source": "Operator-invoked only through the IAM-only support API, never on a serving path. Owner-scoped: one single-equality query on the owner's own ledger (status == held, field-masked, limit 201), then one point read per hold each listed legacy upload names (legacy uploads name a few holds). A cancel adds the owner cancel's own per-upload reads (about 60, see the owner_cancel_legacy entry) for at most 50 uploads. About 5000 reads covers a 200-row listing with ten holds each or a 50-upload cancel. Volume: a few support tickets a day, planned at up to 10 invocations; legacy sync went dark on 2026-11-04, so the held set only shrinks.",
+      "reviewed": "2026-12-09"
+    },
+    {
       "site": "backend/utils/support/transcription_credit.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",

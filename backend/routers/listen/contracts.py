@@ -142,6 +142,10 @@ class ListenSessionState:
     live_transcription_attempt: Any = None
     client_live_transcription_attempt: Any = None
     live_transcription_failed: bool = False
+    # Bounded path that set live_transcription_failed (listen_close.live_failure_source).
+    live_transcription_failure_source: Optional[str] = None
+    # (attempt, cause) when this teardown terminalized the attempt as failure; logged after the close.
+    live_teardown_failure: Any = None
     # Headline SLI latch: flipped once when the first nonempty transcript batch
     # was delivered to the client (runtime.complete_live_transcription). Read at
     # teardown by _record_session_transcript_outcome.

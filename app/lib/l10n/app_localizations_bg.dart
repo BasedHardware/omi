@@ -16080,7 +16080,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeLockedSubtitle => 'Запазено безопасно · отключете, за да прочетете';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Запазено безопасно, докато лимитът ви се възстанови';
+  String get homeLockedSubtitleNoPlans => 'Съхранени сигурно · надградете за обработка';
 
   @override
   String get homeTakingLonger => 'Отнема повече време от обичайното';

@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "สำเนาสำรองของบทสนทนาที่บันทึกแล้ว",
     "homeLockedTitle": "{count, plural, =1{มีการบันทึก 1 รายการรออยู่} other{มีการบันทึก {count} รายการรออยู่}}",
     "homeLockedSubtitle": "เก็บไว้อย่างปลอดภัย · ปลดล็อกเพื่ออ่าน",
-    "homeLockedSubtitleNoPlans": "เก็บไว้อย่างปลอดภัยจนกว่าโควตาของคุณจะรีเซ็ต",
+    "homeLockedSubtitleNoPlans": "เก็บไว้อย่างปลอดภัย · อัปเกรดเพื่อประมวลผล",
     "homeTakingLonger": "ใช้เวลานานกว่าปกติ",
     "homeFinishingOpensWhenReady": "จะเปิดทันทีที่พร้อม",
     "activityOnThisPhone": "ในเครื่องนี้",

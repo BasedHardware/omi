@@ -16019,7 +16019,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeLockedSubtitle => 'নিরাপদে সংরক্ষিত · পড়তে আনলক করুন';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'আপনার সীমা রিসেট হওয়া পর্যন্ত নিরাপদে সংরক্ষিত';
+  String get homeLockedSubtitleNoPlans => 'নিরাপদে সংরক্ষিত · প্রক্রিয়া করতে আপগ্রেড করুন';
 
   @override
   String get homeTakingLonger => 'সাধারণের চেয়ে বেশি সময় নিচ্ছে';

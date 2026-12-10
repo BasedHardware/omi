@@ -23,8 +23,11 @@ outbox row; the wake follows the commit, and a lost wake is re-woken by the outb
 unit also takes the merge class provider admission stamps (``fresh_on_vendor_route``), and a unit
 the merge would hold on the vendor route does not move. A scanned
 row the pump cannot move leaves the scan (``settle_in_transaction``), so it never holds the prefix.
-A row whose move or settle raises cannot be written (the privacy fence refuses a blocked owner's job write),
-so it stays in the scan; the guarded scan reads past it and resumes after it on the next pass (SCA-7909).
+A row whose move or settle raises cannot be written that way, so it stays in the scan; the guarded scan
+reads past it and resumes after it on the next pass (SCA-7909). When the privacy fence refused the write
+(``BatchPrivacyBlocked``), the fence-exempt, overflow_due_at-only ``defer_privacy_blocked_overflow`` takes
+the row out of the scan for the record defer's window, ``RECORD_DRAIN_PRIVACY_DEFER_SECONDS`` (#27881).
+Any other error leaves the row as it is.
 
 A pass runs at most once per ``PUMP_INTERVAL_SECONDS`` fleet-wide (a Redis token): after each
 provider-stage delivery, which frees a slot, and from the enrichment maintenance sweep (every 2 min).
@@ -46,7 +49,9 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
 )
 from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
+from config.record_drain import record_drain_privacy_defer_seconds
 from config.policy import BatchUnitPolicy
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
 from database.guarded_scan import GuardedScan, Outcome
 from utils.batch_pipeline import vendor_route_contracts as contracts
@@ -73,7 +78,15 @@ MAX_MOVES_PER_PASS = 32
 # and no unit moved for hours. Past this bound the next pass resumes from the guarded scan's cursor, so
 # a longer head of stuck rows costs passes, not a stall; #27885 read up to 8 pages with no cursor.
 STUCK_SCAN_PAGES = 4
-PUMP_SCAN = GuardedScan('vendor_overflow_pump', page_size=AGED_READY_SCAN_LIMIT, max_pages=STUCK_SCAN_PAGES)
+# Rows that left the scan (moved, settled or privacy-deferred, #27965) do not end the pass early: moves are
+# capped by MAX_MOVES_PER_PASS and free slots, and reads by STUCK_SCAN_PAGES, so a head of 120 deferred
+# rows clears in one pass.
+PUMP_SCAN = GuardedScan(
+    'vendor_overflow_pump',
+    page_size=AGED_READY_SCAN_LIMIT,
+    max_pages=STUCK_SCAN_PAGES,
+    progress_budget=STUCK_SCAN_PAGES * AGED_READY_SCAN_LIMIT,
+)
 
 
 @dataclass
@@ -82,6 +95,8 @@ class PumpPass:
     moved: int = 0
     # Scanned rows that could not move, taken out of the scan: re-dated to their wait's end, or unstamped.
     settled: int = 0
+    # Rows the privacy fence refused, taken out of the scan by the fence-exempt overflow_due_at defer.
+    deferred: int = 0
 
 
 def waited_since(job: dict) -> float:
@@ -261,7 +276,7 @@ def run_pass(
             result.settled += settled
             return settled
 
-        def pump_one(job: dict) -> Outcome:
+        def pump(job: dict) -> Outcome:
             segment_id = job['segment_id']
             if not (movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD])):
                 return Outcome.PROGRESSED if settle(segment_id) else Outcome.STAYED
@@ -292,6 +307,31 @@ def run_pass(
             metrics.overflow_diverted(service, int(job['priority']))
             return Outcome.PROGRESSED
 
+        defer_seconds = record_drain_privacy_defer_seconds()
+        defer = getattr(store, 'defer_privacy_blocked_overflow', None)
+
+        def pump_one(job: dict) -> Outcome:
+            """A move or settle the privacy fence refused leaves the scan through the fence-exempt defer, which
+            rechecks the fence in its own transaction; any other error, or a defer that wrote nothing, goes to
+            the guard and the row stays in the scan."""
+            try:
+                return pump(job)
+            except BatchPrivacyBlocked:
+                if not defer_seconds or defer is None:
+                    raise
+                try:
+                    deferred = bool(defer(job['segment_id'], now + defer_seconds, now))
+                except Exception as defer_error:
+                    logger.warning(
+                        'event=batch_vendor_overflow_privacy_defer outcome=error exception_type=%s',
+                        type(defer_error).__name__,
+                    )
+                    deferred = False
+                if not deferred:
+                    raise
+                result.deferred += 1
+                return Outcome.PROGRESSED
+
         scan = PUMP_SCAN.run(
             lambda after, size: aged(now, size) if after is None else aged(now, size, after=after),
             pump_one,
@@ -312,10 +352,11 @@ def run_pass(
     if result.scanned:
         # Rows scanned on every pass that read any (the production-Firestore read contract).
         logger.info(
-            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d',
+            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d deferred=%d',
             result.scanned,
             result.moved,
             result.settled,
+            result.deferred,
         )
     return result
 

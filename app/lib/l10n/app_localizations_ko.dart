@@ -15794,7 +15794,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '한도가 초기화될 때까지 안전하게 보관됩니다';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';

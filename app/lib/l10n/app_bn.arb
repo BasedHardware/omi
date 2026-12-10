@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "সংরক্ষিত কথোপকথনের ব্যাকআপ কপি",
     "homeLockedTitle": "{count, plural, =1{1টি রেকর্ডিং অপেক্ষমাণ} other{{count}টি রেকর্ডিং অপেক্ষমাণ}}",
     "homeLockedSubtitle": "নিরাপদে সংরক্ষিত · পড়তে আনলক করুন",
-    "homeLockedSubtitleNoPlans": "আপনার সীমা রিসেট হওয়া পর্যন্ত নিরাপদে সংরক্ষিত",
+    "homeLockedSubtitleNoPlans": "নিরাপদে সংরক্ষিত · প্রক্রিয়া করতে আপগ্রেড করুন",
     "homeTakingLonger": "সাধারণের চেয়ে বেশি সময় নিচ্ছে",
     "homeFinishingOpensWhenReady": "প্রস্তুত হওয়ামাত্রই খুলে যাবে",
     "activityOnThisPhone": "এই ফোনে",

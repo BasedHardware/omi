@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Salinan cadangan percakapan yang tersimpan",
     "homeLockedTitle": "{count, plural, =1{1 rekaman menunggu} other{{count} rekaman menunggu}}",
     "homeLockedSubtitle": "Tersimpan aman · buka kunci untuk membaca",
-    "homeLockedSubtitleNoPlans": "Tersimpan aman hingga kuota Anda direset",
+    "homeLockedSubtitleNoPlans": "Tersimpan aman · upgrade paket untuk memprosesnya",
     "homeTakingLonger": "Memakan waktu lebih lama dari biasanya",
     "homeFinishingOpensWhenReady": "Terbuka begitu siap",
     "activityOnThisPhone": "Di ponsel ini",

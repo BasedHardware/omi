@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Säkerhetskopior av sparade konversationer",
     "homeLockedTitle": "{count, plural, =1{1 inspelning väntar} other{{count} inspelningar väntar}}",
     "homeLockedSubtitle": "Sparas säkert · lås upp för att läsa",
-    "homeLockedSubtitleNoPlans": "Sparas säkert tills din gräns nollställs",
+    "homeLockedSubtitleNoPlans": "Förvaras säkert · uppgradera för att bearbeta",
     "homeTakingLonger": "Tar längre tid än vanligt",
     "homeFinishingOpensWhenReady": "Öppnas så snart den är klar",
     "activityOnThisPhone": "På den här telefonen",

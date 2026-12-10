@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Saglabāto sarunu dublējumkopijas",
     "homeLockedTitle": "{count, plural, =1{1 ieraksts gaida} other{{count} ieraksti gaida}}",
     "homeLockedSubtitle": "Uzglabātas drošībā · atbloķēt lasīšanai",
-    "homeLockedSubtitleNoPlans": "Uzglabātas drošībā, līdz tiek atjaunots jūsu limits",
+    "homeLockedSubtitleNoPlans": "Droši saglabāti · jauniniet, lai apstrādātu",
     "homeTakingLonger": "Aizņem vairāk laika nekā parasti",
     "homeFinishingOpensWhenReady": "Tiks atvērta, tiklīdz būs gatava",
     "activityOnThisPhone": "Šajā tālrunī",
