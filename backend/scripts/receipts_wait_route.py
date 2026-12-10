@@ -23,14 +23,11 @@ TARGET = BACKEND_ROOT + 'custom-domains-api-omi-me-receipts-49a4-be'
 SHARES = (0, 10, 100)
 
 
-def _weights(share: int) -> list[dict]:
-    return [{'backendService': INCUMBENT, 'weight': 100 - share}, {'backendService': TARGET, 'weight': share}]
-
-
 def _rule(share: int) -> dict:
     if share == 100:
         return {'paths': [PATH], 'service': TARGET}
-    return {'paths': [PATH], 'routeAction': {'weightedBackendServices': _weights(share)}}
+    weights = [{'backendService': INCUMBENT, 'weight': 100 - share}, {'backendService': TARGET, 'weight': share}]
+    return {'paths': [PATH], 'routeAction': {'weightedBackendServices': weights}}
 
 
 def _matcher(snapshot: dict) -> dict:

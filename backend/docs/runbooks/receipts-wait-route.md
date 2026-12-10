@@ -13,6 +13,14 @@ service is not used because its policy allows 30 requests/min per IP: more than 
 would get 429s. No new Cloud Run service or deployer target is needed, so the route always serves the released
 integration image.
 
+## Prerequisites (all before the NEG, the backend service or `stage 0 10`)
+
+- Release has validated the 10% candidate and its inverse against the live map (planner output for
+  `--from-share 0 --to-share 10` and `--from-share 10 --to-share 0`), and names the LB operator.
+- A separate scoped Margin GO for the 10% canary is recorded on SCA-8243. The 100% stage needs its own GO.
+- The new backend service is in the edge-429 storm alert (`.github/monitoring/api_edge_429_policy.json`, applied by the
+  next production deploy).
+
 ## Operator steps
 
 An LB operator (`compute.networkEndpointGroups.create`, `compute.backendServices.create/use`,
@@ -38,8 +46,8 @@ stage() {  # stage FROM TO; stages are 0, 10 and 100; any lower share is a rollb
   curl -fsS -X PATCH -H "Authorization: Bearer $(gcloud auth print-access-token)" -H 'Content-Type: application/json' \
     "https://compute.googleapis.com/compute/v1/projects/$P/global/urlMaps/custom-domains-49a4" -d @/tmp/patch.json
 }
-stage 0 10     # canary: 10% of waits to integration
-stage 10 100   # after one clean peak hour and Margin GO
+stage 0 10     # canary: 10% of waits to integration, only after every prerequisite above
+stage 10 100   # after one clean peak hour and a second scoped Margin GO
 stage 100 0    # rollback from any stage: removes the rule; waits fall back to backend
 ```
 
@@ -48,10 +56,11 @@ edit fail with 412 instead of overwriting it. Unrelated matchers and rules pass 
 
 ## Guards (one peak hour at 10%, against the same hour the day before)
 
-- Receipt-wait responses on the new backend service: LB log `backend_service_name`, 429 and 5xx share.
-- `event=sync_receipts_wait` outcomes and the app's receipt fallback counter.
+- **Primary:** LB 429/403/404/5xx share for the receipt-wait path on `custom-domains-api-omi-me-receipts-49a4-be` against
+  the incumbent arm. An edge denial or misroute never reaches the handler, so only the LB sees it.
+- `event=sync_receipts_wait` outcomes (handler-side only); the receipt fallback counter covers Redis transport errors.
 - `backend` per-revision instance count and short-GET p95 (`/v1/users/me/subscription`, `/v1/conversations/live`).
 - `backend-integration` CPU p95, instance count against its cap, and the accept-to-summary guard.
 
-Roll back on a rise in receipt-wait 429/5xx, fallback activations, or integration CPU p95. A misroute degrades
+Roll back on a rise in the LB error share on the new arm, fallback activations, or integration CPU p95. A misroute degrades
 the app to paced status polling (`ReceiptWaiter`), not to failed uploads.
