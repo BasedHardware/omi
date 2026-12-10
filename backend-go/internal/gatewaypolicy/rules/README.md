@@ -12,7 +12,7 @@ what it decided. The vector tests that compare these rules with Python live one 
 | `resolve.go` | lane and routes for a request, the serving route, Dream's capacity pin, credential admission |
 | `validate.go`, `validate_shapes.go` | chat, embeddings and decision-model request validation |
 | `fallback.go` | what follows a failed attempt, attempt limits, failure-to-rejection mapping |
-| `budget.go` | output cap, 429 backoff, Flex admission and time split, proactivity worst case |
+| `budget.go`, `flex.go` | output cap, 429 backoff, Flex admission and time split, what follows a failed Flex attempt, proactivity worst case |
 | `cost.go`, `usage.go` | rate-card selection, cost estimate, provider usage normalisation |
 | `cache.go`, `pyjson.go` | cache policy, cache keys, canary bucket, and the `json.dumps` byte form they hash |
 | `ptpolicy.go` | reserved (Vertex Provisioned Throughput) capacity: states, action, plan, guard, failure classification |
@@ -30,6 +30,7 @@ Rules that no vector reaches, or that Go decides differently on purpose:
 | Attempts per provider: the route's limit, one for Dream, never more than a cap leaves. | `TestMaxAttempts`, `TestAttemptCap` |
 | A success counts as a fallback across routes always, and within a route only on a different provider or model. | `TestActualFallback` |
 | A request's time: the route's timeout, lowered by a background budget of at most 110 s; scoped Flex gets what is left after the lane's Standard reserve. | `TestPlanBudget` |
+| After a failed Flex attempt the Standard attempt is made only when Flex is known not to have been billed: a timeout always ends the request, and inside a Flex window so does anything but a 429 with no usage. A 429 is retried on Flex once when the backoff fits the window. | `TestAfterFlexFailure`, `TestFlexWindowAllows` |
 | The 429 pause doubles from two seconds, honours Retry-After, and never exceeds 60 s or the remaining budget. | `TestBackoff429` |
 | Rules return new values and leave the caller's maps alone. | `TestApplyOutputBudgetDoesNotChangeItsInput`, `TestValidateChatLeavesTheBodyUnchanged`, `TestSplitPrefix`, `TestScopeCacheKey` |
 | A budgeted attempt that cannot be priced is refused, never reserved at zero. | `TestProactivityWorstCase` |
