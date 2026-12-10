@@ -15618,6 +15618,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Objednávka byla odeslána. Potvrzení najdete v e-mailu.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Uplatnit předplacený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Zde lze uplatnit pouze plně předplacené kódy.';
+
+  @override
   String get prepaidCodeEntry => 'Máte kód?';
 
   @override
@@ -17168,4 +17174,13 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
+
+  @override
+  String get captureCheckSttKey => 'Zkontrolovat klíč API';
+
+  @override
+  String get captureSttAudioRefused => 'Část zvuku bez přepisu';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se zahřál, pauza';
 }

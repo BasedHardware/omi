@@ -15674,6 +15674,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'A rendelés leadva. A visszaigazolást az e-mailjeidben találod.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Előre fizetett kód beváltása';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Itt csak teljes egészében előre fizetett kódok válthatók be.';
+
+  @override
   String get prepaidCodeEntry => 'Van kódod?';
 
   @override
@@ -17234,4 +17240,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
+
+  @override
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
+
+  @override
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
+
+  @override
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
 }

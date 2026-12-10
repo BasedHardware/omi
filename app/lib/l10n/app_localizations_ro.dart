@@ -15682,6 +15682,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda a fost plasată. Verifică e-mailul pentru confirmare.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Valorifică un cod preplătit';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aici pot fi valorificate doar codurile plătite integral în avans.';
+
+  @override
   String get prepaidCodeEntry => 'Ai un cod?';
 
   @override
@@ -17248,4 +17254,13 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
+
+  @override
+  String get captureCheckSttKey => 'Verifică cheia API';
+
+  @override
+  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
+
+  @override
+  String get capturePhoneWarm => 'Telefon cald, pauză';
 }

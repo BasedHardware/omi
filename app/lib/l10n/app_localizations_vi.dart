@@ -15619,6 +15619,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Đã đặt hàng. Kiểm tra email để xem xác nhận.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Đổi mã trả trước';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Chỉ có thể đổi mã đã được thanh toán đầy đủ trước tại đây.';
+
+  @override
   String get prepaidCodeEntry => 'Bạn có mã?';
 
   @override
@@ -17174,4 +17180,13 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }
