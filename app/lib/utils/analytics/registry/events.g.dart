@@ -3309,7 +3309,8 @@ enum PaywallVariantShownVariant {
   control("control"),
   outline("outline"),
   web("web"),
-  trial("trial");
+  trial("trial"),
+  superwall("superwall");
   const PaywallVariantShownVariant(this.wireName);
   final String wireName;
 }
@@ -3419,6 +3420,66 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   String get wireName => "Paywall Monthly Fallback Dismissed";
   @override
   Map<String, Object> get properties => {"trial": trial};
+}
+
+final class SuperwallPaywallShown extends RegisteredEvent {
+  const SuperwallPaywallShown({required this.experimentId, required this.variantId});
+  final int experimentId;
+  final int variantId;
+  @override
+  String get wireName => "Superwall Paywall Shown";
+  @override
+  Map<String, Object> get properties => {"experiment_id": experimentId, "variant_id": variantId};
+}
+
+enum SuperwallPaywallActionAction {
+  buyYearly("buy_yearly"),
+  buyMonthly("buy_monthly"),
+  restore("restore"),
+  close("close");
+  const SuperwallPaywallActionAction(this.wireName);
+  final String wireName;
+}
+
+enum SuperwallPaywallActionOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed"),
+  pending("pending"),
+  alreadyPaid("already_paid"),
+  none("none");
+  const SuperwallPaywallActionOutcome(this.wireName);
+  final String wireName;
+}
+
+final class SuperwallPaywallAction extends RegisteredEvent {
+  const SuperwallPaywallAction({required this.action, required this.outcome, required this.experimentId, required this.variantId});
+  final SuperwallPaywallActionAction action;
+  final SuperwallPaywallActionOutcome outcome;
+  final int experimentId;
+  final int variantId;
+  @override
+  String get wireName => "Superwall Paywall Action";
+  @override
+  Map<String, Object> get properties => {"action": action.wireName, "outcome": outcome.wireName, "experiment_id": experimentId, "variant_id": variantId};
+}
+
+enum SuperwallPaywallFallbackReason {
+  notReady("not_ready"),
+  timeout("timeout"),
+  skipped("skipped"),
+  error("error");
+  const SuperwallPaywallFallbackReason(this.wireName);
+  final String wireName;
+}
+
+final class SuperwallPaywallFallback extends RegisteredEvent {
+  const SuperwallPaywallFallback({required this.reason});
+  final SuperwallPaywallFallbackReason reason;
+  @override
+  String get wireName => "Superwall Paywall Fallback";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
 final class PaywallProofShown extends RegisteredEvent {
@@ -4764,4 +4825,64 @@ final class ConnectAccessoryListedDevice extends RegisteredEvent {
   String get wireName => "Connect Accessory Listed Device";
   @override
   Map<String, Object> get properties => {"outcome": outcome.wireName};
+}
+
+enum PaywallDeclineOfferShownArm {
+  control("control"),
+  longTrial("long_trial"),
+  firstYear199("first_year_199");
+  const PaywallDeclineOfferShownArm(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDeclineOfferShown extends RegisteredEvent {
+  const PaywallDeclineOfferShown({required this.arm});
+  final PaywallDeclineOfferShownArm arm;
+  @override
+  String get wireName => "Paywall Decline Offer Shown";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName};
+}
+
+enum PaywallDeclineOfferAcceptedArm {
+  control("control"),
+  longTrial("long_trial"),
+  firstYear199("first_year_199");
+  const PaywallDeclineOfferAcceptedArm(this.wireName);
+  final String wireName;
+}
+
+enum PaywallDeclineOfferAcceptedOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed");
+  const PaywallDeclineOfferAcceptedOutcome(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDeclineOfferAccepted extends RegisteredEvent {
+  const PaywallDeclineOfferAccepted({required this.arm, required this.outcome});
+  final PaywallDeclineOfferAcceptedArm arm;
+  final PaywallDeclineOfferAcceptedOutcome outcome;
+  @override
+  String get wireName => "Paywall Decline Offer Accepted";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "outcome": outcome.wireName};
+}
+
+enum PaywallDeclineOfferDismissedArm {
+  control("control"),
+  longTrial("long_trial"),
+  firstYear199("first_year_199");
+  const PaywallDeclineOfferDismissedArm(this.wireName);
+  final String wireName;
+}
+
+final class PaywallDeclineOfferDismissed extends RegisteredEvent {
+  const PaywallDeclineOfferDismissed({required this.arm});
+  final PaywallDeclineOfferDismissedArm arm;
+  @override
+  String get wireName => "Paywall Decline Offer Dismissed";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName};
 }

@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Cópias de segurança das conversas guardadas",
     "homeLockedTitle": "{count, plural, =1{1 gravação aguardando} other{{count} gravações aguardando}}",
     "homeLockedSubtitle": "Salvas com segurança · desbloqueie para ler",
-    "homeLockedSubtitleNoPlans": "Salvas com segurança até seu limite ser renovado",
+    "homeLockedSubtitleNoPlans": "Guardadas em segurança · faça upgrade para processar",
     "homeTakingLonger": "Está demorando mais do que o normal",
     "homeFinishingOpensWhenReady": "Abre assim que estiver pronta",
     "activityOnThisPhone": "Neste telefone",
@@ -4982,9 +4982,7 @@
     "heldProcessPartial": "Processando {processed}. Não foi possível incluir {left} nos minutos deste mês.",
     "heldProcessNoMinutes": "Sem minutos restantes neste mês",
     "heldProcessNothingWaiting": "Nada aguardando para processar",
-    "onTheWayCloudHeldTitle": "Aguardando a renovação dos minutos",
     "cloudHeldAudioStatus": "Processamento gratuito após a renovação dos minutos em {date}",
-    "heldProcessesFreeAfter": "Processamento gratuito após {date}",
     "heldConversationBody": "Processamento gratuito após a renovação dos minutos em {date}. Processe agora usando os minutos deste mês ou faça upgrade.",
     "onTheWayCloudHeldSubtitle": "Processamento gratuito após {date}, ou faça upgrade para processar agora",
     "onDeviceChargingOnly": "Baixar apenas durante o carregamento",
@@ -5172,5 +5170,9 @@
     "homeSampleConversationTask": "Ligar para o consultório dentário até quarta para confirmar sexta às 10",
     "homeSampleConversationLine1": "Olá, aqui é do consultório dentário. Precisamos remarcar sua limpeza de quinta-feira.",
     "homeSampleConversationLine2": "Sexta pode dar certo. Vou ver e ligo de volta.",
-    "homeSampleConversationLine3": "Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você."
+    "homeSampleConversationLine3": "Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.",
+    "heldAudioWaitingTitle": "Aguardando processamento",
+    "heldAudioWaitingStatus": "Aguardando processamento",
+    "heldAudioKeptNotice": "Salvo no seu celular. Nossos servidores o mantêm por 60 dias.",
+    "heldAudioUpgradeToProcess": "Fazer upgrade para processar agora"
 }

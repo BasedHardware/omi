@@ -16058,7 +16058,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeLockedSubtitle => 'Salvas com segurança · desbloqueie para ler';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Salvas com segurança até seu limite ser renovado';
+  String get homeLockedSubtitleNoPlans => 'Guardadas em segurança · faça upgrade para processar';
 
   @override
   String get homeTakingLonger => 'Está demorando mais do que o normal';
@@ -16463,6 +16463,18 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Aguardando processamento';
+
+  @override
+  String get heldAudioWaitingStatus => 'Aguardando processamento';
+
+  @override
+  String get heldAudioKeptNotice => 'Salvo no seu celular. Nossos servidores o mantêm por 60 dias.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Fazer upgrade para processar agora';
+
+  @override
   String get cloudHeldAudioBody => 'Processar agora usa os minutos deste mês, começando pelas gravações mais recentes.';
 
   @override
@@ -16485,16 +16497,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nada aguardando para processar';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Aguardando a renovação dos minutos';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Processamento gratuito após a renovação dos minutos em $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Processamento gratuito após $date';
   }
 
   @override

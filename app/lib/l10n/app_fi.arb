@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Tallennettujen keskustelujen varmuuskopiot",
     "homeLockedTitle": "{count, plural, =1{1 nauhoitus odottaa} other{{count} nauhoitusta odottaa}}",
     "homeLockedSubtitle": "Turvassa · avaa lukeaksesi",
-    "homeLockedSubtitleNoPlans": "Turvassa, kunnes kiintiösi nollautuu",
+    "homeLockedSubtitleNoPlans": "Turvallisesti tallessa · päivitä tilauksesi käsittelyä varten",
     "homeTakingLonger": "Kestää tavallista kauemmin",
     "homeFinishingOpensWhenReady": "Aukeaa heti, kun se on valmis",
     "activityOnThisPhone": "Tässä puhelimessa",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Käsitellään {processed}. {left} ei mahtunut tämän kuun minuutteihin.",
     "heldProcessNoMinutes": "Tämän kuun minuutit on käytetty",
     "heldProcessNothingWaiting": "Mitään ei odota käsittelyä",
-    "onTheWayCloudHeldTitle": "Odotetaan minuuttiesi uusiutumista",
     "cloudHeldAudioStatus": "Käsitellään maksutta, kun minuuttisi uusiutuvat {date}",
-    "heldProcessesFreeAfter": "Käsitellään maksutta {date} jälkeen",
     "heldConversationBody": "Käsitellään maksutta, kun minuuttisi uusiutuvat {date}. Käsittele nyt tämän kuun minuuteilla tai päivitä tilauksesi.",
     "onTheWayCloudHeldSubtitle": "Käsitellään maksutta {date} jälkeen tai päivitä tilauksesi käsitelläksesi nyt",
     "onDeviceChargingOnly": "Lataa vain puhelimen ollessa latauksessa",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10",
     "homeSampleConversationLine1": "Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.",
     "homeSampleConversationLine2": "Perjantai voisi sopia. Tarkistan ja soitan takaisin.",
-    "homeSampleConversationLine3": "Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan."
+    "homeSampleConversationLine3": "Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.",
+    "heldAudioWaitingTitle": "Odottaa käsittelyä",
+    "heldAudioWaitingStatus": "Odottaa käsittelyä",
+    "heldAudioKeptNotice": "Tallennettu puhelimeesi. Palvelimemme säilyttävät sitä 60 päivää.",
+    "heldAudioUpgradeToProcess": "Päivitä niin käsitellään heti"
 }

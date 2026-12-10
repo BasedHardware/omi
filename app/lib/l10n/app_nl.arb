@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Back-ups van opgeslagen gesprekken",
     "homeLockedTitle": "{count, plural, =1{1 opname wacht} other{{count} opnames wachten}}",
     "homeLockedSubtitle": "Veilig bewaard · ontgrendel om te lezen",
-    "homeLockedSubtitleNoPlans": "Veilig bewaard tot je limiet opnieuw wordt ingesteld",
+    "homeLockedSubtitleNoPlans": "Veilig bewaard · upgrade om te verwerken",
     "homeTakingLonger": "Duurt langer dan gebruikelijk",
     "homeFinishingOpensWhenReady": "Wordt geopend zodra het klaar is",
     "activityOnThisPhone": "Op deze telefoon",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "{processed} wordt verwerkt. {left} paste niet binnen de minuten van deze maand.",
     "heldProcessNoMinutes": "Geen minuten meer deze maand",
     "heldProcessNothingWaiting": "Er staat niets klaar om te verwerken",
-    "onTheWayCloudHeldTitle": "Wachten tot je minuten zijn vernieuwd",
     "cloudHeldAudioStatus": "Wordt gratis verwerkt nadat je minuten op {date} zijn vernieuwd",
-    "heldProcessesFreeAfter": "Wordt gratis verwerkt na {date}",
     "heldConversationBody": "Wordt gratis verwerkt nadat je minuten op {date} zijn vernieuwd. Verwerk het nu met de minuten van deze maand of upgrade.",
     "onTheWayCloudHeldSubtitle": "Wordt gratis verwerkt na {date}, of upgrade om het nu te verwerken",
     "onDeviceChargingOnly": "Alleen downloaden tijdens het opladen",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen",
     "homeSampleConversationLine1": "Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.",
     "homeSampleConversationLine2": "Vrijdag zou kunnen. Ik kijk het na en bel u terug.",
-    "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij."
+    "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.",
+    "heldAudioWaitingTitle": "Wacht op verwerking",
+    "heldAudioWaitingStatus": "Wacht op verwerking",
+    "heldAudioKeptNotice": "Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.",
+    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken"
 }

@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Copie di backup delle conversazioni salvate",
     "homeLockedTitle": "{count, plural, =1{1 registrazione in attesa} other{{count} registrazioni in attesa}}",
     "homeLockedSubtitle": "Conservate al sicuro · sblocca per leggere",
-    "homeLockedSubtitleNoPlans": "Conservate al sicuro finché il tuo limite non si azzera",
+    "homeLockedSubtitleNoPlans": "Al sicuro · passa a un piano superiore per elaborarle",
     "homeTakingLonger": "Richiede più tempo del solito",
     "homeFinishingOpensWhenReady": "Si aprirà appena sarà pronta",
     "activityOnThisPhone": "Su questo telefono",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Elaborazione di {processed}. {left} non rientrano nei minuti di questo mese.",
     "heldProcessNoMinutes": "Nessun minuto rimasto per questo mese",
     "heldProcessNothingWaiting": "Non c’è nulla in attesa di elaborazione",
-    "onTheWayCloudHeldTitle": "In attesa del rinnovo dei minuti",
     "cloudHeldAudioStatus": "Elaborazione gratuita dopo il rinnovo dei minuti il {date}",
-    "heldProcessesFreeAfter": "Elaborazione gratuita dopo il {date}",
     "heldConversationBody": "Elaborazione gratuita dopo il rinnovo dei minuti il {date}. Elaboralo ora usando i minuti di questo mese oppure passa a un piano superiore.",
     "onTheWayCloudHeldSubtitle": "Elaborazione gratuita dopo il {date}, oppure passa a un piano superiore per elaborarlo ora",
     "onDeviceChargingOnly": "Scarica solo durante la ricarica",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Chiamare lo studio dentistico entro mercoledì per confermare venerdì alle 10",
     "homeSampleConversationLine1": "Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.",
     "homeSampleConversationLine2": "Venerdì potrebbe andare. Controllo e vi richiamo.",
-    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo."
+    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.",
+    "heldAudioWaitingTitle": "In attesa di elaborazione",
+    "heldAudioWaitingStatus": "In attesa di elaborazione",
+    "heldAudioKeptNotice": "Salvata sul tuo telefono. I nostri server la conservano per 60 giorni.",
+    "heldAudioUpgradeToProcess": "Esegui l'upgrade per elaborare ora"
 }

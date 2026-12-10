@@ -48,6 +48,7 @@ from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -109,8 +110,8 @@ class Store(Protocol):
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
-
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
     def longest_ready_pending(self, owner_key: str) -> dict | None: ...
     def packing_candidates(self, owner_key: str) -> list[dict]: ...
     def fresh_pending(self, owner_key: str, limit: int) -> list[dict]: ...
@@ -459,8 +460,8 @@ class FirestoreStore:
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict[str, Any]]:
-        return aged_ready(self.client, self.namespace, now, limit)
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict[str, Any]]:
+        return aged_ready(self.client, self.namespace, now, limit, after=after)
 
     def control_candidate(self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()) -> str | None:
         return control_candidate(self.client, self.namespace, priority, pool, now, worker_id=worker_id, exclude=exclude)
@@ -535,6 +536,9 @@ class FirestoreStore:
 
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool:
         return defer_privacy_blocked_record(self.client, self.namespace, segment_id, until, now)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        return defer_privacy_blocked_overflow(self.client, self.namespace, segment_id, until, now)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; the bypass transaction re-verifies it.
@@ -1129,22 +1133,23 @@ def oldest_admissible_ready(client: Any, namespace: str, priority: int, now: flo
 AGED_READY_SCAN_LIMIT = 100
 
 
-def aged_ready(client: Any, namespace: str, now: float, limit: int) -> list[dict[str, Any]]:
+def aged_ready(client: Any, namespace: str, now: float, limit: int, *, after=None) -> list[dict[str, Any]]:
     """Overflow-stamped ready jobs never offered to GPU admission whose overflow is due, oldest first.
 
     Only stamped units carry ``overflow_due_at``, so units that may never move cannot fill the prefix. The pump
-    re-checks admissibility and the wait, and every move re-checks the row in its own transaction.
+    re-checks admissibility and the wait, and every move re-checks the row in its own transaction. ``after``
+    is the page before's last ``(overflow_due_at, segment_id)``; the segment id is the document id.
     """
-    docs = (
+    query = (
         client.collection(f'{namespace}_jobs')
         .where('state', '==', 'ready')
         .where('compute_decision.outcome', '==', 'unattempted')
         .where('overflow_due_at', '<=', now)
         .order_by('overflow_due_at')
-        .limit(max(1, min(limit, AGED_READY_SCAN_LIMIT)))
-        .stream()
     )
-    return [doc.to_dict() for doc in docs]
+    if after is not None:
+        query = query.order_by('__name__').start_after({'overflow_due_at': after[0], '__name__': after[1]})
+    return [doc.to_dict() for doc in query.limit(max(1, min(limit, AGED_READY_SCAN_LIMIT))).stream()]
 
 
 def oldest(client: Any, namespace: str, priority: int, *, ready_only: bool = False) -> float | None:

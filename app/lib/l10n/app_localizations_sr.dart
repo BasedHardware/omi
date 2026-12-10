@@ -16034,7 +16034,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get homeLockedSubtitle => 'Безбедно сачувано · откључајте да бисте прочитали';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Безбедно сачувано до обнове лимита';
+  String get homeLockedSubtitleNoPlans => 'Безбедно сачувани · надогради за обраду';
 
   @override
   String get homeTakingLonger => 'Траје дуже него обично';
@@ -16440,6 +16440,18 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Чека на обраду';
+
+  @override
+  String get heldAudioWaitingStatus => 'Чека на обраду';
+
+  @override
+  String get heldAudioKeptNotice => 'Сачувано на вашем телефону. Наши сервери га чувају 60 дана.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Надоградите за тренутну обраду';
+
+  @override
   String get cloudHeldAudioBody => 'Обрада сада користи минуте за овај месец, почевши од најновијих снимака.';
 
   @override
@@ -16462,16 +16474,8 @@ class AppLocalizationsSr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Ништа не чека на обраду';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Чека се обнова минута';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Бесплатна обрада након обнове минута $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Бесплатна обрада после $date';
   }
 
   @override

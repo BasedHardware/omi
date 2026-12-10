@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Salinan sandaran perbualan yang disimpan",
     "homeLockedTitle": "{count, plural, =1{1 rakaman menunggu} other{{count} rakaman menunggu}}",
     "homeLockedSubtitle": "Disimpan dengan selamat · buka kunci untuk baca",
-    "homeLockedSubtitleNoPlans": "Disimpan dengan selamat sehingga had anda ditetapkan semula",
+    "homeLockedSubtitleNoPlans": "Disimpan dengan selamat · naik taraf untuk diproses",
     "homeTakingLonger": "Mengambil masa lebih lama daripada biasa",
     "homeFinishingOpensWhenReady": "Akan dibuka sebaik sahaja siap",
     "activityOnThisPhone": "Pada telefon ini",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Memproses {processed}. {left} tidak muat dalam minit bulan ini.",
     "heldProcessNoMinutes": "Tiada minit berbaki bulan ini",
     "heldProcessNothingWaiting": "Tiada apa-apa yang menunggu untuk diproses",
-    "onTheWayCloudHeldTitle": "Menunggu minit anda diperbaharui",
     "cloudHeldAudioStatus": "Diproses secara percuma selepas minit anda diperbaharui pada {date}",
-    "heldProcessesFreeAfter": "Diproses secara percuma selepas {date}",
     "heldConversationBody": "Diproses secara percuma selepas minit anda diperbaharui pada {date}. Proses sekarang menggunakan minit bulan ini atau naik taraf.",
     "onTheWayCloudHeldSubtitle": "Diproses secara percuma selepas {date}, atau naik taraf untuk memprosesnya sekarang",
     "onDeviceChargingOnly": "Muat turun hanya semasa mengecas",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Telefon klinik pergigian sebelum Rabu untuk sahkan Jumaat pukul 10",
     "homeSampleConversationLine1": "Helo, ini klinik pergigian. Kami perlu menukar sesi cuci gigi anda pada hari Khamis.",
     "homeSampleConversationLine2": "Jumaat mungkin boleh. Saya semak dan telefon semula.",
-    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan."
+    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.",
+    "heldAudioWaitingTitle": "Menunggu untuk diproses",
+    "heldAudioWaitingStatus": "Menunggu untuk diproses",
+    "heldAudioKeptNotice": "Disimpan dalam telefon anda. Pelayan kami menyimpannya selama 60 hari.",
+    "heldAudioUpgradeToProcess": "Naik taraf untuk memproses sekarang"
 }
