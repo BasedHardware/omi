@@ -1,7 +1,7 @@
 """``omi_conversations_v3_outline_calls_total{path, miss}``: why the builder asked the model for an outline.
 
 It counts the same calls as ``omi_conversations_v3_model_calls_total{kind="outline"}`` and is derived from the
-pass's in-memory state only, so it changes no read, write or outline.
+pass's in-memory state only (``v3/outline_calls.py``), so it changes no read, write or outline.
 """
 
 from datetime import timedelta
@@ -11,7 +11,7 @@ import pytest
 from config import reliability_experiments
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401 (fixture)
-from utils.conversations.v3 import metrics, service
+from utils.conversations.v3 import context, metrics, outline_calls, service
 
 MISS_ARGS = dict(
     failed=False,
@@ -37,8 +37,8 @@ MISS_ARGS = dict(
     ],
 )
 def test_the_miss_reason_takes_the_first_matching_evidence(changes, expected):
-    assert metrics.outline_miss(**{**MISS_ARGS, **changes}) == expected
-    assert expected in metrics.OUTLINE_CALL_MISSES
+    assert outline_calls.miss_reason(**{**MISS_ARGS, **changes}) == expected
+    assert expected in outline_calls.MISSES
 
 
 @pytest.mark.parametrize(
@@ -52,8 +52,16 @@ def test_the_miss_reason_takes_the_first_matching_evidence(changes, expected):
     ],
 )
 def test_the_path_is_retry_then_the_open_bypass_then_ready(miss, on_open, ready, expected):
-    assert metrics.outline_path(miss, on_open=on_open, outline_ready=ready) == expected
-    assert expected in metrics.OUTLINE_CALL_PATHS
+    assert outline_calls.path(miss, on_open=on_open, outline_ready=ready) == expected
+    assert expected in outline_calls.PATHS
+
+
+def test_every_reachable_label_pair_starts_at_zero():
+    started = {tuple(sample.labels.values()) for sample in metrics.OUTLINE_CALLS.collect()[0].samples}
+    reachable = {('retry', 'failed')} | {
+        (path, miss) for path in ('ready', 'on_open') for miss in outline_calls.MISSES if miss != 'failed'
+    }
+    assert reachable <= started
 
 
 def group(rid='r', start=AT, end=AT + timedelta(seconds=10), ready=True):
@@ -84,45 +92,53 @@ def conversation(**extra):
     ],
 )
 def test_the_stretch_history_reads_only_overlapping_loaded_conversations(row, expected):
-    assert service._stretch_history(group(), {'c': row}) == expected
+    assert outline_calls.stretch_history(group(), {'c': row}) == expected
 
 
-def labels(stretch=None, *, evidence=(set(), set(), False, False), existing=None, **kwargs):
-    args = dict(fingerprint='fp', lines_key='lk', said=([], []), index=0, derived=[], on_open=False)
-    return service._outline_call_labels(
-        stretch or group(), evidence, existing={} if existing is None else existing, **{**args, **kwargs}
-    )
+def stored(fingerprint, lines_key=None, failed=False):
+    entry = {'first_line': 1, 'title': fingerprint, **({'_outline_failed': True} if failed else {})}
+    return {'fingerprint': fingerprint, 'entries': [entry], **({'lines_key': lines_key} if lines_key else {})}
+
+
+def labels(stretch=None, *, cached=(), retry=False, existing=None, derived=(), lines_key='lk', on_open=False):
+    evidence = outline_calls.Evidence(list(cached), retry, {} if existing is None else existing)
+    for value in derived:
+        evidence.visited(value)
+    return evidence.labels(stretch or group(), 'fp', lines_key, ([], []), on_open)
 
 
 def test_call_labels_from_pass_state():
-    assert labels() == ('ready', 'new')
-    assert labels(existing={'c': conversation()}) == ('ready', 'other')
-    assert labels(evidence=({'fp'}, set(), False, True)) == ('retry', 'failed')
-    assert labels(evidence=({'lk'}, set(), False, True)) == ('retry', 'failed')
-    failed_row = {'c': conversation(v3_process_failure_reason='outline')}
-    assert labels(existing=failed_row, evidence=(set(), set(), False, True)) == ('retry', 'failed')
-    # Without the retry the failed row is not dropped, so its failure is not why the call missed.
-    assert labels(existing=failed_row, evidence=(set(), set(), False, False)) == ('ready', 'other')
-    assert labels(existing={'c': conversation()}, evidence=(set(), {'lk'}, False, False)) == ('ready', 'background')
     seen = {'c': conversation()}
-    assert labels(existing=seen, evidence=(set(), set(), True, False)) == ('ready', 'lines')
-    assert labels(existing=seen, index=1, derived=[True]) == ('ready', 'preceding')
-    assert labels(existing=seen, index=2, derived=[True, False]) == ('ready', 'background')
+    assert labels() == ('ready', 'new')
+    assert labels(existing=seen) == ('ready', 'other')
+    assert labels(cached=[stored('fp', failed=True)], retry=True) == ('retry', 'failed')
+    assert labels(cached=[stored('x', 'lk', failed=True)], retry=True) == ('retry', 'failed')
+    failed_row = {'c': conversation(v3_process_failure_reason='outline')}
+    assert labels(existing=failed_row, retry=True) == ('retry', 'failed')
+    # Without the retry a failed row is not dropped, so its failure is not why the call missed.
+    assert labels(existing=failed_row) == ('ready', 'other')
+    assert labels(cached=[stored('fp', failed=True)]) == ('ready', 'new')
+    assert labels(existing=seen, cached=[stored('x', 'lk')]) == ('ready', 'background')
+    assert labels(existing=seen, cached=[stored('x', 'other')]) == ('ready', 'lines')
+    assert labels(existing=seen, cached=[stored('x', 'other'), stored('y')]) == ('ready', 'other')
+    assert labels(existing=seen, derived=[True]) == ('ready', 'preceding')
+    assert labels(existing=seen, derived=[True, False]) == ('ready', 'background')
     assert labels(group(ready=False), existing=seen, on_open=True) == ('on_open', 'other')
     # The pass computes the lines key itself when the experiment did not.
-    computed = service.context.lines_key(group(), [], [])
-    assert labels(existing=seen, lines_key=None, evidence=(set(), {computed}, False, False)) == ('ready', 'background')
+    computed = context.lines_key(group(), [], [])
+    assert labels(existing=seen, lines_key=None, cached=[stored('x', computed)]) == ('ready', 'background')
 
 
 def test_unexpected_state_never_fails_the_pass():
     assert labels(existing={'c': None}) == ('ready', 'other')
+    assert outline_calls.Evidence([], False, None).labels({}, None, 'lk', ([], []), True) == ('on_open', 'other')
 
 
 def counts():
     calls = {
-        (p, m): metrics.OUTLINE_CALLS.labels(p, m)._value.get()
-        for p in ('ready', 'on_open', 'retry')
-        for m in metrics.OUTLINE_CALL_MISSES
+        (path, miss): metrics.OUTLINE_CALLS.labels(path, miss)._value.get()
+        for path in outline_calls.PATHS
+        for miss in outline_calls.MISSES
     }
     return calls, metrics.MODEL_CALLS.labels('outline')._value.get()
 
@@ -137,12 +153,12 @@ def delta(before):
 @pytest.fixture
 def passes(builder, monkeypatch):  # noqa: F811
     committed, calls = builder
-    stored = []
+    stored_rows = []
 
     async def run(recordings, *, existing=None, **kwargs):
-        monkeypatch.setattr(store, 'load', lambda *a, **kw: (recordings, dict(existing or {}), list(stored)))
+        monkeypatch.setattr(store, 'load', lambda *a, **kw: (recordings, dict(existing or {}), list(stored_rows)))
         await service.reconcile('u', **kwargs)
-        stored[:] = committed[-1][5]
+        stored_rows[:] = committed[-1][5]
         return committed[-1]
 
     return run, calls

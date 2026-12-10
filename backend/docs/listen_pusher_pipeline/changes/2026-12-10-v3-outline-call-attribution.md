@@ -19,7 +19,7 @@ next to `model_calls_total{kind="outline"}` in `service._derive_outline`, so the
 `path`: `retry` (the stretch's failed outline was dropped to be asked again), `on_open` (an open pass asked about
 a stretch that is not outline-ready, `outline_ready` false), else `ready`.
 
-`miss`, first match wins (`metrics.outline_miss`, evidence from `service._outline_call_labels`):
+`miss`, first match wins (`utils/conversations/v3/outline_calls.py`: `miss_reason`, evidence from `Evidence`):
 
 1. `failed`: the stretch's cache key or lines key is one of the failed rows the retry dropped, or (with the retry
    on) an overlapping loaded conversation records `v3_process_failure_reason == 'outline'`.
