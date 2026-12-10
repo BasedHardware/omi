@@ -56,9 +56,15 @@ app hears nothing until the reader pays or leaves, and leaving is `cancelled`, n
 
 **Android.** The Flutter plugin (2.9.0) refuses custom store products in its Android bridge before
 the purchase reaches the app. Android paywalls therefore use the custom actions `omi_buy_yearly` /
-`omi_buy_monthly`, which open the same checkout. iOS ignores those actions. Android has not been
-run on a device: keep Android out of the rule's platforms (`--platforms ios`) until it is. Its
-paywalls are separate copies in the Android app (62018): 303787 (of 303754) and 303788 (of 303755).
+`omi_buy_monthly`, which open the same checkout. iOS ignores those actions. Its paywalls are
+separate copies in the Android app (62018): 303787 (of 303754) and 303788 (of 303755). Android was
+run on an emulator (Android 15, Google Play image, Dec 10 2026), not on a phone. Two things differ
+from iOS. Superwall's Android SDK (2.10.2) does not build a paywall on a device where Google Play
+Billing is unavailable (no Play Store, or no Google account signed in to it): that reader gets
+today's paywall. And a custom action is not a purchase to Superwall: for Android it logs
+`paywall_open` and `paywall_close` but no `transaction_start` or `transaction_complete`, so Android
+conversions are only in our own events and in what the server reports. Keep Android out of the
+rule's platforms (`--platforms ios`) until that is accepted.
 
 **Mutual exclusion.** The decline-moment paywall test refuses every account this rule reserves
 (`in_superwall_paywall_layer`). The rollout percentage is the share reserved for Superwall; the

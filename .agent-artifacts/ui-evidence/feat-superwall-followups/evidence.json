@@ -21,6 +21,27 @@
       "description": "Same visit, third try bought yearly (local test stand-in for Stripe): the paywall closed as purchased and onboarding continues; plan read back as unlimited_v2",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-android-onboarding-superwall-paywall.png",
+      "platform": "mobile-android",
+      "description": "Android emulator (Android 15, Google Play image), rule superwall-paywalls active for android in the local flag store, new account: the paywall after sign-up comes from Superwall (Android paywall 303787), prices from our catalog",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-android-decline-offer-first-abandon.png",
+      "platform": "mobile-android",
+      "description": "Android emulator, same visit: the yearly checkout (opened by the custom action omi_buy_yearly) was left once and the decline paywall (303788) is offered",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-android-buy-works-after-decline-closed.png",
+      "platform": "mobile-android",
+      "description": "Android emulator, same visit, after Not now on the decline paywall: Start free trial on the first paywall opens the yearly checkout again (local test stand-in for Stripe). Before this change the button did nothing here",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }

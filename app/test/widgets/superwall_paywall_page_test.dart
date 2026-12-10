@@ -88,6 +88,7 @@ Future<_Harness> _pump(
   String? placement,
   UsageProvider? usage,
   bool injectOffer = true,
+  Future<bool> Function(BuildContext context, String source)? decline,
 }) async {
   final harness = _Harness();
   usage ??= UsageProvider();
@@ -119,7 +120,7 @@ Future<_Harness> _pump(
                   },
                   decline: (context, source) async {
                     harness.declineAsked++;
-                    return harness.declineBuys;
+                    return decline == null ? harness.declineBuys : await decline(context, source);
                   },
                   paywall: (callbacks) {
                     harness.callbacks = callbacks;
@@ -344,6 +345,55 @@ void main() {
       await tester.pumpAndSettle();
       expect(checkout.calls, ['unlimited_v2:price_year:year']);
       expect(harness.popped, isTrue);
+    });
+
+    testWidgets('reach the paywall again after a decline paywall opened over it has closed', (tester) async {
+      // The decline paywall is a second page of the same kind and takes the actions while it is
+      // open. Closing it used to leave nobody listening: the first paywall's buy buttons were dead.
+      final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
+      final declineCheckout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
+      late SuperwallPaywallCallbacks declinePaywall;
+      await _pump(
+        tester,
+        checkout,
+        decline: (context, source) async {
+          final bought = await Navigator.of(context).push<Object?>(MaterialPageRoute(
+            builder: (_) => SuperwallPaywallPage(
+              source: source,
+              placement: SuperwallService.checkoutAbandonedPlacement,
+              offer: _offer,
+              checkout: declineCheckout.call,
+              prepare: (_) async => true,
+              paywall: (callbacks) {
+                declinePaywall = callbacks;
+                return const Text('decline paywall');
+              },
+            ),
+          ));
+          return bought == true;
+        },
+      );
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('decline paywall'), findsOneWidget);
+      declinePaywall.onPresent(0, 0);
+      await tester.pump();
+
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyMonthly, platformUsesActions: true);
+      await tester.pump();
+      expect(declineCheckout.calls, ['unlimited_v2:price_month:month'], reason: 'the open decline paywall sells');
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+
+      declineCheckout.calls.clear();
+      declinePaywall.onFinished(SuperwallPaywallFinish.declined);
+      await tester.pumpAndSettle();
+      expect(find.text('decline paywall'), findsNothing);
+
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyMonthly, platformUsesActions: true);
+      await tester.pump();
+      expect(checkout.calls, ['unlimited_v2:price_year:year', 'unlimited_v2:price_month:month']);
+      expect(declineCheckout.calls, isEmpty);
     });
 
     testWidgets('are ignored on iOS, where the purchase controller is the only way to buy', (tester) async {

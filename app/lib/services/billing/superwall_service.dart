@@ -281,18 +281,17 @@ abstract final class SuperwallPaywallActions {
   static const buyYearly = 'omi_buy_yearly';
   static const buyMonthly = 'omi_buy_monthly';
 
-  static void Function(bool yearly)? _handler;
+  static final List<void Function(bool yearly)> _handlers = [];
 
   static final SuperwallDelegate delegate = _Delegate();
 
   static bool get _platformUsesActions => !kIsWeb && Platform.isAndroid;
 
-  /// The page showing the paywall takes the actions; it clears them when it closes.
-  static void attach(void Function(bool yearly) handler) => _handler = handler;
+  /// The page showing a paywall takes the actions; the page opened last answers, and when it
+  /// closes the page under it (the paywall a decline offer was opened from) answers again.
+  static void attach(void Function(bool yearly) handler) => _handlers.add(handler);
 
-  static void detach(void Function(bool yearly) handler) {
-    if (identical(_handler, handler)) _handler = null;
-  }
+  static void detach(void Function(bool yearly) handler) => _handlers.remove(handler);
 
   /// Unknown names are ignored: the paywall can only ask for the actions this build knows.
   @visibleForTesting
@@ -303,7 +302,7 @@ abstract final class SuperwallPaywallActions {
       buyMonthly => false,
       _ => null,
     };
-    if (yearly != null) _handler?.call(yearly);
+    if (yearly != null) _handlers.lastOrNull?.call(yearly);
   }
 }
 
