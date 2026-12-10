@@ -122,6 +122,7 @@ Every mutation is one `docstore.Fenced` transaction: until it commits nothing is
 | Reorder naming a folder deleted concurrently | the list and the writes share a transaction | — | `422 Unknown folder IDs`, nothing written | — |
 | Update of a folder deleted concurrently | the read and the write share a transaction | — | `404 Folder not found`; the folder is not brought back | — |
 | `Views` render fails after a committed move (route 8) | the move | nobody: the write is complete and idempotent | a retried `PATCH` re-applies the same values and renders again | — |
+| A folder with more than 5,000 members is deleted | 25 pages re-homed and committed | the same `DELETE`, sent again | `503 Folder delete is still in progress. Retry the request.` (reason `delete_unfinished`), then success | pages committed so far |
 
 Custody: this unit holds nothing for another actor. It never infers from an absent document that another writer will not commit; a missing conversation or folder is a `404` decided inside the transaction that would have written.
 
@@ -149,31 +150,34 @@ Two shapes were considered.
 
 **B. One fenced transaction per mutation (chosen)**, modelled on Python's own transactional branches (`_move_many`, `database/folders.py:456-480`; transactional `delete`, `:264-279`), which already exist but are not what the routes call. Parity holds for every sequential request; the differences are the five departures above, each a race Python loses.
 
-Layout:
+Layout as built (the shell did not exist on `go-port/integration`, so the shell-facing types are local stand-ins marked `CLEANUP-NOTE`; `requests/apix-and-registration.md` lists the switch):
 
 ```
 internal/api/folders/
-  unit.go      Unit(p Ports) apix.Unit
-  routes.go    nine apix.Route values with their Policy
-  ports.go     Folders (reads), Mutations (writes), Views (rendered conversations)
-  handlers.go  decode, rules, one port call, encode
-  wire.go      request and response structs, FastAPI-shaped 422s
-  reasons.go   closed Reason set
-  types.go     Folder, Patch, Draft, Move, outcomes (no JSON tags)
-  rules/       pure decisions, table-tested
+  types.go     Call, domain types, the refusals a port returns
+  ports.go     Folders (6 methods), Membership (3), Views (2), Ports
+  handlers.go  Service: decode-free handlers, one rule or port call per step
+  wire.go      wire structs, encoding, FastAPI-shaped 422 body
+  routes.go    nine routes with their decode and encode
+  reasons.go   closed Reason set; status and detail of each refusal
+  rules/       pure decisions and request validation, table-tested
 internal/adapters/folderstore/
-  store.go     New(docs, ids); stored structs with firestore tags
-  read.go      List, Get (FencedRead)
+  store.go     New(docs, ids); stored struct with firestore tags; List, Get
   write.go     EnsureDefaults, Create, Update, Reorder
   move.go      Move, BulkMove
   delete.go    Delete (paged)
   count.go     member count (scan today; aggregation after the request lands)
+  views.go     UnportedViews
 ```
 
-Types: `Folder` (domain), `StoredFolder` facts handed to rules (`rules.Row` with a `Present` set so "absent" and "null" stay distinct for old-shape documents), `rules.Decision` values as closed types (`MoveRefusal`: `ConversationNotFound`, `ConversationLocked`, `FolderNotFound`).
+Not created: `unit.go`, `cmd/apid/mount_folders.go`, `cmd/parityd/unit_folders.go` (they cannot compile without `apix` and the binaries' builders).
+
+Types: `Folder` (domain, defined in `rules` and aliased by the family so a rule and its caller cannot disagree). A stored document reaches a rule as the `map[string]any` Firestore returned, so "absent", "null" and "wrong type" stay distinct for old-shape documents. Decisions are closed types (`rules.MoveRefusal`, `rules.DeleteRefusal`).
 
 Ports: a decision that must hold at commit is made inside the transaction. Each write port method takes the request value and returns a typed outcome (the result, or a refusal); the adapter reads the facts and calls the `rules` function for the decision. An adapter may import the family, so `internal/api/folders/rules` holds the one definition of each rule, used by the table tests and by the transaction. No function value crosses the port.
 
-`Views` is the one port this unit cannot fill: the rendered conversation of routes 7 and 8 is the conversations unit's wire contract (hold projection, list redaction, per-row validation, decryption). `requests/conversation-views.md` asks for it. Until it exists `cmd/apid/mount_folders.go` wires an adapter that returns `folders.ErrViewsUnported`, which the handlers map to a `500` with the declared reason `views_unported`; routes 7 and 8 therefore fail their parity cases, and that is the honest state.
+`Views` is the one port this unit cannot fill: the rendered conversation of routes 7 and 8 is the conversations unit's wire contract (hold projection, list redaction, per-row validation, decryption). `requests/conversation-views.md` asks for it. Until it exists `folderstore.UnportedViews` returns `folders.ErrViewsUnported`, which the unit serves as a `500` with the declared reason `views_unported`. Route 8 asks for the view before it writes (as Python renders before it writes), so it writes nothing while the view is missing. Routes 7 and 8 therefore fail their parity success cases, and that is the honest state.
+
+The account-deletion response is the shell's: `403` with `account_deletion_in_progress` or `account_pending_deletion` (`utils/other/endpoints.py:126-134`), which is also what `docstore.ErrOwnerDeleting` from this unit's adapter becomes.
 
 ETA: 9 hours for rules, adapter, handlers and emulator tests; the parity corpus needs the harness and `apix` from `origin/go-port/integration`, which did not exist when this note was written.
