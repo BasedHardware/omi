@@ -153,6 +153,32 @@ func TestListServesRecordsInDocumentOrderAndRefusesOneTheWireModelWould(t *testi
 	}
 }
 
+// The page is 500 records. A page that comes back full may have been cut short, so it is
+// refused: the most records an owner is served is 499.
+func TestAListThatFillsThePageIsRefusedNotCutShort(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	writer := b.Raw.BulkWriter(t.Context())
+	for i := range 499 {
+		id := fmt.Sprintf("n%03d", i)
+		if _, err := writer.Set(b.Raw.Doc(numberPath(owner, id)), map[string]any{"id": id, "phone_number": phone,
+			"verified_at": "2026-12-01T10:00:00+00:00", "is_primary": i == 0, "data_protection_level": "standard"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.End()
+	if numbers, err := b.store.List(t.Context(), b.call); err != nil || len(numbers) != 499 {
+		t.Fatalf("499 records are served whole: %d, %v", len(numbers), err)
+	}
+	b.number(t, "n499", phone, false, nil)
+	if _, err := b.store.List(t.Context(), b.call); !errors.Is(err, phonecalls.ErrNumbersOverflow) {
+		t.Fatalf("500 records: err = %v, want ErrNumbersOverflow", err)
+	}
+	if _, _, err := b.store.Primary(t.Context(), b.call); !errors.Is(err, phonecalls.ErrNumbersOverflow) {
+		t.Fatalf("the primary of 500 records: err = %v, want ErrNumbersOverflow", err)
+	}
+}
+
 func TestPrimaryIsTheFirstRecordMarkedPrimaryElseTheFirst(t *testing.T) {
 	t.Parallel()
 	b := open(t)

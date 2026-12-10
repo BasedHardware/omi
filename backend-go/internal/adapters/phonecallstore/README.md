@@ -24,6 +24,7 @@ transaction for `call.Tenant()`.
 | --- | --- |
 | A number sealed by Python's `utils.encryption.encrypt` opens here; one that does not open is `ErrNumberUnreadable`, never text | `TestANumberSealedByPythonOpensAndOneThatDoesNotOpenIsAnErrorNeverText` |
 | The list is in document order; a record the wire model would refuse is `ErrNumberMalformed` | `TestListServesRecordsInDocumentOrderAndRefusesOneTheWireModelWould` |
+| A page of 500 that comes back full is `ErrNumbersOverflow`, never a list cut short: 499 records are served | `TestAListThatFillsThePageIsRefusedNotCutShort` |
 | The primary is the first record marked primary, else the first | `TestPrimaryIsTheFirstRecordMarkedPrimaryElseTheFirst` |
 | Get and Delete reach the owner's records only; a record whose number does not open can still be removed | `TestGetAndDeleteActOnTheOwnersRecordOnly` |
 | Begin writes the intent before the call; the row becomes a claim only when the answer is recorded; one operation is answered from the record and never paid twice | `TestBeginWritesTheIntentBeforeTheCallAndPaysOncePerOperation` |
