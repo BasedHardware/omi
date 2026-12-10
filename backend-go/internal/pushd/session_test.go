@@ -43,6 +43,12 @@ func TestParamsAndAdmissionFollowFastAPIAndPythonOrder(t *testing.T) {
 	if err != nil || p.UID != "u" || p.SampleRate != DefaultSampleRate || p.ClientKind != "unknown" || *p.AudioTimeline != 2 {
 		t.Fatalf("params = %+v, %v", p, err)
 	}
+	if pNorm, err := ParseParams(map[string][]string{"uid": {"u"}, "client_kind": {" Mobile-iOS "}}); err != nil || pNorm.ClientKind != "mobile_ios" {
+		t.Fatalf("normalized client_kind = %+v, %v", pNorm, err)
+	}
+	if pBad, err := ParseParams(map[string][]string{"uid": {"u"}, "client_kind": {"untrusted-arbitrary-label-value"}}); err != nil || pBad.ClientKind != "unknown" {
+		t.Fatalf("unlisted client_kind must bound to unknown: %+v, %v", pBad, err)
+	}
 	if a := Admit(p, false); a.Close != 0 || !a.TimelineV2 {
 		t.Fatalf("admission = %+v", a)
 	}
