@@ -1,0 +1,74 @@
+# parity: the Go port swarm's oracle
+
+`make parity UNIT=<unit-id>` says how close the Go draft of a unit is to the Python it
+replaces. This directory holds what that number is measured against. The loop a port lane
+follows is in [docs/port-lane.md](../docs/port-lane.md); this file is the reference.
+
+| Path | What it is | Who writes it |
+| --- | --- | --- |
+| `units.json` | The unit registry: each unit's write scope (`go_paths`), `python_sources`, routes, rule ids, case floor | the captain only |
+| `corpus/<unit>/<case>.json` | One `parity-case/v1` case: `given`, `when`, and Python's `then` | the unit's lane writes `given` and `when`; only the recorder writes `then`; only the captain writes `expect_go` |
+| `corpus/<unit>/MANIFEST.json` | Case ids with their sha256, the Python commit, a digest of each `python_sources` file | the recorder |
+| `corpus/<unit>/openapi.json` | The unit's slice of the Python app's OpenAPI document; each Go response is checked against it | the recorder (`openapi --unit`) |
+| `normalize.json` | The closed list of differences a case may ask the comparator to excuse | the harness lane |
+| `mutations.json` | The wrong answers the comparator must notice, and the operators `tools/mutate` applies to Go code | the harness lane |
+| `faults/<unit>/failing/` | Fault schedules that once broke a recoverable unit, replayed on every later run | `make parity-faults` |
+
+## How a case is measured
+
+Python side, once (`backend/testing/port_goldens`): a fresh process per case runs the real
+FastAPI app on the Firestore emulator with the clock frozen at `given.clock`, ids drawn from
+`given.id_seed`, and every provider pointed at a stub that answers only `given.providers`
+rows. It records the response, every document that changed, every outbound call in order,
+and what the case cost.
+
+Go side, every run (`tools/parity`): the runner builds `cmd/parityd`, and for each case
+clears a private emulator project, seeds `given` over REST, resets the kit (clock, id seed,
+Redis, meter), sends `when` over loopback, waits for background work, reads the changed
+documents back over REST, and compares with `then`. The runner imports nothing from this
+module, so no rewrite of the code under test can change the measurement.
+
+A case passes only if all four match: status, headers and body; changed documents
+(`null` is a deletion, an absent field is not a null field); outbound calls as a multiset and
+then in order; and cost, where Go may not exceed Python's Firestore reads, writes or deletes
+by more than 5%, nor make more LLM calls in any lane, nor send more prompt bytes.
+
+## Commands
+
+| Command | Does | Needs |
+| --- | --- | --- |
+| `make parity [UNIT=] [HELD_OUT=dir] [MUTANT=overlay.json]` | The score. One `PARITY` line per unit, last on stdout | emulator, Redis (started for you) |
+| `make parity-record UNIT= [CASE=]` | Writes `then` from Python | emulator, `backend/.venv` |
+| `make parity-rerecord UNIT=` | Records again in reverse order into a temp dir; every byte must match | emulator, `backend/.venv` |
+| `make parity-selftest UNIT=` | Applies each comparator mutation to each recorded case and to two built-in cases; every one must be reported | nothing |
+| `make parity-drift` | Recomputes every manifest's `python_sources` digests | nothing |
+| `make parity-mutate UNIT= [SEED=]` | Up to 20 seeded mutants of the unit's Go files, each built with `go build -overlay`; appends `mutants_killed=k/n` | emulator, Redis |
+| `make parity-faults UNIT= [SEED=]` | For a `recoverable` unit: one crash and one transient error per port call, redelivered; documents must equal `then`, no call repeated | emulator, Redis |
+| `go run ./tools/parity lanecheck -base <ref> -head <ref> -unit <id>` | The merge check: scope, frozen paths, recorded `then`, silencers | git |
+| `make cloud-doctor`, `make cloud-check` | Is this machine fit to run the loop; `make check` with every service required | |
+
+Exit status of every parity command: 0 the check holds, 1 it found differences, 2 it could not
+run or its result cannot be trusted. `make` itself answers 2 for any failure; call
+`scripts/parity.sh <subcommand>` when the difference between 1 and 2 matters.
+
+## Rules and the test for each
+
+| Rule | Test |
+| --- | --- |
+| Each kind of difference is reported at its JSON Pointer; null, absent and a value are three things | `TestCompareReportsEachKindOfDifferenceAtItsPointer` |
+| Number spelling, cost inside the allowance and a cheaper draft are not differences | `TestCompareAcceptsWhatIsNotADifference` |
+| Outbound calls compare as a multiset, then by order | `TestCompareEffectsAsAMultisetThenByOrder` |
+| A case may name only a rule from `normalize.json` | `TestNormalizeRefusesARuleThatIsNotInTheList` |
+| A server timestamp is excused only inside the run's own time window | `TestServerTimeIsMaskedOnlyInsideTheRunWindow` |
+| 422 wording is dropped only when both sides answer 422 for the same field and type | `TestValidationWordingIsDroppedOnlyWhenBothSidesRefuseWith422` |
+| Generated ids align one to one and only where both sides put an id | `TestGeneratedIDsAlignOneToOneAndOnlyWherePlacesAgree` |
+| Every comparator mutation is detected, and one the comparator would miss is reported | `TestSelftestDetectsEveryMutationOnTheSyntheticCases`, `TestSelftestReportsAMutationTheComparatorWouldMiss` |
+| `mutations.json` and `normalize.json` list exactly what the code implements | `TestCommittedMutationListMatchesTheCode`, `TestLoadMutationsRefusesAListThatDoesNotMatchTheCode` |
+| A lane's diff inside its unit's paths is accepted | `TestLanecheckAcceptsADiffInsideTheUnitsPaths` |
+| An edited `then`, a deleted case, an added `expect_go`, a shrunk manifest, a frozen path, another unit's corpus, a skip, a silencer or a build tag is refused | `TestLanecheckRefusesEachWayOfMovingTheGoalposts` |
+| The harness digest changes when a frozen file changes and only then | `TestHarnessDigestChangesWhenAFrozenFileChangesAndIgnoresUnfrozenFiles` |
+| The kit's ids are the recorder's ids; a fault fires once on its call index; a crash drops the response | `TestIDsMatchThePythonRecorder`, `TestFaultFiresOnceOnItsCallIndex`, `TestCrashAbortsTheResponseAndOtherPanicsPassThrough` |
+| `cmd/parityd` starts only with no credential and loopback endpoints | `TestTheKitRefusesToStartWithACredentialOrAnEndpointThatIsNotLoopback`, `TestLoopbackRefusesNamesAndOtherHosts` |
+| A fault run schedules one crash and one transient error per port call, judges documents and repeated calls only, and keeps what failed | `TestSchedulesHoldOneCrashAndOneTransientPerPortCallInASeededOrder`, `TestJudgeFaultRequiresTheSameDocumentsAndNoRepeatedCall`, `TestAFailingScheduleIsSavedUnderAStableNameAndReadBack` |
+| A mutation run passes only with every must-kill mutant killed and 80% overall | `TestMutantTallyPassesOnlyWithEveryMustKillKilledAndTheRateMet` |
+| Mutants are valid Go, drawn in a seeded order with must-kill ones first; wording, tags and imports are never mutated | `TestEveryMutantOfTheSampleIsValidGoAndDiffersFromIt`, `TestOrderIsSeededAndDrawsEveryOperatorWithMustKillFirst`, `TestMustKillClassesAreAFencedWriteDeletedAndAPaidCallDuplicated`, `TestWordingTagsAndImportsAreNeverMutated` |

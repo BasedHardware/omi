@@ -2,21 +2,19 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 )
 
 type runOptions struct {
-	unit        string
-	heldOut     string
-	overlay     string
-	mutantsFile string
+	unit    string
+	heldOut string
+	overlay string
+	mutants string
 }
 
 // cmdRun replays a unit's corpus (or every unit's) against the Go draft.
@@ -27,12 +25,15 @@ func cmdRun(ctx context.Context, t tree, args []string, stdout, stderr io.Writer
 	flags.StringVar(&opts.unit, "unit", "", "unit id from parity/units.json; empty runs every unit")
 	flags.StringVar(&opts.heldOut, "held-out", "", "directory of recorded cases from outside the repository")
 	flags.StringVar(&opts.overlay, "overlay", "", "go build -overlay file: run a mutant without touching the tree")
-	flags.StringVar(&opts.mutantsFile, "mutants-file", "", "mutation tally to append to the PARITY line (written by tools/mutate)")
+	flags.StringVar(&opts.mutants, "mutants", "", "plan.json written by tools/mutate: run each mutant after the draft and append mutants_killed")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return exitSetup
 	}
 	reg, err := t.registry()
 	if err != nil {
+		return setupError(stderr, err)
+	}
+	if err = checkRules(t); err != nil {
 		return setupError(stderr, err)
 	}
 	out := &printer{w: stdout}
@@ -72,12 +73,16 @@ func finish(stderr io.Writer, out *printer, status int) int {
 // runUnit produces one unit's report. Nothing here returns an error: every way a run can go
 // wrong is a line in the report and exit 2, so the PARITY line is always printed.
 func runUnit(ctx context.Context, t tree, reg registry, opts runOptions) *unitReport {
-	u, _ := reg.unit(opts.unit)
-	report := &unitReport{Unit: opts.unit, CaseFloor: u.CaseFloor, Python: "none", Harness: "unknown"}
+	report := &unitReport{Unit: opts.unit, Python: "none", Harness: "unknown"}
 	fail := func(err error) *unitReport {
 		report.Setup = append(report.Setup, err.Error())
 		return report
 	}
+	u, err := reg.unit(opts.unit)
+	if err != nil {
+		return fail(err)
+	}
+	report.CaseFloor = u.CaseFloor
 	digest, err := harnessDigest(t)
 	if err != nil {
 		return fail(err)
@@ -111,13 +116,19 @@ func runUnit(ctx context.Context, t tree, reg registry, opts runOptions) *unitRe
 	if err != nil {
 		return fail(err)
 	}
-	sess, closeSession, err := openSession(ctx, t, opts.overlay, append(append([]*caseFile{}, cases...), held...))
+	schema, err := loadOpenAPI(corp.dir)
 	if err != nil {
 		return fail(err)
 	}
-	if sess.schema, err = loadOpenAPI(corp.dir); err != nil {
-		return fail(errors.Join(err, closeSession()))
+	shared, closeBench, err := openBench(ctx, append(append([]*caseFile{}, cases...), held...))
+	if err != nil {
+		return fail(err)
 	}
+	sess, stopDraft, err := shared.start(ctx, t, opts.overlay, "draft")
+	if err != nil {
+		return fail(errors.Join(err, closeBench()))
+	}
+	sess.schema = schema
 	results := make([]caseResult, 0, len(cases))
 	for _, one := range cases {
 		results = append(results, sess.run(ctx, one))
@@ -126,30 +137,21 @@ func runUnit(ctx context.Context, t tree, reg registry, opts runOptions) *unitRe
 	if len(held) > 0 {
 		report.HeldOut = runHeldOut(ctx, sess, held)
 	}
-	if err := closeSession(); err != nil {
+	if err = stopDraft(); err != nil {
 		report.Setup = append(report.Setup, "stop parityd: "+err.Error())
 	}
-	if opts.mutantsFile != "" {
-		if report.Mutants, err = readTally(opts.mutantsFile); err != nil {
+	if opts.mutants != "" {
+		if report.Mutants, err = runMutants(ctx, t, shared, schema, cases, opts, report); err != nil {
 			report.Setup = append(report.Setup, err.Error())
 		}
 	}
-	if err := report.write(t); err != nil {
+	if err = closeBench(); err != nil {
+		report.Setup = append(report.Setup, "close the run: "+err.Error())
+	}
+	if err = report.write(t); err != nil {
 		report.Setup = append(report.Setup, "write report: "+err.Error())
 	}
 	return report
-}
-
-func readTally(path string) (*mutantTally, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var tally mutantTally
-	if err := json.Unmarshal(data, &tally); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return &tally, nil
 }
 
 // heldOutCases loads recorded cases from a directory outside the repository.

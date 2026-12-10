@@ -72,11 +72,11 @@ func TestHarnessDigestChangesWhenAFrozenFileChangesAndIgnoresUnfrozenFiles(t *te
 	}
 	write("backend-go/internal/api/pilot/pilot.go", "package pilot // changed\n")
 	write("backend/testing/port_goldens/__pycache__/y.pyc", "cache")
-	if again, _ := harnessDigest(tr); again != first {
+	if again, digestErr := harnessDigest(tr); digestErr != nil || again != first {
 		t.Errorf("an unfrozen file or an interpreter cache changed the digest: %s != %s", again, first)
 	}
 	write("backend-go/tools/parity/main.go", "package main // changed\n")
-	if changed, _ := harnessDigest(tr); changed == first {
+	if changed, digestErr := harnessDigest(tr); digestErr != nil || changed == first {
 		t.Error("a frozen file changed and the digest did not")
 	}
 }

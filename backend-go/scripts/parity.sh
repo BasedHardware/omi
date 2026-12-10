@@ -7,28 +7,43 @@
 # printed (so the PARITY line is the last line of stdout, not the emulator's shutdown
 # chatter) and exits with the tool's own status. The Makefile's parity targets call it.
 #
-# `run`, `faults` and `mutate` need the Firestore emulator and Redis and get them through
-# the with-*.sh wrappers; every other subcommand runs with no service at all.
+# `run`, `faults` and `mutate` need the Firestore emulator and Redis and get them through the
+# with-*.sh wrappers; every other subcommand runs with no service at all.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 if [[ $# -eq 0 ]]; then
-    echo "usage: parity.sh <run|selftest|drift|lanecheck|faults|mutate|doctor|digest> [flags]" >&2
+    echo "usage: parity.sh <run|mutate|faults|selftest|drift|lanecheck|doctor|digest> [flags]" >&2
     exit 2
 fi
 mkdir -p .parity/bin
+# .parity holds build output and reports. It ignores itself, so nothing outside the harness's
+# own paths has to list it.
+[[ -f .parity/.gitignore ]] || printf '*\n' >.parity/.gitignore
 go build -o .parity/bin/parity ./tools/parity
 
 tool=(.parity/bin/parity)
 services=()
+cloud=(./scripts/with-cloud.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh)
 case $1 in
-    run | faults) services=(./scripts/with-cloud.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh) ;;
+    run | faults) services=("${cloud[@]}") ;;
     mutate)
-        go build -o .parity/bin/mutate ./tools/mutate
+        # mutate -unit ID [-seed N]: write the unit's mutants (no service needed), then run
+        # the corpus against the draft and against each of them.
         shift
-        tool=(.parity/bin/mutate -parity .parity/bin/parity)
-        services=(./scripts/with-cloud.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh)
-        set -- "$@"
+        unit="" seed=1
+        while (($# > 0)); do
+            case $1 in
+                -unit) unit=${2:-} && shift 2 ;;
+                -seed) seed=${2:-} && shift 2 ;;
+                *) echo "usage: parity.sh mutate -unit <id> [-seed N]" >&2 && exit 2 ;;
+            esac
+        done
+        [[ -n $unit ]] || { echo "usage: parity.sh mutate -unit <id> [-seed N]" >&2 && exit 2; }
+        go build -o .parity/bin/mutate ./tools/mutate
+        .parity/bin/mutate -unit "$unit" -seed "$seed" -out ".parity/$unit/mutants" >&2
+        services=("${cloud[@]}")
+        set -- run -unit "$unit" -mutants ".parity/$unit/mutants/plan.json"
         ;;
 esac
 if ((${#services[@]} == 0)); then

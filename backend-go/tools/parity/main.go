@@ -28,9 +28,13 @@ type command func(ctx context.Context, t tree, args []string, stdout, stderr io.
 
 func commands() map[string]command {
 	return map[string]command{
-		"run":    cmdRun,
-		"doctor": cmdDoctor,
-		"digest": cmdDigest,
+		"run":       cmdRun,
+		"selftest":  cmdSelftest,
+		"drift":     cmdDrift,
+		"lanecheck": cmdLanecheck,
+		"faults":    cmdFaults,
+		"doctor":    cmdDoctor,
+		"digest":    cmdDigest,
 	}
 }
 

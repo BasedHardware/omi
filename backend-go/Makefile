@@ -9,7 +9,7 @@ IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity
-.PHONY: cloud-doctor cloud-check parity parity-record parity-rerecord
+.PHONY: cloud-doctor cloud-check parity parity-record parity-rerecord parity-selftest parity-drift parity-mutate parity-faults
 # The recorder's interpreter: the backend virtualenv, relative to ../backend.
 PYTHON ?= .venv/bin/python
 RECORD = cd ../backend && ../backend-go/scripts/with-cloud.sh ../backend-go/scripts/with-firestore.sh $(PYTHON) -m testing.port_goldens
@@ -72,10 +72,11 @@ cloud-check:
 # How close is the Go draft of a unit to Python? Replays the unit's recorded cases against
 # cmd/parityd from outside and ends with one PARITY line. No UNIT runs every unit. Exit 0
 # only at score 1.00 with every gate held; 1 for differences; 2 when the run cannot be
-# trusted (setup error, stale corpus, nothing executed). HELD_OUT=<dir> adds outside cases.
+# trusted (setup error, stale corpus, nothing executed). HELD_OUT=<dir> adds outside cases;
+# MUTANT=<overlay.json> runs one mutant of the draft without touching the tree.
 # make itself answers 2 for any failure: scripts/parity.sh run -unit <id> keeps the status.
 parity:
-	@./scripts/parity.sh run $(if $(UNIT),-unit $(UNIT)) $(if $(HELD_OUT),-held-out $(HELD_OUT))
+	@./scripts/parity.sh run $(if $(UNIT),-unit $(UNIT)) $(if $(HELD_OUT),-held-out $(HELD_OUT)) $(if $(MUTANT),-overlay $(MUTANT))
 
 # Write `then` for a unit's cases from the real Python backend on the Firestore emulator.
 # Expected values come only from here; nobody types one. CASE=<id> records a single case.
@@ -87,3 +88,33 @@ parity-record:
 parity-rerecord:
 	$(need-unit)
 	$(RECORD) record --unit $(UNIT) --check
+
+# Does the comparator notice a wrong answer? Applies every mutation in parity/mutations.json
+# to each recorded case it fits and requires a reported difference every time. Needs no Go
+# draft and no service.
+parity-selftest:
+	$(need-unit)
+	@./scripts/parity.sh selftest -unit $(UNIT)
+
+# Has the Python a corpus was recorded from changed? Recomputes every manifest's
+# python_sources digests. Needs no Python and no service.
+parity-drift:
+	@./scripts/parity.sh drift
+
+
+# Do the unit's cases notice a broken draft? Up to 20 seeded mutants of its Go files, each
+# built with `go build -overlay` (the tree never changes) and run against the corpus. Appends
+# mutants_killed=k/n to the PARITY line and fails unless every must-kill mutant is killed and
+# at least 80% overall. SEED=<n> draws other mutants.
+parity-mutate:
+	$(need-unit)
+	@./scripts/parity.sh mutate -unit $(UNIT) $(if $(SEED),-seed $(SEED))
+
+# Does a recoverable unit recover? Schedules one crash and one transient error at every port
+# call of every case (through cmd/parityd's Faults.At hook), redelivers a failed request, and
+# requires the documents left behind to equal the no-fault `then` with no outbound call
+# repeated. A failing schedule is saved under parity/faults/<unit>/failing/ and replayed first
+# on every later run. Only for units marked recoverable in parity/units.json.
+parity-faults:
+	$(need-unit)
+	@./scripts/parity.sh faults -unit $(UNIT) $(if $(SEED),-seed $(SEED))

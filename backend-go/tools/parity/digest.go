@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -71,7 +70,8 @@ func digestFiles(t tree, files []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(all, "%s\x00%s\n", rel, sum)
+		// A hash never fails a write.
+		all.Write([]byte(rel + "\x00" + sum + "\n"))
 	}
 	return hex.EncodeToString(all.Sum(nil)), nil
 }

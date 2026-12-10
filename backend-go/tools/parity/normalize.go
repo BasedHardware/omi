@@ -24,29 +24,29 @@ type ruleFile struct {
 	Rules   map[string]json.RawMessage `json:"rules"`
 }
 
-// loadRules reads parity/normalize.json and checks it lists exactly the rules this runner
-// implements: a rule nobody implements would excuse nothing, silently.
-func loadRules(t tree) (map[string]bool, error) {
+// checkRules reads parity/normalize.json and requires it to list exactly the rules this
+// runner implements: a rule nobody implements would excuse nothing, silently.
+func checkRules(t tree) error {
 	data, err := os.ReadFile(t.goPath("parity/normalize.json"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var file ruleFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		return nil, fmt.Errorf("parity/normalize.json: %w", err)
+	if err = json.Unmarshal(data, &file); err != nil {
+		return fmt.Errorf("parity/normalize.json: %w", err)
 	}
 	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleValidationMessage: true}
 	for name := range file.Rules {
 		if !known[name] {
-			return nil, fmt.Errorf("parity/normalize.json names rule %q, which tools/parity does not implement", name)
+			return fmt.Errorf("parity/normalize.json names rule %q, which tools/parity does not implement", name)
 		}
 	}
 	for name := range known {
 		if _, listed := file.Rules[name]; !listed {
-			return nil, fmt.Errorf("parity/normalize.json does not describe rule %q", name)
+			return fmt.Errorf("parity/normalize.json does not describe rule %q", name)
 		}
 	}
-	return known, nil
+	return nil
 }
 
 // window is the real time one side spent executing a case, with slack for clock reads.
@@ -225,8 +225,14 @@ func walkPairs(want, got any, fn func(w, g string)) {
 		}
 	case map[string]any:
 		if g, ok := got.(map[string]any); ok {
-			for key, child := range w {
-				walkPairs(child, g[key], fn)
+			// Sorted, so which id binds first never depends on map order.
+			keys := make([]string, 0, len(w))
+			for key := range w {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				walkPairs(w[key], g[key], fn)
 			}
 		}
 	case []any:

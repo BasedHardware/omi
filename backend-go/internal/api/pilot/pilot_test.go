@@ -2,9 +2,12 @@ package pilot
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
 func query(pairs ...string) func(string) []string {
@@ -128,7 +131,7 @@ func TestListReplyIsABareArrayWithCapabilityHeadersAndPythonTimestamps(t *testin
 		t.Fatal(err)
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal(reply.Body, &rows); err != nil {
+	if err = json.Unmarshal(reply.Body, &rows); err != nil {
 		t.Fatal(err)
 	}
 	row := rows[0]
@@ -215,5 +218,18 @@ func TestPlatformFieldsSetSignupOnceAndUnionThePlatformsUsed(t *testing.T) {
 	}
 	if _, set := device.Fields(now, false)["first_seen_at"]; set {
 		t.Error("first_seen_at is written once")
+	}
+}
+
+// Every pilot case authenticates with the shell's test admin key; the Python recorder must
+// accept the same one, or a case's headers would mean different users on the two runtimes.
+func TestThePythonRecorderUsesTheShellsTestAdminKey(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile("../../../../backend/testing/port_goldens/app.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "TEST_ADMIN_KEY = '" + apitest.TestAdminKey + "'"; !strings.Contains(string(source), want) {
+		t.Errorf("backend/testing/port_goldens/app.py does not hold %q", want)
 	}
 }

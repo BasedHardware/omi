@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 )
@@ -27,17 +28,30 @@ func (r caseResult) costOver() bool {
 	return false
 }
 
-// session is one parityd, one provider stub and one private emulator project: the pieces a
-// run needs to execute cases.
+// bench is what every draft of one run shares: the private emulator project, the provider
+// stub and a scratch directory. Drafts (the working tree's, then each mutant's) start on it
+// one at a time.
+type bench struct {
+	host    string
+	store   *emulator
+	stub    *providerStub
+	scratch string
+	lanes   []string
+}
+
+// session is one running parityd on a bench: the pieces a run needs to execute cases.
 type session struct {
 	daemon *daemon
 	stub   *providerStub
 	store  *emulator
 	schema *openAPI
+	// portCalls is how often the last observed case called each port (kit.Faults.At).
+	portCalls map[string]int
 }
 
-// openSession builds and starts the Go draft. overlay is empty except for a mutant.
-func openSession(ctx context.Context, t tree, overlay string, cases []*caseFile) (*session, func() error, error) {
+// openBench starts the provider stub and names the emulator project. cases decide which
+// provider lanes the drafts are pointed at.
+func openBench(ctx context.Context, cases []*caseFile) (*bench, func() error, error) {
 	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
 	if host == "" {
 		return nil, nil, fmt.Errorf("FIRESTORE_EMULATOR_HOST is not set: run `make parity UNIT=<id>`, which starts the emulator")
@@ -49,10 +63,6 @@ func openSession(ctx context.Context, t tree, overlay string, cases []*caseFile)
 	scratch, err := os.MkdirTemp("", "parity-run-")
 	if err != nil {
 		return nil, nil, err
-	}
-	binary, err := buildDaemon(ctx, t, scratch, overlay)
-	if err != nil {
-		return nil, nil, joinCleanup(err, os.RemoveAll(scratch))
 	}
 	stub, err := startStub(ctx)
 	if err != nil {
@@ -69,12 +79,26 @@ func openSession(ctx context.Context, t tree, overlay string, cases []*caseFile)
 		sorted = append(sorted, lane)
 	}
 	sort.Strings(sorted)
-	d, err := startDaemon(ctx, binary, host, stub.url, sorted)
-	if err != nil {
-		return nil, nil, joinCleanup(err, stub.close(), os.RemoveAll(scratch))
+	b := &bench{host: host, store: store, stub: stub, scratch: scratch, lanes: sorted}
+	return b, func() error { return joinCleanup(stub.close(), os.RemoveAll(scratch)) }, nil
+}
+
+// start builds and starts one draft. overlay is empty for the working tree and a
+// `go build -overlay` file for a mutant; name keeps each draft's binary apart.
+func (b *bench) start(ctx context.Context, t tree, overlay, name string) (*session, func() error, error) {
+	dir := filepath.Join(b.scratch, name)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, nil, err
 	}
-	closeAll := func() error { return joinCleanup(d.stop(), stub.close(), os.RemoveAll(scratch)) }
-	return &session{daemon: d, stub: stub, store: store}, closeAll, nil
+	binary, err := buildDaemon(ctx, t, dir, overlay)
+	if err != nil {
+		return nil, nil, err
+	}
+	d, err := startDaemon(ctx, binary, b.host, b.stub.url, b.lanes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &session{daemon: d, stub: b.stub, store: b.store}, d.stop, nil
 }
 
 func joinCleanup(first error, rest ...error) error {
@@ -115,6 +139,12 @@ func (s *session) run(ctx context.Context, one *caseFile) caseResult {
 
 // observe drives the Go draft through one case and returns what it did.
 func (s *session) observe(ctx context.Context, one *caseFile) (*outcome, window, error) {
+	return s.observeWith(ctx, one, func(int, error) bool { return false })
+}
+
+// observeWith is observe with a redelivery rule: when redeliver says the first delivery
+// failed, the request is sent once more, as a client retrying would.
+func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func(status int, err error) bool) (*outcome, window, error) {
 	var none window
 	at, err := time.Parse(time.RFC3339, one.Given.Clock)
 	if err != nil {
@@ -123,10 +153,10 @@ func (s *session) observe(ctx context.Context, one *caseFile) (*outcome, window,
 	if elapsed := time.Since(at); elapsed < 24*time.Hour && elapsed > -24*time.Hour {
 		return nil, none, fmt.Errorf("given.clock is within a day of the real time")
 	}
-	if err := s.store.clear(ctx); err != nil {
+	if err = s.store.clear(ctx); err != nil {
 		return nil, none, err
 	}
-	if err := s.store.seed(ctx, one.Given.Firestore); err != nil {
+	if err = s.store.seed(ctx, one.Given.Firestore); err != nil {
 		return nil, none, err
 	}
 	before, err := s.store.dump(ctx)
@@ -138,18 +168,21 @@ func (s *session) observe(ctx context.Context, one *caseFile) (*outcome, window,
 		"clock": one.Given.Clock, "id_seed": one.Given.IDSeed, "project": s.store.project,
 		"redis": one.Given.Redis, "faults": one.Given.Faults,
 	}
-	if err := s.daemon.control(ctx, "POST", "/parity/v1/reset", reset, nil); err != nil {
+	if err = s.daemon.control(ctx, "POST", "/parity/v1/reset", reset, nil); err != nil {
 		return nil, none, err
 	}
 	started := time.Now()
-	status, headers, body, _, err := s.daemon.send(ctx, one.When)
+	status, headers, body, err := s.daemon.send(ctx, one.When)
+	if redeliver(status, err) {
+		status, headers, body, err = s.daemon.send(ctx, one.When)
+	}
 	if err != nil {
 		return nil, none, fmt.Errorf("request failed: %w", err)
 	}
 	var quiet struct {
 		Quiet bool `json:"quiet"`
 	}
-	if err := s.daemon.control(ctx, "GET", "/parity/v1/quiesce", nil, &quiet); err != nil {
+	if err = s.daemon.control(ctx, "GET", "/parity/v1/quiesce", nil, &quiet); err != nil {
 		return nil, none, err
 	}
 	if !quiet.Quiet {
@@ -161,13 +194,15 @@ func (s *session) observe(ctx context.Context, one *caseFile) (*outcome, window,
 		return nil, none, err
 	}
 	var meter struct {
-		Reads   int64 `json:"firestore_reads"`
-		Writes  int64 `json:"firestore_writes"`
-		Deletes int64 `json:"firestore_deletes"`
+		Reads     int64          `json:"firestore_reads"`
+		Writes    int64          `json:"firestore_writes"`
+		Deletes   int64          `json:"firestore_deletes"`
+		PortCalls map[string]int `json:"port_calls"`
 	}
-	if err := s.daemon.control(ctx, "GET", "/parity/v1/meter", nil, &meter); err != nil {
+	if err = s.daemon.control(ctx, "GET", "/parity/v1/meter", nil, &meter); err != nil {
 		return nil, none, err
 	}
+	s.portCalls = meter.PortCalls
 	calls, unmatched, prompt := s.stub.taken()
 	if len(unmatched) > 0 {
 		return nil, none, fmt.Errorf("provider call matched no given.providers row: %s", unmatched[0])

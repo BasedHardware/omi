@@ -53,60 +53,73 @@ func (s *Store) Marker(ctx context.Context, owner string) (exists bool, status a
 // Register records where the request came from: the platform on users/{owner} and the
 // device under users/{owner}/client_devices. Each write is skipped while its Redis throttle
 // key is held, and both happen in one fenced transaction.
-func (s *Store) Register(ctx context.Context, live docstore.Live, owner string, device pilot.Device) error {
-	platform, wantPlatform := device.PlatformWrite()
+func (s *Store) Register(ctx context.Context, live docstore.Live, owner string, client pilot.Device) error {
+	platform, wantPlatform := client.PlatformWrite()
 	if wantPlatform {
 		wantPlatform = s.acquire(ctx, "users:"+owner+":platform_write:"+platform.Coarse)
 	}
-	registration, wantDevice := device.Registration()
+	device, wantDevice := client.Registration()
 	if wantDevice {
-		wantDevice = s.acquire(ctx, "users:"+owner+":client_device_write:"+registration.ID)
+		wantDevice = s.acquire(ctx, "users:"+owner+":client_device_write:"+device.ID)
 	}
 	if !wantPlatform && !wantDevice {
 		return nil
 	}
-	now := s.clock.Now()
-	return s.docs.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
-		// Firestore reads come before writes in a transaction.
-		var user, seen map[string]any
-		userRef, deviceRef, err := refs(owner, registration.ID, wantDevice)
-		if err != nil {
+	write := registration{owner: owner, now: s.clock.Now(), platform: platform, device: device}
+	write.wantPlatform, write.wantDevice = wantPlatform, wantDevice
+	return s.docs.Fenced(ctx, live, owner, write.apply)
+}
+
+// registration is one request's platform and device writes, as decided before the
+// transaction starts.
+type registration struct {
+	owner                    string
+	now                      time.Time
+	platform                 pilot.PlatformWrite
+	device                   pilot.DeviceWrite
+	wantPlatform, wantDevice bool
+}
+
+// apply reads what it needs and then writes: Firestore reads come before writes in a
+// transaction.
+func (r registration) apply(tx *docstore.Tx) error {
+	userRef, err := docstore.Doc("users", r.owner)
+	if err != nil {
+		return err
+	}
+	var user map[string]any
+	userExists := false
+	if r.wantPlatform {
+		if userExists, err = tx.Get(userRef, &user); err != nil {
 			return err
 		}
-		userExists, deviceExists := false, false
-		if wantPlatform {
-			if userExists, err = tx.Get(userRef, &user); err != nil {
-				return err
-			}
-		}
-		if wantDevice {
-			if deviceExists, err = tx.Get(deviceRef, &seen); err != nil {
-				return err
-			}
-		}
-		if wantPlatform {
-			if err := writePlatform(tx, userRef, platform, now, userExists, user); err != nil {
-				return err
-			}
-		}
-		if wantDevice {
-			return tx.Merge(deviceRef, registration.Fields(now, !deviceExists))
-		}
-		return nil
-	})
-}
-
-func refs(owner, deviceID string, wantDevice bool) (user, device docstore.Ref, err error) {
-	if user, err = docstore.Doc("users", owner); err != nil || !wantDevice {
-		return user, device, err
 	}
-	device, err = docstore.Doc("users", owner, "client_devices", deviceID)
-	return user, device, err
+	if !r.wantDevice {
+		return r.writePlatform(tx, userRef, userExists, user)
+	}
+	deviceRef, err := docstore.Doc("users", r.owner, "client_devices", r.device.ID)
+	if err != nil {
+		return err
+	}
+	var seen map[string]any
+	deviceExists, err := tx.Get(deviceRef, &seen)
+	if err != nil {
+		return err
+	}
+	if r.wantPlatform {
+		if err = r.writePlatform(tx, userRef, userExists, user); err != nil {
+			return err
+		}
+	}
+	return tx.Merge(deviceRef, r.device.Fields(r.now, !deviceExists))
 }
 
-func writePlatform(tx *docstore.Tx, ref docstore.Ref, write pilot.PlatformWrite, now time.Time, exists bool, user map[string]any) error {
-	used, _ := user["platforms_used"].([]any)
-	fields := write.Fields(now, exists, user["signup_platform"], user["created_at"], used)
+func (r registration) writePlatform(tx *docstore.Tx, ref docstore.Ref, exists bool, user map[string]any) error {
+	var used []any
+	if stored, ok := user["platforms_used"].([]any); ok {
+		used = stored
+	}
+	fields := r.platform.Fields(r.now, exists, user["signup_platform"], user["created_at"], used)
 	if exists {
 		return tx.Update(ref, fields)
 	}
@@ -138,7 +151,7 @@ func (s *Store) List(ctx context.Context, live docstore.Live, owner string, requ
 	}
 	var rows []pilot.Memory
 	err = s.docs.FencedRead(ctx, live, owner, func(tx *docstore.Tx) error {
-		found, err := tx.ScanChildren(parent, docstore.GroupScan{
+		found, scanErr := tx.ScanChildren(parent, docstore.GroupScan{
 			Collection: "memories",
 			Orders:     []docstore.ScanOrder{{Field: "created_at", Descending: true}},
 			Fields: []string{
@@ -147,8 +160,8 @@ func (s *Store) List(ctx context.Context, live docstore.Live, owner string, requ
 			},
 			Limit: request.Offset + request.Limit,
 		})
-		if err != nil {
-			return err
+		if scanErr != nil {
+			return scanErr
 		}
 		rows = make([]pilot.Memory, 0, len(found))
 		for _, row := range found {
@@ -165,9 +178,9 @@ func (s *Store) List(ctx context.Context, live docstore.Live, owner string, requ
 // memory reads one projected row. A field of the wrong type reads as its zero value: the
 // fixture's cases seed well-formed rows only.
 func memory(fields map[string]any) pilot.Memory {
-	text := func(name string) string { value, _ := fields[name].(string); return value }
-	flag := func(name string) bool { value, _ := fields[name].(bool); return value }
-	at := func(name string) time.Time { value, _ := fields[name].(time.Time); return value }
+	text := func(name string) string { return field[string](fields, name) }
+	flag := func(name string) bool { return field[bool](fields, name) }
+	at := func(name string) time.Time { return field[time.Time](fields, name) }
 	m := pilot.Memory{
 		ID: text("id"), UID: text("uid"), Content: text("content"), Category: text("category"),
 		Visibility: text("visibility"), ManuallyAdded: flag("manually_added"), Reviewed: flag("reviewed"),
@@ -184,4 +197,13 @@ func memory(fields map[string]any) pilot.Memory {
 		}
 	}
 	return m
+}
+
+// field reads one stored field as T, or T's zero value when it is absent or another type.
+func field[T any](fields map[string]any, name string) T {
+	var zero T
+	if value, ok := fields[name].(T); ok {
+		return value
+	}
+	return zero
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,18 +28,19 @@ type operation struct {
 	} `json:"responses"`
 }
 
-// loadOpenAPI returns nil when the unit has no slice yet.
+// loadOpenAPI reads the unit's slice. A unit with none yet gets an empty document, which
+// declares no operation and therefore checks nothing.
 func loadOpenAPI(dir string) (*openAPI, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "openapi.json"))
 	if os.IsNotExist(err) {
-		return nil, nil
+		return &openAPI{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	var doc openAPI
-	if err := decodeJSON(data, &doc); err != nil {
-		return nil, err
+	if err = decodeJSON(data, &doc); err != nil {
+		return nil, fmt.Errorf("openapi.json: %w", err)
 	}
 	return &doc, nil
 }
@@ -74,7 +76,7 @@ func (o *openAPI) check(c *comparison, w when, got *outcome) {
 		}
 		return
 	}
-	if schema := response.Content["application/json"].Schema; schema != nil && len(schema) > 0 {
+	if schema := response.Content["application/json"].Schema; len(schema) > 0 {
 		o.validate(c, "/openapi/body", schema, got.Body, 0)
 	}
 }
@@ -118,9 +120,9 @@ func (o *openAPI) validate(c *comparison, pointer string, schema map[string]any,
 				}
 			}
 		}
-		properties, _ := schema["properties"].(map[string]any)
+		properties, hasProperties := schema["properties"].(map[string]any)
 		for key, child := range v {
-			if sub, ok := properties[key].(map[string]any); ok {
+			if sub, ok := properties[key].(map[string]any); ok && hasProperties {
 				o.validate(c, pointer+"/"+escapePointer(key), sub, child, depth+1)
 			}
 		}

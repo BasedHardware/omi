@@ -126,7 +126,7 @@ func loadCase(path string) (*caseFile, error) {
 		return nil, err
 	}
 	var c caseFile
-	if err := decodeJSON(data, &c); err != nil {
+	if err = decodeJSON(data, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if c.Schema != caseSchema {

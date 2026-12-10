@@ -29,8 +29,10 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 E2E_DIR = BACKEND_DIR / 'testing' / 'e2e'
 
 # The synthetic principal: `Authorization: Bearer <TEST_ADMIN_KEY><uid>` is the admin-key
-# impersonation form utils/other/endpoints.py accepts, so one header works on both runtimes.
-TEST_ADMIN_KEY = 'parity-test-admin-key:'
+# impersonation form utils/other/endpoints.py accepts. The value is the Go shell's test key
+# (apitest.TestAdminKey in backend-go/internal/platform/apix/apitest), so one header works on
+# both runtimes; backend-go/cmd/parityd has a test that the two stay equal.
+TEST_ADMIN_KEY = 'apitest-admin-key-0123456789abcdef'
 DEFAULT_CLOCK = '2026-01-02T03:04:05Z'
 QUIESCE_SECONDS = 20.0
 TRANSPORT_HEADERS = {

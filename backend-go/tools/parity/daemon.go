@@ -150,7 +150,7 @@ var transportHeaders = map[string]bool{
 }
 
 // send delivers a case's `when` to the unit and returns what came back.
-func (d *daemon) send(ctx context.Context, w when) (status int, headers map[string]string, body any, raw []byte, err error) {
+func (d *daemon) send(ctx context.Context, w when) (status int, headers map[string]string, body any, err error) {
 	target := d.base + w.Path
 	if len(w.Query) > 0 {
 		pairs := make([]string, 0, len(w.Query))
@@ -165,7 +165,7 @@ func (d *daemon) send(ctx context.Context, w when) (status int, headers map[stri
 	}
 	req, err := http.NewRequestWithContext(ctx, w.Method, target, payload)
 	if err != nil {
-		return 0, nil, nil, nil, err
+		return 0, nil, nil, err
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -175,11 +175,11 @@ func (d *daemon) send(ctx context.Context, w when) (status int, headers map[stri
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, nil, nil, nil, err
+		return 0, nil, nil, err
 	}
-	raw, err = readBody(resp)
+	raw, err := readBody(resp)
 	if err != nil {
-		return 0, nil, nil, nil, err
+		return 0, nil, nil, err
 	}
 	headers = map[string]string{}
 	for name, values := range resp.Header {
@@ -190,13 +190,13 @@ func (d *daemon) send(ctx context.Context, w when) (status int, headers map[stri
 	switch {
 	case len(raw) == 0:
 	case strings.Contains(resp.Header.Get("Content-Type"), "json"):
-		if err := decodeJSON(raw, &body); err != nil {
-			return 0, nil, nil, nil, fmt.Errorf("response says JSON but is not: %w", err)
+		if err = decodeJSON(raw, &body); err != nil {
+			return 0, nil, nil, fmt.Errorf("response says JSON but is not: %w", err)
 		}
 	default:
 		body = map[string]any{"$text": string(raw)}
 	}
-	return resp.StatusCode, headers, body, raw, nil
+	return resp.StatusCode, headers, body, nil
 }
 
 // queryEscape percent-encodes a query component the way Python's client does.

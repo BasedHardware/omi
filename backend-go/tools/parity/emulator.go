@@ -87,8 +87,8 @@ func (e *emulator) seed(ctx context.Context, documents map[string]map[string]any
 	sort.Strings(paths)
 	var writes []any
 	for _, path := range paths {
-		fields, _ := documents[path]["fields"].(map[string]any)
-		if fields == nil {
+		fields, ok := documents[path]["fields"].(map[string]any)
+		if !ok {
 			fields = map[string]any{}
 		}
 		writes = append(writes, map[string]any{"update": map[string]any{

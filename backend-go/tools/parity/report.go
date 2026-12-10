@@ -42,11 +42,15 @@ type heldOut struct {
 	FailingRules []string `json:"failing_rules"`
 }
 
+// mutantTally is what a mutation run found: how many broken drafts the corpus noticed.
 type mutantTally struct {
-	Killed    int      `json:"killed"`
-	Total     int      `json:"total"`
-	Survivors []string `json:"survivors,omitempty"`
-	MustKill  []string `json:"must_kill_survivors,omitempty"`
+	Killed int `json:"killed"`
+	// Total counts the mutants that built; one that did not build proves nothing either way.
+	Total     int            `json:"total"`
+	Unbuilt   int            `json:"unbuilt"`
+	Survivors []string       `json:"survivors,omitempty"`
+	MustKill  []string       `json:"must_kill_survivors,omitempty"`
+	Results   []mutantResult `json:"results"`
 }
 
 func (r *unitReport) tally(results []caseResult) {
@@ -101,8 +105,10 @@ func (r *unitReport) exit() int {
 	return exitOK
 }
 
+// passes requires every must-kill mutant killed and the overall rate at the threshold. A run
+// in which no mutant built did not measure anything, so it does not pass.
 func (m *mutantTally) passes() bool {
-	return len(m.MustKill) == 0 && (m.Total == 0 || float64(m.Killed) >= 0.8*float64(m.Total))
+	return len(m.MustKill) == 0 && m.Total > 0 && float64(m.Killed) >= mutantKillThreshold*float64(m.Total)
 }
 
 func boolDigit(b bool) int {
@@ -157,6 +163,9 @@ func (r *unitReport) print(out *printer) {
 	if r.Mutants != nil {
 		for _, survivor := range r.Mutants.Survivors {
 			out.f("SURVIVED %s\n", survivor)
+		}
+		if r.Mutants.Unbuilt > 0 {
+			out.f("UNBUILT %d mutant(s) did not build and are not counted\n", r.Mutants.Unbuilt)
 		}
 	}
 	if r.HeldOut != nil {

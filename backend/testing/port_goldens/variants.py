@@ -24,7 +24,7 @@ from .snapshot import canonical, case_files, corpus_dir, load_case, unit_entry
 BOUNDARY_NUMBERS = ['0', '1', '-1', '2', '500', '501', '2147483648']
 UNICODE_TEXT = 'Zażółć gęślą jaźń — 東京で緑茶を飲む 🍵'
 VARIANT_TENANT = 'uid-test-variant'
-BEARER = re.compile(r'^Bearer parity-test-admin-key:(.+)$')
+BEARER = re.compile(r'^Bearer apitest-admin-key-0123456789abcdef(.+)$')
 
 
 def _strings(node: Any, path: tuple = ()) -> list[tuple]:
