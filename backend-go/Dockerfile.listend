@@ -30,7 +30,7 @@ COPY backend-go/cmd/listend ./cmd/listend
 RUN go build -mod=readonly -trimpath -tags libopus,silero -o /listend ./cmd/listend
 RUN cp -L /opus/lib/libopus.so.0 /libopus.so.0 && cp -L /ort/lib/libonnxruntime.so.1 /libonnxruntime.so.1
 
-FROM gcr.io/distroless/cc-debian13:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /listend /listend
 COPY --from=build /libopus.so.0 /lib/libopus.so.0
 COPY --from=build /libonnxruntime.so.1 /lib/libonnxruntime.so.1
