@@ -26,7 +26,6 @@ from tests.unit.test_sync_capture_time_skew import (  # noqa: F401  (pytest fixt
 )
 from routers import sync as router
 from utils.batch_pipeline import go_session_intake, intake
-from utils.batch_pipeline.live_upload import record_route_possible, registered_record_response
 
 OWNER = 'synthetic'
 POLICY = BatchUnitPolicy(batch_enabled=True)
@@ -115,44 +114,6 @@ def test_go_pinned_ordinary_upload_still_admits_to_go_with_no_extra_reads(monkey
     assert reads == [('content', f'{OWNER}/content')]
 
 
-@pytest.mark.parametrize(
-    'conversation_id,recording_session_id,loaded,live_admission,possible',
-    [
-        (None, None, {'record_lane_owner': 'batch_live_v1'}, True, False),
-        ('conversation', None, None, False, False),
-        (None, 'session', {}, False, False),
-        ('conversation', None, {'record_lane_owner': 'batch_live_v1'}, False, True),
-        (None, 'session', None, True, True),
-        ('conversation', None, {}, True, True),
-    ],
-)
-def test_record_route_possible_matches_the_record_router_zero_read_gate(
-    monkeypatch, conversation_id, recording_session_id, loaded, live_admission, possible
-):
-    policy = BatchUnitPolicy(batch_enabled=True, live_admission_enabled=live_admission)
-    assert record_route_possible(conversation_id, recording_session_id, loaded, policy) is possible
-    if possible:
-        return
-    # Whenever the predicate is false the record router returns before any store read.
-    monkeypatch.setattr(
-        'utils.batch_pipeline.live_upload.FirestoreStore', lambda *_: pytest.fail('record router read Firestore')
-    )
-    routed = asyncio.run(
-        registered_record_response(
-            uid=OWNER,
-            conversation_id=conversation_id,
-            content_id='content',
-            paths=[],
-            source='omi',
-            client_device_id='device',
-            recording_session_id=recording_session_id,
-            loaded_conversation=loaded,
-            policy=policy,
-        )
-    )
-    assert routed is None
-
-
 def _pinned_router(monkeypatch, policy, snapshot):
     calls = []
     monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: policy)
@@ -197,13 +158,15 @@ def test_go_pinned_wal_for_a_record_owned_conversation_is_refused_before_intake(
     assert calls == []
 
 
-def test_go_pinned_recording_session_wal_is_refused_while_the_record_router_would_resolve_it(client, monkeypatch):
+@pytest.mark.parametrize('params', [{'conversation_id': 'conversation'}, {'recording_session_id': 'session'}])
+def test_go_pinned_upload_without_a_record_owner_is_not_refused_under_live_admission(client, monkeypatch, params):
+    # Live admission is a global switch, not ownership: refusing on it alone would
+    # retry forever, since only the skipped record router could claim an owner.
     policy = BatchUnitPolicy(batch_enabled=True, live_admission_enabled=True)
     calls = _pinned_router(monkeypatch, policy, {})
-    response = _post(client, recording_session_id='session')
-    assert response.status_code == 503, response.text
-    assert response.json()['code'] == 'sync_batch_unavailable'
-    assert calls == []
+    response = _post(client, **params)
+    assert response.status_code == 202, response.text
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize('params', [{}, {'conversation_id': 'conversation'}, {'recording_session_id': 'session'}])

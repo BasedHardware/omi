@@ -379,18 +379,6 @@ async def _language_exclusion(store, uid, conversation):
     return reason, conversation.get('language') or user.get('language')
 
 
-def record_route_possible(conversation_id, recording_session_id, loaded_conversation, policy) -> bool:
-    """Whether the record router may take this upload, decided without a read.
-
-    No owner-discovery read while dark. Callers can supply ownership from a
-    snapshot their existing provenance/privacy path already needed. A Go-pinned
-    owner refuses on the same answer: the Go wire has no record or WAL boundary.
-    """
-    if not conversation_id and not recording_session_id:
-        return False
-    return bool(policy.live_admission_enabled or (loaded_conversation or {}).get('record_lane_owner'))
-
-
 async def registered_record_response(
     *,
     uid,
@@ -410,7 +398,11 @@ async def registered_record_response(
     coverage_recovery_handle: str | None = None,
 ) -> JSONResponse | RecordUploadRoute | None:
     policy = policy or resolve_batch_policy(uid)
-    if not record_route_possible(conversation_id, recording_session_id, loaded_conversation, policy):
+    if not conversation_id and not recording_session_id:
+        return None
+    # No owner-discovery read while dark. Callers can supply ownership from a
+    # snapshot their existing provenance/privacy path already needed.
+    if not policy.live_admission_enabled and not (loaded_conversation or {}).get('record_lane_owner'):
         return None
     store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
 

@@ -309,7 +309,6 @@ from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
     memoized_record_wait,
-    record_route_possible,
     registered_record_response,
 )
 from utils.sync.wal_receipt_lookup import accepted_wal_receipt, prepare_coverage_recovery
@@ -1446,11 +1445,9 @@ async def sync_local_files_v2(
                 evidence=intake_evidence,
             )
         )
-        record_target = conversation_id if isinstance(conversation_id, str) else None
-        record_session = None if future_capture or estimated_capture or retained_capture else recording_session_id
         if session_pin is not None:
             # batch-go-wire.md: the Go wire has no record or WAL boundary; the device keeps this WAL.
-            if record_route_possible(record_target, record_session, record_snapshot, batch_policy):
+            if record_snapshot.get('record_lane_owner'):
                 return sync_unavailable_response()
             record_response = RecordUploadRoute.BATCH
         elif repair_identity is not None:
@@ -1464,13 +1461,15 @@ async def sync_local_files_v2(
                 x_omi_capture_evidence,
                 filenames,
                 uid=uid,
-                conversation_id=record_target,
+                conversation_id=conversation_id if isinstance(conversation_id, str) else None,
                 content_id=content_id,
                 paths=paths,
                 source=source.value,
                 client_device_id=client_device_context.client_device_id,
                 byok_enabled=byok_enabled,
-                recording_session_id=record_session,
+                recording_session_id=(
+                    None if future_capture or estimated_capture or retained_capture else recording_session_id
+                ),
                 policy=batch_policy,
                 before_coverage=archive_originals,
                 capture_claims=capture_claims,
