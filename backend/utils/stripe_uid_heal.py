@@ -3,7 +3,8 @@
 The webhook and the app-open heal list active subscriptions on the stored Stripe customer only. An owner
 who pays on another customer (a second checkout created one) then stays on Basic until that subscription
 sends its next event, which for an annual plan can be months away. The heal falls back to a Stripe search
-on metadata.uid, at most once per owner per day, so Stripe's search rate limit is never the bound.
+on metadata.uid, at most once per owner per day, so Stripe's search rate limit is never the bound. The
+daily claim is a Redis write: callers run it on the DB executor (read_billing_db), not the Stripe one.
 BILLING_UID_SUBSCRIPTION_HEAL=false turns the fallback off.
 """
 
@@ -32,7 +33,7 @@ def claim(uid: str) -> bool:
     except Exception as e:
         logger.warning('Stripe uid heal skipped: %s', type(e).__name__)
         record_fallback(
-            component='billing',
+            component='other',
             from_mode='stripe_uid_heal',
             to_mode='skip_search',
             reason='unavailable',
@@ -42,11 +43,22 @@ def claim(uid: str) -> bool:
         return False
 
 
+LIVE_STATUSES = ('active', 'trialing')
+# Creator-app purchases share metadata.uid; one page covers an owner with many of them.
+SEARCH_LIMIT = 100
+
+
 def query(uid: str) -> str:
+    # Stripe search cannot mix AND with OR, so statuses are filtered after the search.
     escaped = uid.replace('\\', '\\\\').replace("'", "\\'")
-    return f"metadata['uid']:'{escaped}' AND status:'active'"
+    return f"metadata['uid']:'{escaped}'"
 
 
 def search_active(uid: str) -> list[Any]:
-    """Active subscriptions whose metadata names this owner, on any customer (Stripe IO; raises)."""
-    return list(stripe_read(stripe.Subscription.search, 'subscriptions', 'search', query=query(uid), limit=10).data)
+    """Active or trialing Omi plan subscriptions naming this owner, on any customer (Stripe IO; raises)."""
+    found = stripe_read(stripe.Subscription.search, 'subscriptions', 'search', query=query(uid), limit=SEARCH_LIMIT)
+    return [
+        sub
+        for sub in found.data
+        if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
+    ]

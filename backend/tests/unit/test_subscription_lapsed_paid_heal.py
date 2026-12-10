@@ -8,6 +8,9 @@ renewal webhook never repaired.
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
 
 from models.users import PlanType, Subscription, SubscriptionStatus
 from utils import subscription as subscription_utils
@@ -27,6 +30,7 @@ def _stored(plan: PlanType, period_end: int | None) -> Subscription:
 def _heal(monkeypatch, stored: Subscription, stripe_active: Subscription | None, elsewhere=None):
     writes = []
     lookups = []
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: True)
     monkeypatch.setattr(subscription_utils, '_find_active_paid_subscription_by_uid', lambda uid: elsewhere)
     monkeypatch.setattr(subscription_utils.users_db, 'set_stripe_customer_id', lambda uid, cus: writes.append(cus))
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
@@ -171,13 +175,17 @@ class _StripeSub:
     def to_dict(self):
         return self.fields
 
+    def get(self, key, default=None):
+        return self.fields.get(key, default)
 
-def _live(sub_id='sub_elsewhere', customer='cus_second', uid='uid-1'):
+
+def _live(sub_id='sub_elsewhere', customer='cus_second', uid='uid-1', status='active', app_id=None):
+    metadata = {'uid': uid, **({'app_id': app_id} if app_id else {})}
     return _StripeSub(
         id=sub_id,
-        status='active',
+        status=status,
         customer=customer,
-        metadata={'uid': uid},
+        metadata=metadata,
         current_period_end=NOW + 300 * 86400,
         current_period_start=NOW - 65 * 86400,
         items={'data': [{'price': {'id': 'price_1RrxXL1F8wnoWYvwIddzR902'}}]},
@@ -195,29 +203,52 @@ def test_owner_paying_on_a_second_customer_heals_and_adopts_that_customer(monkey
     assert lookups == ['uid-1']
 
 
-def test_uid_search_projects_the_paid_subscription_and_its_customer(monkeypatch):
-    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: True)
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+def test_uid_search_projects_the_paid_subscription_and_its_customer(monkeypatch, status):
     monkeypatch.setattr(
         subscription_utils.stripe_uid_heal,
         'search_active',
-        lambda uid: [_live('sub_other_owner', uid='someone-else'), _live()],
+        lambda uid: [_live('sub_other_owner', uid='someone-else'), _live(status=status)],
     )
     subscription, customer = subscription_utils._find_active_paid_subscription_by_uid('uid-1')
     assert (subscription.stripe_subscription_id, customer) == ('sub_elsewhere', 'cus_second')
     assert subscription.plan != PlanType.basic and subscription.status == SubscriptionStatus.active
 
 
-def test_uid_search_runs_only_when_claimed_and_fails_closed(monkeypatch):
+def test_search_keeps_live_omi_plans_only_and_reads_a_full_page(monkeypatch):
+    """#27914 review: trialing counts, creator-app purchases share metadata.uid and must not crowd it out."""
+    heal = subscription_utils.stripe_uid_heal
+    calls = []
+    found = [
+        _live('sub_app', app_id='app-1'),
+        _live('sub_ended', status='canceled'),
+        _live('sub_trial', status='trialing'),
+        _live('sub_paid'),
+    ]
+
+    def search(legacy, service, operation, **params):
+        calls.append((service, operation, params))
+        return SimpleNamespace(data=found)
+
+    monkeypatch.setattr(heal, 'stripe_read', search)
+    assert [sub.get('id') for sub in heal.search_active('uid-1')] == ['sub_trial', 'sub_paid']
+    assert calls == [('subscriptions', 'search', {'query': "metadata['uid']:'uid-1'", 'limit': 100})]
+
+
+def test_heal_claims_before_searching_and_a_failed_search_changes_nothing(monkeypatch):
+    stored = Subscription(plan=PlanType.basic, stripe_subscription_id='sub_old_canceled')
     searches = []
-    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'search_active', lambda uid: searches.append(uid) or [])
+    monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
+    monkeypatch.setattr(subscription_utils, '_find_active_paid_subscription_for_customer', lambda uid, cus: None)
+    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id: None)
     monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: False)
-    assert subscription_utils._find_active_paid_subscription_by_uid('uid-1') is None
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'search_active', lambda uid: searches.append(uid) or [])
+    assert asyncio.run(subscription_utils.reconcile_basic_plan_with_stripe('uid-1', stored)) is stored
     assert searches == []
 
     def down(uid):
         raise subscription_utils.stripe.error.APIConnectionError('down')
 
-    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: True)
     monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'search_active', down)
     assert subscription_utils._find_active_paid_subscription_by_uid('uid-1') is None
 
@@ -259,4 +290,4 @@ def test_claim_skips_the_search_when_redis_is_down(monkeypatch):
 
 
 def test_search_query_escapes_the_uid():
-    assert subscription_utils.stripe_uid_heal.query("a'b") == "metadata['uid']:'a\\'b' AND status:'active'"
+    assert subscription_utils.stripe_uid_heal.query("a'b") == "metadata['uid']:'a\\'b'"
