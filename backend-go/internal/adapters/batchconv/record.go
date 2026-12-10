@@ -3,7 +3,6 @@ package batchconv
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"time"
 
@@ -160,40 +159,7 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	var plan rules.AssignmentPlan
 	err := s.tx(ctx, a, path, func(tx *docstore.Tx) error {
 		stored := map[string]map[string]any{}
-		reader := recordReader{document: func(relative string) (rules.AssignmentRow, error) {
-			parts := strings.Split(relative, "/")
-			if len(parts) != 2 || (parts[0] != "conversations" && parts[0] != "deleted_conversations") {
-				return nil, ErrPlan
-			}
-			ref, err := docstore.Doc("users", owner, parts...)
-			if err != nil {
-				return nil, err
-			}
-			var row map[string]any
-			found, err := s.read(tx, path, ref, &row)
-			if err != nil || !found {
-				return nil, err
-			}
-			if parts[0] != "conversations" {
-				return row, nil
-			}
-			stored[parts[1]] = row
-			return decode(s.Codec, owner, row)
-		}}
-		if len(req.Obligation) == 2 {
-			reader.obligation = func() (bool, error) {
-				ref, err := docstore.Doc(req.Obligation[0], req.Obligation[1])
-				if err != nil {
-					return false, err
-				}
-				var job map[string]any
-				if _, err := s.read(tx, path, ref, &job); err != nil {
-					return false, err
-				}
-				// config/record_audio.py:17-19: only a restore registration fences revival.
-				return value[string](job, "registration_origin") == "restore", nil
-			}
-		}
+		reader := s.newRecordReader(tx, path, owner, stored, req.Obligation)
 		var planErr error
 		plan, planErr = planRecord(req.Plan, reader)
 		if planErr != nil || plan.RepeatOnly || len(plan.Changes) == 0 {
@@ -221,6 +187,44 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	return plan, err
 }
 
+func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stored map[string]map[string]any, obligation []string) recordReader {
+	reader := recordReader{document: func(relative string) (rules.AssignmentRow, error) {
+		parts := strings.Split(relative, "/")
+		if len(parts) != 2 || (parts[0] != "conversations" && parts[0] != "deleted_conversations") {
+			return nil, ErrPlan
+		}
+		ref, err := docstore.Doc("users", owner, parts...)
+		if err != nil {
+			return nil, err
+		}
+		var row map[string]any
+		found, err := s.read(tx, path, ref, &row)
+		if err != nil || !found {
+			return nil, err
+		}
+		if parts[0] != "conversations" {
+			return row, nil
+		}
+		stored[parts[1]] = row
+		return decode(s.Codec, owner, row)
+	}}
+	if len(obligation) == 2 {
+		reader.obligation = func() (bool, error) {
+			ref, err := docstore.Doc(obligation[0], obligation[1])
+			if err != nil {
+				return false, err
+			}
+			var job map[string]any
+			if _, err := s.read(tx, path, ref, &job); err != nil {
+				return false, err
+			}
+			// config/record_audio.py:17-19: only a restore registration fences revival.
+			return value[string](job, "registration_origin") == "restore", nil
+		}
+	}
+	return reader
+}
+
 // recordFields encodes the changed top-level fields of the planned row with
 // the storage protection policy and clears the client projection. Like the
 // Python update, unchanged and absent fields are left as stored.
@@ -232,7 +236,7 @@ func (s SessionWriter) recordFields(owner string, stored, planned map[string]any
 	fields := map[string]any{}
 	for key, next := range planned {
 		normalized := wireValue(next)
-		if previous, ok := logical[key]; !ok || !reflect.DeepEqual(previous, normalized) {
+		if previous, ok := logical[key]; !ok || !wireValuesEqual(previous, normalized) {
 			fields[key] = normalized
 		}
 	}
@@ -278,5 +282,56 @@ func wireValue(value any) any {
 		return out
 	default:
 		return value
+	}
+}
+
+func wireValuesEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch x := a.(type) {
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case int:
+		y, ok := b.(int)
+		return ok && x == y
+	case int64:
+		y, ok := b.(int64)
+		return ok && x == y
+	case float64:
+		y, ok := b.(float64)
+		return ok && x == y
+	case time.Time:
+		y, ok := b.(time.Time)
+		return ok && x.Equal(y)
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !wireValuesEqual(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for key, xv := range x {
+			yv, exists := y[key]
+			if !exists || !wireValuesEqual(xv, yv) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
 }

@@ -24,11 +24,29 @@ func loadRecordOracle(t *testing.T) map[string]RecordCase {
 	return byName
 }
 
+func asMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+	m, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("want map[string]any, got %T", v)
+	}
+	return m
+}
+
+func asSlice(t *testing.T, v any) []any {
+	t.Helper()
+	s, ok := v.([]any)
+	if !ok {
+		t.Fatalf("want []any, got %T", v)
+	}
+	return s
+}
+
 func recordWrite(t *testing.T, step RecordStep) map[string]any {
 	t.Helper()
-	changes, _ := step.Expected.Changes.(map[string]any)
-	write, _ := changes["conversations/"+step.Input.TargetID].(map[string]any)
-	fields, _ := write["Fields"].(map[string]any)
+	changes := asMap(t, step.Expected.Changes)
+	write := asMap(t, changes["conversations/"+step.Input.TargetID])
+	fields := asMap(t, write["Fields"])
 	if write["Operation"] != "update" || fields == nil {
 		t.Fatalf("record step does not update its target: %v", changes)
 	}
@@ -37,11 +55,18 @@ func recordWrite(t *testing.T, step RecordStep) map[string]any {
 
 func segmentIDs(fields map[string]any) []string {
 	var ids []string
-	segments, _ := fields["transcript_segments"].([]any)
+	segments, ok := fields["transcript_segments"].([]any)
+	if !ok {
+		return ids
+	}
 	for _, raw := range segments {
-		row, _ := raw.(map[string]any)
-		id, _ := row["id"].(string)
-		ids = append(ids, id)
+		row, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id, ok := row["id"].(string); ok {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }
@@ -78,8 +103,8 @@ func TestRecordOracleCoversReplacementSemantics(t *testing.T) {
 			return f["discarded"] == false && f["relevance_decision"] == nil
 		}},
 		{"record-terminal-empty", func(span, f map[string]any) bool {
-			receipt, _ := f["record_transcription_empty"].(map[string]any)
-			return span["terminal_empty_outcome"] == "silence" && receipt != nil && len(segmentIDs(f)) == 0
+			receipt, ok := f["record_transcription_empty"].(map[string]any)
+			return span["terminal_empty_outcome"] == "silence" && ok && receipt != nil && len(segmentIDs(f)) == 0
 		}},
 	} {
 		c, ok := cases[test.name]
@@ -118,7 +143,7 @@ func TestRecordReplacementComparatorMutations(t *testing.T) {
 		t.Fatalf("identical plans differ: %+v", report)
 	}
 	fields := func(plan RecordReplacementPlan) map[string]any {
-		return plan.Changes.(map[string]any)["conversations/record"].(map[string]any)["Fields"].(map[string]any)
+		return asMap(t, asMap(t, asMap(t, plan.Changes)["conversations/record"])["Fields"])
 	}
 	for _, test := range []struct {
 		name, path string
@@ -131,7 +156,7 @@ func TestRecordReplacementComparatorMutations(t *testing.T) {
 			delete(fields(*p), "sync_content_revision")
 		}},
 		{"held text replaced", "/Transcript/1/text", func(p *RecordReplacementPlan) {
-			p.Transcript.([]any)[1].(map[string]any)["text"] = "changed"
+			asMap(t, asSlice(t, p.Transcript)[1])["text"] = "changed"
 		}},
 		{"survivor missing", "/Survivors/0", func(p *RecordReplacementPlan) { p.Survivors = []any{} }},
 		{"instant moved", "/Changes/conversations~1record/Fields/finished_at", func(p *RecordReplacementPlan) {

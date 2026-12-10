@@ -39,8 +39,9 @@ func oracleValue(value any) any {
 		if n, err := v.Int64(); err == nil {
 			return n
 		}
-		f, _ := v.Float64()
-		return f
+		if f, err := v.Float64(); err == nil {
+			return f
+		}
 	case string:
 		if at, err := time.Parse(time.RFC3339Nano, v); err == nil {
 			return at.UTC()
@@ -50,8 +51,19 @@ func oracleValue(value any) any {
 }
 
 func oracleRow(value any) rules.AssignmentRow {
-	row, _ := oracleValue(value).(map[string]any)
+	row, ok := oracleValue(value).(map[string]any)
+	if !ok {
+		return nil
+	}
 	return row
+}
+
+func oracleString(row map[string]any, key string) string {
+	s, ok := row[key].(string)
+	if !ok {
+		return ""
+	}
+	return s
 }
 
 func oracleNumber(row map[string]any, key string) float64 {
@@ -67,21 +79,35 @@ func oracleNumber(row map[string]any, key string) float64 {
 func oracleMedia(c batchcompare.RecordCase) rules.AssignmentMedia {
 	unit, payload := c.Unit, oracleRow(c.Payload)
 	media := rules.AssignmentMedia{
-		OwnerID: unit["owner_id"].(string), SegmentID: unit["segment_id"].(string), BatchSegmentID: unit["segment_id"].(string),
+		OwnerID: oracleString(unit, "owner_id"), SegmentID: oracleString(unit, "segment_id"), BatchSegmentID: oracleString(unit, "segment_id"),
 		CaptureAt: oracleNumber(unit, "capture_at"), Duration: oracleNumber(unit, "duration_seconds"), TimingStore: "batch",
-		AudioSeconds: oracleNumber(payload, "audio_seconds"), Language: payload["language"].(string), Provider: payload["words_provider"].(string),
+		AudioSeconds: oracleNumber(payload, "audio_seconds"), Language: oracleString(payload, "language"), Provider: oracleString(payload, "words_provider"),
 	}
-	for _, raw := range payload["words"].([]any) {
-		word := raw.(map[string]any)
-		clock := word["timestamp"].([]any)
-		media.Words = append(media.Words, rules.AssignmentWord{Text: word["word"].(string), Start: oracleNumber(map[string]any{"v": clock[0]}, "v"),
-			End: oracleNumber(map[string]any{"v": clock[1]}, "v")})
+	if rawWords, ok := payload["words"].([]any); ok {
+		for _, raw := range rawWords {
+			word, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			clock, ok := word["timestamp"].([]any)
+			if !ok || len(clock) < 2 {
+				continue
+			}
+			media.Words = append(media.Words, rules.AssignmentWord{Text: oracleString(word, "word"), Start: oracleNumber(map[string]any{"v": clock[0]}, "v"),
+				End: oracleNumber(map[string]any{"v": clock[1]}, "v")})
+		}
 	}
-	diarization, _ := payload["diarization"].(map[string]any)
-	for _, raw := range diarization["turns"].([]any) {
-		turn := raw.(map[string]any)
-		media.Turns = append(media.Turns, rules.AssignmentTurn{Speaker: turn["speaker"].(string),
-			Start: oracleNumber(turn, "start"), End: oracleNumber(turn, "end")})
+	if diarization, ok := payload["diarization"].(map[string]any); ok {
+		if rawTurns, ok := diarization["turns"].([]any); ok {
+			for _, raw := range rawTurns {
+				turn, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				media.Turns = append(media.Turns, rules.AssignmentTurn{Speaker: oracleString(turn, "speaker"),
+					Start: oracleNumber(turn, "start"), End: oracleNumber(turn, "end")})
+			}
+		}
 	}
 	return media
 }
@@ -189,8 +215,11 @@ func assertSameSpan(t *testing.T, span rules.AssignmentReplacement, python map[s
 	t.Helper()
 	want := oracleRow(python)
 	_, preserve := want["preserve_existing"]
-	whole, _ := want["whole_native_record"].(bool)
-	outcome, _ := want["terminal_empty_outcome"].(string)
+	whole, ok := want["whole_native_record"].(bool)
+	if !ok {
+		whole = false
+	}
+	outcome := oracleString(want, "terminal_empty_outcome")
 	if span.Start != oracleNumber(want, "start") || span.End != oracleNumber(want, "end") ||
 		span.PreserveExisting != preserve || span.WholeNativeRecord != whole || span.TerminalEmptyOutcome != outcome {
 		t.Fatalf("span %+v differs from Python %v", span, python)
@@ -320,13 +349,13 @@ func TestRecordFieldsEncodesPlannedTranscriptAndFailsClosedWithoutObligation(t *
 	_, err := planRecord(RecordPlanInput{
 		OwnerID: owner, Binding: binding, Span: RecordSpan(binding, unit),
 		Incoming: recordTestIncoming(t, owner, unit.CaptureAt, "Batch words."),
-		Now: start.Add(time.Hour), ArrivalAt: start.Add(time.Hour),
+		Now:      start.Add(time.Hour), ArrivalAt: start.Add(time.Hour),
 		Policy: rules.AssignmentPolicy{RecordedTime: true, VendorTurns: true, ManualEndMarker: true},
-	}, recordReader{document: func(path string) (rules.AssignmentRow, error) {
+	}, recordReader{document: func(path string) (row rules.AssignmentRow, err error) {
 		if path == "conversations/record" {
 			return maps.Clone(discardedRow), nil
 		}
-		return nil, nil
+		return row, nil
 	}})
 	if !errors.Is(err, rules.AssignmentError("record_obligation_missing")) {
 		t.Fatalf("discarded target without obligation = %v, want record_obligation_missing", err)
@@ -349,13 +378,13 @@ func TestRecordFieldsEncodesPlannedTranscriptAndFailsClosedWithoutObligation(t *
 			plan, err := planRecord(RecordPlanInput{
 				OwnerID: owner, Binding: binding, Span: RecordSpan(binding, unit),
 				Incoming: recordTestIncoming(t, owner, unit.CaptureAt, "Batch words."),
-				Now: start.Add(time.Hour), ArrivalAt: start.Add(time.Hour),
+				Now:      start.Add(time.Hour), ArrivalAt: start.Add(time.Hour),
 				Policy: rules.AssignmentPolicy{RecordedTime: true, VendorTurns: true, ManualEndMarker: true},
-			}, recordReader{document: func(path string) (rules.AssignmentRow, error) {
+			}, recordReader{document: func(path string) (row rules.AssignmentRow, err error) {
 				if path == "conversations/record" {
 					return maps.Clone(stored), nil
 				}
-				return nil, nil
+				return row, nil
 			}})
 			if err != nil {
 				t.Fatalf("planRecord: %v", err)
