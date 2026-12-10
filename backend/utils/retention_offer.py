@@ -116,19 +116,12 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     )
 
 
-def _retrieve(subscription_id: str):
-    sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-    customer_id = _get(sub, 'customer')
-    customer = stripe.Customer.retrieve(customer_id) if customer_id else None
-    return sub, customer
-
-
 def get_offer(subscription_id: Optional[str]) -> RetentionOffer:
     """Never raises: a Stripe failure hides the offer instead of breaking the cancel flow."""
     if not subscription_id:
         return _ineligible('no_subscription')
     try:
-        sub, customer = _retrieve(subscription_id)
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id)
         return evaluate(sub, customer)
     except Exception as exc:  # noqa: BLE001 - offer is optional
         logger.warning('retention offer lookup failed: %s', type(exc).__name__)
@@ -162,18 +155,15 @@ def accept(subscription_id: str) -> RetentionOffer:
       offer never returns after the 3 discounted months end.
     A retry after any partial failure finishes the same redemption. Raises ValueError(reason).
     """
-    sub, _ = _retrieve(subscription_id)
-    customer_id = _get(sub, 'customer')
-    if not customer_id:
-        raise ValueError('no_customer')
+    _, customer = offer_redemption.retrieve_subscription(subscription_id)
+    customer_id = customer['id']
     token = offer_redemption.acquire_lock(customer_id)
     if not token:
         raise ValueError('in_progress')
     try:
         # Decide only on state read under the lease: a request that read before another worker
         # redeemed must see that redemption, not its stale copy.
-        sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-        customer = stripe.Customer.retrieve(customer_id)
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id, expected_customer=customer_id)
         claimed_by = _get(_get(customer, 'metadata') or {}, offer_redemption.STAY_CLAIM)
         if _has_cancel_offer(sub, customer) or (claimed_by and claimed_by != subscription_id):
             raise ValueError('already_used')
@@ -199,18 +189,17 @@ def accept(subscription_id: str) -> RetentionOffer:
             offer_redemption.claim(customer_id, subscription_id, offer_redemption.STAY_CLAIM)
         _ensure_coupon()
         offer_redemption.hold_lock(customer_id, token)
-        _apply(subscription_id)
+        _apply(subscription_id, clear_cancellation=bool(_get(sub, 'cancel_at_period_end') or _get(sub, 'cancel_at')))
         return offer
     finally:
         offer_redemption.release_lock(customer_id, token)
 
 
-def _apply(subscription_id: str) -> None:
+def _apply(subscription_id: str, *, clear_cancellation: bool) -> None:
     """Discount the subscription and keep it renewing, at most once per subscription.
 
     The key is fixed per subscription, so a worker that resumes after its lease expired sends
-    the same key and parameters as the request that already redeemed: Stripe replays that
-    result instead of executing again, and a cancellation made since then stays intact. A
+    the same key as the original request. Only clear a cancellation the original read saw. A
     failure is never retried blind: the subscription is re-read, and a discount that landed
     counts as success. A cached failure leaves nothing applied; the reader can retry later.
     """
@@ -218,7 +207,7 @@ def _apply(subscription_id: str) -> None:
         stripe.Subscription.modify(
             subscription_id,
             discounts=[{'coupon': COUPON_ID}],
-            cancel_at_period_end=False,
+            **({'cancel_at_period_end': False} if clear_cancellation else {}),
             metadata={offer_redemption.STAY_APPLIED: '1'},
             idempotency_key=f'retention-apply-{subscription_id}',
         )

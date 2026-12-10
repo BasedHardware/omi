@@ -95,7 +95,11 @@ class _FakeStripe:
     def __init__(self, monkeypatch, subs, used_by=None):
         self.subs = {s['id']: s for s in subs}
         self.customers = {
-            'cus_1': {'id': 'cus_1', 'metadata': {offer_redemption.STAY_CLAIM: used_by} if used_by else {}}
+            'cus_1': {
+                'object': 'customer',
+                'id': 'cus_1',
+                'metadata': {offer_redemption.STAY_CLAIM: used_by} if used_by else {},
+            }
         }
         self.coupons = {}
         self.locks = {}
@@ -675,7 +679,7 @@ def test_contending_offers_share_lease_and_stripe_claim_after_expiry(monkeypatch
     monkeypatch.setattr(
         ro.stripe.Charge,
         'list',
-        lambda **kw: ro.stripe.ListObject.construct_from({'data': [], 'has_more': False}, None),
+        lambda **kw: ro.stripe.ListObject.construct_from({'object': 'list', 'data': [], 'has_more': False}, None),
     )
     rule = omi_flags.Resolved(enabled=True, payload='{"exclusive_with":[]}')
 
