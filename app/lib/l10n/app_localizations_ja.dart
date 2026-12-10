@@ -14411,6 +14411,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '年払い: 初年度は月あたり$monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '年払い: 初年度$price、以降は年額$yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同じプランを年1回のお支払いで';
 
   @override
@@ -14422,10 +14432,23 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '初年度';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '月あたり$monthly、年額$price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '本日のお支払い';
 
   @override
   String get yearlySwitchRenews => '次回更新';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateに$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '今月の残り期間分のクレジットを含みます。';
@@ -15368,6 +15391,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'ご注文を受け付けました。確認メールをご確認ください。';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'プリペイドコードを利用する';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ここでは全額支払い済みのプリペイドコードのみ利用できます。';
 
   @override
   String get prepaidCodeEntry => 'コードをお持ちですか？';
@@ -16891,4 +16920,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String get captureCheckSttKey => 'APIキーを確認してください';
+
+  @override
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
+
+  @override
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
 }

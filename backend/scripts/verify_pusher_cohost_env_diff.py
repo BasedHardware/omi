@@ -513,6 +513,30 @@ SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     "prod": frozenset({"BUCKET_SPEECH_PROFILES", "DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
 }
 
+# Read levers listen may carry while pusher keeps the code default (absent or 0).
+# The rest of FIRESTORE_READ_LEVERS must still match exactly.
+# SCA-6348: late erasure runs only under the reconciler lease, which pusher never takes.
+LISTEN_ONLY_LEVERS: dict[str, frozenset[str]] = {
+    "dev": frozenset(),
+    "prod": frozenset({"bpp_late_erasure_execute"}),
+}
+
+
+def _levers_match_outside(pusher_value: str, listen_value: str, listen_only: frozenset[str]) -> bool:
+    """True when the lever maps differ only by listen-only levers pusher leaves at 0."""
+    try:
+        pusher, listen = json.loads(pusher_value), json.loads(listen_value)
+    except ValueError:
+        return False
+    if not isinstance(pusher, dict) or not isinstance(listen, dict):
+        return False
+    if any(pusher.get(name, 0) != 0 for name in listen_only):
+        return False
+    return {k: v for k, v in pusher.items() if k not in listen_only} == {
+        k: v for k, v in listen.items() if k not in listen_only
+    }
+
+
 DEV_SHADOW_VALUES = {
     "TRANSCRIPTION_SHADOW_ENABLED": ("true", "false"),
     "TRANSCRIPTION_SHADOW_KILL_SWITCH": ("false", "false"),
@@ -735,6 +759,10 @@ def validate_preflight(root: Path = ROOT) -> list[str]:
                     errors.append(f"[{env}] SHARED_VALUE_DIFF_ALLOWED entry {name} now matches; remove it")
                 continue
             if name in REQUIRED_IDENTICAL_LITERALS:
+                continue
+            if name == "FIRESTORE_READ_LEVERS" and _levers_match_outside(
+                pusher_value, listen_value, LISTEN_ONLY_LEVERS[env]
+            ):
                 continue
             if name not in allowed_value_diff:
                 errors.append(

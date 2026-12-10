@@ -14390,6 +14390,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '按年付费：首年每月 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '按年计费：首年 $price，之后每年 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同一计划，每年付费一次';
 
   @override
@@ -14401,10 +14411,23 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '首年';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '每月 $monthly，按年 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '今日应付';
 
   @override
   String get yearlySwitchRenews => '续订日期';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date，$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '已包含本月剩余天数的抵扣。';
@@ -15343,6 +15366,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => '订单已提交。请查收确认邮件。';
+
+  @override
+  String get prepaidCodeOnlyEntry => '兑换预付费代码';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的代码。';
 
   @override
   String get prepaidCodeEntry => '有兑换码？';
@@ -16865,4 +16894,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
+
+  @override
+  String get captureCheckSttKey => '请检查 API 密钥';
+
+  @override
+  String get captureSttAudioRefused => '部分音频未转写';
+
+  @override
+  String get capturePhoneWarm => '手机发热，已暂停';
 }

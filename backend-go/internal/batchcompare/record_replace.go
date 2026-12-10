@@ -3,7 +3,6 @@ package batchcompare
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"time"
 )
 
@@ -61,13 +60,10 @@ type RecordStepInput struct {
 	Policy   map[string]bool           `json:"Policy"`
 }
 
-// LoadRecordCases reads the Python oracle. Numbers stay exact; timestamps
-// stay RFC 3339 strings for the caller to decode where its rules need them.
-func LoadRecordCases(path string) ([]RecordCase, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: oracle fixture path from caller/test
-	if err != nil {
-		return nil, err
-	}
+// DecodeRecordCases decodes the Python oracle the caller read. Numbers stay
+// exact; timestamps stay RFC 3339 strings for the caller to decode where its
+// rules need them.
+func DecodeRecordCases(raw []byte) ([]RecordCase, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var cases []RecordCase

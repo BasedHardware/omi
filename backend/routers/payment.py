@@ -115,7 +115,7 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_switch, yearly_switch
+from utils import monthly_switch, yearly_switch, yearly_switch_price_test
 import os
 import logging
 
@@ -176,6 +176,8 @@ class UpgradeSubscriptionRequest(BaseModel):
     switch_now: bool = False
     proration_date: Optional[int] = None
     expected_amount_due: Optional[int] = None
+    # The switch price test's first-year price (utils/yearly_switch_price_test.py); only with switch_now.
+    first_year_offer: bool = False
 
 
 class PaymentMutationResponse(BaseModel):
@@ -1260,8 +1262,24 @@ def upgrade_subscription_endpoint(
         if change_error:
             raise HTTPException(status_code=400, detail=change_error)
 
+        # The switch price test: its holdout has no switch offer, and only its first-year arm gets the coupon.
+        switch_arm = yearly_switch_price_test.arm(uid) if request.switch_now else None
+        first_year_coupon = None
+        if request.first_year_offer:
+            if switch_arm != yearly_switch_price_test.FIRST_YEAR:
+                raise HTTPException(status_code=409, detail="This offer has ended.")
+            first_year_coupon = yearly_switch.first_year_coupon(target_price.unit_amount)
+            if first_year_coupon is None:
+                raise HTTPException(status_code=409, detail="This offer has ended.")
+        elif switch_arm == yearly_switch_price_test.FIRST_YEAR:
+            # This switch used the full-price offer, including on older clients.
+            switch_arm = None
+        if switch_arm == yearly_switch_price_test.HOLDOUT:
+            logger.info(f"Yearly switch refused for user {uid}: holdout")
+            raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
+
         # The yearly switch offer's rules: no trial (#23298), past_due, scheduled change or discount.
-        refusal = request.switch_now and yearly_switch.upgrade_refusal(stripe_sub, request)
+        refusal = request.switch_now and yearly_switch.upgrade_refusal(stripe_sub, request, first_year_coupon)
         if refusal:
             logger.info(f"Yearly switch refused for user {uid}: {refusal}")
             raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")
@@ -1291,7 +1309,10 @@ def upgrade_subscription_endpoint(
                 modify_params['discounts'] = [{'promotion_code': resolved_promo_id}]
             if request.switch_now:
                 modify_params['metadata']['omi_yearly_switch'] = 'in_app'
-                modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date))
+                if switch_arm:
+                    modify_params['metadata'].update(yearly_switch_price_test.switch_metadata(stripe_sub, switch_arm))
+                coupon_id = first_year_coupon[0] if first_year_coupon else None
+                modify_params.update(yearly_switch.charge_params(stripe_sub['id'], request.proration_date, coupon_id))
 
             updated_sub = stripe.Subscription.modify(stripe_sub['id'], **modify_params)
             new_subscription = _store_modified_subscription(

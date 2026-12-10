@@ -165,7 +165,7 @@ def _title_client(module, *, legacy=False):
         get_llm=lambda *a, **k: model,
         track_usage=lambda *a: nullcontext(),
         Features=SimpleNamespace(CHAT='chat'),
-        chat_db=SimpleNamespace(update_chat_session=write),
+        chat_db=SimpleNamespace(update_chat_session=write, get_chat_session_by_id=lambda uid, sid: {'id': sid}),
         cast=cast,
         Any=Any,
     )
