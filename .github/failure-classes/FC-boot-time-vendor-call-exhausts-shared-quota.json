@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-boot-time-vendor-call-exhausts-shared-quota",
+  "family": "fleet-scope-bound",
+  "violated_contract": "Work a process does at import or startup runs once per booting instance, so its external-call volume scales with fleet size times rollout concurrency, not with traffic. A module-level call to a rate-limited vendor shared by the whole account (Stripe) must not run at boot: when backend, backend-integration and backend-sync rolled 59+ Cloud Run instances at once, main.py's import-time validate_stripe_price_ids() issued one stripe.Price.retrieve per configured price per instance, producing 3,348 startup 429s in 24 hours and spilling a 429 onto the user-facing /v1/payments/available-plans request that shares the same quota.",
+  "canonical_prevention": "Keep vendor API calls out of import and startup paths of horizontally scaled services; do configuration checks on demand, in a single deploy-time job, or lazily per request with graceful degradation. Guard it with a test that parses the startup modules' module-level statements and fails on any vendor SDK call or known boot-time validator.",
+  "canonical_prevention_artifact": [
+    "backend/main.py",
+    "backend/utils/subscription.py",
+    "backend/tests/unit/test_no_stripe_calls_at_import.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/main.py",
+    "backend/utils/subscription.py"
+  ],
+  "status": "open"
+}

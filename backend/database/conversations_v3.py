@@ -1,8 +1,5 @@
-"""Bounded v3 reads and transaction-fenced leases/claims.
-
-Only lifecycle calls commit_projection. Speech uses the existing conversation
-codec; cached outlines are encrypted. Nothing is cleared after a lost race.
-"""
+"""Bounded v3 reads and transaction-fenced leases/claims; only lifecycle calls commit_projection.
+Speech uses the existing conversation codec; cached outlines are encrypted; nothing is cleared after a lost race."""
 
 import copy
 import hashlib
@@ -58,6 +55,7 @@ from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
+from database.home_feed_writer import note_stored_conversation
 from database.account_deletion_marker import account_deletion_blocks_user_work, account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
@@ -1769,6 +1767,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
     def mark(tx):
         tries[0] += 1
         row = ref.get(transaction=tx).to_dict() or {}
+        note_stored_conversation(tx, ref, row)
         if not row.get('recording') or row.get('deleted'):
             changed[0] = 'skipped'
             return False, None
@@ -2063,6 +2062,7 @@ def commit_projection(
                     raise Conflict('source_changed')
                 batch_moved.add(rid)
             observed[rid] = current or {}
+            note_stored_conversation(tx, coll.document(rid), current)
         watch.reads_done()
         watch.phase('guards')
         absorbed = {cid: row['id'] for row in batch_rows for cid in row.get('_v3_absorbed', ())}

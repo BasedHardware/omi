@@ -10775,6 +10775,53 @@ they hold capacity until erased. See the
 [settlement change note](listen_pusher_pipeline/changes/2026-11-30-record-wal-handoff-settlement.md)
 and the [retry and proof gating follow-up](listen_pusher_pipeline/changes/2026-12-08-record-wal-settlement-retry.md).
 
+### Native record WAL packet-hash diff
+
+Before the strict path's decoded-PCM comparison (`_covered`) on a fresh check of
+a first copy from a known device, `utils/batch_pipeline/record_wal_packet_diff.py`
+hashes every Opus packet of every uploaded file (no decode) and diffs it against
+the conversation's
+`raw-live/` packs through their `audio-custody-manifest-v1` per-packet SHA-256.
+A packet matches only by identity: equal (SHA-256, duration, size) to the live
+packet at a unique position placed by an anchor of four distinct consecutive
+digests or by one diagonal step from a placed neighbour, with all placements
+strictly increasing and time-contiguous, and no live packet claimed twice. A
+live packet counts only inside the record jobs' admitted source slices: the
+intake's `wal_duplicate_source_v1` attestation, used only while it names the
+current record revision and units (the same slices the duplicate proof uses).
+Overlap trimming can leave live audio the record does not use, and that audio
+never matches. The verdict is `matched` (every packet of every file),
+`partial`, `unmatched`, `not_attested` (no current attestation; nothing is
+read), `no_live_packets`, `unsupported` (a file the reader cannot split into Opus
+packets), `over_limit` (a byte, object or packet cap), `authority_refused`
+(owner, consent or privacy authority), `timed_out` (the 5 s deadline) or
+`check_failed` (read or integrity failure), with matched and unmatched seconds
+and the unmatched packet runs per file. It writes nothing and never raises.
+
+It runs before the PCM check because that check's decode removes the staged
+upload files; a diff placed after it would read nothing.
+
+`RECORD_WAL_PACKET_DIFF_MODE` (`off` | `shadow` | `enforce`; code default
+`shadow`, any other value `off`; backend-sync only) and
+`RECORD_WAL_PACKET_DIFF_PERCENT` (uid cohort 0-100, code default 10, any other
+value 0) select it. `shadow` counts the verdict and changes no answer: the PCM
+check runs as today. `enforce` answers a `matched` verdict exactly like proven
+coverage (content alias, durable status) without fetching or decoding the
+record, after re-reading the generations of the live objects it matched against;
+every other verdict falls through to the PCM check, so enforce only adds
+releases. Its coverage memo key carries a `packet_diff_v1:` prefix and its
+coverage-wait ticket a separate version, so a miss recorded before enforcement
+never answers without the diff, and a miss that follows `skipped_busy`,
+`timed_out` or `check_failed` is not memoized or ticketed at all. A copy that
+only its source-position proof may release is out of scope. `off` does no packet
+work. One verdict runs per process at a time (a busy slot counts
+`skipped_busy`), within 5 s, 20 objects and the manifest reader's 16 MiB.
+Metrics: `omi_record_wal_handoff_packet_diff_total{mode,state}`,
+`..._pcm_total{state,pcm}` (what the PCM check answered beside each verdict),
+`..._audio_seconds_total{mode,outcome}`, `..._seconds_total` and
+`..._fetch_bytes_total` (kept by the backend-sync scrape's `record_wal_handoff_.*`
+rule). See the [change note](listen_pusher_pipeline/changes/2026-12-09-record-wal-packet-diff.md).
+
 ### Mobile server-batch reconnect grace
 
 For mono mobile `omi`/`phone` server-batch captures with a known device and client

@@ -315,6 +315,55 @@ def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     assert store.get('jobs', 'excluded-0')['state'] == 'ready'  # still the GPU's
 
 
+def test_rows_whose_move_raises_never_hold_the_scan_prefix(store):
+    # 2026-12-09 (#27881): the privacy fence refuses every write to a blocked owner's row, so the
+    # move raises and no settle can take the row out. A page of them must not hide the units behind.
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    h = health(limits={'modulate': 4})
+    first = run(store, Outbox(), h, vendors=('modulate',))
+    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT + 21, 0, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    blocked = store.get('jobs', 'blocked-000')
+    assert blocked['state'] == 'ready' and 'overflow_due_at' in blocked  # untouched, still the GPU's
+    assert h.free_slots('modulate') == 3  # every failed move gave its slot back
+
+
+def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'unit-{index:03d}', OWNERS[index % 3], enqueued_at=NOW - ENTER - 5000 + index)
+    pages = []
+    real = store.aged_ready
+    monkeypatch.setattr(
+        store, 'aged_ready', lambda now, limit, **cursor: pages.append(cursor) or real(now, limit, **cursor)
+    )
+    # Slots run out first: the rows left behind wait for a slot, they are not stuck.
+    assert run(store, Outbox(), health(limits={'modulate': 2}), vendors=('modulate',)).moved == 2
+    assert pages == [{}]
+
+
+def test_the_stuck_scan_is_bounded(store, monkeypatch):
+    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)
+    for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
+        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    result = run(store, Outbox(), health())
+    assert (result.scanned, result.moved) == (2 * AGED_READY_SCAN_LIMIT, 0)
+
+
+def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):
+    # One upload's units share a due time; the cursor is (due, segment id), so no page skips or repeats one.
+    for index in range(5):
+        gpu_unit(store, f'same-{index}', OWNERS[0], enqueued_at=NOW - ENTER - 100, capture_at=float(index))
+    first = store.aged_ready(NOW, 2)
+    second = store.aged_ready(NOW, 2, after=(first[-1]['overflow_due_at'], first[-1]['segment_id']))
+    third = store.aged_ready(NOW, 2, after=(second[-1]['overflow_due_at'], second[-1]['segment_id']))
+    assert [row['segment_id'] for row in first + second + third] == [f'same-{index}' for index in range(5)]
+
+
 def test_the_move_rechecks_the_cohort_on_its_own_read(store):
     # The scan saw the owner inside the cohort; the transaction's fresh read no longer does.
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)

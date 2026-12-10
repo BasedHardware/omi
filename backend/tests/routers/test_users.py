@@ -1331,3 +1331,60 @@ def test_subscription_http_negotiates_catalog_ids_before_response_validation(
     assert body['transcription_allowance']['remaining_seconds'] == (
         89_990 if plan is users_router.PlanType.plus else None
     )
+
+
+@pytest.mark.parametrize('kill_switch', [False, True])
+@pytest.mark.parametrize('paid', [False, True])
+def test_subscription_http_serves_the_cancel_flag_only_while_a_paid_cancellation_is_pending(
+    monkeypatch, kill_switch, paid
+):
+    """#27543: a Basic row left with cancel_at_period_end blocked every checkout in both clients."""
+    import time
+
+    from utils import subscription as subscription_module
+
+    now = int(time.time())
+    subscription = users_router.Subscription(
+        plan=users_router.PlanType.plus if paid else users_router.PlanType.basic,
+        status=users_router.SubscriptionStatus.active,
+        cancel_at_period_end=True,
+        stripe_subscription_id='sub_fixture',
+        current_period_end=now + 86400 if paid else now - 86400,
+    )
+    if kill_switch:
+        monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', 'false')
+    else:
+        monkeypatch.delenv('BILLING_SERVED_CANCEL_FLAG_FIX', raising=False)
+    monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription.model_copy())
+    monkeypatch.setattr(users_router, 'get_user_valid_subscription', lambda uid: subscription.model_copy())
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
+    monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
+    monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
+    monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: False)
+    monkeypatch.setattr(
+        users_router,
+        'get_phone_call_quota_snapshot',
+        lambda *args, **kwargs: MagicMock(to_client_dict=lambda: {'has_access': True, 'is_paid': True}),
+    )
+    monkeypatch.setattr(
+        users_router,
+        'get_chat_quota_snapshot',
+        lambda *args, **kwargs: {'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None},
+    )
+    monkeypatch.setattr(
+        users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
+    )
+    monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
+    monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
+    app = FastAPI()
+    app.add_api_route(
+        '/v1/users/me/subscription',
+        users_router.get_user_subscription_endpoint,
+        response_model=users_router.UserSubscriptionResponse,
+    )
+    app.dependency_overrides[users_router.auth.get_current_user_uid_no_byok_validation] = lambda: 'fixture-user'
+    with TestClient(app) as client:
+        response = client.get('/v1/users/me/subscription', headers={'X-App-Platform': 'web', 'X-App-Version': '0.1.0'})
+    assert response.status_code == 200
+    assert response.json()['subscription']['cancel_at_period_end'] is (paid or kill_switch)
