@@ -1,0 +1,85 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "desktop_preview_manifests/new-onboarding:abababababababababababababababababababab": {
+        "fields": {
+          "app_name": {
+            "stringValue": "Omi Preview (new-onboarding)"
+          },
+          "backend_url": {
+            "nullValue": null
+          },
+          "built_at": {
+            "stringValue": "2026-12-01T10:00:00Z"
+          },
+          "bundle_id": {
+            "stringValue": "com.omi.preview.p04a26d265d"
+          },
+          "dmg_sha256": {
+            "stringValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "dmg_url": {
+            "stringValue": "https://storage.googleapis.com/omi_macos_updates/previews/new-onboarding/abababababababababababababababababababab/Omi-Preview.dmg"
+          },
+          "notarization": {
+            "stringValue": "stapled"
+          },
+          "notes": {
+            "stringValue": "Try the <new> \"flow\" & report"
+          },
+          "signer": {
+            "stringValue": "Developer ID Application: Example (TEAMID)"
+          },
+          "slug": {
+            "stringValue": "new-onboarding"
+          },
+          "source_sha": {
+            "stringValue": "abababababababababababababababababababab"
+          },
+          "url_scheme": {
+            "stringValue": "omi-preview-p04a26d265d"
+          }
+        }
+      },
+      "desktop_preview_pointers/new-onboarding": {
+        "fields": {
+          "generation": {
+            "integerValue": "1"
+          },
+          "slug": {
+            "stringValue": "new-onboarding"
+          },
+          "source_sha": {
+            "stringValue": "abababababababababababababababababababab"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-09T18:30:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-preview-unknown-slug",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "preview",
+    "U3"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/previews/no-such-preview",
+    "query": []
+  }
+}

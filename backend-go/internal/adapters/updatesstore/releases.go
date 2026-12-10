@@ -6,44 +6,33 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Feed is one cached release list. The set is closed.
-type Feed uint8
-
-// The feeds.
-const (
-	// FeedFirmware holds the firmware releases of every device.
-	FeedFirmware Feed = iota + 1
-	// FeedDesktop holds the desktop releases of every platform.
-	FeedDesktop
-)
-
-// Feeds lists every Feed value.
-func Feeds() []Feed { return []Feed{FeedFirmware, FeedDesktop} }
-
-// path is the cache path Python uses for the feed.
-func (f Feed) path() string {
+// feedPath is the cache path Python uses for a feed.
+func feedPath(f updates.Feed) string {
 	switch f {
-	case FeedFirmware:
+	case updates.FeedFirmware:
 		return "github_releases_omi"
-	case FeedDesktop:
+	case updates.FeedDesktop:
 		return "github_releases_desktop"
 	}
 	return "github_releases_unknown"
 }
 
-func (f Feed) keeps(tag string) bool {
+// feedKeeps is the tag filter of a feed.
+func feedKeeps(f updates.Feed) func(tag string) bool {
 	switch f {
-	case FeedFirmware:
-		return rules.FirmwareTag(tag)
-	case FeedDesktop:
-		return rules.DesktopTag(tag)
+	case updates.FeedFirmware:
+		return rules.FirmwareTag
+	case updates.FeedDesktop:
+		return rules.DesktopTag
 	}
-	return false
+	return func(string) bool { return false }
 }
 
 // Event is something worth counting about a load. The set is closed, so it is safe as a
@@ -78,10 +67,6 @@ func Events() []Event {
 	}
 }
 
-// ErrUnavailable means the release list could not be refreshed and no last-known-good copy
-// exists. It is not "no releases": the caller must be told to ask again.
-var ErrUnavailable = errors.New("updatesstore: release list unavailable")
-
 // Lister refreshes a release list from GitHub. internal/adapters/githubreleases implements it.
 type Lister interface {
 	List(ctx context.Context, live interface{ Err() error }, keep func(tag string) bool) rules.Refresh
@@ -93,17 +78,17 @@ type ReleaseLists struct {
 	cache   cache
 	github  Lister
 	clock   clock.Clock
-	observe func(Feed, Event)
+	observe func(updates.Feed, Event)
 }
 
 // NewReleaseLists returns the store. observe is called for each Event; it may be nil.
 // namespace must be empty outside tests.
-func NewReleaseLists(redis *redisx.Client, github Lister, c clock.Clock, namespace string, observe func(Feed, Event)) (*ReleaseLists, error) {
+func NewReleaseLists(redis *redisx.Client, github Lister, c clock.Clock, namespace string, observe func(updates.Feed, Event)) (*ReleaseLists, error) {
 	if redis == nil || github == nil || c == nil {
 		return nil, errors.New("updatesstore: redis, a lister and a clock are required")
 	}
 	if observe == nil {
-		observe = func(Feed, Event) {}
+		observe = func(updates.Feed, Event) {}
 	}
 	return &ReleaseLists{cache: cache{redis: redis, namespace: namespace}, github: github, clock: c, observe: observe}, nil
 }
@@ -112,7 +97,7 @@ func NewReleaseLists(redis *redisx.Client, github Lister, c clock.Clock, namespa
 type Loaded struct {
 	Releases []rules.Release
 	// Source is ListFresh (the live cache or a refresh), ListLastGood or ListEmpty. It is
-	// never ListUnavailable: that is ErrUnavailable.
+	// never ListUnavailable: that is updates.ErrReleasesUnavailable.
 	Source rules.ListSource
 	// LastGoodAge is how old a served last-known-good list is; AgeKnown is false when its
 	// time was never recorded.
@@ -122,53 +107,63 @@ type Loaded struct {
 	Cause rules.FetchCause
 }
 
-// Load returns the feed's releases. A cached list is served as it is. On a miss the list is
-// refreshed; only a complete refresh is recorded as good, and a failed one serves the last
-// good list or returns ErrUnavailable.
+// Load implements updates.Releases.
+func (s *ReleaseLists) Load(ctx context.Context, call apix.Call, feed updates.Feed) (updates.ReleaseList, error) {
+	loaded, err := s.Read(ctx, call, feed)
+	return updates.ReleaseList{Releases: loaded.Releases, Source: loaded.Source}, err
+}
+
+// ClearDesktop implements updates.Releases.
+func (s *ReleaseLists) ClearDesktop(ctx context.Context, call apix.Call) error {
+	return s.Clear(ctx, call)
+}
+
+// Read returns the feed's releases and where they came from. A cached list is served as it
+// is. On a miss the list is refreshed; only a complete refresh is recorded as good, and a
+// failed one serves the last good list or returns updates.ErrReleasesUnavailable.
 //
-// CLEANUP-NOTE: live is apix.Call's Err method; switch the parameter to apix.Call when
-// internal/platform/apix is published.
-func (s *ReleaseLists) Load(ctx context.Context, live interface{ Err() error }, feed Feed) (Loaded, error) {
+// live is the request's apix.Call; only its Err is used.
+func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, error) {
 	if err := live.Err(); err != nil {
 		return Loaded{}, err
 	}
-	if raw, ok := s.read(ctx, feed, feed.path()); ok {
+	if raw, ok := s.read(ctx, feed, feedPath(feed)); ok {
 		return s.loaded(feed, raw, rules.ListFresh), nil
 	}
-	refresh := s.github.List(ctx, live, feed.keeps)
+	refresh := s.github.List(ctx, live, feedKeeps(feed))
 	if refresh.Outcome == rules.FetchCapped {
 		s.observe(feed, EventCapped)
 	}
 	lastGood, hasLastGood := []json.RawMessage(nil), false
 	if refresh.Outcome == rules.FetchEmpty || refresh.Outcome == rules.FetchFailed {
-		lastGood, hasLastGood = s.read(ctx, feed, feed.path()+":lkg")
+		lastGood, hasLastGood = s.read(ctx, feed, feedPath(feed)+":lkg")
 		hasLastGood = hasLastGood && len(lastGood) > 0
 	}
 	plan := rules.PlanReleaseList(refresh.Outcome, hasLastGood)
 	switch plan.Serve {
 	case rules.ListFresh:
-		s.write(ctx, feed, feed.path(), refresh.Raw, plan.LiveTTL)
+		s.write(ctx, feed, feedPath(feed), refresh.Raw, plan.LiveTTL)
 		if plan.StoreLastGood {
 			s.recordLastGood(ctx, feed, refresh.Raw)
 		}
 		return s.loaded(feed, refresh.Raw, rules.ListFresh), nil
 	case rules.ListLastGood:
-		s.write(ctx, feed, feed.path(), lastGood, plan.LiveTTL)
+		s.write(ctx, feed, feedPath(feed), lastGood, plan.LiveTTL)
 		s.observe(feed, EventLastGoodServed)
 		loaded := s.loaded(feed, lastGood, rules.ListLastGood)
 		loaded.Cause = refresh.Cause
 		loaded.LastGoodAge, loaded.AgeKnown = s.lastGoodAge(ctx, feed)
 		return loaded, nil
 	case rules.ListEmpty:
-		s.write(ctx, feed, feed.path(), nil, plan.LiveTTL)
+		s.write(ctx, feed, feedPath(feed), nil, plan.LiveTTL)
 		return Loaded{Source: rules.ListEmpty}, nil
 	case rules.ListUnavailable:
 	}
 	s.observe(feed, EventUnavailable)
-	return Loaded{Cause: refresh.Cause}, ErrUnavailable
+	return Loaded{Cause: refresh.Cause}, updates.ErrReleasesUnavailable
 }
 
-func (s *ReleaseLists) loaded(feed Feed, raw []json.RawMessage, source rules.ListSource) Loaded {
+func (s *ReleaseLists) loaded(feed updates.Feed, raw []json.RawMessage, source rules.ListSource) Loaded {
 	releases, skipped := decodeReleases(raw)
 	for range skipped {
 		s.observe(feed, EventReleaseSkipped)
@@ -180,7 +175,7 @@ func (s *ReleaseLists) loaded(feed Feed, raw []json.RawMessage, source rules.Lis
 }
 
 // read returns a cached list. A Redis failure or a value that is not a list is a miss.
-func (s *ReleaseLists) read(ctx context.Context, feed Feed, path string) ([]json.RawMessage, bool) {
+func (s *ReleaseLists) read(ctx context.Context, feed updates.Feed, path string) ([]json.RawMessage, bool) {
 	payload, ok, err := s.cache.get(ctx, path)
 	if err != nil {
 		s.observe(feed, EventCacheReadFailed)
@@ -196,7 +191,7 @@ func (s *ReleaseLists) read(ctx context.Context, feed Feed, path string) ([]json
 	return raw, ok
 }
 
-func (s *ReleaseLists) write(ctx context.Context, feed Feed, path string, raw []json.RawMessage, ttl time.Duration) {
+func (s *ReleaseLists) write(ctx context.Context, feed updates.Feed, path string, raw []json.RawMessage, ttl time.Duration) {
 	payload, err := encodeList(raw)
 	if err == nil {
 		err = s.cache.set(ctx, path, payload, ttl)
@@ -208,19 +203,19 @@ func (s *ReleaseLists) write(ctx context.Context, feed Feed, path string, raw []
 
 // recordLastGood stores the list and the time it was fetched. The time lives in its own key
 // because the list's value is shared with Python, which expects a bare list there.
-func (s *ReleaseLists) recordLastGood(ctx context.Context, feed Feed, raw []json.RawMessage) {
-	s.write(ctx, feed, feed.path()+":lkg", raw, rules.ReleaseListLastGoodTTL)
+func (s *ReleaseLists) recordLastGood(ctx context.Context, feed updates.Feed, raw []json.RawMessage) {
+	s.write(ctx, feed, feedPath(feed)+":lkg", raw, rules.ReleaseListLastGoodTTL)
 	stamp, err := json.Marshal(s.clock.Now().UTC().Format(time.RFC3339Nano))
 	if err == nil {
-		err = s.cache.set(ctx, feed.path()+":lkg:at", string(stamp), rules.ReleaseListLastGoodTTL)
+		err = s.cache.set(ctx, feedPath(feed)+":lkg:at", string(stamp), rules.ReleaseListLastGoodTTL)
 	}
 	if err != nil {
 		s.observe(feed, EventCacheWriteFailed)
 	}
 }
 
-func (s *ReleaseLists) lastGoodAge(ctx context.Context, feed Feed) (time.Duration, bool) {
-	payload, ok, err := s.cache.get(ctx, feed.path()+":lkg:at")
+func (s *ReleaseLists) lastGoodAge(ctx context.Context, feed updates.Feed) (time.Duration, bool) {
+	payload, ok, err := s.cache.get(ctx, feedPath(feed)+":lkg:at")
 	var recorded string
 	if err != nil || !ok || json.Unmarshal([]byte(payload), &recorded) != nil {
 		s.observe(feed, EventLastGoodAgeUnknown)
@@ -233,14 +228,14 @@ func (s *ReleaseLists) lastGoodAge(ctx context.Context, feed Feed) (time.Duratio
 	return age, known
 }
 
-// ClearDesktop removes the live desktop release list and every live channel pointer, so the
+// Clear removes the live desktop release list and every live channel pointer, so the
 // next request reads GitHub and Firestore again. Last-known-good copies are kept on purpose:
 // they are what an incident recovers with.
-func (s *ReleaseLists) ClearDesktop(ctx context.Context, live interface{ Err() error }) error {
+func (s *ReleaseLists) Clear(ctx context.Context, live interface{ Err() error }) error {
 	if err := live.Err(); err != nil {
 		return err
 	}
-	paths := []string{FeedDesktop.path()}
+	paths := []string{feedPath(updates.FeedDesktop)}
 	for _, platform := range rules.Platforms() {
 		for _, channel := range rules.Channels() {
 			paths = append(paths, pointerPath(platform, channel))
