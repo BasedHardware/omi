@@ -8,6 +8,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 import urllib.request
 from unittest import mock
@@ -216,6 +217,24 @@ class DiffRowsTest(unittest.TestCase):
         self.assertEqual(diff.unarmed_or_unknown, ["gone-kill"])
         self.assertEqual(diff.malformed_kills, [])
 
+    def test_readout_row_that_can_serve_is_reported(self) -> None:
+        reg = registry(
+            [
+                flag(f"readout-{n}", role="readout", lifecycle="experiment", prereg="x.md")
+                for n in ("draft", "zero", "live", "missing")
+            ]
+        )
+        variants = {"multivariate": {"variants": [{"key": "control"}, {"key": "test"}]}}
+        rows = [
+            {"key": "readout-draft", "active": False, "filters": {"groups": [{"rollout_percentage": 100}]}},
+            {"key": "readout-zero", "active": True, "filters": {"groups": [{"rollout_percentage": 0}], **variants}},
+            {"key": "readout-live", "active": True, "filters": {"groups": [{"rollout_percentage": 100}], **variants}},
+        ]
+        diff = sync.diff_rows(reg, rows)
+        self.assertEqual(diff.readout_serving, ["readout-live"])
+        self.assertEqual(diff.expected_missing, ["readout-missing"])
+        self.assertIn("readout rows serving (must stay inactive or 0%; assignment lives elsewhere): readout-live", diff.report())
+
 
 class MissingKillsTest(unittest.TestCase):
     def test_only_expected_kill_rows_are_creatable(self) -> None:
@@ -232,6 +251,10 @@ class MissingKillsTest(unittest.TestCase):
 
 
 class ApplyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="omi-posthog-registry-")
+        self.addCleanup(self.temp.cleanup)
+
     def test_apply_prints_all_writes_before_any_post_and_posts_only_missing_kills(self) -> None:
         reg = registry(
             [
@@ -257,7 +280,7 @@ class ApplyTest(unittest.TestCase):
                 return {"key": body["key"]}
             return {"results": [armed_kill("already-kill")], "next": None}
 
-        argv = ["posthog_flag_sync.py", "--apply-missing-kills"]
+        argv = ["posthog_flag_sync.py", "--root", self.temp.name, "--apply-missing-kills"]
         with (
             mock.patch.object(sync, "_default_transport", side_effect=fake_transport),
             mock.patch.dict(os.environ, ENV, clear=False),
@@ -293,7 +316,7 @@ class ApplyTest(unittest.TestCase):
         with (
             mock.patch.object(sync, "_default_transport", side_effect=fake_transport),
             mock.patch.dict(os.environ, ENV, clear=False),
-            mock.patch.object(sys, "argv", ["posthog_flag_sync.py"]),
+            mock.patch.object(sys, "argv", ["posthog_flag_sync.py", "--root", self.temp.name]),
             mock.patch.object(sync, "_parse_yaml_subset", return_value=reg),
             contextlib.redirect_stdout(stdout),
         ):

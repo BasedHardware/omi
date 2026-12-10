@@ -36,20 +36,27 @@ def rows(count=20, *, tied=False):
 class Snapshot:
     update_time = None
 
-    def __init__(self, row):
+    def __init__(self, row, fields=None):
         self.row = copy.deepcopy(row)
         self.id = row['id']
+        self.fields = fields
+        self.reference = row['id']
 
     def to_dict(self):
+        if self.fields is not None:
+            # A projected read carries only the selected fields.
+            return {field: copy.deepcopy(self.row[field]) for field in self.fields if field in self.row}
         return copy.deepcopy(self.row)
 
 
 class CountingQuery:
-    def __init__(self, data, counts=None, *, filters=(), orders=(), size=None, skip=0, bookmark=None, fields=None):
+    def __init__(
+        self, data, counts=None, *, filters=(), orders=(), size=None, skip=0, bookmark=None, fields=None, at=None
+    ):
         self.data = data
         self.counts = counts if counts is not None else {'reads': 0, 'offsets': [], 'streams': []}
         self.filters, self.orders = filters, orders
-        self.size, self.skip, self.bookmark, self.fields = size, skip, bookmark, fields
+        self.size, self.skip, self.bookmark, self.fields, self.at = size, skip, bookmark, fields, at
         self.on_read = None
 
     def clone(self, **kwargs):
@@ -62,6 +69,7 @@ class CountingQuery:
             skip=self.skip,
             bookmark=self.bookmark,
             fields=self.fields,
+            at=self.at,
         )
         query.__dict__.update(kwargs)
         query.on_read = self.on_read
@@ -95,7 +103,13 @@ class CountingQuery:
         if isinstance(bookmark, Snapshot):
             bookmark = {self.orders[0]: bookmark.row[self.orders[0]], '__name__': bookmark.id}
         assert set(bookmark) == {self.orders[0], '__name__'}
-        return self.clone(bookmark=bookmark)
+        # As in Firestore, a query has one start cursor: start_after replaces start_at.
+        return self.clone(bookmark=bookmark, at=None)
+
+    def start_at(self, values):
+        """An inclusive start on the first order field only (a cursor prefix), as Firestore allows."""
+        assert set(values) == {self.orders[0]}
+        return self.clone(at=values[self.orders[0]], bookmark=None)
 
     def stream(self, **kwargs):
         self.counts['streams'].append(kwargs)
@@ -114,6 +128,8 @@ class CountingQuery:
                     return value is not None and value >= f.value
                 if f.op_string == '<=':
                     return value is not None and value <= f.value
+                if f.op_string == '>':
+                    return value is not None and value > f.value
                 raise AssertionError(f.op_string)
 
             data = [row for row in data if match(row)]
@@ -122,6 +138,8 @@ class CountingQuery:
         if self.bookmark:
             key = (self.bookmark[field], self.bookmark['__name__'])
             data = [row for row in data if (row[field], row['id']) < key]
+        if self.at is not None:
+            data = [row for row in data if row[field] <= self.at]
         self.counts['reads'] += min(self.skip, len(data))
         data = data[self.skip :]
         if self.size is not None:
@@ -130,7 +148,18 @@ class CountingQuery:
             self.counts['reads'] += 1
             if self.on_read:
                 self.on_read(row)
-            yield Snapshot(row)
+            if self.fields is not None:
+                self.counts['lean'] = self.counts.get('lean', 0) + 1
+            yield Snapshot(row, self.fields)
+
+    def get_all(self, references, **kwargs):
+        """Point reads of whole documents (or ``field_paths``), as ``client.get_all``."""
+        by_id = {row['id']: row for row in self.data}
+        for reference in references:
+            self.counts['reads'] += 1
+            self.counts['hydrated'] = self.counts.get('hydrated', 0) + 1
+            if reference in by_id:
+                yield Snapshot(by_id[reference], kwargs.get('field_paths'))
 
 
 @pytest.fixture(autouse=True)
@@ -312,13 +341,15 @@ def test_visibility_flip_during_page_fills_without_duplication_or_skips(monkeypa
 
 
 def test_hidden_skip_cap_advances_empty_page(monkeypatch, enable):
+    monkeypatch.setattr(db, '_HIDDEN_ROW_PAGE_SKIP_CAP', 64)
     data = rows(100)
     first, _ = fetch(monkeypatch, data, limit=2, page_envelope=True)
     for row in data[2:80]:
         row['deleted'] = True
     result, counts = fetch(monkeypatch, data, limit=2, cursor=first['next_cursor'], page_envelope=True)
     assert result['conversations'] == []
-    assert counts['reads'] == db._RULE_DISCARD_PAGE_SKIP_CAP + 1
+    # Only hidden rows count against the cap; the scan stops on the cap-th one.
+    assert counts['reads'] == 64
     assert result['next_cursor']
     next_page, _ = fetch(monkeypatch, data, limit=2, cursor=result['next_cursor'], page_envelope=True)
     assert [row['id'] for row in next_page['conversations']] == ['020', '019']

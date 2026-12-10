@@ -33,6 +33,15 @@ class HomeProvider extends ChangeNotifier {
   bool isMemoriesSearchFieldFocused = false;
   bool showConvoSearchBar = false;
   bool hasSpeakerProfile = true;
+
+  /// Whether [hasSpeakerProfile] came from a successful server read (or the voice flow just ran).
+  /// A failed read leaves [hasSpeakerProfile] true so no banner nags, but voice setup must not take
+  /// that as the owner's voice being in place.
+  bool speakerProfileKnown = false;
+
+  /// The owner-profile read; replaceable in tests.
+  @visibleForTesting
+  Future<bool?> Function() speakerProfileStatus = userSpeakerProfileStatus;
   bool isLoading = false;
   String userPrimaryLanguage = SharedPreferencesUtil().userPrimaryLanguage;
   bool hasSetPrimaryLanguage = SharedPreferencesUtil().hasSetPrimaryLanguage;
@@ -172,6 +181,7 @@ class HomeProvider extends ChangeNotifier {
     isMemoriesSearchFieldFocused = false;
     showConvoSearchBar = false;
     hasSpeakerProfile = false;
+    speakerProfileKnown = false;
     isLoading = false;
     userPrimaryLanguage = '';
     hasSetPrimaryLanguage = false;
@@ -194,6 +204,16 @@ class HomeProvider extends ChangeNotifier {
     // Don't auto-hide search bar when focus is lost - the widget will handle visibility
     // based on whether there's an active search query
     notifyListeners();
+  }
+
+  /// Set by Home: scrolls its list to the newest row.
+  VoidCallback? onShowNewest;
+
+  /// Home's list at its newest row. A finished capture uses it, so the row it made is on screen when
+  /// the reader goes back, not somewhere below (C13).
+  void showNewestOnHome() {
+    setIndex(homeTab);
+    onShowNewest?.call();
   }
 
   void setIndex(int index) {
@@ -236,11 +256,27 @@ class HomeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Reads the owner's voice profile again without Home's loading state; voice setup calls it when
+  /// the startup read failed.
+  Future<void> refreshSpeakerProfile() async {
+    final generation = _sessionGeneration;
+    bool? res;
+    try {
+      res = await speakerProfileStatus();
+    } catch (_) {} // omi-ux-allow: silent-catch -- the profile stays unknown; voice setup shows Try Again
+    if (generation != _sessionGeneration || res == null) return;
+    speakerProfileKnown = true;
+    SharedPreferencesUtil().hasSpeakerProfile = res;
+    setSpeakerProfile(res);
+  }
+
   Future setupHasSpeakerProfile() async {
     final generation = _sessionGeneration;
     setIsLoading(true);
-    var res = await userHasSpeakerProfile();
+    final status = await speakerProfileStatus();
     if (generation != _sessionGeneration) return;
+    speakerProfileKnown = status != null;
+    final res = status ?? true;
     setSpeakerProfile(res);
     SharedPreferencesUtil().hasSpeakerProfile = res;
     Logger.debug('_setupHasSpeakerProfile: ${SharedPreferencesUtil().hasSpeakerProfile}');
@@ -367,6 +403,7 @@ class HomeProvider extends ChangeNotifier {
     appsSearchFieldFocusNode.dispose();
     convoSearchFieldFocusNode.dispose();
     onSelectedIndexChanged = null;
+    onShowNewest = null;
     super.dispose();
   }
 }

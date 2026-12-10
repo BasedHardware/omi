@@ -25,7 +25,7 @@ def test_pending_privacy_artifact_repairs_identity_only_after_object_erasure(mon
         assert owner == 'synthetic-owner' and uri == data['uri']
         reference.update.assert_not_called()
 
-    purge._erase_artifact('synthetic-owner', 'batch_pipeline_prod', snapshot, data, erase)
+    assert purge._erase_artifact('synthetic-owner', 'batch_pipeline_prod', snapshot, data, erase) is True
     update = reference.update.call_args.args[0]
     assert update['owner_id'] == 'synthetic-owner'
     assert update['owner_key'] == privacy_owner_key('synthetic-owner')
@@ -77,7 +77,9 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
     rows = {'users/u/conversations/c': {'created_at': 'synthetic'}}
     if retry:
         rows['users/u/deleted_conversations/c'] = {'conversation_id': 'c', 'created_at': 'original'}
-    client = SimpleNamespace(collection=lambda key: Ref(rows, key))
+    staged = []
+    batch = SimpleNamespace(delete=staged.append, commit=lambda: [ref.delete() for ref in staged])
+    client = SimpleNamespace(collection=lambda key: Ref(rows, key), batch=lambda: batch)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
 
     def reject(uid, **kwargs):
@@ -143,9 +145,17 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
     blob.delete.assert_called_once_with(if_generation_match=42)
 
 
+def test_completion_ttl_targets_the_production_database(monkeypatch):
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    assert all('/databases/omi-uc1/' in resource for resource in ttl_resources('based-hardware'))
+    assert all('/databases/(default)/' in resource for resource in ttl_resources('based-hardware-dev'))
+    with pytest.raises(ValueError, match='requires a named Firestore database'):
+        ttl_resources('based-hardware', '(default)')
+
+
 def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities():
     resources = ttl_resources('demo-synthetic', 'synthetic-db')
-    assert len(resources) == len(set(resources)) == 18
+    assert len(resources) == len(set(resources)) == 19
     assert all(resource.endswith('/fields/expires_at') for resource in resources)
     assert {resource.split('/collectionGroups/')[1].split('/')[0] for resource in resources} == {
         f'batch_pipeline_{stage}_{table}'
@@ -161,7 +171,7 @@ def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities
             'shadow_lid_probes',
             'shadow_lid_spend',
         )
-    }
+    } | {'pipeline_ledger'}
     with pytest.raises(ValueError):
         ttl_resources('foreign/path')
 
@@ -173,9 +183,14 @@ def test_account_purge_erases_cohort_membership_and_retries_failures(monkeypatch
     data_plane = MagicMock(name='data_plane_client')
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     client.collection.return_value.document.return_value.get.return_value.exists = False
+    audit = MagicMock(name='go_finalization_audit')
+    cohort_doc = data_plane.collection.return_value.document.return_value
+    cohort_doc.collections.return_value = [audit]
     assert purge_user_subtree('synthetic', client, recursive)['status'] == 'ok'
     data_plane.collection.assert_any_call('rollout_cohorts')
-    data_plane.collection.return_value.document.return_value.delete.assert_called_once_with()
+    # Child audit rows are erased on the data-plane client before the parent document.
+    recursive.assert_any_call(audit, client=data_plane)
+    cohort_doc.delete.assert_called_once_with()
     client.collection.assert_any_call('users')
     data_plane.collection.return_value.document.return_value.delete.side_effect = RuntimeError('retry')
     with pytest.raises(RuntimeError, match='retry'):
@@ -210,7 +225,7 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
-    monkeypatch.setattr('database.user_data_deletion.stop_quiet_checks_for_account', lambda *_a, **_kw: None)
+    monkeypatch.setattr('database.user_data_deletion.purge_finalization_jobs', lambda *_a, **_kw: None)
 
     assert purge_user_subtree('creator', client, recursive)['status'] == 'ok'
 
@@ -229,4 +244,98 @@ def test_from_segments_ttl_policy_is_separately_reviewable_and_defaults_do_not_e
     assert ttl_resources('demo-synthetic', policy_path=policy) == [
         'projects/demo-synthetic/databases/(default)/collectionGroups/from_segments_chunks/fields/expires_at'
     ]
-    assert len(ttl_resources('demo-synthetic')) == 18
+    assert len(ttl_resources('demo-synthetic')) == 19
+
+
+def test_account_operation_ttl_targets_only_replay_receipts():
+    import json
+    from pathlib import Path
+
+    from database.batch_account_authority import ACCOUNT_OPERATION_RETENTION
+
+    policy = (
+        Path(__file__).resolve().parents[2] / 'deploy' / 'batch-pipeline' / 'account-privacy-receipt-retention.json'
+    )
+    assert json.loads(policy.read_text())['receipt_retention_days'] == ACCOUNT_OPERATION_RETENTION.days == 90
+    assert ttl_resources('demo-synthetic', policy_path=policy) == [
+        'projects/demo-synthetic/databases/(default)/collectionGroups/account_operations/fields/expires_at'
+    ]
+
+
+class _PathRef:
+    """A path-addressed fake Firestore document/collection over one dict."""
+
+    def __init__(self, rows, path):
+        self.rows, self.path = rows, path
+        self.id = path.rsplit('/', 1)[-1]
+
+    def collection(self, name):
+        return _PathRef(self.rows, f'{self.path}/{name}' if self.path else name)
+
+    document = collection
+
+    def get(self, **_):
+        data = self.rows.get(self.path)
+        return SimpleNamespace(exists=data is not None, to_dict=lambda: data, id=self.id, reference=self)
+
+    def create(self, data, **_):
+        self.rows[self.path] = dict(data)
+
+    set = create
+
+    def delete(self):
+        self.rows.pop(self.path, None)
+
+
+@pytest.mark.parametrize('conversation', [None, 'c1'])
+def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypatch, conversation):
+    """F1: the per-conversation LID decision carries the owner/conversation keys both erasure scans match."""
+    from database import batch_pipeline_language_decisions as decisions
+
+    rows: dict[str, dict] = {}
+    client = _PathRef(rows, '')
+    decision = decisions.StoredDecision('ja', 0.97, 'audio_lid', 30.0)
+    now = datetime.now(timezone.utc)
+    for uid, cid in (('synthetic-owner', 'c1'), ('synthetic-owner', 'c2'), ('other-owner', 'c1')):
+        for namespace in purge.NAMESPACES:
+            # The exact document the fenced memo write stores.
+            rows[f'{namespace}_{decisions.TABLE}/{decisions.document_id(uid, cid)}'] = decisions.row(
+                uid, cid, decision, now
+            )
+    rows['users/synthetic-owner/deleted_conversations/c1'] = {'conversation_id': 'c1'}
+
+    def owner_documents(_client, namespace, table, key, *, after=None):
+        if after is not None:
+            return []
+        prefix = f'{namespace}_{table}/'
+        return [
+            _PathRef(rows, path).get()
+            for path, row in sorted(rows.items())
+            if path.startswith(prefix) and row.get('owner_key') == key
+        ]
+
+    monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
+    monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
+    monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
+    monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
+    monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
+    monkeypatch.setattr(purge, 'mirror_refresh', lambda *a, **k: None)
+
+    def remaining(uid):
+        return sorted(
+            (namespace, cid)
+            for namespace in purge.NAMESPACES
+            for cid in ('c1', 'c2')
+            if f'{namespace}_{decisions.TABLE}/{decisions.document_id(uid, cid)}' in rows
+        )
+
+    erased = purge.purge_batch_owner(
+        'synthetic-owner', firestore_client=client, conversation_id=conversation, delete_uri=lambda *a: None
+    )
+    if conversation is None:
+        assert erased == 4 and remaining('synthetic-owner') == []
+    else:
+        assert erased == 2 and remaining('synthetic-owner') == sorted((ns, 'c2') for ns in purge.NAMESPACES)
+    # Another owner's decision for a same-named conversation is never touched.
+    assert remaining('other-owner') == sorted((ns, 'c1') for ns in purge.NAMESPACES)

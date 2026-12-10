@@ -468,13 +468,20 @@ through dev: dev shares production Redis/Firestore.
 
 ## Static-routing cohort ramp (stage 1)
 
-This sequence supersedes the historical router-on expansion above. Production
-listen stage 1 uses `STT_ROUTING_MODE=on`, `STT_ROUTING_ON_PERCENT=90`: the
-complementary approximately 10% of managed accounts use static selection. Keep
+This sequence supersedes the historical router-on expansion above. Since
+2026-10-24 (T3b, two-lane lead) the static-cohort expansion is **rolled
+back**: production listen serves `STT_ROUTING_MODE=on`,
+`STT_ROUTING_ON_PERCENT=100` (full cost-router admission; no static cohort).
+The abort step for a router-arm regression is back to `on/90` (the
+approximately 10% static cohort this section describes), with the same image,
+through the normal listen configuration workflow. Keep
 `PARAKEET_WINDOW_ALLOCATION_PERCENT=100`, `PARAKEET_WINDOW_MAX_SESSIONS=16`,
 `STT_FAILOVER_RECOVERY_ENABLED=true`, and `STT_NO_TEXT_RESCUE_ENABLED=true`.
 There is no provider, endpoint, GPU-pool, or admission-limit change. Custom STT,
 BYOK, and multi-channel sessions remain outside the managed cohort.
+
+The stage table below is the historical procedure record for the expansion
+that stage 1 began at `STT_ROUTING_ON_PERCENT=90`; stages 2-4 are not planned.
 
 Ship the instrumented binary with `STT_ROUTING_MODE=on` and
 `STT_ROUTING_ON_PERCENT=100` first. Let that image serve on/100 for at least
@@ -543,10 +550,12 @@ HOLDs, not automatic serving rollback. Watch the whole fleet and each serving
 zone as well as the two arms. LB 101 share has a broad 403/429-inclusive request
 denominator and is supporting evidence, not an exact session-open success SLI.
 
-Rollback for this **static expansion** is `STT_ROUTING_MODE=on` and
+The rollback direction above (on/90 → on/100) was executed on 2026-10-24
+(T3b): prod listen now serves `STT_ROUTING_MODE=on` and
 `STT_ROUTING_ON_PERCENT=100`, with the same image, through the normal listen
-configuration workflow. Keep chart, prod overlay and generated runtime manifest
-aligned. This direction differs from aborting the historical router-on ramp.
+configuration workflow. Chart, prod overlay and generated runtime manifest
+stay aligned. From on/100 the remaining abort step is back to on/90; this
+differs from aborting the historical router-on ramp.
 Do not set global mode off for a partial ramp: it ignores the on percentage and
 also suppresses shared health evidence. Keeping mode on preserves health
 collection even in the complementary static cohort; a later global evidence-off
@@ -613,23 +622,6 @@ different environment to clear a production alert.
 
 ## Router-on readiness controls (default off)
 
-`STT_PAID_SPILLOVER_BUDGET_ENABLED=false` preserves existing selection. When
-true, router-on sessions encountering Parakeet capacity refusal must obtain a
-fleet admission before promoting a paid route. Redis TIME and one atomic Lua
-operation enforce a fixed UTC-minute budget across pods; all endpoints and credentials for
-the same provider share the budget; rotations do not reset it. Defaults are 30 promotions each
-for `STT_PAID_SPILLOVER_SONIOX_PER_MINUTE`,
-`STT_PAID_SPILLOVER_MODULATE_PER_MINUTE`, and
-`STT_PAID_SPILLOVER_DEEPGRAM_PER_MINUTE` (range 0–10000). Zero refuses
-promotions. Malformed or out-of-range caps deny promotions before Redis access,
-log once per provider per process without the raw value, and report `unavailable`.
-Redis faults or budget denial restore the configured order and
-emit `omi_stt_paid_spillover_admissions_total{provider,outcome}` with outcomes
-`admitted`, `denied`, `unavailable`. This limits additional router promotions;
-the static chain may still require a paid dial. A minute boundary can admit
-two adjacent budgets in a short interval. Qualify paid concurrency, retry and
-billing headroom independently before enabling router traffic.
-
 `STT_NO_TEXT_RESCUE_ENABLED=false` preserves existing first-text handling.
 Enabling it also requires `STT_FAILOVER_RECOVERY_ENABLED=true`; the choice and
 `STT_NO_TEXT_RESCUE_SECONDS` are pinned when the managed session is created.
@@ -675,16 +667,3 @@ dedicated alert scopes the volume floor, numerator and denominator to every
 cohorts contribute to the 20-session floor and the terminal-after-text ratio. The
 independent mid-session terminal rule covers every path. Never pool lifecycle
 counters across instances or targets.
-
-Local limiter qualification (disposable Redis, no cloud data):
-
-```bash
-printf '%s\n' tests/integration/test_paid_spillover_redis.py > .local/redis-tests.txt
-OMI_OWNED_PID_FILE="$PWD/.local/owned-pids.txt" \
-BACKEND_PYTEST_MARK_EXPR=integration \
-BACKEND_UNIT_TEST_FILE_LIST="$PWD/.local/redis-tests.txt" bash backend/test.sh
-```
-
-Run from the repository root with `.local/` already created. The integration
-test records its Redis PID and terminates only that owned process. Fast router
-and receiver regressions remain in the normal hermetic unit suite.

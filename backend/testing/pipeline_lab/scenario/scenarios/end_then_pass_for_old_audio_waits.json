@@ -1,0 +1,182 @@
+{
+  "name": "end_then_pass_for_old_audio_waits",
+  "description": "The same story as end_then_pass_for_old_audio_live_words for an End whose live words do not reach the server (end_open_conversation alone, live_words_cascade off, so live_tail is dropped unread): the baseline. No End carries words, so the pass the old upload wakes has nothing to write a conversation from. The pair holds both arms to the same result: one conversation for the End, the old audio apart.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "L",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        5990,
+        6200
+      ],
+      "transcript_at": null,
+      "speech": []
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        6000,
+        6030
+      ],
+      "arrives_at": 6046,
+      "speech": [
+        {
+          "fill": [
+            6000.5,
+            6029.5
+          ],
+          "every": 3,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Old",
+      "origin": "O",
+      "audio": [
+        0,
+        12
+      ],
+      "arrives_at": 6100,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            11.5
+          ],
+          "every": 3,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        6030,
+        6073
+      ],
+      "arrives_at": 6190,
+      "appends_to": "F1",
+      "speech": [
+        {
+          "fill": [
+            6030.5,
+            6072.5
+          ],
+          "every": 3,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "end": {
+    "at": 6075,
+    "live_words": {
+      "from": 6000.8,
+      "to": 6072,
+      "words": 120
+    }
+  },
+  "expect": [
+    {
+      "at": 6050,
+      "label": "open_conversation_from_stored_text",
+      "conversation_of": "F1",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "manual_end": false
+    },
+    {
+      "at": 6080,
+      "label": "the_end_closed_it",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "manual_end": true
+    },
+    {
+      "at": 6110,
+      "label": "pass_for_old_audio_wrote_no_second_one",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "manual_end": true
+    },
+    {
+      "label": "one_conversation_carries_the_end",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "on_home": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "lines": 24
+    },
+    {
+      "label": "one_conversation_holds_the_recording",
+      "conversation_of": "F1",
+      "holders": 1
+    },
+    {
+      "label": "old_audio_is_its_own_conversation",
+      "conversation_of": "Old",
+      "holders": 1,
+      "recordings": [
+        "Old"
+      ],
+      "manual_end": false
+    },
+    {
+      "no_hidden_with": "F1"
+    }
+  ],
+  "budget": {
+    "reads": 474,
+    "writes": 131,
+    "deletes": 3,
+    "noop_writes": 11,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 17
+    },
+    "note": "Measured 2026-12-02 at the head that added it, two repeats alike (431 reads, 119 writes, 3 deletes, 11 no-op, 0 STT, 15 LLM; caps about +10%). All 11 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant."
+  }
+}

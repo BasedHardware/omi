@@ -1,0 +1,167 @@
+"""Reversible durable parking of historical enrichment, without deleting debt."""
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+import logging
+import math
+import time
+import uuid
+
+from config import enrichment as enrichment_config
+from config.summary_guarantee import first_week_open
+
+logger = logging.getLogger(__name__)
+REASON = 'age_gate_72h'
+LIVE_CUSTODY_DEFERRALS = ('pending_live_bridge', 'open_live_target')
+
+
+def max_age_seconds() -> float:
+    try:
+        hours = float(enrichment_config.max_age_hours())
+        seconds = hours * 3600
+        if hours < 0 or not math.isfinite(seconds):
+            return 72 * 3600
+        return seconds
+    except ValueError:
+        return 72 * 3600
+
+
+def timestamp(value) -> float | None:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        value = value.timestamp()
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            value = parsed.replace(tzinfo=timezone.utc).timestamp() if parsed.tzinfo is None else parsed.timestamp()
+        except ValueError:
+            return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+        return float(value)
+    return None
+
+
+def expired(row, created_at=None, *, now: float) -> bool:
+    # A stamped first-week window is not historical history: parking it would
+    # silently end a new payer's guarantee days before the window closes.
+    if first_week_open(row, now=now):
+        return False
+    seconds = max_age_seconds()
+    if seconds == 0:
+        return False
+    cutoff = now - seconds
+    # The live owner may keep deferring even if a projection refreshed the
+    # conversation's age. Bound the custody episode independently.
+    deferred_since = None
+    if row.get('deferred_reason') in LIVE_CUSTODY_DEFERRALS:
+        deferred_since = timestamp(row.get('deferred_since'))
+    return any(
+        value is not None and value < cutoff
+        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at), deferred_since)
+    )
+
+
+def parked(row) -> bool:
+    return bool(row.get('age_gate_parked') or row.get('deferred_reason') == REASON)
+
+
+def needs_park_repair(row) -> bool:
+    return row.get('dormant') is not True or row.get('due_at') is not None
+
+
+def park_row(row, *, now: float):
+    # Keep identity, version, policy, first acceptance and every custody field.
+    # A new token fences all old wakes; never steal an active lease.
+    result = dict(row)
+    result.update(
+        age_gate_parked=True,
+        dormant=True,
+        deferred_reason=REASON,
+        deferred_since=now,
+        due_at=None,
+        task_due_at=None,
+        task_token=uuid.uuid4().hex,
+        owner=None,
+        lease_until=0,
+    )
+    return result
+
+
+def conversation_created_at(row, client, *, transaction=None):
+    if client is None or not row.get('uid') or not row.get('conversation_id'):
+        return None
+    snapshot = (
+        client.collection('users')
+        .document(row['uid'])
+        .collection('conversations')
+        .document(row['conversation_id'])
+        .get(field_paths=['created_at', 'idle_backlog'], transaction=transaction)
+    )
+    data = snapshot.to_dict() or {} if snapshot.exists else {}
+    marker = data.get('idle_backlog') or {}
+    if (
+        marker.get('conversation_id') == row['conversation_id']
+        and marker.get('mode') in {'title_emoji', 'title_emoji_full_on_open', 'full'}
+        and (marker.get('opened_at') or marker.get('projected_at'))
+    ):
+        return marker.get('opened_at') or marker['projected_at']
+    return data.get('created_at')
+
+
+def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
+    """Return a parking update for the caller's current, unleased row."""
+    if parked(row):
+        return park_row(row, now=now) if needs_park_repair(row) else None
+    seconds = max_age_seconds()
+    if seconds == 0 or now <= seconds or first_week_open(row, now=now):
+        return None
+    if expired(row, now=now):
+        return park_row(row, now=now)
+    if load_created_at is None:
+        if client is None:
+            from utils.enrichment import outbox
+
+            client = outbox.get_firestore_client()
+        created_at = conversation_created_at(row, client)
+    else:
+        created_at = load_created_at()
+    if expired(row, created_at, now=now):
+        return park_row(row, now=now)
+    return None
+
+
+def record_parked() -> None:
+    logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
+
+
+def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
+    """CAS park only this unleased wake. True means it is durably parked.
+
+    Created time is immutable scheduling metadata. No transcript or account
+    profile is read. A missing timestamp cannot prove that work is historical.
+    """
+    seconds = max_age_seconds()
+    current = time.time() if now is None else now
+    if seconds == 0 or current <= seconds:
+        return False
+    from utils.enrichment import outbox
+
+    def update(old):
+        if old is None:
+            return old, False
+        owns_wake = token is None or old.get('task_token') == token
+        unleased = (old.get('lease_until') or 0) <= current
+        if parked(old):
+            if needs_park_repair(old) and owns_wake and unleased:
+                return park_row(old, now=current), True
+            return old, True
+        if old.get('dormant') or not owns_wake or not unleased:
+            return old, False
+        updated = expiration_patch(old, client, now=current)
+        return (updated, True) if updated else (old, False)
+
+    result = outbox.mutate_row(row_id, update, client=client)
+    if result:
+        record_parked()
+    return result

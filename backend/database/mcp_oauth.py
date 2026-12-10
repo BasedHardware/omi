@@ -15,6 +15,8 @@ from urllib.parse import unquote, urlsplit
 from google.cloud import firestore
 from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
 
+from config.mcp_agents import MUSE_CLIENT_ID, MUSE_REDIRECT_URIS
+from config.mcp_scopes import CONNECTOR_ACCESS_REGISTRY
 from config.mcp_client_ids import is_url_form_client_id
 from config.mcp_resource_urls import canonical_mcp_resource_url, legacy_mcp_resource_url, mcp_resource_urls_match
 import database.mcp_cache_integrity as mcp_cache_integrity
@@ -59,17 +61,18 @@ MCP_OAUTH_REPLAY_GRACE_SECONDS = int(os.getenv("MCP_OAUTH_REPLAY_GRACE_SECONDS",
 MCP_OAUTH_REPLAY_REISSUE_LIMIT = int(os.getenv("MCP_OAUTH_REPLAY_REISSUE_LIMIT", "2"))
 PKCE_ALLOWED_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 SUPPORTED_TOKEN_AUTH_METHODS = ["client_secret_post", "none"]
-PUBLIC_CHATGPT_CLIENT_IDS = {"omi-chatgpt-prod", "omi-chatgpt-dev"}
+PUBLIC_CHATGPT_CLIENT_IDS = set(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["client_ids"])
 # Read scopes the first-party ChatGPT directory experience assumes a ChatGPT
-# grant carries (mirrors the mobile app's `chatGptRequiredScopes`). ChatGPT's
+# grant carries (served to clients by the connector-access contract). ChatGPT's
 # directory authorization flow requests only ``memories.read``, which would
 # leave every grant below this floor and the app's screens permanently showing
 # "Needs more access", so narrow explicit requests from these clients are
 # widened to the floor at scope-normalization time.
-CHATGPT_READ_SCOPE_FLOOR = frozenset({"memories.read", "conversations.read", "action_items.read", "goals.read"})
+CHATGPT_READ_SCOPE_FLOOR = frozenset(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["required_scopes"])
 PRODUCTION_CROSS_PLANE_CLIENT_IDS = {"omi-chatgpt-prod", "omi-claude-prod"}
 CHATGPT_CONNECTOR_REDIRECT_URI_PREFIX = "https://chatgpt.com/connector/oauth/"
 CLAUDE_CONNECTOR_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
+MUSE_CLIENT_NAME = "Muse (Meta)"
 
 
 class AccountDeletionAccessBlocked(RuntimeError):
@@ -268,6 +271,23 @@ def _default_claude_client() -> Dict[str, Any]:
     }
 
 
+def _muse_client() -> Dict[str, Any]:
+    """Muse asks the person for a client ID and has no metadata document, so
+    Omi pre-registers it: public PKCE, Meta's callback only, read scopes only."""
+    return {
+        "id": MUSE_CLIENT_ID,
+        "name": MUSE_CLIENT_NAME,
+        "registration_mode": "builtin_agent",
+        "allowed_redirect_uris": list(MUSE_REDIRECT_URIS),
+        "allowed_redirect_uri_prefixes": [],
+        "allowed_resources": [MCP_RESOURCE_URL],
+        "allowed_scopes": list(CONNECTOR_ACCESS_REGISTRY["muse"]["default_scopes"]),
+        "token_endpoint_auth_method": "none",
+        "client_secret_hash": "",
+        "disabled_at": None,
+    }
+
+
 def _public_redirect_uris() -> List[str]:
     return _csv_env("MCP_OAUTH_PUBLIC_REDIRECT_URIS") or _csv_env("MCP_OAUTH_CHATGPT_REDIRECT_URIS")
 
@@ -341,6 +361,11 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
         return _finalize_client(url_client)
     client: Optional[Dict[str, Any]] = None
     doc = db.collection("mcp_oauth_clients").document(client_id).get()
+    # The Muse document created for its first live test predates the built-in
+    # client; once it is disabled, the built-in client takes over instead of
+    # leaving Muse without a client.
+    if doc.exists and client_id == MUSE_CLIENT_ID and _typed_doc(doc).get("disabled_at"):
+        return _finalize_client(_muse_client())
     if doc.exists:
         data: Dict[str, Any] = _typed_doc(doc)
         data.setdefault("id", client_id)
@@ -361,6 +386,8 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
             client = _default_claude_client()
         elif client_id == DEFAULT_PUBLIC_CLIENT_ID:
             client = _default_public_client()
+        elif client_id == MUSE_CLIENT_ID:
+            client = _muse_client()
         else:
             client = _builtin_public_chatgpt_client(client_id)
     return _finalize_client(client)
@@ -423,10 +450,39 @@ def _redirect_uri_matches_prefix(redirect_uri: str, prefix: str) -> bool:
     return redirect_path == prefix_path or redirect_path.startswith(prefix_path + "/")
 
 
+def _loopback_redirect_matches(redirect_uri: str, registered: str) -> bool:
+    """RFC 8252 section 7.3: a native app's loopback redirect may use any port.
+
+    Claude Code and Codex register ``http://localhost/callback`` and then
+    listen on a random port, so only scheme, host, path and query must match.
+    Applies only when both URIs are plain-HTTP loopback addresses.
+    """
+    try:
+        got = urlsplit(redirect_uri)
+        want = urlsplit(registered)
+        got.port
+        want.port
+    except ValueError:
+        return False
+    if got.scheme != "http" or want.scheme != "http":
+        return False
+    if got.username or got.password or want.username or want.password or got.fragment:
+        return False
+    got_host = (got.hostname or "").lower()
+    if not got_host or got_host != (want.hostname or "").lower():
+        return False
+    if not mcp_client_metadata.is_native_loopback_host(got_host):
+        return False
+    return got.path == want.path and got.query == want.query
+
+
 def validate_redirect_uri(client: Dict[str, Any], redirect_uri: str) -> bool:
     if urlsplit(redirect_uri).fragment:
         return False
-    if redirect_uri in set(client.get("allowed_redirect_uris") or []):
+    registered = list(client.get("allowed_redirect_uris") or [])
+    if redirect_uri in set(registered):
+        return True
+    if any(_loopback_redirect_matches(redirect_uri, uri) for uri in registered):
         return True
     return any(
         _redirect_uri_matches_prefix(redirect_uri, prefix)
@@ -441,6 +497,20 @@ def validate_resource(client: Dict[str, Any], resource: str) -> bool:
 def client_id_is_first_party_chatgpt(client_id: object) -> bool:
     """True for the first-party ChatGPT directory client ids (prod and dev)."""
     return isinstance(client_id, str) and client_id in PUBLIC_CHATGPT_CLIENT_IDS
+
+
+def implied_client_scopes(client_id: object) -> frozenset[str]:
+    """Scopes every grant held by ``client_id`` carries, regardless of what it requested.
+
+    First-party ChatGPT grants carry the standard read floor. Grants approved
+    before the floor existed (memories.read only) are upgraded on their next
+    refresh by ``rotate_refresh_token``, so raising the floor here upgrades
+    every live ChatGPT grant within one access-token lifetime, with no
+    reconnect. Write and opt-in scopes are never implied.
+    """
+    if client_id_is_first_party_chatgpt(client_id):
+        return CHATGPT_READ_SCOPE_FLOOR.intersection(SUPPORTED_SCOPES)
+    return frozenset()
 
 
 def normalize_scopes(scope: Optional[str], client: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -1136,14 +1206,26 @@ def rotate_refresh_token(
                 # so an outage cannot leave a cached token on a revoked grant.
                 transaction.set(ref, {"replay_detected_at": now}, merge=True)
                 return None
+        # Server-side scope upgrade: a grant from a client with implied scopes
+        # (first-party ChatGPT's read floor) that predates them gains them here,
+        # on the grant and on the rotated token family, so older narrow grants
+        # get the full read set without the user reconnecting.
+        implied = implied_client_scopes(client_id)
+        family_scopes = set(data.get("scopes") or []) | implied
+        grant_scopes = set(grant.get("scopes") or [])
         try:
             requested_scopes: List[str] = (
-                normalize_scopes(scope, {"allowed_scopes": data.get("scopes")}) if scope else data.get("scopes") or []
+                normalize_scopes(scope, {"allowed_scopes": sorted(family_scopes)}) if scope else sorted(family_scopes)
             )
         except ValueError:
             return None
-        if not set(requested_scopes).issubset(set(data.get("scopes") or [])):
+        requested_scopes = sorted(set(requested_scopes) | implied)
+        if not set(requested_scopes).issubset(family_scopes):
             return None
+        if not implied.issubset(grant_scopes):
+            upgraded_grant_scopes = sorted(grant_scopes | implied)
+            grant["scopes"] = upgraded_grant_scopes
+            transaction.set(grant_ref, {"scopes": upgraded_grant_scopes, "scopes_upgraded_at": now}, merge=True)
         (
             access_token,
             new_refresh_token,

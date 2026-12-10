@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/devices/connectors/limitless_connection.dart';
+import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/capture/capture_coordinator.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -17,6 +22,7 @@ import '../../support/capture/scripted_device_connection.dart';
 void main() {
   late Directory directory;
   late CaptureReplayWorld world;
+  final hardwareMuteWrites = <bool>[];
   final pendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
   Future<void> connect() async {
     world.deviceConnection = ScriptedDeviceConnection();
@@ -40,7 +46,12 @@ void main() {
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('tiered_capture_');
-    world = await CaptureReplayWorld.boot(tempDir: directory, pendantCodec: BleAudioCodec.opus);
+    hardwareMuteWrites.clear();
+    world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      pendantCodec: BleAudioCodec.opus,
+      deviceMuteWriter: (id, muted) async => hardwareMuteWrites.add(muted),
+    );
     await connect();
   });
   tearDown(() async {
@@ -59,6 +70,7 @@ void main() {
     }
     expect(world.controller.silencePaused, false);
     expect(world.controller.isPaused, false);
+    expect(hardwareMuteWrites, isEmpty);
     expect(world.controller.activeRecordingId, recording);
     expect(socket.closeCalls, 0);
     expect(socket.sentBinary, hasLength(300));
@@ -75,6 +87,53 @@ void main() {
     expect(world.controller.isPaused, false);
     expect(world.socket!.status, PureSocketStatus.connected);
     expect(world.deviceConnection!.openAudioSubscriptions, 1);
+  });
+
+  test('Android Limitless watchdog keeps the admitted owner through metadata and unchanged settings refreshes',
+      () async {
+    world.controller.updateRecordingDevice(null);
+    await world.settle();
+    SharedPreferencesUtil().uid = 'capture-test-owner';
+    await SharedPreferencesUtil().saveCustomSttConfig(
+      const CustomSttConfig(provider: SttProvider.customLive, url: 'wss://local-stt.example.test'),
+    );
+    final device = BtDevice(id: 'limitless-1', name: 'Limitless', type: DeviceType.limitless, rssi: -40);
+    final connection = _WatchedLimitlessConnection();
+    world.deviceConnection = connection;
+    await world.controller.streamDeviceRecording(device: device);
+    await world.settle();
+
+    final admitted = connection.captureIsCurrent;
+    final recording = world.controller.activeRecordingId;
+    expect(recording, isNotNull);
+    expect(admitted?.call(), isTrue);
+
+    // Mirrors the second update in DeviceProvider._onDeviceConnected after
+    // getDeviceInfo: same capture and physical link, fresh device metadata.
+    world.controller.updateRecordingDevice(device.copyWith(firmwareRevision: '1.0.0'));
+    await world.settle();
+
+    expect(world.controller.activeRecordingId, recording);
+    expect(connection.captureIsCurrent, same(admitted));
+    expect(admitted?.call(), isTrue);
+
+    await world.controller.onTranscriptionSettingsChanged();
+    expect(world.controller.activeRecordingId, recording);
+    expect(connection.captureIsCurrent, same(admitted));
+
+    await SharedPreferencesUtil().saveCustomSttConfig(
+      const CustomSttConfig(provider: SttProvider.customLive, url: 'wss://changed-stt.example.test'),
+    );
+    expect(admitted?.call(), isFalse);
+    await world.controller.onTranscriptionSettingsChanged();
+    final replacement = connection.captureIsCurrent;
+    expect(replacement, isNot(same(admitted)));
+    expect(replacement?.call(), isTrue);
+
+    SharedPreferencesUtil().uid = 'replaced-test-owner';
+    expect(replacement?.call(), isFalse);
+    await world.controller.onTranscriptionSettingsChanged();
+    expect(connection.captureIsCurrent, isNull);
   });
 
   test('queued silence event cannot change ownership or run pause effects', () {
@@ -130,6 +189,32 @@ void main() {
     final disk = wals.where((w) => w.storage == WalStorage.disk).single;
     final bytes = await File('${directory.path}/${disk.filePath}').readAsBytes();
     expect(bytes, [80, 0, 0, 0, ...List<int>.generate(80, (i) => i)]);
+  });
+
+  test('a reused producer buffer delivers every burst frame without a timer per packet', () async {
+    final timersBefore = world.scheduler.pendingTimers.length;
+    final raw = Uint8List(83);
+    for (var i = 0; i < 100; i++) {
+      raw[0] = i & 0xff;
+      raw[1] = (i >> 8) & 0xff;
+      raw[2] = i & 0xff;
+      for (var b = 3; b < raw.length; b++) {
+        raw[b] = (i + b) & 0xff;
+      }
+      world.deviceConnection!.emitRawAudio(raw);
+    }
+    raw.fillRange(0, raw.length, 255);
+
+    final frames = world.wal.syncs.phone.testFrames;
+    expect(frames, hasLength(100));
+    expect(world.socket!.sentBinary, hasLength(100));
+    for (var i = 0; i < 100; i++) {
+      final expected = [for (var b = 3; b < 83; b++) (i + b) & 0xff];
+      expect(frames[i].payload, expected);
+      expect(world.socket!.sentBinary[i], expected);
+      expect(identical(frames[i].payload, world.socket!.sentBinary[i]), isTrue);
+    }
+    expect(world.scheduler.pendingTimers.length - timersBefore, lessThan(2));
   });
 
   for (final foreground in [false, true]) {
@@ -245,8 +330,10 @@ void main() {
 
   test('manual pause takes over silence reason and prevents auto resume', () async {
     await legacySilencePause();
+    hardwareMuteWrites.clear();
     await world.controller.pauseCapture();
     expect(world.controller.silencePaused, false);
+    expect(hardwareMuteWrites, [true]);
     await world.controller.resumeAfterSilence();
     expect(world.controller.isPaused, true);
   });
@@ -268,4 +355,28 @@ void main() {
     await world.settle();
     expect(world.controller.isPaused, true);
   });
+}
+
+class _WatchedLimitlessConnection extends ScriptedDeviceConnection implements LimitlessDeviceConnection {
+  bool Function()? captureIsCurrent;
+
+  @override
+  bool get supportsCustomLiveRecovery => true;
+
+  @override
+  Future<Map<String, String>> getDeviceInfo() async => {};
+
+  @override
+  void watchCustomLiveAudio({
+    required bool Function() captureIsCurrent,
+    required void Function() onEnabled,
+    required void Function(LimitlessRealtimeHealthOutcome) report,
+  }) {
+    if (this.captureIsCurrent?.call() ?? false) return;
+    this.captureIsCurrent = captureIsCurrent;
+    onEnabled();
+  }
+
+  @override
+  void stopCustomLiveAudioWatch() => captureIsCurrent = null;
 }

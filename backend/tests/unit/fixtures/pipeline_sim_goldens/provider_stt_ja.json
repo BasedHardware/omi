@@ -11,6 +11,7 @@
     "client_status": "completed",
     "conversation_id": "conv-1",
     "duration_seconds": 117.77,
+    "fresh_capture": false,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-1",
@@ -22,6 +23,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -38,6 +40,7 @@
    },
    "final_result": {
     "conversation_id": "conv-1",
+    "fresh_capture": false,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-1",
@@ -85,6 +88,7 @@
     "client_status": "completed",
     "conversation_id": "conv-2",
     "duration_seconds": 217.61,
+    "fresh_capture": true,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-1",
@@ -96,6 +100,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -112,6 +117,7 @@
    },
    "final_result": {
     "conversation_id": "conv-2",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-1",
@@ -159,6 +165,7 @@
     "client_status": "completed",
     "conversation_id": "conv-3",
     "duration_seconds": 329.81,
+    "fresh_capture": true,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-2",
@@ -170,6 +177,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -186,6 +194,7 @@
    },
    "final_result": {
     "conversation_id": "conv-3",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-2",
@@ -233,6 +242,7 @@
     "client_status": "completed",
     "conversation_id": "conv-4",
     "duration_seconds": 559.77,
+    "fresh_capture": true,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-2",
@@ -244,6 +254,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -260,6 +271,7 @@
    },
    "final_result": {
     "conversation_id": "conv-4",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-2",
@@ -307,6 +319,7 @@
     "client_status": "completed",
     "conversation_id": "conv-5",
     "duration_seconds": 552.98,
+    "fresh_capture": true,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-3",
@@ -318,6 +331,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -334,6 +348,7 @@
    },
    "final_result": {
     "conversation_id": "conv-5",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 1,
     "owner_id": "owner-3",
@@ -381,6 +396,7 @@
     "client_status": "completed",
     "conversation_id": "conv-6",
     "duration_seconds": 447.66,
+    "fresh_capture": true,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-3",
@@ -392,6 +408,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -408,6 +425,7 @@
    },
    "final_result": {
     "conversation_id": "conv-6",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 2,
     "owner_id": "owner-3",
@@ -455,6 +473,7 @@
     "client_status": "completed",
     "conversation_id": "conv-7",
     "duration_seconds": 525.29,
+    "fresh_capture": true,
     "late_capture": false,
     "merge_pending": false,
     "owner_id": "owner-3",
@@ -466,6 +485,7 @@
      "privacy_generation": 0,
      "service": "modulate"
     },
+    "record_origin": false,
     "requires_compute_admission": false,
     "result": {
      "outcome": "success"
@@ -482,6 +502,7 @@
    },
    "final_result": {
     "conversation_id": "conv-7",
+    "fresh_capture": true,
     "late_capture": false,
     "log_sequence": 3,
     "owner_id": "owner-3",

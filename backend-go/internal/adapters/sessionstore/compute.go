@@ -1,0 +1,181 @@
+package sessionstore
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// Lease pairs a claimed chunk with its time-limited compute reservation.
+type Lease struct {
+	Chunk   session.Chunk
+	Token   int64
+	Attempt int
+	Until   time.Time
+}
+
+// Reservation returns the token used to authorize or settle the lease.
+func (l Lease) Reservation() string { return strconv.FormatInt(l.Token, 10) }
+
+// DefaultMaxAttempts bounds retries when no attempt cap is configured.
+const DefaultMaxAttempts = 3
+
+// Claim selects the oldest eligible session and claims a capture-ordered
+// batch from that session in one statement on the database clock.
+func (s *Store) Claim(ctx context.Context, route session.Route, limit int, maxSeconds float64, lease time.Duration) ([]Lease, error) {
+	return s.claim(ctx, route, limit, limit, maxSeconds, lease, DefaultMaxAttempts)
+}
+
+// ClaimGPU leases eligible GPU chunks for a compute worker.
+func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
+	return s.claim(ctx, session.GPU, limit, backfill, maxSeconds, lease, maxAttempts)
+}
+
+func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
+	rows, err := s.pool.Query(ctx, `WITH expired AS (
+        UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        WHERE c.route=$1 AND (
+            c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp() AND c.attempts >= $6
+            OR c.state='pending' AND (c.allowance_deadline<=statement_timestamp() OR c.attempts >= $6))
+    ), seed AS (
+		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh
+		FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
+		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
+          AND (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp())
+		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
+		AND ($1<>'gpu' OR t.entitlement_check_at IS NULL)
+        AND ($5::int>0 OR c.metadata->'fresh'='true'::jsonb)
+		ORDER BY fresh DESC,c.received_at,c.chunk_key LIMIT 1
+	), packed AS (
+		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
+		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
+		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
+          AND (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp())
+		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
+		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh
+		ORDER BY c.capture_start_s,c.chunk_key
+		LIMIT (SELECT CASE WHEN fresh THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
+		FOR UPDATE OF c SKIP LOCKED
+	), claimed AS (
+		UPDATE session_chunks c SET state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
+		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
+		FROM packed p WHERE c.uid=p.uid AND c.chunk_key=p.chunk_key
+		RETURNING c.*
+	)
+	SELECT `+chunkColumns+`,c.reservation::bigint,c.lease_until,c.attempts FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`,
+		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Lease, 0, limit)
+	defer rows.Close()
+	for rows.Next() {
+		var row Lease
+		dest := append(chunkFields(&row.Chunk), &row.Token, &row.Until, &row.Attempt)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// Heartbeat extends a current compute lease.
+func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, lease time.Duration) (time.Time, error) {
+	if err := a.Err(); err != nil {
+		return time.Time{}, err
+	}
+	var until time.Time
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks SET lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND lease_until>statement_timestamp()
+		RETURNING lease_until`, a.Tenant(), key, token, lease.Microseconds()).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = session.ErrLease
+	}
+	return until, err
+}
+
+// Authorize is a one-shot grant. A repeated call, including a retry after an
+// ambiguous response, cannot return another grant.
+func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET authorized_at=statement_timestamp()
+		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
+		  AND c.lease_until>statement_timestamp() AND c.authorized_at IS NULL
+		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+          AND (c.route<>'gpu' OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`,
+		a.Tenant(), key, token)
+	return tag.RowsAffected() == 1, err
+}
+
+// ExpireAuthorized settles abandoned paid reservations once, even if no
+// compute workers are polling for their route.
+func (s *Store) ExpireAuthorized(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `WITH expired AS (
+		UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
+		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp()
+		RETURNING uid
+	)
+	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired GROUP BY uid ORDER BY uid
+	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`)
+	return err
+}
+
+// Release can only reopen a reservation that never crossed the paid boundary.
+func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='pending',reservation=NULL,reserved_at=NULL,
+		lease_until=NULL,ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NULL`,
+		a.Tenant(), key, token, after.Microseconds())
+	return tag.RowsAffected() == 1, err
+}
+
+// FailGPU records a definitive failed GPU report. A lease timeout or an
+// ambiguous provider response never reopens an authorized reservation.
+func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
+	if err := a.Err(); err != nil {
+		return "", err
+	}
+	var state session.State
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
+        state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
+        reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
+        ready_at=statement_timestamp()+LEAST(600, 5 * (1 << LEAST(GREATEST(attempts-1,0),7))) * interval '1 second'
+        FROM sessions s
+        WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.route='gpu'
+          AND c.lease_until>statement_timestamp() AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+        RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = session.ErrLease
+	}
+	return state, err
+}
+
+// SettlementState separates a successful prior commit from a stale token before
+// adapters read an object that a prior completion may already have deleted.
+func (s *Store) SettlementState(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (settled bool, err error) {
+	if scopeErr := a.Err(); scopeErr != nil {
+		return false, scopeErr
+	}
+	err = s.pool.QueryRow(ctx, `SELECT settled_at IS NOT NULL FROM session_chunks
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND authorized_at IS NOT NULL`,
+		a.Tenant(), key, token).Scan(&settled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = session.ErrLease
+	}
+	return settled, err
+}

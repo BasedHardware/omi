@@ -213,9 +213,8 @@ void main() {
       },
     );
 
+    // Select goes straight into selection; Clean Up stays the banner.
     await tester.tap(find.byKey(const Key('people_select')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Select People'));
     await tester.pumpAndSettle();
     expect(provider.selecting, isTrue);
     expect(find.text('Select All skips pinned people. Delete them one at a time from their page.'), findsOneWidget);
@@ -235,6 +234,34 @@ void main() {
 
     expect(deleted.toSet(), {'p-sam', 'p-because', 'p-cs', 'p-ines'});
     expect(provider.people.map((p) => p.id), ['p-maya']);
+  });
+
+  testWidgets('a bulk delete shows progress at once, then how many were deleted when some fail', (tester) async {
+    final gate = Completer<void>();
+    final provider = await _pump(
+      tester,
+      deletePersonById: (id) async {
+        await gate.future;
+        return id != 'p-cs';
+      },
+    );
+    await tester.tap(find.byKey(const Key('people_filter_lowConfidence')));
+    await tester.pumpAndSettle();
+    provider.beginSelection();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('people_select_all')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('people_delete_selected')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Deleting…'), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't delete everyone: 2/3 deleted. Try again for the rest."), findsOneWidget);
+    expect(provider.people.map((p) => p.id), contains('p-cs'));
   });
 
   testWidgets('filtered Select All deletes only visible rows and names every target', (tester) async {

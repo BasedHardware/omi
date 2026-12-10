@@ -20,6 +20,9 @@ GREEN gate (13:15 UTC) → train: iOS phased 100% after 12h; Android 1%→10%→
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
 
+For direct prod builds, run `bash scripts/verify_prod_env.sh` from `app/` after code generation and before native build steps, as Codemagic does.
+If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_runner clean`, then regenerate. Envied can reuse cached output after `.env` changes.
+
 ### Setup Sequence
 ```bash
 bash setup.sh ios    # or: bash setup.sh android
@@ -55,15 +58,8 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 - Android: `android/app/src/main/kotlin/com/friend/ios/phonecalls/PhoneCallsPlugin.kt`
 - Methods: initialize, makeCall, endCall, toggleMute, toggleSpeaker
 
-### Pigeon (Phone Mic — conversation capture)
-- Contract: `lib/phone_mic_interface.dart` → `lib/gen/phone_mic_pigeon.g.dart` + `ios/Runner/PhoneMic/PhoneMicPigeon.g.swift` + `android/app/src/main/kotlin/com/friend/ios/phonemic/PhoneMicPigeon.g.kt`
-- Regenerate: `dart run pigeon --input lib/phone_mic_interface.dart`
-- Modules: iOS `ios/Runner/PhoneMic/` (self-healing AVAudioEngine capture; interruptions/routes recover natively); Android `android/app/src/main/kotlin/com/friend/ios/phonemic/` (AudioRecord with self-healing rebuild + silencing detection; `PhoneMicForegroundService` keeps background capture alive; batch opus encode via a JNI shim over the plugin-shipped libopus)
-- Dart service: `lib/services/mic/native_mic_recorder_service.dart` behind `ServiceManager.phoneMic`; chat memos/speech profile stay on flutter_sound via `ServiceManager.mic`; `MicArbiter` arbitrates the two stacks
-- Events carry a Dart-minted session id (`start(mode, sessionId)`); Dart drops foreign-id events, `start()` onto a live session adopts the new id and re-emits state, and `stop()` always forwards to native then tears down locally once
-- Two capture modes fixed at `start(mode)`: `stream` (frames → Dart → socket/WAL) and `batch` (Transcribe Later — opus → WAL-compatible `audio_omibatchphone[auto]_…bin`; no frames cross to Dart; liveness = `onBatchProgress`: iOS 4s healthy/1s fault, Android 1Hz; Dart 10s unchanged). Selection: `CaptureController.streamRecording` (explicit/offline); `omibatchphoneauto` uploads on reconnect
-
 On-device speech deadlines and cleanup: [contract](../.github/agent-docs/on-device-speech.md).
+Android recording-transfer keep-alive (`com.friend.ios/sync_transfer`): [contract](../.github/agent-docs/android-sync-transfer.md).
 
 ### MethodChannel (On-device tool surface)
 - `com.omi.device_tools` (`lib/services/device_tools/device_tool_surface.dart`, iOS `DeviceToolsService.swift`): `search_contacts`, `propose_message`, `request_permission`. iOS verb is **propose** — the compose sheet is the approval; cancelled ≠ delivered. Rides `device_tools` on `POST /v2/messages` + `tool:` SSE frames, never surfaced to chat UI. Contract: `desktop/macos/docs/device-tool-surface.md`.
@@ -100,7 +96,7 @@ make mobile-verify ARGS="fast --all"                   # full hermetic journey s
 
 `test.sh` bootstraps missing inputs with empty `API_BASE_URL`. Journey selection/receipts/CI: `scripts/dev-harness/MOBILE_VERIFY.md`.
 
-Native: `ruby ios/test/batch_audio_energy_test.rb`; [phone/BLE replay](../scripts/dev-harness/IPHONE_HARNESS.md).
+Native: `ruby ios/test/batch_audio_energy_test.rb`.
 
 ### Performance
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
@@ -114,6 +110,7 @@ Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/REA
 - Everything under `test/` must be hermetic — no network, live backends, or real devices — because `bash test.sh` (the CI suite) runs all of it.
 - Chat transcript layout: pumping only `AIMessage` in a `SingleChildScrollView` misses scroll-extent bugs; chat list changes must keep `test/widgets/chat_scroll_layout_test.dart` green (ListView drag + citation/markdown sizes) — it is the Mobile App Checks contract for this class.
 - Tests needing a live service/device/real API go under `integration_test/` (plain `test.sh` skips them); the hermetic seeded journeys there run in CI via `mobile-verify fast --all` with loopback fixtures only. Local-backend tests set `OMI_APP_TEST_API_BASE_URL=http://127.0.0.1:<port>/`.
+- Render evidence: use `test/helpers/render_shells.dart` (`setUpAll(loadFonts)`, `pumpHomeShell`, `pumpOnboardingShell`, `pumpSheetOnShell`, `captureRenderFrame`, `--dart-define=OMI_RENDER_OUTPUT=<dir>`) instead of bare `Scaffold`s or hand-written font loaders; before/after galleries use `scripts/visual_audit.sh` (`e2e/SKILL.md`).
 - Coverage: root `AGENTS.md` → Testing.
 
 ## Localization (l10n)
@@ -135,11 +132,11 @@ Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/REA
 - Firebase Auth; browser flows: [mobile auth](docs/mobile-browser-auth.md).
 
 ### Request Headers
-All API requests include: X-Request-Start-Time, X-App-Platform, X-Device-Id-Hash, X-App-Version, plus Bearer token.
+Gated features show read-only on TestFlight by default; never money, entitlements or data: `backend/config/app_channel.py`.
 
 ### API Base URLs
 - Dev: configured in `.dev.env` → `Env.apiBaseUrl`
-- Prod: configured in `.prod.env` → `Env.apiBaseUrl`
+- Prod: configured in `.env` → `Env.apiBaseUrl`
 
 ## App Flows & E2E
 

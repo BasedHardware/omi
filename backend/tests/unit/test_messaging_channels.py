@@ -215,16 +215,15 @@ def test_app_awareness_does_not_override_authoritative_message_window(monkeypatc
 
     store = MemoryStore()
     monkeypatch.setattr(app_awareness, 'require_access', lambda uid: None)
-    first = SimpleNamespace(id='human1', text='first', sender='human', created_at=datetime.now(timezone.utc))
+    monkeypatch.setattr(app_awareness, 'MessagingStore', lambda: store)
+    previous_token = store.acquire('u', 'app')  # A stream on the previous backend revision.
 
     async def run():
-        runtime, _, lease = await app_awareness.prepare(
-            'u', SimpleNamespace(id='app'), [first], Principal('u'), store=store
-        )
+        runtime, _ = await app_awareness.prepare('u', SimpleNamespace(id='app'), Principal('u'))
         assert runtime.evidence == ()
         assert runtime.tools[0].name == 'search_chat_history'
         assert not store.logs
-        store.release('u', 'app', lease)
+        store.assert_lease('u', 'app', previous_token)
 
     asyncio.run(run())
 

@@ -18,6 +18,7 @@ from config.batch_pipeline import (
 from config.policy import BatchUnitPolicy
 from diarizer.batch_pipeline_models import stt_language
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.audio import audio_unit, read_context
@@ -64,6 +65,10 @@ async def upload(
     unit_count=1,
     paths=(),
     record_origin=False,
+    batch_percent=0.0,
+    profile=None,
+    lane='fresh',
+    recording_age_seconds=0,
 ):
     """Run a new sync upload through intake; staging raises so admission stops at custody."""
     staged = []
@@ -79,20 +84,26 @@ async def upload(
     conversation_id = 'synthetic-conversation' if conversation_language is not None else None
 
     def authorize(store, seed, snapshots):
-        snapshots['user'] = {
-            'language': user_language,
-            'transcription_preferences': {'single_language_mode': single},
-        }
-        if conversation_id:
-            row = {'language': conversation_language}
-            if owner:
-                row['record_lane_owner'] = owner
-            snapshots['conversations'] = {conversation_id: row}
+        # The probe guard asks for a decision only (snapshots=None); intake asks
+        # for the row export it consumes.
+        if snapshots is not None:
+            snapshots['user'] = {
+                'language': user_language,
+                'transcription_preferences': {'single_language_mode': single},
+            }
+            if profile is not None:
+                snapshots['user']['live_stt_language_sessions_v2'] = profile
+            if conversation_id:
+                row = {'language': conversation_language}
+                if owner:
+                    row['record_lane_owner'] = owner
+                snapshots['conversations'] = {conversation_id: row}
         return ProtectionContext('standard', 0)
 
-    def stage(work, body):
+    def stage(work, body, *, record_origin):
         assert work.timing_store == 'sync'
         staged.append(work)
+        probe.staged_record_origin = record_origin
         probe.staged_context = read_context(body)
         if stop_after_staging:
             raise RuntimeError('stop after synthetic staging')
@@ -106,7 +117,7 @@ async def upload(
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store if store is not None else MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     monkeypatch.setattr(batch_language, 'resolve_language', probe)
     response = await intake.accept_upload(
@@ -114,14 +125,14 @@ async def upload(
         job_id='new',
         content_id='new',
         paths=list(paths),
-        lane='fresh',
-        recording_age_seconds=0,
+        lane=lane,
+        recording_age_seconds=recording_age_seconds,
         source='desktop' if record_origin else 'omi',
         should_lock=False,
         conversation_id=conversation_id,
         client_device_id=None,
         client_platform='ios',
-        policy=BatchUnitPolicy(batch_enabled=True, live_record_enabled=record_origin),
+        policy=BatchUnitPolicy(batch_enabled=True, live_record_enabled=record_origin, batch_percent=batch_percent),
         evidence=evidence,
     )
     return response, staged, probe
@@ -133,12 +144,18 @@ def admitted(response, staged) -> bool:
 
 
 @pytest.mark.asyncio
-async def test_batch_sync_v1_record_origin_wal_admits_sync_timing(monkeypatch):
-    response, staged, _ = await upload(
-        monkeypatch, user_language='en', conversation_language='en', owner='batch_sync_v1', record_origin=True
+@pytest.mark.parametrize('record_origin', [False, True])
+async def test_sync_wal_admits_timing_and_stages_route_provenance(monkeypatch, record_origin):
+    response, staged, probe = await upload(
+        monkeypatch,
+        user_language='en',
+        conversation_language='en',
+        owner='batch_sync_v1' if record_origin else None,
+        record_origin=record_origin,
     )
     assert admitted(response, staged)
     assert staged[0].timing_store == 'sync'
+    assert probe.staged_record_origin is record_origin
 
 
 @pytest.mark.asyncio
@@ -330,3 +347,16 @@ async def test_parakeet_only_language_is_inherited(monkeypatch):
     assert probe.staged_context['stt_language'] == 'mt'
     assert probe.staged_context['stt_language_evidence'] == 'declared'
     assert stt_language(probe.staged_context, duration_seconds=4) == 'mt'
+
+
+def test_old_sessions_leave_pin_cold_until_two_qualified_new_sessions(monkeypatch):
+    from config.batch_pipeline_language import PROFILE_FIELD, pin_untrusted
+
+    monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    user = {'live_stt_language_sessions': [{'ja': 33}] * 2}
+    assert not pin_untrusted(user)
+    user[PROFILE_FIELD] = [{'ja': 24}]
+    assert not pin_untrusted(user)
+    user[PROFILE_FIELD].append({'ja': 24})
+    assert pin_untrusted(user)

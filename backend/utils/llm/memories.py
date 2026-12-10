@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, cast
 
@@ -18,7 +18,13 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     speaker_role_projection,
 )
-from utils.prompts import extract_memories_prompt, extract_learnings_prompt, extract_memories_text_content_prompt
+from config.conversations_v3 import quality_guards_enabled
+from utils.prompts import (
+    extract_learnings_prompt,
+    extract_memories_prompt,
+    extract_memories_prompt_guarded,
+    extract_memories_text_content_prompt,
+)
 from utils.llms.memory import get_prompt_memories
 from utils.llm.temporal import current_date_for_uid
 from utils.llm.usage_tracker import Features, track_usage
@@ -154,6 +160,11 @@ LEGACY_TO_NEW_CATEGORY = {
 }
 
 
+def _extract_memories_prompt() -> Any:
+    """The guarded prompt while CONVERSATIONS_V3_QUALITY_GUARDS is on (default); main's prompt when off."""
+    return extract_memories_prompt_guarded if quality_guards_enabled() else extract_memories_prompt
+
+
 def extract_canonical_l1_memory_candidates(
     uid: str,
     source_id: str,
@@ -164,6 +175,7 @@ def extract_canonical_l1_memory_candidates(
     strict: bool = False,
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
     rejected_memory_examples: Sequence[str] = (),
+    before_model_call: Callable[[], None] | None = None,
 ) -> List[CanonicalL1MemoryCandidate]:
     """Run the broad, source-aware L1 extractor without persisting archive routes.
 
@@ -209,6 +221,7 @@ def extract_canonical_l1_memory_candidates(
         prompt_prefix=prompt_prefix,
         prompt_cache_enabled=shared_conversation_cache_supported(),
         rejected_memory_examples=tuple(rejected_memory_examples),
+        before_model_call=before_model_call,
     )
     candidates: List[CanonicalL1MemoryCandidate] = []
     for item in items:
@@ -267,7 +280,7 @@ def new_memories_extractor(
         language_instruction = _get_language_instruction(uid, language)
         parser = PydanticOutputParser(pydantic_object=HighRecallMemories if high_recall else Memories)
         with track_usage(uid, Features.MEMORIES):
-            chain = extract_memories_prompt | get_llm('memories') | parser
+            chain = _extract_memories_prompt() | get_llm('memories') | parser
             response: Memories | HighRecallMemories = chain.invoke(
                 {
                     'user_name': user_name,
@@ -388,6 +401,7 @@ def extract_memories_from_text(
     strict: bool = False,
     llm: Optional[Any] = None,
     known_spellings: str = '',
+    before_model_call: Callable[[], None] | None = None,
 ) -> List[Memory]:
     """Extract memories from external integration text sources like email, posts, messages"""
     if user_name is None or memories_str is None:
@@ -401,29 +415,40 @@ def extract_memories_from_text(
         if known_spellings:
             language_instruction += f'\n\n{known_spellings}'
         parser = PydanticOutputParser(pydantic_object=MemoriesByTexts)
-        with track_usage(uid, Features.MEMORIES):
-            prompt_input = {
-                'user_name': user_name,
-                'text_content': text,
-                'text_source': text_source,
-                'memories_str': memories_str,
-                'language_instruction': language_instruction,
-                'current_date': content_date or current_date_for_uid(uid),
-                'format_instructions': parser.get_format_instructions(),
-            }
-            if llm is None:
-                chain = extract_memories_text_content_prompt | get_llm('memories') | parser
-                response: MemoriesByTexts = chain.invoke(prompt_input)
-            else:
-                prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
-                response = parser.invoke(llm.invoke(prompt_value))
+        prompt_input = {
+            'user_name': user_name,
+            'text_content': text,
+            'text_source': text_source,
+            'memories_str': memories_str,
+            'language_instruction': language_instruction,
+            'current_date': content_date or current_date_for_uid(uid),
+            'format_instructions': parser.get_format_instructions(),
+        }
+        prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
+        model = llm if llm is not None else get_llm('memories')
+    except Exception as e:
+        logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
+        from utils.memory.promotion_flex import PromotionFlexDeferred
 
-        # Ensure all new memories use the new category format
+        if isinstance(e, PromotionFlexDeferred):
+            raise
+        if strict:
+            raise MemoryExtractionError("external_text_memory_extractor") from e
+        return []
+
+    # The prompt and model are ready. Recheck source authority immediately before
+    # sending transcript content to the provider; errors here must escape so a
+    # fenced or unavailable authority cannot be mistaken for an empty extraction.
+    if before_model_call is not None:
+        before_model_call()
+
+    try:
+        with track_usage(uid, Features.MEMORIES):
+            response: MemoriesByTexts = parser.invoke(model.invoke(prompt_value))
         memories = response.to_memories()
         for memory in memories:
             if memory.category in LEGACY_TO_NEW_CATEGORY:
                 memory.category = LEGACY_TO_NEW_CATEGORY[memory.category]
-
         return memories
     except Exception as e:
         logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)

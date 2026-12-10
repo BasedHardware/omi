@@ -5,18 +5,24 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import hmac
 import json
 import logging
 import os
 import re
+import time
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
-from utils.executors import run_blocking, storage_executor
+from database import chunk_diagnostics
+from models.chunk_diagnostics import ChunkReport, SupportLookup
+from utils import omi_flags
+from utils.admin_key import has_valid_admin_key
+from utils.executors import db_executor, run_blocking, storage_executor
 from utils.other import device_diagnostics_storage
 from utils.other import endpoints as auth
 
@@ -26,6 +32,7 @@ MAX_ENCODED_BYTES = (MAX_BUNDLE_BYTES + 2) // 3 * 4
 MAX_REQUEST_BYTES = MAX_ENCODED_BYTES + 1024
 TICKET_PATTERN = re.compile(r'^[0-9A-F]{12}$')
 upload_uid = auth.with_rate_limit(auth.get_current_user_uid, 'memories:modify')
+chunk_upload_uid = auth.with_rate_limit(auth.get_current_user_uid, 'diagnostics:chunk-upload')
 
 
 class BoundedBodyRoute(APIRoute):
@@ -34,11 +41,14 @@ class BoundedBodyRoute(APIRoute):
     def get_route_handler(self):
         original_handler = super().get_route_handler()
 
+        private_report = self.path == '/v1/mobile/chunk-diagnostics'
+        limit = 128 * 1024 if private_report else MAX_REQUEST_BYTES
+
         async def bounded_handler(request: Request):
             content_length = request.headers.get('content-length')
             if content_length is not None:
                 try:
-                    if int(content_length) > MAX_REQUEST_BYTES:
+                    if int(content_length) > limit:
                         raise HTTPException(status_code=413, detail='Diagnostics bundle is too large')
                 except ValueError:
                     pass
@@ -51,12 +61,18 @@ class BoundedBodyRoute(APIRoute):
                 message = await receive()
                 if message['type'] == 'http.request':
                     received += len(message.get('body', b''))
-                    if received > MAX_REQUEST_BYTES:
+                    if received > limit:
                         raise HTTPException(status_code=413, detail='Diagnostics bundle is too large')
                 return message
 
             bounded_request = Request(request.scope, receive_bounded)
-            return await original_handler(bounded_request)
+            try:
+                return await original_handler(bounded_request)
+            except RequestValidationError:
+                if private_report:
+                    # FastAPI's default response includes the offending input.
+                    raise HTTPException(status_code=422, detail='Invalid technical report') from None
+                raise
 
         return bounded_handler
 
@@ -76,12 +92,15 @@ class DiagnosticsBundle(BaseModel):
     bundle: dict[str, Any]
 
 
+class ChunkDiagnosticsReceipt(BaseModel):
+    accepted: bool
+
+
 def _admin_key(
     x_admin_key: str = Header(..., alias='X-Admin-Key'),
     x_admin_user: str | None = Header(None, alias='X-Admin-User'),
 ) -> str:
-    expected = os.getenv('ADMIN_KEY', '')
-    if not expected or not hmac.compare_digest(x_admin_key, expected):
+    if not has_valid_admin_key(x_admin_key):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     return f'admin:{key_id}/{x_admin_user[:64] if x_admin_user else "unattributed"}'
@@ -116,3 +135,33 @@ async def read_device_diagnostics(ticket: str, admin: str = Depends(_admin_key))
         raise HTTPException(status_code=404, detail='Ticket not found')
     logger.info('%s read device diagnostics ticket_hash=%s', admin, hashlib.sha256(ticket.encode()).hexdigest()[:12])
     return DiagnosticsBundle(bundle=bundle)
+
+
+@router.post('/v1/mobile/chunk-diagnostics', status_code=201, response_model=ChunkDiagnosticsReceipt)
+async def upload_chunk_diagnostics(
+    report: ChunkReport, uid: str = Depends(chunk_upload_uid)
+) -> ChunkDiagnosticsReceipt:
+    if os.getenv('MOBILE_CHUNK_DIAGNOSTICS_ENABLED') != 'true':
+        raise HTTPException(status_code=503, detail='Technical reports are disabled')
+    if not await run_blocking(db_executor, omi_flags.admits_chunk_diagnostics, uid, report.platform):
+        raise HTTPException(status_code=403, detail='Account is not enrolled in recording diagnostics')
+    now_ms = time.time() * 1000
+    if not now_ms - 30 * 86400000 < report.observed_ms <= now_ms + 300000:
+        raise HTTPException(status_code=422, detail='Invalid observation time')
+    try:
+        await run_blocking(db_executor, chunk_diagnostics.save_page, uid, report.model_dump(exclude_none=True))
+    except chunk_diagnostics.RetentionUnavailable as error:
+        raise HTTPException(status_code=503, detail='Recording diagnostics retention is unavailable') from error
+    return ChunkDiagnosticsReceipt(accepted=True)
+
+
+@router.post('/v1/admin/chunk-diagnostics/lookup')
+async def lookup_chunk_diagnostics(query: SupportLookup, admin: str = Depends(_admin_key)):
+    if admin.endswith('/unattributed'):
+        raise HTTPException(status_code=403, detail='Named support operator required')
+    logger.info(
+        'chunk diagnostics lookup by %s owner_hash=%s', admin, hashlib.sha256(query.uid.encode()).hexdigest()[:12]
+    )
+    return await run_blocking(
+        db_executor, chunk_diagnostics.read_page, query.uid, query.window, query.after, datetime.now(timezone.utc)
+    )

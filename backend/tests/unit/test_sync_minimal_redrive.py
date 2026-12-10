@@ -62,26 +62,19 @@ def _task_request(**extra):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('sequenced', [False, True])
-async def test_kill_switch_off_refuses_before_sequencer_lease_and_any_work(monkeypatch, sequenced):
+async def test_kill_switch_off_refuses_before_any_work(monkeypatch):
     monkeypatch.setenv('SYNC_MINIMAL_REDRIVE_ENABLED', 'false')
     monkeypatch.setattr(
-        sync_router.uid_sequencer,
-        'production_fence_mode',
-        Mock(return_value=sync_router.SyncLedgerFenceMode.ACTIVE),
+        sync_router, 'get_sync_ledger_fence_mode', Mock(return_value=sync_router.SyncLedgerFenceMode.ACTIVE)
     )
     monkeypatch.setattr(sync_router, 'warm_rollout_cohorts', AsyncMock())
-    begin = Mock(return_value=True)
-    monkeypatch.setattr(sync_router.sync_backfill_sequencer, 'begin_job', begin)
     body = AsyncMock()
     monkeypatch.setattr(sync_router, '_run_sync_job_body', body)
-    extra = {'sequencer_epoch': 3} if sequenced else {}
 
-    response = await sync_router.run_sync_job(_task_request(redrive_mode='minimal', **extra), task_retry_count=0)
+    response = await sync_router.run_sync_job(_task_request(redrive_mode='minimal'), task_retry_count=0)
 
     assert response.status_code == 409
     assert json.loads(response.body) == {'status': 'minimal_redrive_disabled'}
-    begin.assert_not_called()  # No sequencer lease is taken or renewed.
     body.assert_not_awaited()  # No lock, download or provider call.
 
 
@@ -141,7 +134,6 @@ def _segment_fixture(monkeypatch, stt_result):
     modulate = Mock(side_effect=AssertionError('paid vendor called'))
     monkeypatch.setattr(pipeline, 'modulate_prerecorded_from_bytes', modulate)
     recover = Mock(return_value=None)
-    monkeypatch.setattr(pipeline, '_recover_empty_segment', recover)
     silence = Mock()
     monkeypatch.setattr(pipeline, '_record_empty_segment_as_silence', silence)
     return stt, modulate, recover, silence
@@ -165,18 +157,6 @@ def test_minimal_double_empty_pins_parakeet_and_records_silence_without_recovery
     modulate.assert_not_called()
     silence.assert_called_once()
     assert silence.call_args.kwargs['provider'] == 'parakeet'
-
-
-def test_normal_double_empty_keeps_selection_and_paid_recovery(monkeypatch):
-    stt, _, recover, silence = _segment_fixture(monkeypatch, ([], 'en'))
-    ok, _, _ = _run_segment()
-    assert ok is False
-    pipeline.get_prerecorded_service.assert_called_once()
-    # Ordinary unknown-language dispatch pins the provider selected after LID;
-    # minimal mode's independent Parakeet pin remains separate above.
-    assert all(call.kwargs['selected_service'] == ('modulate', 'multi', 'velma-2') for call in stt.call_args_list)
-    recover.assert_called_once()
-    silence.assert_called_once()
 
 
 def test_minimal_unservable_language_never_dispatches(monkeypatch):
@@ -491,7 +471,7 @@ def test_title_call_never_uses_a_users_own_key(monkeypatch):
     byok.set_byok_keys({'openrouter': 'user-key', 'anthropic': 'user-key'})
     try:
         assert minimal_redrive.generate_title('uid-1', 'hello') == ('T', 'O.')
-        assert seen == [{}]  # Company gpt-5-nano lane only.
+        assert seen == [{}]  # Company gpt-6-luna lane only.
         assert byok.get_byok_keys() == {'openrouter': 'user-key', 'anthropic': 'user-key'}
     finally:
         byok.set_byok_keys({})

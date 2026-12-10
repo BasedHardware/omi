@@ -53,10 +53,11 @@ def test_registration_reuses_collector_and_only_materializes_closed_pairs():
     telemetry.record_retry('late', 'resolver_exit', 'resolved')
     importlib.reload(telemetry)
     assert telemetry.OWNER_IDENTITY_RETRY is counter
-    assert len(telemetry.PAIRS) == 67
-    assert len(telemetry.PAIRS - {p for p in telemetry.PAIRS if p[0] in ('resolver_exit', 'segment_abstained')}) == 35
+    assert len(telemetry.PAIRS) == 69
+    assert ('cas_refused', 'multipart_unavailable') in telemetry.PAIRS
+    assert len(telemetry.PAIRS - {p for p in telemetry.PAIRS if p[0] in ('resolver_exit', 'segment_abstained')}) == 37
     assert set(counter._metrics) <= {(p, s, r) for p in ('first', 'late') for s, r in telemetry.PAIRS}
-    assert len(counter._metrics) < 134
+    assert len(counter._metrics) < 2 * len(telemetry.PAIRS)
     before = snapshot('late')
     telemetry.record_retry('late', 'dynamic-conversation-id', 'dynamic-uid')
     assert delta('late', before) == {('skipped', 'processing_error'): 1}
@@ -132,6 +133,8 @@ def test_real_resolver_emits_one_primary_exit(env, monkeypatch, pass_name, case,
     if pass_name == 'first':
         expected.update({('entry', 'candidate'): 1, ('eligible', 'candidate'): 1})
     assert delta(pass_name, before) == expected
+    if case == 'disabled':
+        assert conversation.owner_recognition_diagnostics['current_resolver']['gate'] == 'global_disabled'
     if case in ('zero', 'invalid'):
         assert conversation.speaker_resolution.status == ('unavailable' if case == 'invalid' else 'resolved')
         assert not conversation.transcript_segments[1].is_user
@@ -560,15 +563,19 @@ def test_first_finalization_pipeline_emits_funnel_without_counting_reprocess(env
     _stub_sync_enrichment(monkeypatch, store)
     # The real lifecycle, processing dispatcher, resolver and persistence path.
     # Only model/provider work is stubbed, as in the existing outcome tests.
-    monkeypatch.setattr(
-        processing,
-        'resolve_speakers_for_processing',
-        (
-            baseline_module.resolve_speakers_for_processing
-            if os.getenv('OMI_OWNER_RETRY_RED') == '1'
-            else stage.resolve_speakers_for_processing
-        ),
+    resolver = (
+        baseline_module.resolve_speakers_for_processing
+        if os.getenv('OMI_OWNER_RETRY_RED') == '1'
+        else stage.resolve_speakers_for_processing
     )
+
+    def resolve_for_processing(uid, conversation, *, on_persist):
+        # Match the processing wrapper's boundary. This audio-less fixture
+        # exercises the identity funnel, without creating final-pass custody.
+        assert callable(on_persist)
+        return resolver(uid, conversation)
+
+    monkeypatch.setattr(processing, 'resolve_speakers_for_processing', resolve_for_processing)
     monkeypatch.setenv('CONVERSATION_SPEAKER_RESOLUTION_ENABLED', 'true')
     segment = _sync_segment(
         text='We agreed to ship the recognition fix today.', is_user=True, end=8.0, scope='sync:keep'

@@ -100,7 +100,10 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   List<ImportJobResponse> _jobs = [];
   bool _isLoading = true;
   bool _loadFailed = false;
-  bool _isUploading = false;
+
+  /// The source whose file is being picked or uploaded; only its card spins.
+  String? _uploadingSource;
+  bool get _isUploading => _uploadingSource != null;
   Timer? _pollTimer;
 
   @override
@@ -201,7 +204,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     try {
       if (!mounted) return;
       PlatformManager.instance.analytics.importStarted(source: analyticsSource);
-      setState(() => _isUploading = true);
+      setState(() => _uploadingSource = analyticsSource);
 
       Logger.debug('Opening file picker for $analyticsSource import…');
       final picker = importPickerOptions(allowedExtensions, isIOS: Platform.isIOS);
@@ -213,7 +216,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       if (result == null || result.files.isEmpty) {
         Logger.debug('User cancelled file picker');
         if (mounted) {
-          setState(() => _isUploading = false);
+          setState(() => _uploadingSource = null);
         }
         return;
       }
@@ -222,7 +225,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       if (!isImportableFile(picked.name, allowedExtensions)) {
         Logger.debug('Picked file is not an importable type');
         if (mounted) {
-          setState(() => _isUploading = false);
+          setState(() => _uploadingSource = null);
           OmiFeedback.error(context, context.l10n.importUnsupportedFileType);
         }
         return;
@@ -234,7 +237,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       if (filePath == null) {
         if (mounted) {
           OmiFeedback.error(context, context.l10n.couldNotAccessFile);
-          setState(() => _isUploading = false);
+          setState(() => _uploadingSource = null);
         }
         return;
       }
@@ -246,7 +249,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
       Logger.debug('Import response: ${started.job?.jobId}');
 
       if (mounted) {
-        setState(() => _isUploading = false);
+        setState(() => _uploadingSource = null);
       }
 
       if (started.job != null) {
@@ -266,14 +269,14 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     } on PlatformException catch (e) {
       Logger.debug('FilePicker PlatformException: ${e.code} - ${e.message}');
       if (mounted) {
-        setState(() => _isUploading = false);
+        setState(() => _uploadingSource = null);
         OmiFeedback.error(context, context.l10n.importErrorOpeningFilePicker(e.message ?? ''));
       }
     } catch (e, stackTrace) {
       Logger.debug('Import error: $e');
       Logger.debug('Stack trace: $stackTrace');
       if (mounted) {
-        setState(() => _isUploading = false);
+        setState(() => _uploadingSource = null);
         OmiFeedback.error(context, context.l10n.importErrorGeneric(readableError(e)));
       }
     }
@@ -309,6 +312,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     required String description,
     required bool isAvailable,
     required VoidCallback? onTap,
+    bool uploading = false,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 6),
@@ -397,7 +401,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                     ),
                     // Arrow or upload indicator
                     if (isAvailable)
-                      _isUploading
+                      uploading
                           ? const OmiSpinner(size: OmiSpinnerSize.small)
                           : Container(
                               width: 30,
@@ -427,6 +431,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
           description: context.l10n.selectZipFileToImport,
           isAvailable: true,
           onTap: _isUploading ? null : _startLimitlessImport,
+          uploading: _uploadingSource == 'limitless',
         ),
         _buildImportSourceCard(
           name: context.l10n.importTranscriptFiles,
@@ -434,6 +439,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
           description: context.l10n.importTranscriptFilesDescription,
           isAvailable: true,
           onTap: _isUploading ? null : _startTranscriptImport,
+          uploading: _uploadingSource == 'transcript_files',
         ),
         // Coming soon placeholder
         Container(
@@ -470,7 +476,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     switch (job.status) {
       case ImportJobStatus.pending:
         statusIcon = FontAwesomeIcons.hourglass;
-        statusColor = OmiColors.warning;
+        statusColor = OmiColors.textSecondary;
         statusText = context.l10n.statusPending;
         break;
       case ImportJobStatus.processing:

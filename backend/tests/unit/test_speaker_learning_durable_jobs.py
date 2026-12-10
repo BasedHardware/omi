@@ -19,6 +19,7 @@ import pytest
 
 from database import conversations as db
 from database import speaker_learning_jobs as ledger
+from database.speaker_assignment_effects import AssignmentInvariantError
 from models.person_confidence import SOURCE_CARD
 from utils import speaker_learning_jobs as jobs
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -78,6 +79,41 @@ def assign(uid=UID, cid=CONV, **kwargs):
     return db.assign_conversation_speaker(uid, cid, **kwargs)
 
 
+def test_new_person_is_created_with_assignment_and_generation_in_one_transaction(world):
+    world.store.rows.pop(PERSON_PATH)
+
+    assign(person_id='p', segment_ids=['s0'], person_to_create={'id': 'p', 'name': 'Ana'})
+
+    person = world.store.rows[PERSON_PATH]
+    job_id, job = the_job(world.store)
+    generation_path = ('users', UID, 'people_meta', 'generation')
+    transaction = world.store.transactions[-1]
+    assert person['name'] == 'Ana' and person['is_user_created'] is True
+    assert 'label_evidence' in person
+    assert person['voice_learning_job'] == {'conversation_id': CONV, 'job_id': job_id}
+    assert job['target'] == 'person' and job['segment_ids'] == ['s0']
+    assert world.store.rows[generation_path]['generation'] == 1
+    assert [path for path, _ in transaction.creates].count(PERSON_PATH) == 1
+    assert not any(path == PERSON_PATH for path, _ in transaction.updates)
+    assert any(path == CONV_PATH for path, _ in transaction.updates)
+    assert any(path == LEDGER_PATH for path, _ in transaction.sets)
+    assert any(path == generation_path for path, _ in transaction.sets)
+
+
+@pytest.mark.parametrize(
+    'person_to_create',
+    [{'id': 'other', 'name': 'Ana'}, {'id': 'p', 'name': 'Ana'}],
+    ids=['mismatched-id', 'already-existing-id'],
+)
+def test_new_person_invariant_failures_are_not_client_stale_conflicts(world, person_to_create):
+    before = deepcopy(world.store.rows)
+
+    with pytest.raises(AssignmentInvariantError):
+        assign(person_id='p', segment_ids=['s0'], person_to_create=person_to_create)
+
+    assert world.store.rows == before
+
+
 def jobs_map(store, cid=CONV):
     return dict((store.rows.get(('users', UID, 'speaker_learning_jobs', cid)) or {}).get('jobs') or {})
 
@@ -107,6 +143,26 @@ def test_assignment_commits_durable_job_at_label_time(world, target):
         person = world.store.rows[PERSON_PATH]
         assert person['voice_learning_job'] == {'conversation_id': CONV, 'job_id': job_id}
     assert (target, 'queued') in world.events
+
+
+@pytest.mark.parametrize('failed_observer', ['cache', 'review'])
+def test_committed_learning_events_survive_other_observer_failures(world, monkeypatch, failed_observer):
+    from database import people_stats_cache
+    from utils.observability import speaker_identification
+
+    def unavailable(*args):
+        raise RuntimeError('Synthetic observer failure')
+
+    if failed_observer == 'cache':
+        monkeypatch.setattr(people_stats_cache, 'invalidate_people_stats_cache', unavailable)
+    else:
+        monkeypatch.setattr(speaker_identification, 'record_speaker_review', unavailable)
+
+    raw, resolved, _, _ = assign(person_id='p', segment_ids=['s0'])
+
+    assert resolved == ['s0'] and raw['transcript_segments'][0]['person_id'] == 'p'
+    assert the_job(world.store)[1]['state'] == 'pending'
+    assert world.events == [('person', 'queued')]
 
 
 @pytest.mark.parametrize('target', ['person', 'owner'])
@@ -874,13 +930,14 @@ def test_assignment_reports_durable_admission(world):
     assert raw2['_speaker_learning_queued'] is False
 
 
-def test_discarded_assignment_admits_terminal_job(world):
+def test_discarded_assignment_is_rejected_before_learning_writes(world):
     world.store.rows[CONV_PATH]['discarded'] = True
-    raw, _, _, _ = assign(person_id='p', segment_ids=['s0'], use_for_speech_training=True)
-    assert raw['_speaker_learning_queued'] is False
-    _, job = the_job(world.store)
-    assert job['state'] == 'terminal' and job['last_outcome'] == 'discarded'
-    assert ('person', 'queued') not in world.events
+    before = deepcopy(world.store.rows)
+    with pytest.raises(ValueError, match='no longer visible'):
+        assign(person_id='p', segment_ids=['s0'], use_for_speech_training=True)
+    assert world.store.rows == before
+    assert jobs_map(world.store) == {}
+    assert world.events == []
     asyncio.run(jobs.run_speaker_learning_jobs(UID, CONV))
     assert world.extract.await_count == 0
 

@@ -4,6 +4,8 @@ import com.friend.ios.BleBatteryPoint
 import com.friend.ios.BleFlutterApi
 import com.friend.ios.BlePeripheral
 import com.friend.ios.BleService
+import com.friend.ios.ble.BleTransferPriority.Transfer
+import com.friend.ios.sync.SyncTransferForegroundService
 
 
 import android.annotation.SuppressLint
@@ -36,6 +38,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class OmiBleManager private constructor(private val application: Application) {
 
     internal val savedReconnect = BleSavedReconnect()
+    internal val ringReadDiagnostics = RingReadDiagnostics()
 
     companion object {
         private const val TAG = "OmiBle"
@@ -45,6 +48,18 @@ class OmiBleManager private constructor(private val application: Application) {
         private val BATTERY_LEVEL_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
         private const val DIAGNOSTICS_SERVICE = "19b10040-e8f2-537e-4f6c-d104768a1214"
         private const val DIAGNOSTICS_CHAR = "19b10041-e8f2-537e-4f6c-d104768a1214"
+        private const val OMI_AUDIO = "19b10001-e8f2-537e-4f6c-d104768a1214"
+        private const val PLAUD_NOTIFY = "00002bb0-0000-1000-8000-00805f9b34fb"
+        private val liveAudioCharacteristics = setOf(
+            OMI_AUDIO,
+            "01000000-1111-1111-1111-111111111111", // Friend Pendant
+            "b189a505-a86c-11ee-a5fb-8f2089a49e7e", // Bee
+            "82a48422-3ca9-4156-ae67-4170f58666e0", // Fieldy
+        )
+        private const val OTA_SERVICE = "19b10010-e8f2-537e-4f6c-d104768a1214"
+        private const val OTA_CONTROL = "19b10011-e8f2-537e-4f6c-d104768a1214"
+        private const val OTA_DATA = "19b10012-e8f2-537e-4f6c-d104768a1214"
+        private val OTA_TERMINAL_STATUSES = setOf(0x00, 0x12, 0x22, 0x31, 0x32, 0x40, 0xFF)
 
         @Volatile
         private var _instance: OmiBleManager? = null
@@ -60,11 +75,19 @@ class OmiBleManager private constructor(private val application: Application) {
          *  continue running after this becomes false. */
         @Volatile
         var isFlutterAlive: Boolean = false
+            set(value) {
+                val batches = _instance?.audioBatches
+                if (!value && field && batches != null) batches.flushAll { field = false } else field = value
+            }
 
         /** True while MainActivity is resumed. Set from onResume/onPause. Used to tag
          *  diagnostic disconnect events with the app lifecycle state at the moment of the event. */
         @Volatile
         var isAppForeground: Boolean = false
+            set(value) {
+                if (!value && field) _instance?.audioBatches?.flushAll()
+                field = value
+            }
 
         fun initialize(application: Application) {
             if (_instance == null) {
@@ -107,10 +130,41 @@ class OmiBleManager private constructor(private val application: Application) {
 
     @Volatile
     var flutterApi: BleFlutterApi? = null
+        set(value) {
+            audioBatches.flushAll { field = value }
+        }
 
     private val bluetoothManager = application.getSystemService(Application.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
     val mainHandler = Handler(Looper.getMainLooper())
+    private val powerPreferences = application.getSharedPreferences("ble_power", Context.MODE_PRIVATE)
+    private val adaptiveBlePriorityEnabled by lazy { powerPreferences.getBoolean("adaptiveBlePriorityEnabled", true) }
+    private val backgroundRssiGatingEnabled by lazy { powerPreferences.getBoolean("backgroundRssiGatingEnabled", true) }
+    private val bleAudioBatchingEnabled by lazy { powerPreferences.getBoolean("bleAudioBatchingEnabled", true) }
+
+    private val audioBatches = BleAudioBatches<BluetoothGatt, BleFlutterApi>(
+        schedule = { task, delay -> mainHandler.postDelayed(task, delay) },
+        cancel = { mainHandler.removeCallbacks(it) },
+        send = { api, address, stream, frames, batched ->
+            val deliver = {
+                if (flutterApi === api) {
+                    if (batched) {
+                        api.onCharacteristicValuesBatched(address, stream.service, stream.characteristic, frames) {}
+                    } else {
+                        api.onCharacteristicValueUpdated(address, stream.service, stream.characteristic, frames.single()) {}
+                    }
+                }
+            }
+            if (Looper.myLooper() == mainHandler.looper) deliver() else mainHandler.post { deliver() }
+        },
+    )
+
+    private val transferPriority = BleTransferPriority<BluetoothGatt>(
+        now = SystemClock::elapsedRealtime,
+        schedule = { task, delay -> mainHandler.postDelayed(task, delay) },
+        cancel = { mainHandler.removeCallbacks(it) },
+        requestHigh = { gatt, high -> requestConnectionPriority(gatt, high || !adaptiveBlePriorityEnabled) },
+    )
 
     val connectedGatts = ConcurrentHashMap<String, BluetoothGatt>()
     private val readCompletions = ConcurrentHashMap<String, (Result<ByteArray>) -> Unit>()
@@ -126,10 +180,22 @@ class OmiBleManager private constructor(private val application: Application) {
     @Volatile
     private var isProcessingCommand = false
 
-    private var rssiKeepAliveRunnable: Runnable? = null
-    private val rssiKeepAliveInterval = 10_000L // ms; only one low-cost local radio read per interval.
+    private val rssiTimers = mutableMapOf<String, Runnable>()
+    private val uuidText = UuidTextCache()
+    private val rssiKeepAliveInterval = 10_000L
+    private var diagnosticsRssiAddress: String? = null
     @Volatile
     var isRssiStreamingEnabled = false
+        set(value) {
+            synchronized(this) {
+                field = value
+                if (!value) {
+                    val address = diagnosticsRssiAddress
+                    diagnosticsRssiAddress = null
+                    if (backgroundRssiGatingEnabled && address != null) stopRssiTimer(address)
+                }
+            }
+        }
 
     /// Most recent RSSI per device (uppercase MAC). Used by the foreground service
     /// to annotate disconnect events so we can tell range-driven drops from healthy-signal drops.
@@ -192,6 +258,7 @@ class OmiBleManager private constructor(private val application: Application) {
             if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
             val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
             mainHandler.post {
+                if (state != BluetoothAdapter.STATE_ON) audioBatches.flushAll()
                 flutterApi?.onBluetoothStateChanged(bluetoothStateFrom(state)) {}
             }
         }
@@ -340,14 +407,19 @@ class OmiBleManager private constructor(private val application: Application) {
     }
 
     fun disconnectGatt(address: String) {
-        connectedGatts[address.uppercase()]?.disconnect()
+        val addr = address.uppercase()
+        connectedGatts[addr]?.let { gatt ->
+            // The disconnect callback (or closeGatt) drains the connection
+            // before the listener can emit its terminal event.
+            gatt.disconnect()
+        }
     }
 
     fun closeGatt(address: String) {
         val addr = address.uppercase()
+        val gatt = connectedGatts.remove(addr)
         cleanupPeripheral(addr)
-        connectedGatts[addr]?.close()
-        connectedGatts.remove(addr)
+        gatt?.close()
         lastAudioNotification.forget(addr)
     }
 
@@ -491,11 +563,20 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
+        var transfer: Transfer? = null
         if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
-            writeCompletions[key] = completion
+            writeCompletions[key] = { result ->
+                if (result.isFailure) {
+                    transfer?.let { transferPriority.release(addr, gatt, it) }
+                    ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
+                }
+                completion(result)
+            }
         }
 
         enqueueCommand {
+            transfer = startTransferWrite(addr, gatt, serviceUuid.lowercase(), characteristicUuid.lowercase(), data)
+            ringReadDiagnostics.requested(addr, gatt, characteristicUuid, data)
             @Suppress("deprecation")
             val success = if (Build.VERSION.SDK_INT >= 33) {
                 val result = gatt.writeCharacteristic(characteristic, data, writeType)
@@ -509,7 +590,9 @@ class OmiBleManager private constructor(private val application: Application) {
                 gatt.writeCharacteristic(characteristic)
             }
             if (!success) {
+                transfer?.let { transferPriority.release(addr, gatt, it) }
                 Log.e(TAG, "writeCharacteristic failed for $key")
+                ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
                 writeCompletions.remove(key)?.invoke(Result.failure(Exception("Write request rejected")))
                 completeCommand()
             } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
@@ -558,6 +641,7 @@ class OmiBleManager private constructor(private val application: Application) {
     }
 
     fun unsubscribeCharacteristic(address: String, serviceUuid: String, characteristicUuid: String) {
+        audioBatches.flushStream(address.uppercase(), BleAudioBatches.Stream(serviceUuid.lowercase(), characteristicUuid.lowercase()))
         mainHandler.post {
             try {
                 enqueueDescriptorWrite(address, serviceUuid, characteristicUuid, false) {}
@@ -577,14 +661,28 @@ class OmiBleManager private constructor(private val application: Application) {
             return
         }
         lateinit var write: CccdWriteCoordinator.Write<BluetoothGatt, BluetoothGattDescriptor>
+        val addr = address.uppercase()
+        val stream = BleAudioBatches.Stream(serviceUuid.lowercase(), characteristicUuid.lowercase())
+        val complete = { result: Result<Unit> ->
+            if (!enabled) audioBatches.flushStream(addr, stream)
+            if (!enabled || result.isFailure) {
+                if (stream.characteristic == RingReadDiagnostics.CHARACTERISTIC) {
+                    transferPriority.release(addr, gatt, Transfer.RING)
+                    transferPriority.release(addr, gatt, Transfer.STORAGE)
+                }
+                if (stream.service == OTA_SERVICE) transferPriority.release(addr, gatt, Transfer.OTA)
+            }
+            completion(result)
+        }
         val command = Runnable {
             cccdWrites.start(write) {
+                if (!enabled) audioBatches.flushStream(addr, stream)
                 gatt.setCharacteristicNotification(characteristic, enabled) &&
                     writeDescriptorCompat(gatt, descriptor, if (enabled)
                         BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
             }
         }
-        write = cccdWrites.register(gatt, descriptor, command, completion)
+        write = cccdWrites.register(gatt, descriptor, command, complete)
         enqueueCommand(command)
     }
 
@@ -614,42 +712,131 @@ class OmiBleManager private constructor(private val application: Application) {
         },
     )
 
-    // ── RSSI keep-alive ──
+    // ── Bulk transfer priority ──
 
+    private fun requestConnectionPriority(gatt: BluetoothGatt, high: Boolean): Boolean {
+        val priority = if (high) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        return try {
+            gatt.requestConnectionPriority(priority).also {
+                if (!it) Log.w(TAG, "Connection priority request rejected (high=$high)")
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Connection priority permission lost", e)
+            false
+        }
+    }
+
+    private fun startTransferWrite(
+        address: String, gatt: BluetoothGatt, service: String, characteristic: String, value: ByteArray,
+    ): Transfer? {
+        val opcode = value.firstOrNull()?.toInt() ?: return null
+        val transfer = when {
+            characteristic == RingReadDiagnostics.CHARACTERISTIC -> when {
+                opcode == 0x11 && (value.size == 9 || value.size == 13) -> Transfer.RING
+                (opcode == 0x00 || opcode == 0x11) && value.size == 6 -> Transfer.STORAGE
+                opcode == 0x03 -> {
+                    transferPriority.release(address, gatt, Transfer.RING)
+                    transferPriority.release(address, gatt, Transfer.STORAGE)
+                    return null
+                }
+                else -> return null
+            }
+            service == OTA_SERVICE && characteristic == OTA_CONTROL && opcode == 0x02 -> Transfer.OTA
+            service == OTA_SERVICE && characteristic == OTA_CONTROL && opcode == 0x03 -> {
+                transferPriority.release(address, gatt, Transfer.OTA)
+                return null
+            }
+            service == OTA_SERVICE && characteristic == OTA_DATA -> Transfer.OTA
+            else -> return null
+        }
+        transferPriority.renew(address, gatt, transfer)
+        return transfer
+    }
+
+    private fun observeTransferNotification(
+        address: String, gatt: BluetoothGatt, service: String, characteristic: String, value: ByteArray,
+    ) {
+        if (value.isEmpty()) return
+        val opcode = value[0].toInt() and 0xFF
+        if (characteristic == RingReadDiagnostics.CHARACTERISTIC) {
+            // DONE/failed READ are protocol boundaries for ring only. Legacy file
+            // packets share the characteristic and can start with the same byte.
+            val ring = when {
+                opcode == 0x04 && value.size == 10 -> {
+                    transferPriority.release(address, gatt, Transfer.RING)
+                    false
+                }
+                opcode == 0x01 && value.size == 2 && value[1] != 0.toByte() -> {
+                    transferPriority.release(address, gatt, Transfer.RING)
+                    false
+                }
+                opcode == 0x03 || opcode == 0x05 -> transferPriority.progress(address, gatt, Transfer.RING)
+                else -> false
+            }
+            val storage = if (value.size == 1 && opcode != 0) {
+                transferPriority.release(address, gatt, Transfer.STORAGE)
+                false
+            } else {
+                value.size > 2 && transferPriority.progress(address, gatt, Transfer.STORAGE)
+            }
+            if (ring || storage) SyncTransferForegroundService.onBleTransferProgress()
+        } else if (service == OTA_SERVICE && characteristic == OTA_DATA) {
+            if (opcode in OTA_TERMINAL_STATUSES) transferPriority.release(address, gatt, Transfer.OTA)
+            else transferPriority.progress(address, gatt, Transfer.OTA)
+        }
+    }
+
+    // ── RSSI diagnostics ──
+
+    @Synchronized
     fun startRssiKeepAlive(address: String) {
-        stopRssiKeepAlive()
-        val normalizedAddress = address.uppercase()
-        val runnable = object : Runnable {
+        val addr = address.uppercase()
+        val gatt = connectedGatts[addr] ?: return
+        if (!servicesDiscoveredFor.contains(addr)) return
+        if (backgroundRssiGatingEnabled && (!isRssiStreamingEnabled || diagnosticsRssiAddress != addr)) return
+        if (rssiTimers.containsKey(addr)) return
+        val task = object : Runnable {
             override fun run() {
-                val gatt = connectedGatts[normalizedAddress]
                 synchronized(this@OmiBleManager) {
-                    if (rssiKeepAliveRunnable !== this || gatt == null || connectedGatts[normalizedAddress] !== gatt) {
-                        if (rssiKeepAliveRunnable === this) rssiKeepAliveRunnable = null
-                        return
-                    }
-                    gatt.readRemoteRssi()
+                    if (rssiTimers[addr] !== this || connectedGatts[addr] !== gatt) return
+                    readRssi(gatt)
                     mainHandler.postDelayed(this, rssiKeepAliveInterval)
                 }
             }
         }
-        synchronized(this) {
-            rssiKeepAliveRunnable = runnable
-            connectedGatts[normalizedAddress]?.let { gatt ->
-                gatt.readRemoteRssi()
-                mainHandler.postDelayed(runnable, rssiKeepAliveInterval)
-            }
-        }
+        rssiTimers[addr] = task
+        mainHandler.postDelayed(task, rssiKeepAliveInterval)
     }
 
+    @Synchronized
     fun sampleRssi(address: String) {
-        connectedGatts[address.uppercase()]?.readRemoteRssi()
+        val addr = address.uppercase()
+        if (isRssiStreamingEnabled) {
+            val previous = diagnosticsRssiAddress
+            if (backgroundRssiGatingEnabled && previous != null && previous != addr) stopRssiTimer(previous)
+            diagnosticsRssiAddress = addr
+        }
+        if (!servicesDiscoveredFor.contains(addr)) return
+        connectedGatts[addr]?.let(::readRssi)
+        startRssiKeepAlive(addr)
     }
 
-    fun stopRssiKeepAlive() {
-        synchronized(this) {
-            rssiKeepAliveRunnable?.let { mainHandler.removeCallbacks(it) }
-            rssiKeepAliveRunnable = null
+    private fun readRssi(gatt: BluetoothGatt) {
+        try {
+            gatt.readRemoteRssi()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "RSSI permission lost", e)
         }
+    }
+
+    private fun stopRssiTimer(address: String) {
+        rssiTimers.remove(address)?.let { mainHandler.removeCallbacks(it) }
+    }
+
+    @Synchronized
+    fun stopRssiKeepAlive() {
+        rssiTimers.values.forEach { mainHandler.removeCallbacks(it) }
+        rssiTimers.clear()
     }
 
     // ── State & utility ──
@@ -737,8 +924,10 @@ class OmiBleManager private constructor(private val application: Application) {
         gattQueue.clear()
         isProcessingCommand = false
         val addr = address.uppercase()
+        audioBatches.end(addr)
+        transferPriority.end(addr)
         servicesDiscoveredFor.remove(addr)
-        stopRssiKeepAlive()
+        synchronized(this) { stopRssiTimer(addr) }
         bondingAddress = null
         bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         bondTimeoutRunnable = null
@@ -834,7 +1023,11 @@ class OmiBleManager private constructor(private val application: Application) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.i(TAG, "Connected to $address, discovering services")
                     connectedGatts[address] = gatt
+                    audioBatches.begin(address, gatt)
+                    lastRssi.remove(address)
+                    rssiHistory.remove(address)
                     lastAudioNotification.begin(address, gatt)
+                    ringReadDiagnostics.connected(address, gatt)
 
                     // Discover services
                     enqueueCommand {
@@ -906,9 +1099,9 @@ class OmiBleManager private constructor(private val application: Application) {
             servicesDiscoveredFor.add(address)
             discoveryReconnectPolicy.onDiscoverySucceeded(address)
 
-            if (!gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)) {
-                Log.w(TAG, "Failed to request high connection priority")
-            }
+            transferPriority.begin(address, gatt)
+            readRssi(gatt)
+            startRssiKeepAlive(address)
 
             completeCommand()
 
@@ -916,24 +1109,36 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-            val identityEpoch = DeviceHealthPersistence.epoch(application)
             if (connectedGatts[gatt.device.address.uppercase()] !== gatt) return
             val address = gatt.device.address.uppercase()
-            val serviceUuid = characteristic.service.uuid.toString().lowercase()
-            val charUuid = characteristic.uuid.toString().lowercase()
-            if (charUuid == "19b10001-e8f2-537e-4f6c-d104768a1214" && value.isNotEmpty()) {
-                recordAudioNotification(address, gatt, identityEpoch, SystemClock.elapsedRealtime())
+            val serviceUuid = uuidText.lower(characteristic.service.uuid)
+            val charUuid = uuidText.lower(characteristic.uuid)
+            if (charUuid == OMI_AUDIO && value.isNotEmpty()) {
+                // Epoch is captured here, before the persistence lock, so a callback
+                // that blocks across identity retirement cannot record into the next one.
+                recordAudioNotification(address, gatt, DeviceHealthPersistence.epoch(application), SystemClock.elapsedRealtime())
             }
 
             if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID && value.isNotEmpty()) {
                 persistBatteryReading(address, value[0].toInt() and 0xFF)
             }
 
+            ringReadDiagnostics.received(address, gatt, charUuid, value, SystemClock.elapsedRealtime())
             characteristicValueListener?.onCharacteristicValue(address, serviceUuid, charUuid, value.copyOf())
-            if (isFlutterAlive) {
+            observeTransferNotification(address, gatt, serviceUuid, charUuid, value)
+            if (!isFlutterAlive) return
+            val api = flutterApi ?: return
+            if (bleAudioBatchingEnabled && (charUuid in liveAudioCharacteristics || charUuid == PLAUD_NOTIFY)) {
+                // Plaud shares its notification characteristic between audio and command replies.
+                val batchable = charUuid != PLAUD_NOTIFY || value.firstOrNull() == 2.toByte()
+                audioBatches.append(address, gatt, api, BleAudioBatches.Stream(serviceUuid, charUuid), value, batchable) {
+                    isFlutterAlive && flutterApi === api
+                }
+            } else {
                 mainHandler.post {
-                    if (connectedGatts[gatt.device.address.uppercase()] !== gatt) return@post
-                    flutterApi?.onCharacteristicValueUpdated(address, serviceUuid, charUuid, value) {}
+                    if (connectedGatts[address] === gatt && flutterApi === api) {
+                        api.onCharacteristicValueUpdated(address, serviceUuid, charUuid, value) {}
+                    }
                 }
             }
         }
@@ -941,7 +1146,7 @@ class OmiBleManager private constructor(private val application: Application) {
         // Deprecated overload called on Android < 13 (API < 33)
         @Suppress("deprecation")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            onCharacteristicChanged(gatt, characteristic, characteristic.value ?: return)
+            onCharacteristicChanged(gatt, characteristic, characteristic.value?.copyOf() ?: return)
         }
 
         override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) = dispatchGattCallback(gatt) {
@@ -994,11 +1199,10 @@ class OmiBleManager private constructor(private val application: Application) {
                 else Result.failure(IllegalStateException("CCCD write failed: $status")))
         }
 
-        override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
-            if (connectedGatts[gatt.device.address.uppercase()] !== gatt) return
+        override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) = dispatchGattCallback(gatt) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "RSSI read failed: status=$status for ${gatt.device.address}")
-                return
+                return@dispatchGattCallback
             }
             val address = gatt.device.address.uppercase()
             lastRssi[address] = rssi
@@ -1007,8 +1211,8 @@ class OmiBleManager private constructor(private val application: Application) {
                 deque.addLast(Pair(System.currentTimeMillis(), rssi))
                 while (deque.size > RSSI_HISTORY_LIMIT) deque.removeFirst()
             }
-            if (isRssiStreamingEnabled) {
-                mainHandler.post {
+            synchronized(this@OmiBleManager) {
+                if (isRssiStreamingEnabled && diagnosticsRssiAddress == address) {
                     flutterApi?.onRssiUpdate(address, rssi.toLong()) {}
                 }
             }

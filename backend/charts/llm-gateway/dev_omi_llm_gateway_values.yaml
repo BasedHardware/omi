@@ -54,6 +54,9 @@ ingress:
   tls: []
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID
+    value: "omi-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
   - name: PROACTIVITY_V2_POSTHOG_TOKEN
     value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
@@ -79,6 +82,24 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: OMI_LLM_GATEWAY_SERVICE_TOKEN
+  - name: ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-backend-secrets
+        key: ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+        optional: true
   - name: LLM_GATEWAY_ALLOWED_CALLERS
     value: "backend,omi-web,omi-admin-dashboard"
   - name: OPENAI_API_KEY
@@ -106,8 +127,14 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: METRICS_SECRET
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT
+    value: "dev"
+  - name: LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT
+    value: "based-hardware"
   - name: GOOGLE_CLOUD_PROJECT
     value: "based-hardware-dev"
+  - name: OMI_FIRESTORE_DATA_PLANE_PROJECT
+    value: "based-hardware"
   - name: GCP_LOCATION
     value: "us-central1"
   - name: DD_SERVICE

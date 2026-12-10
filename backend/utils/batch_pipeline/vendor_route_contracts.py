@@ -52,9 +52,9 @@ MODULATE: Final = 'modulate'
 SONIOX: Final = 'soniox'
 ROUTES: Final[frozenset[str]] = frozenset({GPU, MODULATE, SONIOX})
 VENDOR_SERVICES: Final[frozenset[str]] = frozenset({MODULATE, SONIOX})
-# Lead requirement (11-01): Soniox async lists $0.10/h, so it is failover capacity only and
-# selection never picks it as cheapest. A table that clears the flag is malformed.
-FAILOVER_ONLY_SERVICES: Final[frozenset[str]] = frozenset({SONIOX})
+# Soniox may start a unit when a table lists it as a primary (David 2026-11-27: Soniox first for languages
+# Parakeet cannot serve, from a measured eval). This replaces the 11-01 lead rule that made it failover capacity
+# only. ``failover_only`` stays a per-table choice for any vendor.
 
 Selection = Literal['cheapest', 'ordered']
 SELECTIONS: Final[frozenset[str]] = frozenset({'cheapest', 'ordered'})
@@ -88,10 +88,8 @@ def route_capable(route: str, language: str | None) -> bool:
     Vendors identify the language themselves (Modulate auto-detect, Soniox unified model), so
     vendor capability is surface admission only; tables narrow it per language class.
 
-    Soniox is not admitted on ``prerecorded`` today (only ``streaming`` and ``held_recovery``), so
-    it is never capable here and failover has no Soniox candidate until slice D adds that
-    admission to ``config.stt_provider_policy`` alongside its prerecorded adapter. That
-    reviewed policy change, not a table edit, is what enables Soniox failover.
+    Soniox is admitted on ``prerecorded`` (``config.stt_provider_policy``), so it is capable here;
+    the table's ``failover_only`` decides whether it may start a unit or only replace one.
     """
     if route == GPU:
         return parakeet_supports_language(STTServingSurface.PRERECORDED, normalized_language(language))
@@ -150,8 +148,6 @@ class RouteConfig:
             config.daily_audio_hours_cap is not None or config.monthly_budget_usd is not None or config.failover_only
         ):
             raise RouteTableInvalid('gpu takes no spend cap and is never failover-only')
-        if route in FAILOVER_ONLY_SERVICES and not config.failover_only:
-            raise RouteTableInvalid('this vendor is failover capacity only')
         return config
 
 
@@ -404,6 +400,8 @@ class VendorAttempt:
     outcome: VendorAttemptOutcome = VendorAttemptOutcome.RUNNING
     settled_at: float | None = None
     audio_seconds: float = 0.0  # duration sent to the vendor; 0 when no POST was made
+    eligible_at: float | None = None
+    eligibility_source: str | None = None
 
     @property
     def billable(self) -> bool:
@@ -412,7 +410,7 @@ class VendorAttempt:
         return self.outcome not in UNBILLED_OUTCOMES
 
     def to_dict(self) -> dict:
-        return {
+        value = {
             'attempt': self.attempt,
             'service': self.service,
             'token': self.token,
@@ -423,6 +421,13 @@ class VendorAttempt:
             'settled_at': self.settled_at,
             'audio_seconds': self.audio_seconds,
         }
+        # Old attempts remain explicitly unknown; do not synthesize an eligibility clock when
+        # reading and re-serializing a pre-deployment attempt.
+        if self.eligible_at is not None:
+            value['eligible_at'] = self.eligible_at
+        if self.eligibility_source is not None:
+            value['eligibility_source'] = self.eligibility_source
+        return value
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> 'VendorAttempt':
@@ -443,6 +448,8 @@ class VendorAttempt:
             outcome=VendorAttemptOutcome(raw['outcome']),
             settled_at=raw.get('settled_at'),
             audio_seconds=raw.get('audio_seconds', 0.0),
+            eligible_at=raw.get('eligible_at'),
+            eligibility_source=raw.get('eligibility_source'),
         )
         if (attempt.outcome is VendorAttemptOutcome.RUNNING) != (attempt.settled_at is None):
             raise ValueError('an attempt is running exactly when it is unsettled')
@@ -582,12 +589,20 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     # slice B
     'BATCH_VENDOR_ROUTING_ENABLED': ('B', 'ops_kill, on unless false; false serves BUILTIN_TABLE to everyone'),
     'BATCH_VENDOR_ROUTING_PERCENT': ('B', 'cohort percent of VENDOR_ROUTING_COHORT; default 0'),
-    'BATCH_VENDOR_ROUTING_UID_ALLOWLIST': ('B', 'cohort allowlist; default empty'),
-    'BATCH_VENDOR_ROUTING_SHADOW_PERCENT': ('B', 'decisions computed and counted, routing unchanged; default 0'),
     'BATCH_VENDOR_ROUTE_TABLE': ('B', 'runtime RouteTable payload; unset serves BUILTIN_TABLE'),
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
-    'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS': ('B', 'fresh GPU backlog age that starts overflow (stops at half); 1200'),
-    'BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS': ('B', 'admissible fresh units waiting before age counts; default 300'),
+    'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
+        'B',
+        'backend-sync immediate overflow priorities fresh|recent|deep; default fresh, always included',
+    ),
+    'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS': (
+        'B',
+        'GPU wait after which a unit may move to a free vendor slot, any priority; 1200',
+    ),
+    'BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS': (
+        'B',
+        'admissible units per priority waiting before age counts; default 300',
+    ),
     # slice C
     'BATCH_VENDOR_HEALTH_ENABLED': ('C', 'ops_kill, on unless false; false keeps the process-local vendor_guard'),
     'BATCH_VENDOR_HEALTH_THRESHOLDS': ('C', 'runtime breaker thresholds (ops 1.4); unset keeps vendor_guard defaults'),
@@ -596,6 +611,7 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_HELD_REDRIVE_ENABLED': ('D', 'ops_kill, on unless false; false parks holds without redrive'),
     'BATCH_VENDOR_HELD_REDRIVE_SECONDS': ('D', 'runtime hold redrive interval'),
     'BATCH_VENDOR_HELD_STALE_GRACE_SECONDS': ('D', 'runtime grace past redrive_at before a hold counts as a wedge'),
+    'BATCH_VENDOR_MIN_SPEECH_SECONDS': ('D', 'strict-VAD speech below which a unit skips the vendor as silence; 2'),
 }
 
 # --- frozen metric names --------------------------------------------------------------------------
@@ -610,6 +626,7 @@ METRIC_GPU_OVERFLOW_ACTIVE: Final = 'omi_batch_pipeline_vendor_gpu_overflow_acti
 METRIC_GPU_BACKLOG_AGE: Final = 'omi_batch_pipeline_vendor_gpu_backlog_age_seconds'  # B (overflow)
 METRIC_ATTEMPTS: Final = 'omi_batch_pipeline_vendor_attempts_total'  # {provider, outcome}  D
 METRIC_ATTEMPT_AUDIO: Final = 'omi_batch_pipeline_vendor_attempt_audio_seconds_total'  # {provider, outcome}  D
+METRIC_ATTEMPT_AUDIO_BY_BUCKET: Final = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
 METRIC_FAILOVERS: Final = 'omi_batch_pipeline_vendor_failovers_total'  # {from_route, to_route}  D
 METRIC_LATE_RESULTS: Final = 'omi_batch_pipeline_vendor_late_results_total'  # {provider, outcome}  D
 METRIC_PAID_INTENT_VIOLATIONS: Final = 'omi_batch_pipeline_vendor_paid_intent_violations_total'  # {provider}  D
@@ -621,5 +638,15 @@ METRIC_BREAKER_STATE: Final = 'omi_batch_pipeline_vendor_breaker_state'  # {prov
 METRIC_AUDIO_HOURS_USED: Final = 'omi_batch_pipeline_vendor_audio_hours_used'  # {provider}  C
 METRIC_AUDIO_HOURS_CAP: Final = 'omi_batch_pipeline_vendor_audio_hours_cap'  # {provider}  C
 METRIC_CAP_HITS: Final = 'omi_batch_pipeline_vendor_cap_hits_total'  # {provider, reason}  C
+# Billed vendor audio seconds for units routed over a capable GPU, i.e. overflow (the $50/day spend alert).
+METRIC_OVERFLOW_AUDIO: Final = 'omi_batch_pipeline_vendor_overflow_audio_seconds_total'  # {route}  B (overflow)
+# Unit audio answered as local silence because its measured speech was under the minimum (D).
+METRIC_SHORT_SPEECH_SKIPPED_AUDIO: Final = (
+    'omi_batch_pipeline_vendor_short_speech_skipped_audio_seconds_total'  # {provider}
+)
+# Units the overflow pump moved from the GPU ring to a vendor slot after waiting past the threshold.
+METRIC_OVERFLOW_DIVERTED: Final = 'omi_batch_pipeline_vendor_overflow_diverted_total'  # {provider, priority}
+# Provider-stage deliveries that found every candidate vendor at its in-flight bound and waited.
+METRIC_SLOT_WAITS: Final = 'omi_batch_pipeline_vendor_slot_waits_total'  # {provider}
 BREAKER_STATES: Final[frozenset[str]] = frozenset({'closed', 'degraded', 'open', 'half_open'})
 LATE_RESULT_OUTCOMES: Final[frozenset[str]] = frozenset({'ignored', 'reconciled'})

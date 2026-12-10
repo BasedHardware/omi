@@ -15,6 +15,9 @@ abstract final class OmiFeedbackTiming {
   /// Deferred deletes. Providers that hold a server delete back must hold it at least this long.
   static const undo = Duration(seconds: 5);
 
+  /// An offer the reader may take ("Update"): long enough to reach the action.
+  static const offer = Duration(seconds: 6);
+
   /// Errors carry a close button and stay this long unless dismissed.
   static const error = Duration(seconds: 8);
 
@@ -22,7 +25,7 @@ abstract final class OmiFeedbackTiming {
   static const progress = Duration(minutes: 1);
 }
 
-enum OmiFeedbackKind { confirm, info, error, undo, progress }
+enum OmiFeedbackKind { confirm, info, error, undo, progress, offer }
 
 Color get _successIconColor => OmiColors.success;
 Color get _errorIconColor => OmiColors.danger;
@@ -34,7 +37,7 @@ Color get _infoIconColor => OmiColors.textSecondary;
 ///   "not undone", so its caller commits).
 /// * The surface stays neutral (the theme's snackbar colour); colour lives on the icon only, so
 ///   text keeps its contrast.
-/// * Floating, clear of the home shell's tab bar and chat bar via [bottomClearance], and of a
+/// * Floating, clear of the root screen's bottom controls via [bottomClearance], and of a
 ///   pushed page's pinned bottom action via [OmiFeedbackClearance].
 ///
 /// ```dart
@@ -43,10 +46,21 @@ Color get _infoIconColor => OmiColors.textSecondary;
 /// if (!undone) await provider.commitDelete(id);
 /// ```
 abstract final class OmiFeedback {
-  /// Extra space the home shell needs above the safe area while it is the visible route (its tab
-  /// bar, and the chat bar on Home). The shell sets this in `initState` and clears it in `dispose`;
-  /// it is ignored whenever another route is on top.
+  /// Extra space the root screen needs above the safe area while it is the visible route: the home
+  /// shell's tab bar and chat bar, the sign-in screen's buttons. Set through [claimBottomClearance];
+  /// ignored whenever another route is on top.
   static double Function(BuildContext context)? bottomClearance;
+
+  /// Sets [bottomClearance] for a root screen, from `initState`; call the release from `dispose`.
+  /// The release clears only its own clearance, because the next root screen mounts before the old
+  /// one is disposed (Home is replaced by sign-in when a session expires).
+  static VoidCallback claimBottomClearance(double Function(BuildContext context) clearance) {
+    bottomClearance = clearance;
+    return () {
+      if (identical(bottomClearance, clearance)) bottomClearance = null;
+    };
+  }
+
   static int _infoOwners = 0;
 
   /// A guided surface renders explanatory notices itself. The release is
@@ -69,6 +83,28 @@ abstract final class OmiFeedback {
   static void info(BuildContext context, String message) {
     if (_infoOwners > 0) return;
     _show(context, message, kind: OmiFeedbackKind.info, duration: OmiFeedbackTiming.info);
+  }
+
+  /// Offers something the reader did not ask for but may want now (a new app version), with one
+  /// action. 6 s; resolves once it is gone, `true` if the reader took the action.
+  static Future<bool> offer(
+    BuildContext context,
+    String message, {
+    required String actionLabel,
+    required VoidCallback onAction,
+    IconData? icon,
+  }) async {
+    final controller = _show(
+      context,
+      message,
+      kind: OmiFeedbackKind.offer,
+      duration: OmiFeedbackTiming.offer,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      icon: icon,
+    );
+    if (controller == null) return false;
+    return await controller.closed == SnackBarClosedReason.action;
   }
 
   /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again").
@@ -190,7 +226,9 @@ abstract final class OmiFeedback {
       OmiFeedbackKind.confirm => Icon(Icons.check_circle_rounded, size: 20, color: _successIconColor),
       OmiFeedbackKind.error => Icon(Icons.error_rounded, size: 20, color: _errorIconColor),
       OmiFeedbackKind.undo => Icon(Icons.delete_outline_rounded, size: 20, color: _infoIconColor),
-      OmiFeedbackKind.info => Icon(Icons.info_outline_rounded, size: 20, color: _infoIconColor),
+      OmiFeedbackKind.info ||
+      OmiFeedbackKind.offer =>
+        Icon(Icons.info_outline_rounded, size: 20, color: _infoIconColor),
       OmiFeedbackKind.progress => SizedBox.square(
           dimension: 20,
           child: Padding(

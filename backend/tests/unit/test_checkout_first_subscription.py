@@ -54,6 +54,9 @@ def checkout(monkeypatch):
     monkeypatch.setattr(payment, 'is_purchasable_price_id', lambda price: price in (PRICE, OTHER_PRICE))
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: state.stored)
     monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: None)
+    # No Google Play history or pending Play purchase for these Stripe readers.
+    monkeypatch.setattr(payment.subscription_utils.play_subscriptions_db, 'get_user_fields', lambda uid: {})
+    monkeypatch.setattr(payment.play_subscriptions_db, 'is_play_customer', lambda uid: False)
     state.writes = MagicMock()
     state.customer_writes = MagicMock()
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', state.writes)
@@ -62,7 +65,9 @@ def checkout(monkeypatch):
     state.retrieve = MagicMock(
         side_effect=lambda subscription_id: stripe.Subscription.construct_from(state.payload, 'sk_test_not_real')
     )
-    state.modify = MagicMock()
+    state.modify = MagicMock(return_value={'status': 'active', 'cancel_at_period_end': False})
+    state.renewal_write = MagicMock(return_value=True)
+    monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', state.renewal_write)
     state.list_subscriptions = MagicMock(return_value=SimpleNamespace(data=[]))
     state.create = MagicMock(return_value=SimpleNamespace(id='cs_test', url='https://checkout.stripe.test/session'))
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', state.retrieve)
@@ -260,7 +265,7 @@ def test_failed_reactivation_never_starts_fresh_checkout(checkout, failure):
     elif failure == 'modify':
         checkout.modify.side_effect = stripe.APIConnectionError('Unavailable')
     else:
-        checkout.writes.side_effect = RuntimeError('Persistence unavailable')
+        checkout.renewal_write.side_effect = RuntimeError('Persistence unavailable')
     assert request_checkout(checkout).status_code == 503
     assert_no_new_billing(checkout)
 

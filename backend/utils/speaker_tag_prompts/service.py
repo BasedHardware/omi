@@ -5,6 +5,7 @@ quota and never grant enrollment consent. Paid naming cards retain the existing
 manual tagging and quality-gated, preference-controlled teaching behavior.
 """
 
+from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import contextvars
 import hashlib
@@ -51,6 +52,7 @@ from utils.observability.speaker_tag_prompts import (
     OWNER_CONFIRMATION_EVENTS,
 )
 from utils.product_telemetry import emit_product_event
+from utils.ignored_voice_markers import retire_exclusion_markers
 from utils.executors import (
     ExecutorSaturatedError,
     db_executor,
@@ -617,25 +619,26 @@ def quality_outcome(
 
 def _resolve_person(
     uid: str, request: SpeakerTagPromptAnswerRequest, answer: SpeakerTagPromptAnswer
-) -> Tuple[str, Dict[str, Any]]:
+) -> Tuple[str, Dict[str, Any], bool]:
     if answer == SpeakerTagPromptAnswer.person:
         if not request.person_id:
             raise TagPromptInvalid('person_id is required')
         found: Optional[Dict[str, Any]] = users_db.get_person(uid, request.person_id)
         if not found:
             raise LookupError('Person not found')
-        return request.person_id, found
+        return request.person_id, found, False
     name = (request.name or '').strip()
     if len(name) < 2:
         raise TagPromptInvalid('name is required')
     existing = users_db.get_person_by_name(uid, name)
     if existing:
-        return existing['id'], existing
+        return existing['id'], existing, False
     now = datetime.now(timezone.utc)
     person_id = str(uuid.uuid4())
     person: Dict[str, Any] = {'id': person_id, 'name': name, 'created_at': now, 'updated_at': now}
-    users_db.create_person(uid, person)
-    return person_id, person
+    # Stage a new person with the speaker assignment transaction. If its account
+    # fence rejects the write, neither the person nor the label is committed.
+    return person_id, person, True
 
 
 def _apply_owner_answer(
@@ -659,7 +662,7 @@ def _apply_owner_answer(
         )
         if request.answer == SpeakerTagPromptAnswer.skip:
             owner_confirmation_db.record(uid, request.conversation_id, 'skip', evidence)
-            raw = conversations_db.get_conversation(uid, request.conversation_id)
+            raw = read_product_conversation(conversations_db.get_conversation, uid, request.conversation_id)
             identities = []
         else:
             raw, resolved, *_ = conversations_db.assign_conversation_speaker(
@@ -745,20 +748,35 @@ def apply_answer(
     # Naming a voice by hand is free on every plan; only automatic non-owner suggestions are paid
     # (get_prompts withholds them), so an answer to an already-served card is never refused here.
 
-    conversation = conversations_db.get_conversation(uid, request.conversation_id) or {}
+    conversation = read_product_conversation(conversations_db.get_conversation, uid, request.conversation_id) or {}
     origin = metric_origin(
         uid, conversation, request.segment_ids, request.origin.value, current_ids(uid, [conversation])
     )
     person_id: Optional[str] = None
+    person_to_create: Optional[Dict[str, Any]] = None
     person_enrolled = False
     voice_sample_queued = False
     if answer in _NAMED_ANSWERS:
-        person_id, person = _resolve_person(uid, request, answer)
+        person_id, person, is_new_person = _resolve_person(uid, request, answer)
+        if is_new_person:
+            person_to_create = person
         person_enrolled = bool(person.get('speaker_embedding'))
 
     if answer == SpeakerTagPromptAnswer.me:
         conversation, resolved = _assign(
             uid, request, is_user=True, person_id=None, train=False, owner_segment_ids=request.segment_ids
+        )
+        # A card "Me"/person answer replaces any live not_a_person exclusion,
+        # so the ignored-voice marker must retire through the same shared
+        # reconciliation the live sheet uses (the router-only copy used to
+        # leave the positively assigned voice listed as ignored).
+        retire_exclusion_markers(
+            uid,
+            conversation.get('id') or request.conversation_id,
+            conversation,
+            resolved,
+            speaker_id=request.speaker_id,
+            logger_=logger,
         )
         if schedule is not None:
             assigned = set(resolved) & {s.get('id') for s in conversation.get('transcript_segments') or []}
@@ -775,7 +793,22 @@ def apply_answer(
     elif person_id is not None:
         settings = voice_profiles_db.get_voice_profile_settings(uid)
         train = settings['save_other_voice_profiles']
-        conversation, resolved = _assign(uid, request, is_user=False, person_id=person_id, train=train)
+        conversation, resolved = _assign(
+            uid,
+            request,
+            is_user=False,
+            person_id=person_id,
+            train=train,
+            person_to_create=person_to_create,
+        )
+        retire_exclusion_markers(
+            uid,
+            conversation.get('id') or request.conversation_id,
+            conversation,
+            resolved,
+            speaker_id=request.speaker_id,
+            logger_=logger,
+        )
         if not train:
             SPEAKER_TAG_PROMPT_VOICE_SAMPLES.labels(target='person', outcome='disabled_by_user').inc()
         elif schedule is not None:
@@ -809,6 +842,19 @@ def apply_answer(
                 else None
             )
         conversation, resolved = _assign(uid, request, is_user=False, person_id=None, train=False, rejection=rejection)
+        # Any newer non-not_a_person answer supersedes an earlier exclusion:
+        # retire_exclusion_markers distinguishes rejection kinds, so the stale
+        # not_a_person marker is cleared for not_me / not_person / unnamed
+        # answers while a still-winning not_a_person keeps (and re-records)
+        # its marker below.
+        retire_exclusion_markers(
+            uid,
+            conversation.get('id') or request.conversation_id,
+            conversation,
+            resolved,
+            speaker_id=request.speaker_id,
+            logger_=logger,
+        )
         if answer == SpeakerTagPromptAnswer.not_a_person:
             resolved_ids = set(resolved)
             speaker_ids = {
@@ -865,6 +911,7 @@ def _assign(
     train: bool,
     rejection: Optional[Dict[str, Any]] = None,
     owner_segment_ids: Optional[List[str]] = None,
+    person_to_create: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Label the whole diarized speaker in that conversation, like "apply to all" in the tag sheet."""
     assignment_options: Dict[str, Any] = {}
@@ -872,6 +919,8 @@ def _assign(
         assignment_options['owner_segment_ids'] = owner_segment_ids
     if rejection:
         assignment_options['rejection'] = rejection
+    if person_to_create is not None:
+        assignment_options['person_to_create'] = person_to_create
     raw, resolved, _removed, _before = conversations_db.assign_conversation_speaker(
         uid,
         request.conversation_id,

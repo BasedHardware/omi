@@ -103,6 +103,9 @@ def test_skips_bare_tokenless_and_upload_failed_rows(source, proof, tokens, fail
     report = run(source, proof())
     assert report['dispositions'] == {disposition: 1}
     assert report['bare_token_skips'] == int(disposition == 'bare_token')
+    # A bare token needs an operator, so it stays actionable; the others are parked.
+    parked = disposition != 'bare_token'
+    assert (report['backlog'], report['parked']) == ((0, 1) if parked else (1, 0))
     assert source[1].rows[PATH]['record_upload_sessions'] == tokens
     assert source[1].rows[PATH]['record_upload_failed'] == failed
     assert not any(tx.updates for tx in source[1].transactions)
@@ -123,7 +126,10 @@ def test_row_read_error_aborts_before_plan(source, proof, monkeypatch):
 
 def test_discovery_and_seal_caps_are_hard(proof, monkeypatch):
     job = {'state': 'record_pending', 'owner_id': 'synthetic', 'conversation_id': 'record'}
-    row = {'record_upload_sessions': {'token': {'pod': 'old', 'process_started_at': 900}}}
+    row = {
+        'record_upload_sessions': {'token': {'pod': 'old', 'process_started_at': 900}},
+        'private_cloud_sync_enabled': True,
+    }
     tx = SimpleNamespace(get=lambda table, _: job if table == 'jobs' else row)
     store = SimpleNamespace(run=lambda body: body(tx), client=object(), namespace='batch_pipeline_prod')
     plan = Mock(return_value={'entries': [], 'plan_sha256': 'digest'})
@@ -213,6 +219,7 @@ def test_plan_mode_runs_full_proof_without_writes(source, proof, monkeypatch):
 
 
 def test_oldest_age_threshold_is_exact(source, proof, monkeypatch):
+    source[1].rows[PATH]['record_upload_sessions'] = {'bare': True}  # actionable, never planned
     source[1].rows[PATH]['finished_at'] = datetime.fromtimestamp(1000 - 14400, timezone.utc)
     assert run(source, proof())['oldest_unsealed_over_four_hours'] is False
     source[1].rows[PATH]['finished_at'] = datetime.fromtimestamp(1000 - 14401, timezone.utc)
@@ -288,3 +295,179 @@ def test_cli_import_failure_emits_only_generic_summary(monkeypatch, capsys):
     assert out.err == '' and len(out.out.splitlines()) == 1
     assert json.loads(json.loads(out.out)['message']) == {'event': 'record_seal_sweep', 'outcome': 'error'}
     assert 'example.invalid' not in out.out and 'private/object' not in out.out and 'AbC012' not in out.out
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_refused_age_and_count_preserve_bare_token_skip(source, proof, monkeypatch, enabled):
+    monkeypatch.setenv('RECORD_SEAL_REFUSED_STAMP_ENABLED', str(enabled).lower())
+    source[1].rows[PATH].update(record_seal_refused_at=900.25, record_upload_sessions={'old': True})
+    report = run(source, proof())
+    assert report['omi_record_seal_refused_count'] == int(enabled)
+    assert report['omi_record_seal_refused_age_seconds'] == (99 if enabled else 0)
+    assert report['bare_token_skips'] == 1
+    assert report['dispositions'] == {'bare_token': 1}
+    assert not any(tx.updates for tx in source[1].transactions)
+
+
+@pytest.mark.parametrize('stamp', [None, True, '900', float('nan'), float('inf')])
+def test_invalid_refused_clock_is_not_measured(source, proof, stamp):
+    source[1].rows[PATH].update(record_seal_refused_at=stamp, record_upload_sessions={'old': True})
+    report = run(source, proof())
+    assert report['omi_record_seal_refused_count'] == 0
+    assert report['omi_record_seal_refused_age_seconds'] == 0
+
+
+@pytest.mark.parametrize('with_open_row', [False, True])
+def test_closed_refusal_stamp_contributes_neither_count_nor_age(source, proof, monkeypatch, with_open_row):
+    monkeypatch.setenv('RECORD_SEAL_REFUSED_STAMP_ENABLED', 'true')
+    store, client, artifacts = source
+    client.rows[PATH].update(record_audio_closed=True, record_seal_refused_at=100)
+    jobs = ['pending']
+    if with_open_row:
+        client.rows[(*PATH[:-1], 'open-record')] = {
+            'record_audio_closed': False,
+            'record_seal_refused_at': 990,
+            'record_upload_sessions': {'bare': True},
+        }
+        client.rows[(*JOB_PATH[:-1], 'open-job')] = {
+            'state': 'record_pending',
+            'owner_id': 'synthetic',
+            'conversation_id': 'open-record',
+        }
+        jobs.append('open-job')
+    report = sweeper.sweep(store, object(), artifacts, inventory=proof, discover=lambda *_: jobs)
+    assert report['outcome'] == 'ok'
+    assert report['omi_record_seal_refused_count'] == int(with_open_row)
+    assert report['omi_record_seal_refused_age_seconds'] == (10 if with_open_row else 0)
+    assert report['backlog'] == int(with_open_row)
+    assert report['dispositions']['already_closed'] == 1
+    assert client.rows[PATH]['record_seal_refused_at'] == 100
+    assert not any(tx.updates for tx in client.transactions)
+
+
+def test_repair_sealed_row_retains_stamp_but_next_sweep_ignores_it(source, proof, monkeypatch):
+    monkeypatch.setenv('RECORD_SEAL_REFUSED_STAMP_ENABLED', 'true')
+    client = source[1]
+    client.rows[PATH].update(
+        record_seal_refused_at=900,
+        record_upload_sessions={'token': {'pod': 'old', 'process_started_at': 900}},
+    )
+    first = run(source, proof())
+    assert first['outcome'] == 'ok' and first['dispositions'] == {'sealed': 1}
+    assert first['omi_record_seal_refused_count'] == 1  # Pre-apply sample.
+    assert first['omi_record_seal_refused_age_seconds'] == 100
+    assert client.rows[PATH]['record_audio_closed'] is True
+    assert client.rows[PATH]['record_seal_refused_at'] == 900
+    client.transactions.clear()
+    second = run(source, proof())
+    assert second['outcome'] == 'ok' and second['dispositions'] == {'already_closed': 1}
+    assert second['omi_record_seal_refused_count'] == 0
+    assert second['omi_record_seal_refused_age_seconds'] == 0
+    assert second['backlog'] == 0
+    assert client.rows[PATH]['record_seal_refused_at'] == 900
+    assert not any(tx.updates for tx in client.transactions)
+
+
+LIVE_TOKEN = {'token': {'pod': 'old', 'process_started_at': 800}}
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'record_upload_failed': True},
+        {'record_upload_sessions': {}},
+        {'deleted': True},
+        {'discarded': True},
+        {'private_cloud_sync_enabled': False},
+    ],
+)
+def test_parked_rows_keep_age_and_disposition_out_of_the_alert_backlog(source, proof, fields):
+    """SCA-7232 family: terminal rows held both sweeper alerts open on a healthy sweeper."""
+    store, client, artifacts = source
+    before = {**client.rows[PATH], 'record_upload_sessions': LIVE_TOKEN, **fields}
+    client.rows[PATH] = dict(before)
+    client.rows[PATH]['finished_at'] = datetime.fromtimestamp(1000 - 40 * 86400, timezone.utc)
+    report = run(source, proof())  # producer proven stopped, as seal_refusal requires
+    assert report['outcome'] == 'ok'
+    assert report['backlog'] == 0 and report['candidates'] == 0
+    assert report['oldest_unsealed_seconds'] == 0 and report['oldest_unsealed_over_four_hours'] is False
+    assert report['parked'] == 1 and report['oldest_parked_seconds'] == 40 * 86400
+    assert sum(report['dispositions'].values()) == 1
+    # Never cleared, sealed or written.
+    assert not client.rows[PATH].get('record_audio_closed')
+    assert client.rows[PATH].get('record_upload_failed') == before.get('record_upload_failed')
+    assert not any(tx.updates for tx in client.transactions)
+
+
+def test_refused_rows_do_not_take_seal_slots_from_sealable_rows(proof, monkeypatch):
+    jobs = {
+        f'job-{n}': {
+            'state': 'record_pending',
+            'owner_id': 'synthetic',
+            'conversation_id': f'c{n}',
+            'record_content_id': 'x',
+        }
+        for n in range(4)
+    }
+    rows = {
+        f'c{n}': {
+            'record_upload_sessions': LIVE_TOKEN,
+            'private_cloud_sync_enabled': n >= 2,
+            'record_lane_owner': 'batch_live_v1',
+            'status': 'completed',
+        }
+        for n in range(4)
+    }
+    tx = SimpleNamespace(get=lambda table, key: jobs[key] if table == 'jobs' else rows[key.split('/')[1]])
+    store = SimpleNamespace(run=lambda body: body(tx), client=object(), namespace='batch_pipeline_prod')
+    plan = Mock(return_value={'entries': [], 'plan_sha256': 'digest'})
+    monkeypatch.setattr(repair, 'plan_seals', plan)
+    monkeypatch.setattr(repair, 'apply_seals', Mock(return_value={}))
+    report = sweeper.sweep(
+        store, object(), object(), inventory=lambda: proof(), discover=lambda *_: list(jobs), seal_limit=2
+    )
+    assert plan.call_args.args[1] == ['job-2', 'job-3']
+    assert report['dispositions'] == {'privacy_refused': 2}
+    assert (report['backlog'], report['parked']) == (2, 2)
+
+
+def test_plan_time_privacy_refusal_moves_its_row_to_parked(source, proof, monkeypatch):
+    store, client, artifacts = source
+    client.rows[PATH].update(
+        record_upload_sessions=LIVE_TOKEN, finished_at=datetime.fromtimestamp(1000 - 20000, timezone.utc)
+    )
+    original = repair.plan_seals
+
+    def refused(*args, **kwargs):
+        plan = original(*args, **kwargs)
+        plan['entries'] = [{**entry, 'disposition': 'privacy_refused'} for entry in plan['entries']]
+        return plan
+
+    monkeypatch.setattr(repair, 'plan_seals', refused)
+    report = sweeper.sweep(
+        store, object(), artifacts, inventory=lambda: proof(), discover=lambda *_: ['pending'], mode='plan'
+    )
+    assert report['outcome'] == 'ok'
+    assert (report['backlog'], report['parked']) == (0, 1)
+    assert report['oldest_unsealed_over_four_hours'] is False and report['oldest_parked_seconds'] == 20000
+
+
+def test_sealable_old_row_still_alerts(source, proof):
+    """A row the sweeper can act on still drives backlog and the four-hour alert."""
+    client = source[1]
+    client.rows[PATH].update(
+        record_upload_sessions=LIVE_TOKEN, finished_at=datetime.fromtimestamp(1000 - 20000, timezone.utc)
+    )
+    report = run(source, proof([pod('old', 800)]))
+    assert report['dispositions'] == {'upload_pending': 1}
+    assert report['backlog'] == 1 and report['parked'] == 0
+    assert report['oldest_unsealed_seconds'] == 20000 and report['oldest_unsealed_over_four_hours'] is True
+
+
+def test_privacy_fast_path_follows_seal_refusal_precedence(source, proof):
+    """A live producer outranks the privacy refusal in seal_refusal, so the row stays actionable."""
+    client = source[1]
+    client.rows[PATH].update(record_upload_sessions=LIVE_TOKEN, deleted=True)
+    report = run(source, proof([pod('old', 800)]))
+    assert report['dispositions'] == {'upload_pending': 1}
+    assert (report['backlog'], report['parked']) == (1, 0)

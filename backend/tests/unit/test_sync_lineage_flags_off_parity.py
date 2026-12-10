@@ -1,4 +1,9 @@
-"""Dedupe/coverage OFF retain baseline behavior except the always-on stamp-gap guard."""
+"""Dedupe/coverage OFF retain baseline behavior plus mandatory safety stamps.
+
+The frozen source fixture includes the explicit, unconditional sync-intake keep
+record from #23370. It is literal expected data, independent of the production
+stamp helper, so payload bytes (including the decision) still compare exactly.
+"""
 
 import hashlib
 import json
@@ -41,13 +46,17 @@ def _load(name, source, monkeypatch, namespace=None):
     if namespace is not None:
         module.__dict__.update(namespace)
     monkeypatch.setitem(sys.modules, name, module)
-    # The immutable snapshot predates graduation. Pin its removed recovery
+    # The lineage baseline predates graduation. Pin its removed recovery
     # switch to the shipped ON behavior without restoring a production API.
     source = source.replace('from config.sync_assignment_recovery import sync_assignment_recovery_enabled\n', '')
-    # Adapt only the import path after verifying the immutable snapshot hash.
+    # Adapt only the import path after verifying the frozen source hash.
     source = source.replace('from utils.conversation_continuity import', 'from models.conversation_continuity import')
     module.sync_assignment_recovery_enabled = lambda: True
     module.capture_evidence_dark_write_enabled = lambda: True
+    # Historical snapshot only: the retired Episodes intake attach (SCA-5535) wrote no lineage state.
+    source = source.replace('            attach_episode=schedule_synced_intake_attach,\n', '')
+    # Historical snapshot only: the retired prerecorded language-gate cohort (2026-12-01) read cohort_key.
+    source = source.replace('                    cohort_key=uid,\n', '')
     # Historical snapshot only: its retired timer is not a production seam.
     module.schedule_syncing_temporal_file_deletion = lambda _path: None
     exec(compile(source, name, 'exec', flags=0x1000000), module.__dict__)

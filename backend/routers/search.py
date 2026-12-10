@@ -3,13 +3,14 @@
 import asyncio
 import logging
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
 import database.folders as folders_db
+from database.ports.folders import FolderEntity
 import database.memories as memories_db
 import database.users as users_db
 from models.search import SearchOverviewFolder, SearchOverviewResponse
@@ -17,6 +18,7 @@ from utils.executors import db_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils.observability.fallback import record_fallback
 from utils.other import endpoints as auth
+from utils.other.list_budget import list_read_budget_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +41,7 @@ def _count_or_none(uid: str, field: str, count: Callable[[], int]) -> Optional[i
         return None
 
 
-def _list_folders(uid: str) -> List[Dict[str, Any]]:
+def _list_folders(uid: str) -> List[FolderEntity]:
     """The user's folders in display order; empty when the read fails.
 
     Read-only: unlike `GET /v1/folders`, this never initializes system folders.
@@ -56,11 +58,13 @@ def _list_folders(uid: str) -> List[Dict[str, Any]]:
             outcome='degraded',
         )
         return []
-    return [f for f in folders if f and f.get('id') and f.get('name')]
+    return [f for f in folders if f and f.id and f.name]
 
 
 @router.get('/v1/search/overview', tags=['search'], response_model=SearchOverviewResponse)
-async def get_search_overview(uid: str = Depends(auth.get_current_user_uid)) -> SearchOverviewResponse:
+async def get_search_overview(
+    request: Request, uid: str = Depends(auth.get_current_user_uid)
+) -> SearchOverviewResponse:
     """
     Counts for the global-search tiles shown before the user types.
 
@@ -79,10 +83,24 @@ async def get_search_overview(uid: str = Depends(auth.get_current_user_uid)) -> 
     - `places`: conversations with a geolocation, discarded ones included (an
       exact non-discarded filter would need an undeclared composite index).
     """
+    budget = list_read_budget_for_request(request, route='/v1/search/overview')
     folders = await run_blocking(db_executor, _list_folders, uid)
 
-    def count(field: str, fn: Callable[..., int], *args: Any, **kwargs: Any):
-        return run_blocking(db_executor, _count_or_none, uid, field, partial(fn, uid, *args, **kwargs))
+    async def count(field: str, fn: Callable[..., int], *args: Any, **kwargs: Any) -> Optional[int]:
+        try:
+            return await asyncio.wait_for(
+                run_blocking(db_executor, _count_or_none, uid, field, partial(fn, uid, *args, **kwargs)),
+                timeout=budget.remaining_seconds,
+            )
+        except asyncio.TimeoutError:
+            record_fallback(
+                component='firestore_read',
+                from_mode='count',
+                to_mode='none',
+                reason='timeout',
+                outcome='degraded',
+            )
+            return None
 
     starred, recaps, memories, people, places, *per_folder = await asyncio.gather(
         count('starred', conversations_db.get_conversations_count, starred=True),
@@ -90,16 +108,16 @@ async def get_search_overview(uid: str = Depends(auth.get_current_user_uid)) -> 
         count('memories', memories_db.count_default_visible_memories),
         count('people', users_db.count_people),
         count('places', conversations_db.count_conversations_with_geolocation),
-        *(count('folder', conversations_db.get_conversations_count, folder_id=str(f['id'])) for f in folders),
+        *(count('folder', conversations_db.get_conversations_count, folder_id=str(f.id)) for f in folders),
     )
     return SearchOverviewResponse(
         starred=starred,
         folders=[
             SearchOverviewFolder(
-                id=str(folder['id']),
-                name=str(folder['name']),
-                icon=str(folder.get('icon') or 'folder'),
-                color=str(folder.get('color') or '#6B7280'),
+                id=str(folder.id),
+                name=str(folder.name),
+                icon=str(folder.icon or 'folder'),
+                color=str(folder.color or '#6B7280'),
                 count=folder_count,
             )
             for folder, folder_count in zip(folders, per_folder)

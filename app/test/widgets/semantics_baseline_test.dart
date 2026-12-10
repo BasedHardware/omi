@@ -600,6 +600,13 @@ class _StubTaskIntegrationProvider extends ChangeNotifier implements TaskIntegra
 }
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   _StubDeviceProvider({this.connected = false});
 
   final bool connected;
@@ -611,13 +618,16 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   bool get isSyncStalled => false; // The watchdog's stall (#15501) is not under test here.
 
   @override
+  bool get supportsInteractiveTutorial => false;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override
   BtDevice? get pairedDevice => null;
 
   @override
-  Future<void> getDeviceInfo() async {}
+  Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -633,7 +643,7 @@ class _EmptySearchSource extends GlobalSearchSource {
 
   @override
   Future<ConversationSearchResult> conversations(String query,
-          {String? speakerId, DateTime? startDate, DateTime? endDate}) async =>
+          {String? speakerId, DateTime? startDate, DateTime? endDate, bool includeNoise = false}) async =>
       const ConversationSearchResult(
           items: [], currentPage: 1, totalPages: 1, outcome: ConversationSearchResultOutcome.success);
 

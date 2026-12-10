@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
@@ -17,10 +18,11 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
 import '../helpers/sfpro_font_fixtures.dart';
 
-class _ThrottledSync extends ChangeNotifier implements SyncProvider {
+class _ThrottledSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   @override
   SyncState get syncState => const SyncState();
   @override
@@ -36,7 +38,7 @@ class _ThrottledSync extends ChangeNotifier implements SyncProvider {
   @override
   int get needsAttentionWalsCount => 0;
   @override
-  int get clearableWalsCount => 0;
+  StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
   bool get syncCompleted => false;
   @override
@@ -46,6 +48,9 @@ class _ThrottledSync extends ChangeNotifier implements SyncProvider {
 }
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   String get currentFirmwareVersion => 'Unknown';
   @override
@@ -62,7 +67,7 @@ class _User extends ChangeNotifier implements UserProvider {
 }
 
 void main() {
-  testWidgets('Offline Sync renders a neutral edge pause without a global busy banner', (tester) async {
+  testWidgets('Offline Sync shows no pause for an edge throttle that clears by itself', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     tester.view.physicalSize = const Size(390, 844);
@@ -124,7 +129,8 @@ void main() {
           )),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Syncing paused briefly — it will resume automatically'), findsOneWidget);
+    // David, 11-02: "remove the syncing paused briefly since it's not actionable by the user".
+    expect(find.text('Syncing paused briefly — it will resume automatically'), findsNothing);
     expect(find.textContaining('Omi servers are busy'), findsNothing);
     expect(tester.takeException(), isNull);
     if (evidence.isNotEmpty) {

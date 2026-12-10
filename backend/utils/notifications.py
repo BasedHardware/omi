@@ -4,7 +4,7 @@ import json
 import math
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
 import database.notifications as notification_db
@@ -225,7 +225,7 @@ def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, List[s
                 invalid_tokens.append(tokens[idx])
                 logger.error(f'Invalid token removed - Error: {error_code}')
             else:
-                logger.error(f'FCM send failed: {result.exception}({error_code})')
+                logger.error('FCM send failed error_type=%s', type(result.exception).__name__[:64])
 
     return success_count, invalid_tokens
 
@@ -255,8 +255,13 @@ def _send_to_user(
     client_displayed: bool = False,
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> int:
-    """Send a message to all user's devices using batch send. Returns count of successful sends."""
+    """Send a message to all user's devices using batch send. Returns count of successful sends.
+
+    ``before_send`` is the sender's last word, asked after every read here and right before FCM:
+    False sends nothing.
+    """
     try:
         if account_deletion_blocks_user_work(user_id):
             logger.info('notification suppressed reason=account_deletion')
@@ -286,6 +291,10 @@ def _send_to_user(
         for token in tokens
     ]
 
+    if before_send is not None and not before_send():
+        logger.info('notification suppressed reason=sender_declined')
+        return 0
+
     try:
         response = _send_messages(messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
@@ -299,7 +308,7 @@ def _send_to_user(
         return success_count
 
     except Exception as e:
-        logger.error(f'FCM batch send error: {e}')
+        logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
         return 0
 
 
@@ -345,6 +354,7 @@ async def _send_to_user_async(
         for token in tokens
     ]
 
+    success_count = 0
     try:
         response = await run_blocking(postprocess_executor, _send_messages, messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
@@ -356,8 +366,9 @@ async def _send_to_user_async(
         logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
         return success_count
     except Exception as e:
-        logger.error(f'FCM batch send error: {e}')
-        return 0
+        logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
+        # Token cleanup failure must not erase provider receipts already read.
+        return success_count
 
 
 def send_notification(
@@ -372,7 +383,12 @@ def send_notification(
 
 
 def send_notification_result(
-    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[Dict[str, Any]] = None,
+    tokens: Optional[List[str]] = None,
+    before_send: Optional[Callable[[], bool]] = None,
 ) -> int:
     """send_notification with the successful-send count returned.
 
@@ -384,7 +400,7 @@ def send_notification_result(
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    return _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens)
+    return _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens, before_send=before_send)
 
 
 async def send_notification_async(
@@ -442,8 +458,8 @@ async def send_client_displayed_notification_async(
     body: str,
     data: Optional[Dict[str, Any]] = None,
     tokens: Optional[List[str]] = None,
-) -> None:
-    """Async client-displayed boundary for streaming chat so FCM does not block SSE (#4375)."""
+) -> int:
+    """Async chat push boundary; return provider-accepted count, not device display (#4375)."""
     logger.info(f'send_client_displayed_notification to user {user_id}')
     body = to_plain_text(body)
     payload = _stringify_fcm_data(data)
@@ -453,7 +469,7 @@ async def send_client_displayed_notification_async(
     if not payload.get('text'):
         payload['text'] = body
     tag = _generate_tag(f"{user_id}:{title}:{body}:{payload.get('id', '')}")
-    await _send_to_user_async(
+    return await _send_to_user_async(
         user_id,
         tag,
         notification=None,

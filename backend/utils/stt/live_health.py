@@ -12,7 +12,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Any, Callable
 
-import redis.asyncio as aioredis
+from database.redis_connection import create_async_redis_client
 
 from config.live_stt_registry import registry
 from config.policy.listen import routing_mode, routing_timeout
@@ -207,6 +207,7 @@ class FleetHealth(CostHealthMixin):
             self._cost_preferred.clear()
             self._cost_fresh.clear()
             self._cost_unreconciled.clear()
+            self._cost_surge_until.clear()
             self._cost_server_offset = 0.0
             self._identity = identity
         return identity
@@ -233,7 +234,7 @@ class FleetHealth(CostHealthMixin):
 
     def _redis(self) -> Any:
         if self._client is None:
-            self._client = aioredis.Redis(
+            self._client = create_async_redis_client(
                 host=os.getenv('REDIS_DB_HOST') or 'localhost',
                 port=int(os.getenv('REDIS_DB_PORT', '6379')),
                 password=os.getenv('REDIS_DB_PASSWORD'),

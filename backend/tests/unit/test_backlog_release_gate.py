@@ -9,6 +9,8 @@ from config.batch_pipeline import Priority
 from config.rate_card import recording_units_per_hour
 from database import backlog_release_budget as budget
 from utils import backlog_release as release
+from utils.batch_pipeline import cap_hold_admission as admission, intake
+from utils.sync import cap_hold
 
 RATE = float(recording_units_per_hour('batch'))
 NOW = 1_793_664_000.0  # a fixed UTC moment; only the day string is derived from it
@@ -116,7 +118,7 @@ def test_a_deferred_summary_skips_the_gpu_checks_but_spends_the_day_and_fleet():
 
 def counts(fresh=0, recent=0, deep=0):
     table = {int(Priority.FRESH): fresh, int(Priority.RECENT): recent, int(Priority.DEEP): deep}
-    return lambda priority, now: table[priority]
+    return lambda priority, now, cap=None: table[priority]
 
 
 @pytest.mark.parametrize(
@@ -138,7 +140,7 @@ def test_idle_bound_cannot_scale_the_four_replica_floor():
 
 
 def test_idle_sample_failure_with_no_history_is_not_idle():
-    def broken(priority, now):
+    def broken(priority, now, cap=None):
         raise RuntimeError('no index')
 
     assert release.IdleGate(broken, clock=lambda: NOW).idle() is False
@@ -155,7 +157,7 @@ def test_idle_keeps_a_recent_answer_through_a_failure_then_closes():
     clock = {'now': NOW}
     healthy = {'ok': True}
 
-    def count(priority, now):
+    def count(priority, now, cap=None):
         if not healthy['ok']:
             raise RuntimeError('unavailable')
         return 0
@@ -192,8 +194,6 @@ def test_budget_rejects_a_bad_cost_without_calling_redis():
 async def test_held_audio_takes_normal_priority_only_when_granted_and_never_the_vendor_table(monkeypatch, tmp_path):
     from pathlib import Path
     from types import SimpleNamespace
-    from utils.batch_pipeline import cap_hold_admission as admission, intake
-    from utils.sync import cap_hold
 
     seen = []
 

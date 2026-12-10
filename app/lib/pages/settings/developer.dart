@@ -9,7 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/pages/home/widgets/home_daily_recaps_setting.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/settings/developer_firmware_flash_page.dart';
 import 'package:omi/pages/settings/developer_mcp_section.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
@@ -307,12 +307,13 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
           onChanged: provider.onVadGateChanged,
         ),
         OmiSettingsRow.toggle(
-          key: const Key('developer_home_daily_recaps_toggle'),
-          leading: const FaIcon(FontAwesomeIcons.calendarDay),
-          title: l10n.dailyRecapsOnHome,
-          subtitle: l10n.dailyRecapsOnHomeDescription,
-          value: HomeDailyRecapsSetting.enabled,
-          onChanged: (v) => setState(() => HomeDailyRecapsSetting.enabled = v),
+          key: const Key('developer_experimental_design_toggle'),
+          leading: const FaIcon(FontAwesomeIcons.wandMagicSparkles),
+          title: l10n.experimentalDesign,
+          subtitle: l10n.experimentalDesignDescription,
+          // On for an account the flag admits, whatever is saved here.
+          value: ExperimentalDesign.manual || ExperimentalDesign.byFlag,
+          onChanged: ExperimentalDesign.byFlag ? null : (v) => setState(() => ExperimentalDesign.manual = v),
         ),
       ],
     );
@@ -378,21 +379,6 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
               body: ListView(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
                 children: [
-                  // Agent setup leads: most people open this page to connect Claude, ChatGPT or
-                  // Codex, and the web developer home is where prompts and keys live.
-                  OmiSettingsGroup(
-                    children: [
-                      OmiSettingsRow(
-                        key: const ValueKey('developer_connect_agent'),
-                        leading: const FaIcon(FontAwesomeIcons.terminal),
-                        title: l10n.connectAnAgent,
-                        subtitle: l10n.connectAnAgentSubtitle,
-                        showChevron: true,
-                        onTap: () => openSettingsDestination(context, SettingsDestination.connectAgent),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: OmiSpacing.xxl),
                   OmiSettingsGroup(
                     header: l10n.appCreators,
                     children: [

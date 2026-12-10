@@ -13,5 +13,5 @@ spec:
       targetPort: {{ .Values.service.port }}
       protocol: TCP
   selector:
-    {{- include "diarizer.selectorLabels" . | nindent 4 }}
+    {{- include "diarizer.serviceSelectorLabels" . | nindent 4 }}
 {{- end }}

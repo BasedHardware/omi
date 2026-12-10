@@ -1,22 +1,22 @@
 # Firmware (Omi CV1) — Agent Guide
 
-Component guide for `omi/firmware/`. General engineering rules: root `AGENTS.md`.
+General rules: root `AGENTS.md`.
+
+Human on-ramp: `docs/doc/hardware/how-the-pendant-works.mdx` (source: `omi/hardware/consumer/explainer/`). Rebuild `pendant-guide.src.html` when capture, LED, AAD, or storage changes.
+
+## Local Build & Dev OTA
+
+Run `python3 scripts/dev_ota.py --tag <tag> --out <dir>` (`X.Y.Z+<tag>` DIS, unchanged `X.Y.Z` MCUboot header via `EXTRA_CONF_FILE`). **Never bump `X.Y.Z` for dev testing** (anti-rollback locks out older `X.Y.Z` over BLE) or omit `+<tag>` (same DIS causes false `notInstalled`). Contract: [omi/BUILD.md](omi/BUILD.md); CI flags: [scripts/ci/build-cv1.sh](scripts/ci/build-cv1.sh).
 
 ## Release Workflow
 
-Firmware releases are manual via `.github/workflows/firmware_release.yml`:
+Bump `CONFIG_BT_DIS_FW_REV_STR` and `CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION` in `omi/omi.conf` (`X.Y.Z`; [scripts/ci/cv1_release.py](scripts/ci/cv1_release.py)).
+Run `.github/workflows/firmware_release.yml`: build-only QA first, then promote (`qa_run_id`, `qa_run_attempt`, `tested_signed_sha256`).
+Details: [scripts/ci/README.md](scripts/ci/README.md), [docs/cv1-release-safety.md](docs/cv1-release-safety.md) (1% start; `3.0.90–3.0.99` revert).
 
-1. Bump `CONFIG_BT_DIS_FW_REV_STR` in `omi/firmware/omi/omi.conf` first.
-2. `gh workflow run firmware_release.yml -f publish=publish -f changelog="..." -f minimum_app_version_code=...` (omit `publish` for a build-only QA run).
-3. The workflow builds via Docker (NCS 2.9.0 sysbuild + MCUboot), names the OTA asset `Omi_CV1_OTA_v<ver>.zip` (the "ota" substring is required), and publishes a `Omi_CV1_v<ver>` GitHub Release with the `KEY_VALUE` body that `backend/routers/firmware.py` serves.
+## Subsystem Contracts
 
-Build logic lives in `omi/firmware/scripts/ci/`.
-
-## Formatting
-
-C/C++ files: `clang-format -i <files>` (the repo pre-commit hook covers this).
-
-## Application recovery
-
-CV1 safe-mode behavior, host/simulator commands, retained-RAM qualification and
-jig fault-injection options live in [docs/safe-mode.md](docs/safe-mode.md).
+- GATT & mute (`19B10015`, NVS `muted`, bit 10): [docs/gatt-map.md](docs/gatt-map.md)
+- MCUboot, anti-rollback & SWD: [docs/cv1-bootloader.md](docs/cv1-bootloader.md)
+- Safe mode, sim & fault injection: [docs/safe-mode.md](docs/safe-mode.md)
+- Formatting: `clang-format -i <files>` (pre-commit hook)

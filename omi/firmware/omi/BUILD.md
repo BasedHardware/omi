@@ -1,69 +1,89 @@
-# Building Omi CV1 Firmware
+# Building & Flashing Omi CV1 Firmware
 
-This is the build contract referenced by `scripts/ci/build-cv1.sh`,
-`scripts/ci/README.md`, and `.github/workflows/firmware_release.yml`.
+Source of truth for the pinned NCS revision, board, and `west build` flags is
+[`scripts/ci/build-cv1.sh`](../scripts/ci/build-cv1.sh) (CI container digest in
+[`.github/workflows/firmware_release.yml`](../../../.github/workflows/firmware_release.yml)).
+For the XIAO nRF52840 DevKit, see [`devkit/CMakePresets.json`](../devkit/CMakePresets.json).
 
-## Toolchain
+## Workspace & Build
 
-- **nRF Connect SDK v2.9.0** (pinned; installs with
-  `nrfutil toolchain-manager install --ncs-version v2.9.0`)
-- CMake ≥ 3.20, Ninja, ccache; Python 3.8+ with the `ecdsa` package
-  (needed by MCUboot's `imgtool` signing step)
-- CI builds inside `ghcr.io/zephyrproject-rtos/ci:v0.26.13` (digest-pinned in
-  `.github/workflows/firmware_release.yml`)
-
-## Workspace
-
-The west workspace is **not** committed. Create it next to the firmware tree:
+The `west` workspace is not committed. Install the NCS version pinned in
+`scripts/ci/build-cv1.sh` via `nrfutil toolchain-manager` (plus Python `ecdsa`,
+required by MCUboot's `imgtool` signing step — see `build-cv1.sh`), then
+initialize the workspace once and build with sysbuild and the image-scoped
+config (do not create an untracked `prj.conf`):
 
 ```bash
-cd omi/firmware
-mkdir -p v2.9.0 && cd v2.9.0
+# One-time workspace bootstrap (run inside the nrfutil NCS shell; check build-cv1.sh for pinned SHA)
+mkdir -p omi/firmware/v2.9.0 && cd omi/firmware/v2.9.0
 west init -m https://github.com/nrfconnect/sdk-nrf --mr v2.9.0 .
-west update  # CI uses `west update -o=--depth=1 -n`; full update is fine locally
+west update
 west zephyr-export
-```
 
-## Build (the blessed command)
-
-The production config is `omi.conf` — Zephyr builds `prj.conf` by default, so
-copy it across first (CI does exactly this):
-
-```bash
-cp ../omi/omi.conf ../omi/prj.conf
-
+# Build
 west build -b omi/nrf5340/cpuapp ../omi --sysbuild -d build --pristine always \
-  -- -DBOARD_ROOT=..
+  -- -DBOARD_ROOT="$(cd .. && pwd)" -Domi_CONF_FILE="$(cd ../omi && pwd)/omi.conf"
 ```
 
-- Board: `omi/nrf5340/cpuapp` (custom board in `omi/firmware/boards/omi/`, registered via
-  `-DBOARD_ROOT`). Do **not** use `xiao_ble/nrf52840/sense` — that is the
-  DevKit (nRF52840) target.
-- `--sysbuild` is required: it builds the application, MCUboot, and the
-  network-core image together.
-- The firmware version the device advertises over BLE is
-  `CONFIG_BT_DIS_FW_REV_STR` in `omi.conf`.
+- `--sysbuild` is required (builds app, Omi custom MCUboot, and network core).
+- Partition layout: [`boards/omi/pm_static.yml`](../boards/omi/pm_static.yml) (verify against generated `build/partitions.yml`).
 
 ## Outputs (`v2.9.0/build/`)
 
 | File | Purpose |
 | --- | --- |
-| `dfu_application.zip` | OTA package — what the Omi app / nRF Connect Mobile installs (MCUmgr DFU) |
-| `merged.hex` | Full-flash image, application core (J-Link) |
-| `merged_CPUNET.hex` | Full-flash image, network core (J-Link) |
+| `dfu_application.zip` | BLE OTA package (MCUmgr DFU) |
+| `merged.hex` | Internal sysbuild output — **not** approved for wire flashing; use staged release HEX |
+| `merged_CPUNET.hex` | Network-core full-flash image (J-Link) |
 
-CI fails loudly if any of the three is missing.
+## Flashing & Local BLE OTA Iteration
 
-## Flashing
+- **Dev / custom ZIP over BLE:** Omi app → **Settings → Developer Settings → Firmware → Flash Custom Firmware**
+  ([`developer_firmware_flash_page.dart`](../../../app/lib/pages/settings/developer_firmware_flash_page.dart)), or nRF Connect for Mobile.
+- **Published OTA:** Omi app → **Product Update** (`/v2/firmware/latest`, `/stable`, `/version` in
+  [`backend/routers/firmware.py`](../../../backend/routers/firmware.py)).
+- **SWD / J-Link recovery:** Follow [`docs/cv1-bootloader.md`](../docs/cv1-bootloader.md). Never flash stock MCUboot.
 
-- **OTA (normal path):** install `dfu_application.zip` via the Omi app
-  (Settings → Device Settings → Product Update) or nRF Connect for Mobile.
-- **J-Link (recovery / first power-on):** flash `merged_CPUNET.hex` first, then
-  `merged.hex`, over SWD (see `FLASH_3.0.8/` scripts; target
-  `nRF5340_xxAA_NET` then `nRF5340_xxAA_APP`).
+### Version & Downgrade Rules (Iterating Over BLE Without SWD)
+
+CV1's installed MCUboot ([`sysbuild/mcuboot.conf`](sysbuild/mcuboot.conf)) is
+overwrite-only (`CONFIG_BOOT_UPGRADE_ONLY=y`), locked read-only by SPU (cannot
+be replaced OTA), and enables `CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=y`.
+MCUboot's `boot_version_cmp` rejects strictly lower `major.minor.rev`
+(`candidate < primary`), **accepts equal `major.minor.rev`**, and ignores
+`iv_build_num` (see [`tools/cv1/source_review/bootstrap_matrix.py`](../tools/cv1/source_review/bootstrap_matrix.py)).
+
+To bounce freely between local builds — or re-test an older commit — over BLE
+without bumping patch versions or using SWD, use [`scripts/dev_ota.py`](../scripts/dev_ota.py):
+
+```bash
+python3 omi/firmware/scripts/dev_ota.py --tag exp1 --out /tmp/cv1-dev-ota
+```
+
+The script leaves [`omi.conf`](omi.conf) untouched, passes an out-of-tree
+`-Domi_EXTRA_CONF_FILE` that keeps `CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION` at
+`X.Y.Z` (refusing higher values unless `--allow-higher-sign-version` is set,
+e.g. when re-testing an older commit on a pendant already running a newer
+`X.Y.Z`), sets `CONFIG_BT_DIS_FW_REV_STR="X.Y.Z+<tag>"`, and outputs a verified
+app-only `Omi_CV1_OTA_vX.Y.Z+<tag>.zip` + `omi-X.Y.Z+<tag>.signed.bin`:
+
+1. **Same `major.minor.rev` in the MCUboot header** avoids permanently raising
+   the pendant's anti-rollback floor, so you can flash back to stock `X.Y.Z`,
+   switch to another `X.Y.Z+<tag>`, or update to future releases freely over BLE.
+2. **Distinct SemVer `+build` suffix in BLE DIS** ensures the app's install
+   verifier ([`firmware_install_verification.dart`](../../../app/lib/utils/firmware_install_verification.dart),
+   which checks `observed != fromVersion`) reports **Installed** instead of a
+   false `notInstalled`. Both app ([`device.dart`](../../../app/lib/utils/device.dart))
+   and backend ([`backend/routers/firmware.py`](../../../backend/routers/firmware.py))
+   ignore `+build` for version ordering.
+3. **Never commit `+build` to `main`:** [`scripts/ci/cv1_release.py`](../scripts/ci/cv1_release.py)
+   enforces plain `X.Y.Z` for QA and release builds.
+
+Flashing an unmodified older binary with a lower signed header version — or
+recovering from a broken local build that cannot reach BLE (overwrite-only has
+no automatic runtime rollback) — requires SWD ([`docs/cv1-bootloader.md`](../docs/cv1-bootloader.md)).
 
 ## Release
 
-`.github/workflows/firmware_release.yml` (manual dispatch) runs `scripts/ci/build-cv1.sh`
-— which mirrors the commands above — and publishes the `Omi_CV1_v<ver>` GitHub
-Release that the backend serves as the OTA update. See `scripts/ci/README.md`.
+See [`scripts/ci/README.md`](../scripts/ci/README.md) and
+[`docs/cv1-release-safety.md`](../docs/cv1-release-safety.md).

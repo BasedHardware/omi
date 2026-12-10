@@ -57,8 +57,8 @@ def harness(monkeypatch):
     row = {'id': 'n', 'status': 'completed', 'source': 'omi', 'discarded': False, **_BOUND}
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
     # The live-episode hook runs after fanout completion; its own tests cover it.
-    monkeypatch.setenv('EPISODES_ENABLED', 'off')
     monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
+    # This row has no live episode; retain the enabled notes-scheduling prelude.
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:
@@ -79,6 +79,8 @@ def harness(monkeypatch):
             admitted = jobs_db._conversation_admits_fanout(row, _JOB, 'job')  # pyright: ignore[reportPrivateUsage]
             return {'status': 'claimed' if admitted else 'fenced', 'fanout_key': 'key'}
         if function is finalizer.lifecycle_service.complete_finalization_fanout:
+            return True
+        if function is finalizer.lifecycle_service.complete_discarded_server_batch_fanout:
             return True
         if function is finalizer.link_duplicate_captures:
             raise RuntimeError('reached derived work')
@@ -183,13 +185,11 @@ async def test_record_registration_precedes_terminal_fanout_even_for_silent_back
 async def test_completed_minimum_reaches_processing_under_its_existing_job(harness, monkeypatch):
     calls, row = harness
     row.update(summary_title_provenance='server_minimum', summary_output_present=False)
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '100')
     original = finalizer.run_blocking
     processed = []
 
     async def run(executor, function, *args, **kwargs):
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             processed.append(args)
             # A failed summary must fail this delivery before terminal fanout,
             # retaining the existing durable job's retry rather than skipping it.
@@ -200,7 +200,6 @@ async def test_completed_minimum_reaches_processing_under_its_existing_job(harne
     with pytest.raises(finalizer.ConversationFinalizationError):
         await _finalize()
     assert len(processed) == 1
-    assert processed[0][0] is finalizer.process_conversation
     assert finalizer.lifecycle_service.complete_finalization_fanout not in calls
 
 
@@ -353,3 +352,81 @@ async def test_pusher_finalizer_refreshes_expired_shadow_cohort_before_admission
                 await _finalize()
     assert seen == [True, False]
     assert reads == ['u', 'u']
+
+
+@pytest.mark.asyncio
+async def test_donor_resume_incomplete_surfaces_its_bounded_fence_code(harness, monkeypatch):
+    async def incomplete(*args, **kwargs):
+        raise SmartMergeIncomplete('refresh_lease_busy')
+
+    monkeypatch.setattr(finalizer, 'smart_merge_step', incomplete)
+    with pytest.raises(finalizer.ConversationFinalizationError) as raised:
+        await _finalize()
+    assert raised.value.code == 'refresh_lease_busy'
+
+
+@pytest.mark.asyncio
+async def test_non_smart_merge_failures_still_yield_the_generic_code(harness, monkeypatch):
+    async def provider_failure(*args, **kwargs):
+        raise RuntimeError('provider exploded')
+
+    monkeypatch.setattr(finalizer, 'smart_merge_step', provider_failure)
+    with pytest.raises(finalizer.ConversationFinalizationError) as raised:
+        await _finalize()
+    assert raised.value.code == 'processing_failed'
+
+
+def test_resumed_ok_line_carries_the_job_hash_only(monkeypatch, caplog):
+    import logging
+
+    from utils.observability.finalization import finalization_diagnostic_id
+
+    caplog.set_level(logging.INFO, logger=smart_merge.logger.name)
+    donor = {
+        'deleted': True,
+        'discarded': True,
+        'sync_merged_into': 'p',
+        'smart_merge': {'role': 'donor', 'survivor_id': 'p', 'survivor_revision': 1},
+    }
+
+    def get_conversation(uid, conversation_id, read_site=None):
+        return donor if conversation_id == 'n' else None
+
+    monkeypatch.setattr(smart_merge.conversations_db, 'get_conversation', get_conversation)
+    monkeypatch.setattr(smart_merge, '_cleanup_donor', lambda *args, **kwargs: None)
+    monkeypatch.setattr(smart_merge, '_cleanup_flattened_ancestors', lambda *args, **kwargs: None)
+    monkeypatch.setattr(smart_merge, 'refresh_survivor', lambda *args, **kwargs: None)
+
+    smart_merge.finish_absorb('u', 'n', owner='job-1', resumed=True)
+
+    resumed = [r.getMessage() for r in caplog.records if 'outcome=resumed_ok' in r.getMessage()]
+    assert resumed == [f'event=smart_merge outcome=resumed_ok job_hash={finalization_diagnostic_id("job-1")}']
+    # Closed vocabulary: the raw finalization job id never appears.
+    assert 'job-1' not in resumed[0]
+
+
+@pytest.mark.asyncio
+async def test_donor_foreign_survivor_defers_without_retry_budget(harness, resumes, monkeypatch):
+    from unittest.mock import Mock
+
+    from utils.sync import processing_hold
+
+    calls, row = harness
+    row.update(_DONOR)
+    resumes['error'] = processing_hold.finalization_owner_deferral(target_id='p')
+    retry = Mock(return_value=True)
+    monkeypatch.setattr(finalizer.finalization_jobs_db, 'mark_finalization_retryable', retry)
+    original = finalizer.run_blocking
+
+    async def run(executor, function, *args, **kwargs):
+        if function is retry:
+            return function(*args, **kwargs)
+        return await original(executor, function, *args, **kwargs)
+
+    monkeypatch.setattr(finalizer, 'run_blocking', run)
+
+    assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
+    retry.assert_called_once_with(
+        'job', 1, 1, 'finalization_owned_elsewhere', count_attempt=False, ownership_target_id='p'
+    )
+    assert finalizer.lifecycle_service.claim_finalization_fanout not in calls

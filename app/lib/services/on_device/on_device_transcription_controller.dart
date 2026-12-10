@@ -8,18 +8,25 @@ import 'package:omi/services/on_device/on_device_projection.dart';
 import 'package:omi/backend/schema/conversation.dart';
 
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
+import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
+import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/experiments/phone_first_gate.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 /// State every on-device transcription surface reads: whether the feature is on for this reader,
 /// their settings, the speech model, the latest scheduling decision and per-conversation
 /// provenance.
 ///
-/// [isActive] is false until [ensureLoaded] reads [OnDeviceOverflowGate]; while it is false every
-/// surface renders nothing, so with the flag off nothing changes for anyone.
+/// [runnerEnabled] is false until [ensureLoaded] reads [OnDeviceRunnerGate] (on unless killed), and
+/// turns false again when the runner sees a kill. [isActive] (the surfaces: queue banner, provenance,
+/// projection) also needs a consent: on-device STT selected, or the held storefront flag. Users who
+/// chose neither see nothing new. [storefrontActive] needs [OnDeviceOverflowGate], which keeps the
+/// at-cap offer, its overflow capture and settings, and the held-audio storefront surfaces held.
 ///
 /// The WAL runner owns processing; this controller shares scheduling and persisted provenance.
 class OnDeviceTranscriptionController extends ChangeNotifier {
@@ -29,6 +36,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     PhonePowerSource power = const NativePhonePowerSource(),
     OnDeviceSchedulePolicy policy = const OnDeviceSchedulePolicy(),
     Future<bool> Function()? readGate,
+    Future<bool> Function()? readStorefrontGate,
+    Future<bool> Function()? readPhoneFirstGate,
     this.canSummarizeOnPhone = false,
     this.manageNativeCustody = true,
     DateTime Function()? clock,
@@ -36,7 +45,9 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         _model = model,
         _power = power,
         _policy = policy,
-        _readGate = readGate ?? OnDeviceOverflowGate.read,
+        _readGate = readGate ?? OnDeviceRunnerGate.enabled,
+        _readStorefrontGate = readStorefrontGate ?? OnDeviceOverflowGate.read,
+        _readPhoneFirstGate = readPhoneFirstGate ?? PhoneFirstGate.enabled,
         _clock = clock ?? DateTime.now;
 
   static OnDeviceTranscriptionController _instance = OnDeviceTranscriptionController();
@@ -50,7 +61,30 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   final PhonePowerSource _power;
   final OnDeviceSchedulePolicy _policy;
   final Future<bool> Function() _readGate;
+  final Future<bool> Function() _readStorefrontGate;
+  final Future<bool> Function() _readPhoneFirstGate;
   final DateTime Function() _clock;
+  bool _storefront = false;
+  bool _phoneFirst = false;
+
+  /// Phone-first free tier (SCA-6157 C): the runner is on and `mobile-phone-first-disabled` is not
+  /// set. Audio the server kept on this phone is transcribed here automatically (no opt-in, while
+  /// charging by default), independent of the held storefront gate ([OnDeviceOverflowGate]).
+  bool get phoneFirstActive => _runnerOn && _phoneFirst;
+
+  /// The phone can honour a `kept_on_device` answer: phone-first is active and this phone can run
+  /// a speech engine. Only then does sync advertise [PhoneFirst.header].
+  bool get phoneFirstCapable =>
+      phoneFirstActive && model.engineResolved && !model.detectionFailed && model.status.isSupported;
+
+  Future<void> _syncPhoneFirstCapability() async {
+    if (!manageNativeCustody) return;
+    PhoneFirst.update(active: phoneFirstActive, capable: phoneFirstCapable);
+  }
+
+  /// The runner is on and the held storefront flag is on too: the at-cap offer, the held-audio
+  /// phone choices and the Plus meter shortcut.
+  bool get storefrontActive => _runnerOn && _storefront;
 
   /// Whether this phone can summarize with its built-in model (iPhone 15 Pro or later). False until
   /// the Apple Foundation Models bridge lands; summaries then come from Omi Cloud.
@@ -84,7 +118,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   Future<void>? _loading;
-  bool _active = false;
+  bool _runnerOn = false;
   OnDeviceSettings _settings = const OnDeviceSettings();
   OnDeviceRunDecision? _decision;
   DateTime? _lastRunAt;
@@ -93,11 +127,12 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   bool _atCap = false;
   bool _paid = false;
+  bool _overflowActive = false;
   void updateEntitlement({required bool atCap, required bool paid}) {
     if (_atCap == atCap && _paid == paid) return;
     _atCap = atCap;
     _paid = paid;
-    if (_active) {
+    if (_runnerOn) {
       unawaited(_syncNativeCustody());
       notifyListeners();
     }
@@ -105,9 +140,18 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   Future<void> _syncNativeCustody() async {
     if (!manageNativeCustody) return;
-    await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', _active && _settings.enabled);
-    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
-    if (shouldKeepAudioLocal) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
+    // The headless worker also runs drained pendant audio for on-device STT users (charging).
+    await SharedPreferencesUtil().saveBool(
+        'onDeviceOverflowConfigured',
+        _runnerOn &&
+            ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
+    final active = shouldKeepAudioLocal;
+    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', active);
+    if (active && !_overflowActive) {
+      invalidateOnDeviceOverflowIntake();
+    }
+    _overflowActive = active;
+    if (active) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
     if (Platform.isAndroid) {
       try {
         await AppleBatchEngine.channel.invokeMethod<void>('scheduleBackground', {
@@ -118,9 +162,25 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     }
   }
 
-  bool get shouldKeepAudioLocal => _active && _settings.enabled && (_atCap || (_paid && _settings.saveLiveHours));
-  ServerConversation displayConversation(ServerConversation row) => applyOnDeviceProjection(row, enabled: _active);
-  bool get isActive => _active;
+  bool get shouldKeepAudioLocal =>
+      storefrontActive && _settings.enabled && (_atCap || (_paid && _settings.saveLiveHours));
+  ServerConversation displayConversation(ServerConversation row) => applyOnDeviceProjection(row, enabled: isActive);
+  bool get runnerEnabled => _runnerOn;
+  bool get isActive => _runnerOn && (_storefront || SharedPreferencesUtil().onDeviceSttSelected);
+
+  /// The runner saw the kill switch after this controller loaded: every surface and the native
+  /// overflow configuration turn off now. Phone-only audio is untouched.
+  Future<void> deactivateForKill() async {
+    if (!_runnerOn) return;
+    _runnerOn = false;
+    notifyListeners();
+    if (manageNativeCustody) {
+      await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
+      await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+      PhoneFirst.update(active: false, capable: false);
+    }
+  }
+
   OnDeviceSettings get settings => _settings;
   OnDeviceModel get model => _model ??= OnDeviceModel.forPlatform();
   OnDeviceRunDecision? get decision => _decision;
@@ -135,14 +195,30 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       if (manageNativeCustody) {
         await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
         await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+        PhoneFirst.update(active: false, capable: false);
       }
       return;
     }
     _settings = (_store ??= OnDeviceSettingsStore()).load();
-    _active = true;
+    try {
+      _storefront = await _readStorefrontGate();
+    } catch (_) {
+      _storefront = false;
+    }
+    try {
+      _phoneFirst = await _readPhoneFirstGate();
+    } catch (_) {
+      _phoneFirst = false;
+    }
+    _runnerOn = true;
     model.addListener(notifyListeners);
+    model.addListener(_onModelChanged);
     await _syncNativeCustody();
+    // The kill gates are evaluated: the subscription read can ask for cloud_held_audio now; uploads
+    // carry the header once the model check below says this phone can run an engine.
+    await _syncPhoneFirstCapability();
     await model.refresh();
+    await _syncPhoneFirstCapability();
     try {
       canSummarizeOnPhone = await AppleBatchEngine().canSummarize();
     } catch (_) {
@@ -164,7 +240,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   /// Runs the policy for [pendingAudio] now and keeps the decision for the UI.
-  Future<OnDeviceRunDecision> evaluate({required Duration pendingAudio, bool transcribeNow = false}) async {
+  Future<OnDeviceRunDecision> evaluate(
+      {required Duration pendingAudio, bool transcribeNow = false, bool foreground = false}) async {
     final power = await _power.read();
     final decision = _policy.decide(OnDeviceRunInputs(
       schedule: _settings.schedule,
@@ -174,6 +251,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       lastRunAt: _lastRunAt,
       now: _clock(),
       transcribeNowRequested: transcribeNow,
+      isForeground: foreground,
+      isHot: power.isHot,
     ));
     if (decision != _decision) {
       _decision = decision;
@@ -182,16 +261,51 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     return decision;
   }
 
+  /// Whether the phone reports serious thermal pressure right now. A run asks between recordings
+  /// so a long queue stops once the phone gets hot, not only before it starts.
+  Future<bool> phoneIsHot() async => (await _power.read()).isHot;
+
+  void _onModelChanged() => unawaited(_syncPhoneFirstCapability());
+
+  /// Re-reads the phone-first kill (cached ten minutes) so a kill reaches a running app: the
+  /// header stops at once. Kept recordings stay on the phone and still transcribe.
+  Future<void> refreshPhoneFirst() async {
+    if (!_runnerOn) return;
+    bool next;
+    try {
+      next = await _readPhoneFirstGate();
+    } catch (_) {
+      return;
+    }
+    if (next == _phoneFirst) return;
+    _phoneFirst = next;
+    notifyListeners();
+    await _syncNativeCustody();
+    await _syncPhoneFirstCapability();
+  }
+
   /// Provenance for a conversation transcribed on this phone, or null.
   OnDeviceProvenance? provenanceFor(String conversationId) {
-    if (!_active) return null;
+    if (!isActive && !phoneFirstActive) return null;
     final known = _provenance[conversationId];
     if (known != null) return known;
-    for (final row in SharedPreferencesUtil().cachedConversations) {
-      if (row.id == conversationId) return OnDeviceProvenance.fromConversation(row);
+    // Every Home row asks during build; decode the cached list once per change, not once per row.
+    final prefs = SharedPreferencesUtil();
+    final revision = prefs.cachedConversationsRevision;
+    if (_cachedProvenance == null || revision != _cachedProvenanceRevision) {
+      final byId = <String, OnDeviceProvenance?>{};
+      for (final row in prefs.cachedConversations) {
+        byId.putIfAbsent(row.id, () => OnDeviceProvenance.fromConversation(row));
+      }
+      _cachedProvenance = byId;
+      // A read can migrate legacy rows, which is a write: key the cache by the revision after it.
+      _cachedProvenanceRevision = prefs.cachedConversationsRevision;
     }
-    return null;
+    return _cachedProvenance![conversationId];
   }
+
+  Object? _cachedProvenanceRevision;
+  Map<String, OnDeviceProvenance?>? _cachedProvenance;
 
   /// Called by the on-device pipeline when it finishes a conversation.
   void recordProvenance(String conversationId, OnDeviceProvenance provenance) {
@@ -200,8 +314,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   /// Called by the on-device runner around a batch.
-  void markRun({required bool running}) {
-    if (!running) _lastRunAt = _clock();
+  /// [completed] is false for a run cut short by heat: it must not start the "Every few hours"
+  /// interval, or the rest of the queue would wait hours after the phone cools.
+  void markRun({required bool running, bool completed = true}) {
+    if (!running && completed) _lastRunAt = _clock();
     if (_isTranscribing == running) return;
     _isTranscribing = running;
     notifyListeners();
@@ -209,9 +325,15 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   /// Puts the controller in a known state for widget tests and renders.
   @visibleForTesting
-  void debugActivate({OnDeviceSettings settings = const OnDeviceSettings(enabled: true), bool transcribing = false}) {
+  void debugActivate(
+      {OnDeviceSettings settings = const OnDeviceSettings(enabled: true),
+      bool transcribing = false,
+      bool storefront = true,
+      bool phoneFirst = false}) {
     _loading = Future.value();
-    _active = true;
+    _runnerOn = true;
+    _storefront = storefront;
+    _phoneFirst = phoneFirst;
     _settings = settings;
     _isTranscribing = transcribing;
     model.addListener(notifyListeners);
@@ -221,6 +343,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   @override
   void dispose() {
     _model?.removeListener(notifyListeners);
+    _model?.removeListener(_onModelChanged);
     super.dispose();
   }
 }

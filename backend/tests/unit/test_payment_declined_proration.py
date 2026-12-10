@@ -16,11 +16,11 @@ When an active paid subscriber changes plans via POST /v1/payments/upgrade-subsc
 import sys
 import time
 import types
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -90,11 +90,16 @@ def _install_stub_modules() -> None:
     db_mod = sys.modules["database"]
     db_mod.__path__ = [str(PAYMENT_SOURCE.parents[1] / "database")]
     db_mod.users = _shared_mock()
+    db_mod.apps = _shared_mock()
+    db_mod.notifications = _shared_mock()
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()
 
     redis_mod = sys.modules["database.redis_db"]
+    redis_mod.bounded_redis = nullcontext
+    redis_mod.claim_payment_recovery_notification = _shared_mock()
+    redis_mod.claim_trial_ending_notification = _shared_mock()
     redis_mod.set_credits_invalidation_signal = _shared_mock()
 
     locked_content_mod = sys.modules["database.locked_content"]
@@ -137,6 +142,12 @@ def _install_stub_modules() -> None:
     subscription_events_mod.record_subscription_event = _shared_mock()
     sys.modules["utils.observability.subscription_events"] = subscription_events_mod
 
+    # The webhook seam imports this sibling; preload it so the parent package
+    # is not executed against the incomplete fallback stub above.
+    renewal_observations_mod = types.ModuleType("utils.observability.renewal_observations")
+    renewal_observations_mod.observe_verified_event = AsyncMock()
+    sys.modules["utils.observability.renewal_observations"] = renewal_observations_mod
+
     stripe_utils_mod = sys.modules["utils.stripe"]
     stripe_utils_mod.base_url = "http://test/"
     stripe_utils_mod.create_subscription_checkout_session = _shared_mock()
@@ -150,6 +161,7 @@ def _install_stub_modules() -> None:
     apps_mod.paid_app = _shared_mock()
     apps_mod.set_user_app_sub_customer_id = _shared_mock()
 
+    sys.modules["utils.other"].__path__ = [str(PAYMENT_SOURCE.parents[1] / "utils" / "other")]
     endpoints_mod = sys.modules["utils.other.endpoints"]
     endpoints_mod.get_current_user_uid = lambda: "test-uid"
     endpoints_mod.get_current_user_uid_no_byok_validation = lambda: "test-uid"

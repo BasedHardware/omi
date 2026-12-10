@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
@@ -15,12 +13,9 @@ import 'package:omi/providers/base_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
-import 'package:omi/pages/onboarding/complete_screen.dart';
-import 'package:omi/pages/onboarding/wrapper.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
@@ -33,7 +28,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/render_shells.dart';
 
 typedef Reason = DeviceConnectFailureShownFailureReason;
 
@@ -59,14 +54,13 @@ Widget host(Widget child, {double scale = 1, TargetPlatform platform = TargetPla
   );
 }
 
-Widget survey() => Stack(children: [
-      Positioned.fill(child: Image.asset(Assets.images.onboardingBg1.path, fit: BoxFit.cover)),
-      OnboardingStepLayout(
-          reserveHeader: false,
-          onBack: () {},
-          progress: const OnboardingProgressDots(current: 2, total: 5),
-          child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true)),
-    ]);
+Widget survey() => OnboardingStepShell(
+      child: OnboardingStepLayout(
+        reserveHeader: false,
+        onBack: () {},
+        child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true),
+      ),
+    );
 
 class PairingProvider extends BaseProvider with MessageNotifierMixin implements OnboardingProvider {
   @override
@@ -100,6 +94,10 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {}
   @override
   void cancelActiveScan() {}
+  @override
+  bool get pairingBlockNeedsSettings => false;
+  @override
+  Future<bool> recheckPermissionBlock() async => false;
 }
 
 class PairingHomeProvider extends HomeProvider {
@@ -107,42 +105,14 @@ class PairingHomeProvider extends HomeProvider {
   Future<void> setupHasSpeakerProfile() async {}
 }
 
-Widget connect(OnboardingProvider pairing) => MultiProvider(providers: [
+Widget connect(OnboardingProvider pairing, {DeviceProvider? device}) => MultiProvider(providers: [
       ChangeNotifierProvider<OnboardingProvider>.value(value: pairing),
-      ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider()),
+      if (device == null)
+        ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider())
+      else
+        ChangeNotifierProvider<DeviceProvider>.value(value: device),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
     ], child: const ConnectDevicePage());
-
-Future<void> loadFonts() async {
-  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-  for (final family in manifest) {
-    final loader = FontLoader(family['family'] as String);
-    for (final font in family['fonts'] as List) {
-      loader.addFont(rootBundle.load(font['asset'] as String));
-    }
-    await loader.load();
-  }
-  for (final name in ['.SF UI Text', '.SF UI Display', '.SF Pro Text', 'SF Pro Display', 'CupertinoSystemText']) {
-    final loader = FontLoader(name)..addFont(sfProFont('SFPRODISPLAYREGULAR.OTF'));
-    await loader.load();
-  }
-  var dir = File(Platform.resolvedExecutable).parent;
-  Directory? fonts;
-  for (var i = 0; i < 8; i++) {
-    final candidate = Directory('${dir.path}/material_fonts');
-    if (File('${candidate.path}/Roboto-Regular.ttf').existsSync()) {
-      fonts = candidate;
-      break;
-    }
-    dir = dir.parent;
-  }
-  expect(fonts, isNotNull);
-  final loader = FontLoader('Roboto');
-  for (final weight in ['Regular', 'Medium', 'Bold']) {
-    loader.addFont(Future.value(ByteData.sublistView(File('${fonts!.path}/Roboto-$weight.ttf').readAsBytesSync())));
-  }
-  await loader.load();
-}
 
 void main() {
   setUp(() async {
@@ -233,26 +203,67 @@ void main() {
     }
   });
 
-  testWidgets('device-first step: Connect is the primary at the bottom inset, store and skip sit under it',
+  testWidgets('a Bluetooth permission block leads with Open Settings; Try Again and the guide stay under it',
       (tester) async {
     viewport(tester);
-    final l10n = AppLocalizationsEn();
-    await tester.pumpWidget(host(OnboardingCompleteScreen(onComplete: () {}, emit: (_) {}, setProperty: (_, __) {})));
-    expect(find.text(l10n.firstCaptureConnectTitle), findsOneWidget);
-    expect(find.text(l10n.firstCaptureConnect), findsOneWidget);
-    expect(find.text(l10n.firstCaptureNoDevice), findsOneWidget);
-    expect(find.text(l10n.firstCaptureSkip), findsOneWidget);
-    final connect = tester.getRect(find.byKey(const Key('first_capture_omi')));
-    final shop = tester.getRect(find.byKey(const Key('first_capture_shop')));
-    final skip = tester.getRect(find.byKey(const Key('onboarding_complete_start')));
-    expect(connect.bottom, lessThan(shop.top));
-    expect(shop.bottom, lessThan(skip.top));
-    expect(skip.bottom, closeTo(802, 1));
-    expect(tester.takeException(), isNull);
-    await tester
-        .pumpWidget(host(OnboardingCompleteScreen(onComplete: () {}, emit: (_) {}, setProperty: (_, __) {}), scale: 2));
-    expect(find.byKey(const Key('onboarding_complete_start')).hitTestable(), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      for (final reason in Reason.values) {
+        final events = <RegisteredEvent>[];
+        var settings = 0, retries = 0;
+        await tester.pumpWidget(host(
+            Center(
+                child: PairingFailureCard(
+                    key: ValueKey('$platform$reason'),
+                    reason: reason,
+                    onDismiss: () {},
+                    onGuide: () {},
+                    onRetry: () async => retries++,
+                    onOpenSettings: () async => settings++,
+                    emit: events.add)),
+            platform: platform));
+        // MaterialApp animates the theme (and its platform) between iterations.
+        await tester.pump(const Duration(milliseconds: 300));
+        final permission = reason == Reason.bluetoothPermissionDenied || reason == Reason.nearbyDevicesDenied;
+        final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
+        final retry = tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry')));
+        expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_guide'))).variant,
+            OmiButtonVariant.secondary);
+        if (!permission) {
+          // Other blocks keep their own recovery: Try Again stays the one primary.
+          expect(openSettings, findsNothing, reason: '$reason');
+          expect(retry.variant, OmiButtonVariant.primary);
+          continue;
+        }
+        expect(openSettings, findsOneWidget, reason: '$reason');
+        expect(find.descendant(of: openSettings, matching: find.text('Open Settings')), findsOneWidget);
+        expect(tester.widget<OmiButton>(openSettings).variant, OmiButtonVariant.primary);
+        expect(retry.variant, OmiButtonVariant.secondary);
+        expect(tester.getRect(openSettings).bottom,
+            lessThan(tester.getRect(find.byKey(const Key('pairing_failure_retry'))).top));
+        await tester.tap(openSettings);
+        await tester.pump();
+        expect(settings, 1);
+        expect(events.last.wireName, 'Device Pairing Settings Opened');
+        expect(events.last.properties, {
+          'failure_reason': reason.wireName,
+          'platform': platform == TargetPlatform.iOS ? 'ios' : 'android',
+        });
+        await tester.tap(find.byKey(const Key('pairing_failure_retry')));
+        expect(retries, 1);
+        expect(tester.takeException(), isNull);
+      }
+    }
+    // Without a Settings route (the OS can still ask), the card is unchanged: Try Again leads.
+    await tester.pumpWidget(host(Center(
+        child: PairingFailureCard(
+            reason: Reason.nearbyDevicesDenied,
+            onDismiss: () {},
+            onGuide: () {},
+            onRetry: () async {},
+            emit: (_) {}))));
+    expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
+    expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.primary);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('all twelve survey choices fit above Continue at 393x852; large text scrolls', (tester) async {
@@ -331,13 +342,11 @@ void main() {
         await tester.runAsync(() async {
           final image = tester.element(find.byKey(boundary)).renderObject! as RenderRepaintBoundary;
           final png = await (await image.toImage(pixelRatio: 3)).toByteData(format: ui.ImageByteFormat.png);
-          final ordinal = name == 'device-first'
-              ? 1
-              : name.startsWith('connect-')
-                  ? Reason.values.indexWhere((reason) => name == 'connect-${reason.wireName}') +
-                      (platform == TargetPlatform.iOS ? 2 : 12)
-                  : ['find-us', 'find-us-large', 'find-us-large-end'].indexOf(name) +
-                      (platform == TargetPlatform.iOS ? 9 : 19);
+          final ordinal = name.startsWith('connect-')
+              ? Reason.values.indexWhere((reason) => name == 'connect-${reason.wireName}') +
+                  (platform == TargetPlatform.iOS ? 2 : 12)
+              : ['find-us', 'find-us-large', 'find-us-large-end'].indexOf(name) +
+                  (platform == TargetPlatform.iOS ? 9 : 19);
           final filename = '${ordinal.toString().padLeft(3, '0')}-mobile-$tag-${name.replaceAll('_', '-')}.png';
           final file = File('../.agent-artifacts/ui-evidence/onb-polish/$filename');
           file.parent.createSync(recursive: true);
@@ -345,10 +354,6 @@ void main() {
         });
       }
 
-      if (platform == TargetPlatform.iOS) {
-        await render(
-            'device-first', OnboardingCompleteScreen(onComplete: () {}, emit: (_) {}, setProperty: (_, __) {}));
-      }
       for (final reason in Reason.values) {
         final pairing = PairingProvider()..pairingFailureReason = reason;
         await render('connect-${reason.wireName}', connect(pairing));

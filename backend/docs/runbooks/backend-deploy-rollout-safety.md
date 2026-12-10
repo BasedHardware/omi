@@ -56,6 +56,46 @@ python3 backend/scripts/deploy_status_report.py \
 
 The command fails if the expected revision is not both latest ready and serving 100% traffic.
 
+## Redis connection headroom during cutover
+
+`backend`, `backend-integration`, `backend-sync`, and `notifications-job`
+use the shared Redis connection code for request work, worker tasks and scheduled
+work. Use these ceilings when sizing revision overlap. A process opens sockets
+on demand and reuses them within each pool.
+
+| Pools that may connect to the same Redis server | One process | Each supervised sync worker |
+| --- | ---: | ---: |
+| Sync primary, shared with translation | 32 | 16 |
+| Async primary, including Pub/Sub subscriptions | 32 | 16 |
+| Sync timeout profiles (0.05, 0.1, 0.2, 0.25, 0.5, 1 and 2 seconds) | 7 × 4 | 7 × 2 |
+| Separate proactivity and privacy-write bindings, if configured | 2 × 4 | 2 × 2 |
+| Dedicated async pools for Vertex reservations, STT health and demand presence | 3 × 4 | 3 × 2 |
+| Conservative ceiling | 112 | 56 |
+
+The API and integration services each have one application process per instance.
+Sync has one process by default or two with the supervised worker option, so
+its ceiling is 112 per instance either way. The notifications job has one
+process per task and uses a subset of the same pools. Budget up to 112 per
+simultaneous task. Other Redis consumers and the old revision's live sockets
+contribute to the server total. An old revision without this fix can exceed
+the table's limits.
+
+1. Record the provider's peak connected-client count at normal peak traffic
+   and the server's effective `maxclients`. Use the observed baseline, expected
+   new instances/tasks and shared consumers when planning overlap.
+2. On the normal release train, capture the provider peak during the four-service
+   cutover with the canary at 10% or more and the previous revision still serving.
+   Record the old/new revision traffic, job execution and the peak
+   `connected_clients / maxclients` ratio. Require that ratio to be at most 70%.
+3. At the end of the cutover, check the cutover hour in Error Reporting for
+   group `CJrCpNiQ-bKMhQE`. Require zero events and confirm the fixed revision
+   served at 100% through the full cutover without an event from the group.
+
+Short connection-refusal bursts get jittered retries during connection setup.
+Persistent refusals surface through the caller's existing failure handling. If
+the cutover fails the headroom or error check, leave traffic on the previous
+revision and use the normal rollback procedure.
+
 ## Development post-deploy acceptance
 
 After a successful Auto Deploy Backend to Development run, Verify Development
@@ -87,18 +127,59 @@ kubectl -n prod-omi-backend get secret prod-omi-backend-secrets -o json \
 
 This checks only key names. It must not decode, log, or store secret values.
 
-## Check live Cloud Run env drift against the manifest
+## Check serving runtime env drift against the manifest
 
-`google-github-actions/deploy-cloudrun@v3` merges `env_vars` and `secrets` onto existing Cloud Run services rather than replacing the full environment map. To list live environment variable keys on each Cloud Run service (`backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`) that are absent from `backend/deploy/runtime_env.yaml`, run the read-only operator drift check:
+`google-github-actions/deploy-cloudrun@v3` merges `env_vars` and `secrets` onto existing Cloud Run services rather than replacing the full environment map, and traffic is pinned per revision, so a later `services update` creates a 0%-traffic revision. The read-only drift check therefore reads what is **serving**: the Cloud Run revisions in `status.traffic` (never `spec.template`) and, with `--gke`, the GKE ReplicaSets that hold ready pods for `backend-listen`, `pusher` and `batch-pipeline-worker`. It compares each serving env with `backend/deploy/runtime_env.yaml` (or the exact `--rendered-state`) and the chart values, by key name and by a truncated SHA-256 of each value or secret reference:
 
 ```bash
 source ~/.local/bin/gcp-agent-env.sh ro-prod
 python3 backend/scripts/check_cloud_run_env_drift.py --env prod --project based-hardware
+# GKE too: copy your kubeconfig and name the context explicitly
+KUBECONFIG=<copied kubeconfig> python3 backend/scripts/check_cloud_run_env_drift.py --env prod \
+  --gke --kube-context gke_based-hardware_us-central1_prod-omi-gke --format json
 ```
 
 Interpretation:
 
-- Output contains **key names only**; literal values and Secret Manager payloads are never read, stored, or printed.
-- `Allowlisted live-managed keys` (`LIVE_MANAGED_ENV_ALLOWLIST` in `backend/scripts/check_cloud_run_env_drift.py`) covers keys intentionally managed outside `runtime_env.yaml`: per-revision provenance (`OMI_BACKEND_RELEASE_SHA`) and live-managed canary UID allowlists (`BATCH_PIPELINE_UID_ALLOWLIST`, `FIRST_SUMMARY_UID_ALLOWLIST`, `SYNC_BACKFILL_ORDER_UID_ALLOWLIST`, `FAIR_USE_EXEMPT_UIDS`, `DREAM_AGENT_FULL_CONTEXT_UIDS`). Any feature flag whose allowlist is live-managed must fail safe (deny all at `*_PERCENT=0` when the allowlist key is absent) so a service recreate cannot widen rollout.
+- Output contains key names, counts and value hashes only; literal values and Secret Manager payloads are never printed. Hashes of sensitive-looking keys (UIDs, allowlists, secrets, tokens) print as `redacted`.
+- `Template = serving: no` means `spec.template` (or the Deployment template) differs from what serves traffic. Never conclude a deploy reset or restored a value from the template (10-18 23:50Z).
+- `Value mismatches` are keys whose serving value hash differs from the manifest: operator-owned values set out of band, or a deploy that did not apply. `Missing live` are manifest keys absent from the serving env. Keys bound at deploy time (`env_var`) are compared by name only unless `--rendered-state` is passed.
+- `Allowlisted live-managed keys` (`LIVE_MANAGED_ENV_ALLOWLIST` in `backend/scripts/check_cloud_run_env_drift.py`) covers keys intentionally managed outside `runtime_env.yaml`: per-revision provenance (`OMI_BACKEND_RELEASE_SHA`) and live-managed canary UID allowlists (`BATCH_PIPELINE_UID_ALLOWLIST`, `SYNC_BACKFILL_ORDER_UID_ALLOWLIST`, `FAIR_USE_EXEMPT_UIDS`, `DREAM_AGENT_FULL_CONTEXT_UIDS`). Any feature flag whose allowlist is live-managed must fail safe (deny all at `*_PERCENT=0` when the allowlist key is absent) so a service recreate cannot widen rollout.
 - `Unallowlisted live keys missing from manifest` lists keys surviving on the live service only because Cloud Run deploys merge env vars. Promote active runtime config into `backend/deploy/runtime_env/{_base,dev.overlay,prod.overlay}.yaml` (and regenerate `backend/deploy/runtime_env.yaml` with `python3 backend/deploy/compose_runtime_env.py`), or retire dead keys via `forbidden_env` / `--remove-env-vars`.
-- `.github/actions/deploy-backend-stack/action.yml` runs `check_cloud_run_env_drift.py` as a non-blocking report step after post-deploy runtime env validation and appends the table to `$GITHUB_STEP_SUMMARY`. Pass `--strict` when running as an enforcing gate.
+- GKE expected env comes from `helm template` when `helm` is on PATH (`--gke-render auto`, the default), else from the chart values `env` list; `batch-pipeline-worker` builds its env in the template, so values mode reports it as `INVENTORY`.
+- `.github/actions/deploy-backend-stack/action.yml` runs `check_cloud_run_env_drift.py` as a non-blocking report step after post-deploy runtime env validation and appends the table to `$GITHUB_STEP_SUMMARY`; that step runs before the traffic shift, so it reports the pre-promotion serving revisions. Pass `--strict` when running as an enforcing gate after a train: exit 1 on drift, 2 on fetch or render errors.
+## Listen private-overlay evidence source boundary
+
+The existing listen Helm workflow has an `evidence` mode for a single protected
+Release-owned request; it is not a deployment preview followed by apply. Its
+trusted helper comes from `github.workflow_sha`, while the chart checkout is the
+exact request candidate. All deployment, rollback, ConfigMap/backend-secrets,
+Firestore, NEG, listen-edge and downstream exporter work is excluded, including
+failure/cancellation/always paths. A new unclassified step fails the contract
+test. Normal dry-run and upgrade share one canonical argv builder.
+
+Only the sanitized receipt is uploaded. Raw rendered YAML, hooks, private
+values, per-value hashes and captured command errors stay private and are never
+logged or published. Coverage includes every rendered document, all containers,
+the full live/desired environment-key union, envFrom and complete Deployment/HPA
+effects. Unsupported or partial coverage refuses. Required listen enforcement
+remains true; this does not change pusher compression or any drift disposition.
+
+The request expires within 15 minutes and binds candidate/control/chart/values,
+tool/helper identities, immutable image, public dispatch inputs, canonical argv,
+target, secret metadata version and one whole-overlay hash. The external Release
+consumer independently verifies GitHub run/attempt, actor, protected-prod
+approval/job outcome, artifact digest, coverage and fresh live identities. A
+local file or successful job alone is insufficient. No rerun is accepted.
+
+Source implementation is not operational admission: both repositories still
+require independent scoped review, exact-head checks and canonical publication.
+The 19:10Z ruling `01a1e09e` permits the same Release wrapper to serialize
+final validation, irreversible ledger consumption and one dispatch attempt.
+Read-only `wait-lock` and caller flags remain insufficient. The separately
+reviewed tools implementation and exact-head private consumer CI must be
+admitted before operational use. No evidence request or dispatch is authorized
+by this source work. Release retains all holds, drift decisions,
+freeze and deployment/rollback authority; enabled qualification and independent
+Verify on both surfaces remain required. Reverting tooling must keep opaque
+acceptance removed and incomplete evidence fail-closed.

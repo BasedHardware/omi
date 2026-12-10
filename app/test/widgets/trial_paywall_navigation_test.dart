@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -19,11 +20,25 @@ const _offer = PaywallOffer(
 );
 
 class _Usage extends UsageProvider {
+  @override
+  UserSubscriptionResponse get subscription => UserSubscriptionResponse(
+        trialEligible: true,
+        subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+        transcriptionSecondsUsed: 0,
+        transcriptionSecondsLimit: 18000,
+        wordsTranscribedUsed: 0,
+        wordsTranscribedLimit: 0,
+        insightsGainedUsed: 0,
+        insightsGainedLimit: 0,
+        showSubscriptionUi: true,
+      );
+
   int restores = 0;
 
   @override
-  Future<void> fetchSubscription() async {
+  Future<RestoreOutcome> restorePurchases() async {
     restores++;
+    return RestoreOutcome.failed;
   }
 }
 
@@ -72,6 +87,41 @@ Future<(_Usage, _Pops)> _pump(WidgetTester tester,
 }
 
 void main() {
+  testWidgets('Close and Restore stay usable in the safe area after scrolling to the plans', (tester) async {
+    tester.view.physicalSize = const Size(402, 874) * 3;
+    tester.view.devicePixelRatio = 3;
+    tester.view.padding = const FakeViewPadding(top: 62 * 3, bottom: 34 * 3);
+    addTearDown(tester.view.reset);
+    final (usage, pops) = await _pump(tester, checkout: () async => PaywallCheckoutOutcome.cancelled);
+    final close = find.byKey(const Key('trial_paywall_close'));
+    final restore = find.byKey(const Key('trial_paywall_restore'));
+    final closeBefore = tester.getRect(close);
+    final restoreBefore = tester.getRect(restore);
+    expect(closeBefore.top, 70, reason: 'keep the original 8pt inset below the safe area');
+    final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
+    await tester.scrollUntilVisible(find.byKey(const Key('trial_paywall_monthly')), 200, scrollable: vertical.first);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(close), closeBefore);
+    expect(tester.getRect(restore), restoreBefore);
+    for (final control in [close, restore]) {
+      final rect = tester.getRect(control);
+      expect(rect.top, greaterThanOrEqualTo(62));
+      expect(rect.width, greaterThanOrEqualTo(44));
+      expect(rect.height, greaterThanOrEqualTo(44));
+    }
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(usage.restores, 1);
+    expect(find.text("Couldn't check your plan."), findsOneWidget);
+    expect(find.byType(TrialPaywallPage), findsOneWidget);
+    expect(pops.results, isEmpty, reason: 'a failed restore must keep the paywall open');
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.byType(TrialPaywallPage), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+    expect(pops.results.where((r) => r == 'paywall'), hasLength(1));
+  });
+
   testWidgets('Restore and dismiss are ignored while a checkout is in flight', (tester) async {
     final pending = Completer<PaywallCheckoutOutcome>();
     final (usage, pops) = await _pump(tester, checkout: () => pending.future);

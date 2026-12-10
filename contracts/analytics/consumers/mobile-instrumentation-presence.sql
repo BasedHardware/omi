@@ -143,6 +143,13 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Pendant Voice Question Dropped',
     'Paywall Variant Shown',
     'Paywall Variant Fallback',
+    'Paywall Monthly Fallback Shown',
+    'Paywall Monthly Fallback Accepted',
+    'Paywall Monthly Fallback Dismissed',
+    'Paywall Proof Shown',
+    'Superwall Paywall Shown',
+    'Superwall Paywall Action',
+    'Superwall Paywall Fallback',
     'Onboarding Webview Shown',
     'Onboarding Webview Completed',
     'Onboarding Webview Fallback'

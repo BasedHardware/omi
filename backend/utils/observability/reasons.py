@@ -20,9 +20,15 @@ and the batch-pipeline constants modules.
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
-from prometheus_client import Counter
+from database.reason_labels import (
+    OMI_REASON_TOTAL as OMI_REASON_TOTAL,
+    REASON_UNKNOWN_TOTAL as REASON_UNKNOWN_TOTAL,
+    ReasonFamily as ReasonFamily,
+    reason_label as _reason_label,
+)
 
 REASON_VALUE_MAX_LENGTH = 40
 
@@ -38,58 +44,178 @@ class ServerBatchSuppressionReason(StrEnum):
     MULTI_CHANNEL = 'multi_channel'
     PHONE_CALL = 'phone_call'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PUSHER_UNAVAILABLE = 'pusher_unavailable'
     CAPTURE_NOT_OWNED = 'capture_not_owned'
     PLATFORM_UNSELECTED = 'platform_unselected'
     NOT_ENABLED = 'not_enabled'
 
 
-class ReasonFamily(StrEnum):
-    LIVE_STT = 'live_stt'
-    WORKER_VALIDATION = 'worker_validation'
-    RECOVERY_FAILURE = 'recovery_failure'
-    STALE_RECOVERY = 'stale_recovery'
-    WORK_OUTCOME = 'work_outcome'
-    QUARANTINE = 'quarantine'
-    FALLBACK = 'fallback'
-    RETRY = 'retry'
-    CONSUMER = 'consumer'
-    PROVIDER_STT = 'provider_stt'
-    RAMP = 'ramp'
-    LEGACY_DARK = 'legacy_dark'
-    PARITY = 'parity'
-    STAGING_FENCE = 'staging_fence'
-    HELD_CONTENT = 'held_content'
-    SPEAKER_EVIDENCE = 'speaker_evidence'
-    NOTES_AGENT_FORCE = 'notes_agent_force'
-    NOTES_AGENT_TRANSPORT = 'notes_agent_transport'
-    SYNC_DISPATCH = 'sync_dispatch'
-    SYNC_CAPTURE_TIME = 'sync_capture_time'
-    SYNC_PROCESSING_HOLD = 'sync_processing_hold'
-    ADMISSION_HOLD = 'admission_hold'
-    LISTEN_SESSION_TRANSCRIPT = 'listen_session_transcript'
-    RECORD_PARTIAL_RERUN = 'record_partial_rerun'
-    VENDOR_ROUTE = 'vendor_route'
-    DELIVERY = 'delivery'
-    BATCH_FINAL_PASS = 'batch_final_pass'
-    RECURRING_VOICE = 'recurring_voice'
+class MemoryL1Reason(StrEnum):
+    NOISE = 'noise'
+    SHORT_OWNER_SPEECH = 'short_owner_speech'
+    UNKNOWN = 'unknown'
 
 
-REASON_UNKNOWN_TOTAL = Counter(
-    'omi_reason_unknown_total',
-    'Values presented to a closed reason enum that were not members, by reason family',
-    ['family'],
-)
-OMI_REASON_TOTAL = Counter(
-    'omi_reason_total',
-    'Values presented to a closed reason enum (denominator for omi:reason_unknown_ratio:rate30m), by reason family',
-    ['family'],
-)
+class NotesQualityRepairReason(StrEnum):
+    UNKNOWN = 'unknown'
+    CAPTURE_AVAILABILITY = 'capture_availability'
+    EMPTY_HEADING = 'empty_heading'
 
 
-for _family in ReasonFamily:  # pre-initialise children so rate() sees them from the first scrape
-    REASON_UNKNOWN_TOTAL.labels(family=_family.value)
-    OMI_REASON_TOTAL.labels(family=_family.value)
+class OwnerRecognitionProofReason(StrEnum):
+    """Original-unit proof refusals; never identifiers or exception text."""
+
+    UNKNOWN = 'unknown'
+    NO_JOB = 'no_job'
+    NO_RESULT = 'no_result'
+    JOB_OWNER_MISMATCH = 'job_owner_mismatch'
+    JOB_UNIT_MISMATCH = 'job_unit_mismatch'
+    BINDING_OWNER_MISMATCH = 'binding_owner_mismatch'
+    RECEIPT_MISSING = 'receipt_missing'
+    ARTIFACT_ROW_MISSING = 'artifact_row_missing'
+    ARTIFACT_CLEANED = 'artifact_cleaned'
+    ARTIFACT_KIND_MISMATCH = 'artifact_kind_mismatch'
+    ARTIFACT_OWNER_MISMATCH = 'artifact_owner_mismatch'
+    ARTIFACT_UNIT_MISMATCH = 'artifact_unit_mismatch'
+    GENERATION_MISMATCH = 'generation_mismatch'
+    ERASURE = 'erasure'
+    URI_MISMATCH = 'uri_mismatch'
+    SKIPPED_EXPIRED = 'skipped_expired'
+    SKIPPED_MERGED = 'skipped_merged'
+    SKIPPED_SHARED_UNIT = 'skipped_shared_unit'
+    PROJECTION_SEGMENT_MISSING = 'projection_segment_missing'
+    PROJECTION_TEXT_MISMATCH = 'projection_text_mismatch'
+    PROJECTION_POINT_WORDS = 'projection_point_words'
+    PROJECTION_UNASSIGNED_WORDS = 'projection_unassigned_words'
+    UNIT_PCM_FORMAT = 'unit_pcm_format'
+    UNIT_DURATION = 'unit_duration'
+    ENDPOINT_UNCONFIGURED = 'endpoint_unconfigured'
+    PRIVATE_CLOUD_DISABLED = 'private_cloud_disabled'
+    INVENTORY_PAIR_MISMATCH = 'inventory_pair_mismatch'
+    INVENTORY_COUNT_MISMATCH = 'inventory_count_mismatch'
+    DECODED_COVERAGE_HOLE = 'decoded_coverage_hole'
+    DECODED_OVERLAP = 'decoded_overlap'
+    DECODED_DURATION_MISMATCH = 'decoded_duration_mismatch'
+    MANIFEST_UNVALIDATED = 'manifest_unvalidated'
+    NO_PROVEN_WINDOW = 'no_proven_window'
+    UNCOVERED_WINDOW = 'uncovered_window'
+    GLOBAL_MANIFEST_AMBIGUITY = 'global_manifest_ambiguity'
+    STALE_GENERATION = 'stale_generation'
+    READ_BUDGET = 'read_budget'
+    OTHER = 'other'
+
+
+class OwnerRecognitionFinalPassOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    DISABLED = 'disabled'
+    INELIGIBLE = 'ineligible'
+    ADMITTED = 'admitted'
+    DEPENDENCY_UNAVAILABLE = 'dependency_unavailable'
+
+
+class OwnerRecognitionBatchEmbeddingOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ATTEMPTED = 'attempted'
+    SUCCESSFUL = 'successful'
+    CACHED = 'cached'
+
+
+class RecordSealRepairRunOutcome(StrEnum):
+    """Terminal coordinator outcome, independent of individual row proof refusals."""
+
+    UNKNOWN = 'unknown'
+    COMPLETE = 'complete'
+    INCOMPLETE = 'incomplete'
+
+
+class RecordSealRepairRunStage(StrEnum):
+    """Primary unfinished repair phase; overall also identifies a completed run."""
+
+    UNKNOWN = 'unknown'
+    PREPASS = 'prepass'
+    SETUP = 'setup'
+    DISCOVERY = 'discovery'
+    ROWS = 'rows'
+    CHECKPOINT = 'checkpoint'
+    OVERALL = 'overall'
+
+
+class PusherPcmStage(StrEnum):
+    UNKNOWN = 'unknown'
+    LIVE = 'live'
+    TAIL = 'tail'
+
+
+class RawPackExclusionReason(StrEnum):
+    UNKNOWN = 'unknown'
+    ARRIVAL_CLOCK = 'arrival_clock'
+    DISABLED = 'disabled'
+    BOUNDS = 'bounds'
+    CHANNELS = 'channels'
+    CODEC = 'codec'
+    LAYOUT = 'layout'
+    MISSING_MANIFEST = 'missing_manifest'
+    AMBIGUOUS_MANIFEST = 'ambiguous_manifest'
+    INVALID = 'invalid'
+
+
+class PusherPcmErrorReason(StrEnum):
+    UNKNOWN = 'unknown'
+    ACQUIRE = 'acquire'
+    RELEASE = 'release'
+    LATE_STORAGE = 'late_storage'
+
+
+class AppReviewConfigReason(StrEnum):
+    UNKNOWN = 'unknown'
+    CREDENTIALS_UNAVAILABLE = 'credentials_unavailable'
+    STORE_API_ERROR = 'store_api_error'
+    RECONCILIATION_REPAIR = 'reconciliation_repair'
+    LIVE_HIDE_CLEARED = 'live_hide_cleared'
+    SUBMISSION_TOKEN_UNAVAILABLE = 'submission_token_unavailable'
+    SUBMISSION_TOKEN_REJECTED = 'submission_token_rejected'
+
+
+class AppReviewConfigOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    OK = 'ok'
+    PARTIAL = 'partial'
+    ERROR = 'error'
+
+
+class RecordGapFillOutcome(StrEnum):
+    """One closed-record gap-fill attempt (``utils.batch_pipeline.record_gap_fill``)."""
+
+    UNKNOWN = 'unknown'
+    WRITTEN = 'written'
+    SKIPPED_GATE = 'skipped_gate'
+    SKIPPED_RECENT = 'skipped_recent'
+    SKIPPED_MARKER = 'skipped_marker'
+    SKIPPED_NO_PENDING = 'skipped_no_pending'
+    SKIPPED_RETAINED = 'skipped_retained'
+    SKIPPED_NO_GAP = 'skipped_no_gap'
+    SKIPPED_NO_AUDIO = 'skipped_no_audio'
+    SKIPPED_NOT_CONTIGUOUS = 'skipped_not_contiguous'
+    SKIPPED_COLLISION = 'skipped_collision'
+    SKIPPED_BUSY = 'skipped_busy'
+    RACED = 'raced'
+    FAILED = 'failed'
+
+
+class RecordRetainedAckOutcome(StrEnum):
+    """One option A byte-exact retained-copy proof (``utils.batch_pipeline.record_retained_ack``)."""
+
+    UNKNOWN = 'unknown'
+    ACKED = 'acked'
+    SKIPPED_FILL = 'skipped_fill'
+    SKIPPED_UNCOVERED = 'skipped_uncovered'
+    SKIPPED_LOSSY_SOURCE = 'skipped_lossy_source'
+    SKIPPED_BYTES_DIFFER = 'skipped_bytes_differ'
+    SKIPPED_OUTSIDE_RECORD = 'skipped_outside_record'
+    SKIPPED_BOUNDS = 'skipped_bounds'
+    SKIPPED_PRIVACY = 'skipped_privacy'
+    FAILED = 'failed'
 
 
 class DeliveryOutcome(StrEnum):
@@ -100,15 +226,79 @@ class DeliveryOutcome(StrEnum):
     FAILED = 'failed'
 
 
+class CaptureEndOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    STORED = 'stored'
+    DUPLICATE = 'duplicate'
+    STALE = 'stale'
+    UNBOUND = 'unbound'
+    DISABLED = 'disabled'
+    INVALID = 'invalid'
+
+
+class CaptureEndTypeReason(StrEnum):
+    UNKNOWN = 'unknown'
+    USER_INITIATED = 'user_initiated'
+    SILENCE_BACKSTOP = 'silence_backstop'
+
+
+class CaptureEndProofOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    PROVEN = 'proven'
+    ABSENT = 'absent'
+    PENDING = 'pending'
+    CONTENT_BEHIND = 'content_behind'
+    NO_SPEECH_CLOCK = 'no_speech_clock'
+    RESUMED = 'resumed'
+    CLOCK_UNKNOWN = 'clock_unknown'
+    SEALED = 'sealed'
+    SEALED_HELD = 'sealed_held'
+
+
+class UploadTraceGateReason(StrEnum):
+    UNKNOWN = 'unknown'
+    NONE = 'none'
+    RATE_LIMITED = 'rate_limited'
+    AUTO_UPLOAD_OFF = 'auto_upload_off'
+    BACKGROUND = 'background'
+    RETRIES_EXHAUSTED = 'retries_exhausted'
+    IN_FLIGHT = 'in_flight'
+    OFFLINE = 'offline'
+    SERVER_HOLD = 'server_hold'
+    OTHER = 'other'
+
+
 class SyncProcessingHoldOutcome(StrEnum):
     UNKNOWN = 'unknown'
     QUIET_WAIT = 'quiet_wait'
     WATERMARK_WAIT = 'watermark_wait'
     READY = 'ready'
+    END_PROOF = 'end_proof'
     MAX_HOLD = 'max_hold'
     UNCHANGED = 'unchanged'
     IMMATERIAL = 'immaterial'
     LATE_CAP = 'late_cap'
+
+
+class FutureCaptureRecoveryOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ANCHORED = 'anchored'
+    ANCHOR_PENDING = 'anchor_pending'
+    IDENTITY_REQUIRED = 'identity_required'
+    ANCHOR_ERROR = 'anchor_error'
+    REFUSED = 'refused'
+
+
+class FutureCaptureRequestOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    PREFLIGHT_REFUSED = 'preflight_refused'
+    IDENTITY_REQUIRED = 'identity_required'
+    ROUTE_DECLINED = 'route_declined'
+    PRIOR_CUSTODY = 'prior_custody'
+    DECODE_MEMO_HIT = 'decode_memo_hit'
+    DECODE_FAILED = 'decode_failed'
+    PRE_OFFSET_ERROR = 'pre_offset_error'
+    REACHED_OFFSETS = 'reached_offsets'
 
 
 class ListenSessionTranscriptOutcome(StrEnum):
@@ -127,6 +317,22 @@ class PersonVoiceQualityReason(StrEnum):
     INCOMPATIBLE_PERSON_VOICEPRINT = 'incompatible_person_voiceprint'
 
 
+class RecordingRotationOutcome(StrEnum):
+    """Disposition of one listen v3 recording rotation step."""
+
+    UNKNOWN = 'unknown'
+    ROTATED = 'rotated'
+    SAME_ROW = 'same_row'
+    CREATE_FAILED = 'create_failed'
+    SEAL_FAILED = 'seal_failed'
+    SEAL_RETRY = 'seal_retry'
+    HANDED_OFF = 'handed_off'
+    OTHER_OWNER = 'other_owner'
+    POINTER_FAILED = 'pointer_failed'
+    SKIPPED_PRODUCER = 'skipped_producer'
+    SUCCESSOR_KEPT = 'successor_kept'
+
+
 class StaleRecoveryOutcome(StrEnum):
     """Disposition of one reconnect stale-row finalization attempt."""
 
@@ -137,6 +343,35 @@ class StaleRecoveryOutcome(StrEnum):
     OVERSIZED_CLOSE_ATTEMPTED = 'oversized_close_attempted'
     CURRENT_SESSION = 'current_session'
     CANCELLED = 'cancelled'
+
+
+class DueMarkerSweepOutcome(StrEnum):
+    """Result of re-marking one finalization job that had no due marker."""
+
+    UNKNOWN = 'unknown'
+    REMARKED = 'remarked'
+    SKIPPED = 'skipped'
+    ERROR = 'error'
+
+
+class SummaryRepairDiscoveryOutcome(StrEnum):
+    """Bounded counts for a summary repair discovery phase."""
+
+    UNKNOWN = 'unknown'
+    QUERIES = 'queries'
+    QUERY_ERROR = 'query_error'
+    FETCHED = 'fetched'
+    EXAMINED = 'examined'
+    UNEXAMINED = 'unexamined'
+    ROW_REFUSED = 'row_refused'
+    INVALID_PATH = 'invalid_path'
+    ACCOUNT_DELETION_BLOCKED = 'account_deletion_blocked'
+    EXPIRED = 'expired'
+    OWNER_DEFERRED = 'owner_deferred'
+    ATTEMPTED = 'attempted'
+    ADMITTED = 'admitted'
+    NOT_ADMITTED = 'not_admitted'
+    REDRIVE_ERROR = 'redrive_error'
 
 
 class RetryReason(StrEnum):
@@ -161,6 +396,8 @@ class ConsumerReason(StrEnum):
     STALE_TOKEN = 'stale_token'
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
+    V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
 
 
 class RampReason(StrEnum):
@@ -245,6 +482,43 @@ class SyncCaptureTimeReason(StrEnum):
     REJECTED_MALFORMED = 'rejected_malformed'
 
 
+class ContainedDonorShadowOutcome(StrEnum):
+    """`omi_sync_bridge_contained_donor_shadow_total{outcome}` for a processed sync donor.
+
+    Owner: `utils/sync/bridge.py::_shadow_contained_donor`. The shadow count gates
+    the shadow-to-on ramp, so the label is a closed enum rather than free text.
+    `error` is a bounded read/compare failure: the shadow path still refuses.
+    """
+
+    UNKNOWN = 'unknown'
+    WOULD_ABSORB = 'would_absorb'
+    PARTIAL_OVERLAP = 'partial_overlap'
+    OPEN_TARGET = 'open_target'
+    NO_OVERLAP = 'no_overlap'
+    NO_SEGMENT_SPAN = 'no_segment_span'
+    UNPLACED_DONOR = 'unplaced_donor'
+    DONOR_INELIGIBLE = 'donor_ineligible'
+    ERROR = 'error'
+
+
+class SyncBridgeTerminalOutcome(StrEnum):
+    """`omi_sync_bridge_terminal_total{outcome}`: a lineage entry the bridge settled as terminal.
+
+    Owner: `utils/sync/bridge.py::_record_bridge_source_terminal`. Every member is
+    a donor that can never redirect at its survivor: the bridge leaves both rows
+    untouched and stops replaying it instead of raising. `missing` and
+    `not_tombstone` are the raw row defects; the rest come from
+    `_bridge_source_defect` when chain repair is on.
+    """
+
+    UNKNOWN = 'unknown'
+    MISSING = 'missing'
+    NOT_TOMBSTONE = 'not_tombstone'
+    REDIRECT_ELSEWHERE = 'redirect_elsewhere'
+    CHAIN = 'chain'
+    CHAIN_BROKEN = 'chain_broken'
+
+
 class BatchIntakeOutcome(StrEnum):
     """`omi_batch_intake_outcome_total{outcome}`: where one v2 sync upload's batch routing landed.
 
@@ -266,7 +540,7 @@ class AdmissionHoldReason(StrEnum):
     """Closed reasons a compute-admission lease was held at defer time.
 
     Owner: `utils/batch_pipeline/admission.py`. The literals are that module's
-    fair-use/ceiling/reservation/privacy holds; the spend-gate members mirror
+    fair-use/ceiling/reservation/privacy/intake-missing holds; the spend-gate members mirror
     the refusal subset of `utils.observability.stt_cap_dispatch.DispatchReason`.
     Anything else folds to `unknown` by `reason_label`, never free text.
     """
@@ -281,6 +555,8 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
+    INTAKE_MISSING = 'intake_missing'
 
 
 class WorkOutcome(StrEnum):
@@ -297,9 +573,18 @@ class BatchFinalPassOutcome(StrEnum):
 
     UNKNOWN = 'unknown'
     SKIPPED_BUDGET = 'skipped_budget'
+    SKIPPED_EXPIRED = 'skipped_expired'
+    SKIPPED_MERGED = 'skipped_merged'
+    SHARED_UNIT = 'skipped_shared_unit'
+    REQUEUE = 'failed_requeue'
+    SLOT_EXHAUSTED = 'skipped_slot_exhausted'
+    RETRY_EXHAUSTED = 'skipped_retry_exhausted'
+    FAILED_DEPENDENCY = 'failed_dependency'
+    SKIPPED_NO_CHANGES = 'skipped_no_changes'
     TOO_LONG = 'failed_too_long'
     READ_BUDGET = 'failed_read_budget'
     INCOMPLETE_COVERAGE = 'failed_incomplete_coverage'
+    PARTIAL_COVERAGE = 'partial_coverage'
     BATCH_AUDIO = 'failed_batch_audio'
     INCOMPATIBLE_SPACE = 'failed_incompatible_space'
     REVOKED = 'failed_revoked'
@@ -331,6 +616,30 @@ class CaptureCoverageOutcome(StrEnum):
     UNCOVERED = 'uncovered'
     SKIPPED = 'skipped'
     WOULD_SKIP = 'would_skip'
+
+
+class MonthlyUsageShadowOutcome(StrEnum):
+    """Closed outcomes for the monthly usage snapshot comparison."""
+
+    UNKNOWN = 'unknown'
+    MATCH = 'match'
+    MISMATCH = 'mismatch'
+    RACE = 'race'
+    SKIPPED = 'skipped'
+    ERROR = 'error'
+
+
+class SyncPlaybackAudioFilesOutcome(StrEnum):
+    """``omi_sync_playback_audio_files_total{outcome}``: one per batch sync upload projecting its chunks."""
+
+    UNKNOWN = 'unknown'
+    APPLIED = 'applied'
+    UNCHANGED = 'unchanged'
+    DEFERRED = 'deferred'
+    HELD = 'held'
+    GONE = 'gone'
+    NO_CHUNKS = 'no_chunks'
+    ERROR = 'error'
 
 
 class ShadowParityOutcome(StrEnum):
@@ -529,6 +838,16 @@ class LocalPreviewOutcome(StrEnum):
     POLICY_ERROR = 'policy_error'
 
 
+class PreviewCustodyFallbackReason(StrEnum):
+    """Why a local-preview custody promotion opened a live transport instead (routers/listen/preview_custody.py)."""
+
+    UNKNOWN = 'unknown'
+    NONE = 'none'
+    POLICY = 'policy'
+    ARCHIVE = 'archive'
+    CLAIM = 'claim'
+
+
 class ServiceWindowOutcome(StrEnum):
     """Disposition of one admitted service-VIP window POST (`utils/stt/window_replicas.py`)."""
 
@@ -594,10 +913,31 @@ class RecoveryFailureReason(StrEnum):
     ABANDONED_RUNNING = 'abandoned_running'
 
 
+class FlexFirstOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ATTEMPT = 'attempt'
+    FLEX = 'flex'
+    UNCONFIRMED_TIER = 'unconfirmed_tier'
+    STOPPED_AFTER_ERROR = 'stopped_after_error'
+    FALLBACK_STANDARD = 'fallback_standard'
+
+
+class ConvStructureFlexFallbackReason(StrEnum):
+    """Why a request fell back from Flex to Standard."""
+
+    UNKNOWN = 'unknown'
+    TIMEOUT = 'timeout'
+    HTTP_429 = 'http_429'
+    OTHER = 'other'
+
+
 class FallbackReason(StrEnum):
     """Every reason `record_fallback` may emit (superset of LiveSttReason)."""
 
     UNKNOWN = 'unknown'
+    INPUT_MISSING = 'input_missing'
+    RETAINED_DIGEST_CHANGED = 'retained_digest_changed'
+    REVISION_CHANGED = 'revision_changed'
     INITIALIZATION_FAILED = 'initialization_failed'
     CONNECTION_LOST = 'connection_lost'
     SEND_FAILED = 'send_failed'
@@ -661,6 +1001,7 @@ class FallbackReason(StrEnum):
     AUTHORIZATION_UNAVAILABLE = 'authorization_unavailable'
     UNMIGRATED_PRINCIPAL = 'unmigrated_principal'
     DOCUMENT_SIZE_LIMIT = 'document_size_limit'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
     KEPT_OVER_80PCT = 'kept_over_80pct'
     NONE = 'none'
     DEFERRALS_EXHAUSTED = 'deferrals_exhausted'
@@ -672,6 +1013,10 @@ class FallbackReason(StrEnum):
     ACQUIRE_UNSETTLED = 'acquire_unsettled'
     MARKER_TIMEOUT = 'marker_timeout'
     PREAMBLE_TIMEOUT = 'preamble_timeout'
+    STORE_CREDENTIALS_UNAVAILABLE = 'store_credentials_unavailable'
+    STORE_API_ERROR = 'store_api_error'
+    # A bounded lookup stopped at its read cap before it could prove absence (v3 holdout /live).
+    LOOKUP_CAP = 'lookup_cap'
 
 
 class NotesAgentForceReason(StrEnum):
@@ -703,29 +1048,59 @@ def reason_values(enum: type[StrEnum]) -> frozenset[str]:
 
 
 def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> str:
-    """Return ``value`` if it is a member of ``enum``; otherwise count it and return ``'unknown'``.
+    """Normalize and count through the single shared reason telemetry core."""
+    return _reason_label(family, value, enum)
 
-    Never raises. The family label is bounded by ``ReasonFamily``.
-    """
-    try:
-        family_label = ReasonFamily(family).value
-    except Exception:
-        family_label = 'unknown'
-    result = 'unknown'
-    try:
-        if isinstance(value, str):
-            result = enum(value).value
-        elif isinstance(value, enum):
-            result = value.value
-    except Exception:
-        result = 'unknown'
-    try:
-        OMI_REASON_TOTAL.labels(family=family_label).inc()
-        if result == 'unknown' and value != 'unknown':
-            REASON_UNKNOWN_TOTAL.labels(family=family_label).inc()
-    except Exception:
-        pass
-    return result
+
+class SummaryAutoRetryOutcome(StrEnum):
+    """``omi_summary_auto_retry_total{outcome}``: one per automatic summary retry sweep row (SCA-6950)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'
+    SUCCEEDED = 'succeeded'
+    FAILED = 'failed'
+    CAPPED_GLOBAL = 'capped_global'
+    CAPPED_OWNER = 'capped_owner'
+    DEFERRED_BUSY = 'deferred_busy'
+    DEFERRED_CHANGED = 'deferred_changed'
+    SKIPPED_ACCOUNT = 'skipped_account'
+    SKIPPED_AGED = 'skipped_aged'
+    SKIPPED_ALREADY_ATTEMPTED = 'skipped_already_attempted'
+    SKIPPED_BYOK = 'skipped_byok'
+    SKIPPED_CLAIM_REJECTED = 'skipped_claim_rejected'
+    SKIPPED_HISTORICAL = 'skipped_historical'
+    SKIPPED_MISSING = 'skipped_missing'
+    SKIPPED_NO_SPEECH = 'skipped_no_speech'
+    SKIPPED_NOT_DUE = 'skipped_not_due'
+    SKIPPED_NOT_OWNED = 'skipped_not_owned'
+    SKIPPED_NOT_RETRYABLE = 'skipped_not_retryable'
+    SKIPPED_PRIVACY = 'skipped_privacy'
+    SKIPPED_RESOLVED = 'skipped_resolved'
+    SKIPPED_TERMINAL = 'skipped_terminal'
+    SKIPPED_TRANSCRIPTION_PENDING = 'skipped_transcription_pending'
+    ERROR = 'error'
+
+
+class HistoricalSummaryOpenOutcome(StrEnum):
+    """``omi_historical_summary_open_total{outcome}``: one per summary-on-open request (T1+)."""
+
+    UNKNOWN = 'unknown'
+    EXISTING = 'existing'
+    GENERATED = 'generated'
+    NOT_FOUND = 'not_found'
+    LOCKED = 'locked'
+    DISCARDED = 'discarded'
+    NOT_HISTORICAL = 'not_historical'
+    DISABLED = 'disabled'
+    RATE_LIMITED = 'rate_limited'
+    GLOBAL_LIMITED = 'global_limited'
+    BYOK_REQUIRED = 'byok_keys_required'
+    BUDGET = 'budget'
+    ATTEMPTS_EXHAUSTED = 'attempts_exhausted'
+    BUSY = 'busy'
+    EMPTY = 'empty'
+    TRANSIENT = 'transient'
+    FENCED = 'fenced'
 
 
 class RecurringProfileOutcome(StrEnum):
@@ -755,3 +1130,117 @@ class IdentitySpeechOutcome(StrEnum):
     PERSON = 'person'
     RECURRING = 'recurring'
     UNNAMED = 'unnamed'
+
+
+class PipelineLedgerOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    OK = 'ok'
+    ERROR = 'error'
+    DISABLED = 'disabled'
+    DUPLICATE = 'duplicate'
+    STALE = 'stale'
+    ILLEGAL = 'illegal'
+    TERMINAL = 'terminal'
+    DELETED = 'deleted'
+    MISSING = 'missing'
+
+
+class PipelineLedgerFailureReason(StrEnum):
+    UNKNOWN = 'unknown'
+    TIMEOUT = 'timeout'
+    UNAVAILABLE = 'unavailable'
+    PERMISSION = 'permission'
+    INVALID = 'invalid'
+    OTHER = 'other'
+
+
+class ChatResponseFailureReason(StrEnum):
+    """Why a ``chat_response`` journey ended in ``failure`` (``omi_journey_failure_reason_total``).
+
+    Mapped from the values the chat path stages in ``callback_data['error']`` by
+    ``chat_response_failure_reason``. Exception class names are folded to a member
+    there, so no raw class name or message text reaches a label.
+    """
+
+    UNKNOWN = 'unknown'
+    IDLE_TIMEOUT = 'idle_timeout'
+    SETUP_TIMEOUT = 'setup_timeout'
+    TIMEOUT = 'timeout'
+    PROVIDER_ERROR = 'provider_error'
+    PROVIDER_REFUSAL = 'provider_refusal'
+    EMPTY_ANSWER = 'empty_answer'
+    STREAM_FAILURE = 'stream_failure'
+    PERSISTENCE_FAILURE = 'persistence_failure'
+
+
+class ListenNoAudioCloseReason(StrEnum):
+    """How an accepted /v4/listen session that never sent audio was closed, as the server observed it."""
+
+    UNKNOWN = 'unknown'
+    CLIENT_CLOSE_NORMAL = 'client_close_normal'
+    CLIENT_CLOSE_ABNORMAL = 'client_close_abnormal'
+    SERVER_CLOSE = 'server_close'
+    NO_CLOSE_FRAME = 'no_close_frame'
+
+
+# Values staged on callback_data['error'] by utils.retrieval (agentic, graph) and utils.chat_turn.
+_CHAT_STAGED_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
+    'idle_timeout': ChatResponseFailureReason.IDLE_TIMEOUT,
+    'setup_timeout': ChatResponseFailureReason.SETUP_TIMEOUT,
+    'empty_answer': ChatResponseFailureReason.EMPTY_ANSWER,
+    'provider_refusal': ChatResponseFailureReason.PROVIDER_REFUSAL,
+    'stream_failure': ChatResponseFailureReason.STREAM_FAILURE,
+}
+# Exception class names that reach callback_data['error'] as type(error).__name__.
+_CHAT_EXCEPTION_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
+    'TimeoutError': ChatResponseFailureReason.TIMEOUT,
+    'APITimeoutError': ChatResponseFailureReason.TIMEOUT,
+    'ConnectTimeout': ChatResponseFailureReason.TIMEOUT,
+    'ReadTimeout': ChatResponseFailureReason.TIMEOUT,
+    'WriteTimeout': ChatResponseFailureReason.TIMEOUT,
+    'PoolTimeout': ChatResponseFailureReason.TIMEOUT,
+    'APIError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'APIStatusError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'APIConnectionError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'AuthenticationError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'BadRequestError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'InternalServerError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'RateLimitError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'ConnectError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'ReadError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'RemoteProtocolError': ChatResponseFailureReason.PROVIDER_ERROR,
+    'WriteError': ChatResponseFailureReason.PROVIDER_ERROR,
+}
+_EXCEPTION_CLASS_NAME = re.compile(r'[A-Z][A-Za-z0-9_]{0,79}')
+
+
+def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
+    """Fold a staged chat error value (sentinel or exception class name) to a member; never raises."""
+    if not isinstance(staged, str):
+        return ChatResponseFailureReason.UNKNOWN
+    if staged in _CHAT_STAGED_FAILURE_REASONS:
+        return _CHAT_STAGED_FAILURE_REASONS[staged]
+    return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
+
+
+class BackgroundSttResumeReason(StrEnum):
+    """``omi_listen_background_stt_resumes_total{reason}``: why a paused Listen vendor socket reopened (SCA-3656)."""
+
+    UNKNOWN = 'unknown'
+    FOREGROUND = 'foreground'
+    FALLBACK = 'fallback'
+
+
+class BackgroundSttResumeOutcome(StrEnum):
+    """``omi_listen_background_stt_resumes_total{outcome}``: result of reopening a paused Listen vendor socket."""
+
+    UNKNOWN = 'unknown'
+    OPENED = 'opened'
+    UNAVAILABLE = 'unavailable'
+
+
+def exception_class_name(value: object) -> str | None:
+    """The value when it is shaped like an exception class name, else None (no message text ever passes)."""
+    if isinstance(value, str) and _EXCEPTION_CLASS_NAME.fullmatch(value):
+        return value
+    return None

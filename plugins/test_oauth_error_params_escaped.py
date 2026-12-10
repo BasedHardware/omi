@@ -7,7 +7,6 @@ callback URL is a reflected-XSS vector on an unauthenticated route.
 
 Covers:
   plugins/omi-dropbox-app/main.py  auth_callback   <p>{error_description or error}</p>
-  plugins/omi-ms365-app/main.py    auth_callback   <pre>{error}: {error_description}</pre>
   plugins/omi-notion-app/main.py   notion_callback <p>{error}</p>
 
 Reuses the AST-driven loader from test_uid_reflection_remaining_apps.
@@ -102,6 +101,7 @@ def _stub_modules_for(app_main: Path):
     fastapi.FastAPI = _FastAPI
     fastapi.Request = object
     fastapi.Query = lambda default=None, **kw: default
+    fastapi.Depends = lambda *a, **k: None
     fastapi.Form = lambda default=None, **kw: default
     fastapi.HTTPException = type('HTTPException', (Exception,), {'status_code': 500, 'detail': ''})
     responses = types.ModuleType('fastapi.responses')
@@ -152,26 +152,17 @@ HOSTILE = '<script>alert(1)</script> & "quoted"'
 def test_dropbox_callback_escapes_error_params():
     module = load_app('omi-dropbox-app')
     html = asyncio.run(module.auth_callback(
-        code=None, state=None, error='boom', error_description=HOSTILE))
+        request=types.SimpleNamespace(cookies={}), code=None, state=None, error='boom', error_description=HOSTILE))
     assert isinstance(html, str) and 'Authorization Failed' in html
     assert '<script>' not in html, 'dropbox: script reflected raw'
     assert '&lt;script&gt;' in html, 'dropbox: error_description not html-escaped'
     assert '&quot;quoted&quot;' in html, 'dropbox: quote not escaped'
 
 
-def test_ms365_callback_escapes_error_params():
-    module = load_app('omi-ms365-app')
-    html = asyncio.run(module.auth_callback(code=None, state=None, error=HOSTILE))
-    assert isinstance(html, str) and 'Authorization failed' in html
-    assert '<script>' not in html, 'ms365: script reflected raw'
-    assert '&lt;script&gt;' in html, 'ms365: error not html-escaped'
-    assert '&amp;' in html, 'ms365: ampersand not escaped'
-
-
 def test_notion_callback_escapes_error_param():
     module = load_app('omi-notion-app')
     html = asyncio.run(module.notion_callback(
-        code=None, state=None, error=HOSTILE))
+        request=types.SimpleNamespace(cookies={}), code=None, state=None, error=HOSTILE))
     assert isinstance(html, str) and 'Authorization Failed' in html
     assert '<script>' not in html, 'notion: script reflected raw'
     assert '&lt;script&gt;' in html, 'notion: error not html-escaped'

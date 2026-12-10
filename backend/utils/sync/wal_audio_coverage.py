@@ -1,3 +1,8 @@
+# LIFECYCLE: one-time
+# DELETE-AFTER: https://github.com/BasedHardware/omi/issues/25578
+# RETIRING: legacy sync is dark in production (rollout_cohorts/_ramp legacy_sync=dark);
+# the batch pipeline serves every sync upload. Do not add behaviour or route work here.
+# Deletion is tracked in SCA-2965; tests/unit/test_sync_legacy_import_ratchet.py freezes it.
 """Apply source-frame coverage plans to decoded WAL WAV files.
 
 Splits kept source-frame intervals into per-interval WAV derivatives inside a
@@ -180,7 +185,9 @@ def apply_wal_audio_coverage(
         return None
 
     try:
-        base_timestamp = Decimal(str(parse_sync_filename_timestamp(wav_path)))
+        # This is an already decoded/admitted source. A later admission-switch
+        # rollback cannot revoke its clock or its exact source-frame proof.
+        base_timestamp = Decimal(str(parse_sync_filename_timestamp(wav_path, enforce_window=False)))
     except ValueError:
         return None
 

@@ -1,12 +1,21 @@
-"""Own the async transport used by notes' short-lived worker event loop."""
+"""Own the loop-local async transport used by a notes invocation."""
 
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, AsyncIterator
+from uuid import uuid4
 
 import anthropic
 import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
+
+from utils.conversations.v3 import recap_telemetry
+from utils.llm.finalization_notes_operation import (
+    notes_operation_active,
+    route_notes_operation,
+    verify_notes_receipt,
+)
+from utils.llm.gateway_client import GatewayContextChatOpenAI
 
 if TYPE_CHECKING:
     from langchain_anthropic import ChatAnthropic
@@ -56,29 +65,57 @@ def _isolated_anthropic(model: ChatAnthropic, transport: httpx.AsyncClient) -> C
     return isolated
 
 
+async def _recap_request(request: httpx.Request) -> None:
+    observation = recap_telemetry.admit_dispatch()
+    if observation is not None:
+        # The gateway records this UUID on every underlying provider attempt,
+        # including its own retries/failures. The hook runs once per SDK HTTP
+        # dispatch. No provider receipt means the paid count is unverified.
+        gateway_request = str(uuid4())
+        request.headers['X-Omi-Request-Id'] = gateway_request
+        observation.record('gateway_dispatch', gateway_request=gateway_request)
+
+
 @asynccontextmanager
-async def isolated_notes_model(model: BaseChatModel) -> AsyncIterator[BaseChatModel]:
+async def isolated_notes_model(
+    model: BaseChatModel, *, finalization_notes: bool = False
+) -> AsyncIterator[BaseChatModel]:
     """Copy model configuration, never reuse/mutate its cached async connection pool.
 
-    Notes enters asyncio.run from its existing synchronous processing worker.
-    A cached SDK pool can otherwise retain sockets bound to an already-closed
-    loop. The clone preserves the gateway subclass, callbacks and request-time
-    attribution, and closes its own transport before that worker loop exits.
+    Inline notes runs in a short-lived worker loop and continued notes runs in
+    the async coordinator. The clone keeps sockets on the invoking loop,
+    preserves the gateway subclass, callbacks and request-time attribution,
+    and closes its transport at the end of the invocation.
     OpenAI-compatible lanes (managed gateway and OpenAI/Gemini/OpenRouter BYOK)
     clone the OpenAI client. Anthropic BYOK is a ``ChatAnthropic`` and needs
     the same loop-local client, or conversation notes die as HTTP 500.
     """
     if not isinstance(model, (ChatOpenAI, ChatAnthropic)):
         raise TypeError('Shaped notes requires an OpenAI-compatible or Anthropic notes lane')
-    async with httpx.AsyncClient() as transport:
+    keyed = finalization_notes and notes_operation_active()
+    if keyed:
+        if not isinstance(model, GatewayContextChatOpenAI):
+            raise RuntimeError('pinned notes requires the managed gateway')
+        request_hooks = [_recap_request, route_notes_operation] if recap_telemetry.active() else [route_notes_operation]
+        transport = httpx.AsyncClient(event_hooks={'request': request_hooks, 'response': [verify_notes_receipt]})
+    elif recap_telemetry.active():
+        if not isinstance(model, GatewayContextChatOpenAI):
+            raise TypeError('Live recap requires the accounted gateway notes lane')
+        transport = httpx.AsyncClient(event_hooks={'request': [_recap_request]})
+    else:
+        transport = httpx.AsyncClient()
+    async with transport:
         if isinstance(model, ChatAnthropic):
             yield _isolated_anthropic(model, transport)
             return
         client = model.root_async_client.with_options(http_client=transport)
-        yield model.model_copy(
-            update={
-                'http_async_client': transport,
-                'root_async_client': client,
-                'async_client': client.chat.completions,
-            }
-        )
+        if keyed:
+            client = client.with_options(max_retries=0)
+        updates: dict[str, Any] = {
+            'http_async_client': transport,
+            'root_async_client': client,
+            'async_client': client.chat.completions,
+        }
+        if keyed:
+            updates['include_response_headers'] = True
+        yield model.model_copy(update=updates)

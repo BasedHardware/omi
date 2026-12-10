@@ -1,21 +1,57 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
+
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+
+import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/payment.dart';
+import 'package:omi/backend/http/api/payment.dart' as payment_api show getNewOwnerOffer, startNewOwnerOffer;
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/users.dart';
-import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
+import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/services/capture/free_tier_on_device_stt_flag.dart';
+import 'package:omi/services/capture/on_device_stt_preparer.dart';
+import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
+import 'package:omi/services/billing/play_billing.dart';
+import 'package:omi/services/freemium_transcription_service.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
+
+typedef SubscriptionCodeRequest = Future<ApiResult<bool>> Function(String code, {bool Function()? canSend});
 
 typedef UsageRequest = Future<UserUsageResponse?> Function({required String period, required String? timeZone});
 
 typedef ProcessingBacklogRequest = Future<ProcessingBacklog?> Function({required String idempotencyKey});
+
+typedef CloudHeldProcessRequest = Future<CloudHeldProcessOutcome> Function(
+    {required String idempotencyKey, String? conversationId});
+
+/// The allowance reason for a plan that used this month's cloud seconds (backend `subscription.py`).
+const planAllowanceExhaustedReason = 'plan_allowance_exhausted';
+
+/// Phone-first (SCA-6157 C): a free plan whose allowance snapshot says exactly 0 cloud seconds
+/// remain because the month's minutes are used up. Unknown (an unknown plan, no snapshot, null
+/// remaining) is not "out", and neither is 0 for another reason (`allowance_unavailable` or
+/// `usage_invalid` when a dependency failed): the upload goes and the server decides (it keeps on
+/// device only for its `free` entitlement class).
+bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
+  final plan = subscription.subscription.plan;
+  if (plan.isUnknown || plan.isPaid) return false;
+  final allowance = subscription.transcriptionAllowance;
+  return allowance != null && allowance.remainingSeconds == 0 && allowance.reason == planAllowanceExhaustedReason;
+}
+
+/// What Restore Purchases found: a paid plan, the free plan, or no answer.
+enum RestoreOutcome { paid, free, failed }
 
 class UsageProvider with ChangeNotifier {
   UsageProvider({
@@ -23,21 +59,35 @@ class UsageProvider with ChangeNotifier {
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
     ProcessingBacklogRequest? processBacklogRequest,
+    CloudHeldProcessRequest? cloudHeldProcessRequest,
+    SubscriptionCodeRequest? redeemCodeRequest,
     DateTime Function()? now,
-  })  : _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
+    PlayBilling? playBilling,
+    Stopwatch Function()? stopwatch,
+  })  : _playBilling = playBilling,
+        _newStopwatch = stopwatch ?? Stopwatch.new,
+        _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
+        _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
+        _redeemCodeRequest = redeemCodeRequest ?? redeemSubscriptionCode,
         _now = now ?? DateTime.now;
 
   final Future<String?> Function() _deviceTimeZone;
   final UsageRequest _usageRequest;
   final Future<UserSubscriptionResponse?> Function() _subscriptionRequest;
+  final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
   final ProcessingBacklogRequest _processBacklogRequest;
+  final CloudHeldProcessRequest _cloudHeldProcessRequest;
+  final PlayBilling? _playBilling;
+  PlayOffers? _playOffers;
+  bool _playOffersLoading = false;
+  bool _playPendingSent = false;
   String? _backlogIdempotencyKey;
   bool _isProcessingBacklog = false;
-  int _backlogMutationGeneration = 0;
+  int _subscriptionMutationGeneration = 0;
   Timer? _backlogRefreshTimer;
 
   void _scheduleBacklogRefresh() {
@@ -50,11 +100,98 @@ class UsageProvider with ChangeNotifier {
   @override
   void dispose() {
     _backlogRefreshTimer?.cancel();
+    _playManageFollowUp?.cancel();
+    unawaited(_wifiWait?.cancel());
+    _wifiWait = null;
     _sessionGeneration++;
     super.dispose();
   }
 
   bool get isProcessingBacklog => _isProcessingBacklog;
+
+  // Held cloud audio (SCA-6157 C). One idempotency key per target ('' = all, else a conversation
+  // id), kept through transport failures and cleared by any definitive answer.
+  final Map<String, String> _cloudHeldKeys = {};
+  final Set<String> _cloudHeldInFlight = {};
+  static const _maxProcessContinuations = 10;
+
+  /// A Process request for [conversationId] (null: all held audio) is in flight.
+  bool isProcessingCloudHeld([String? conversationId]) => _cloudHeldInFlight.contains(conversationId ?? '');
+
+  /// Allowance-held cloud audio from the last subscription read.
+  CloudHeldAudio? get cloudHeldAudio => _subscription?.cloudHeldAudio;
+
+  /// Seconds of cloud minutes left this month, null when unlimited or unknown.
+  int? get remainingAllowanceSeconds => _subscription?.transcriptionAllowance?.remainingSeconds;
+
+  /// This month's minutes can pay for something now: unlimited, or some remain.
+  bool get hasAllowanceLeft {
+    final allowance = _subscription?.transcriptionAllowance;
+    if (allowance == null) return !isOutOfCredits && _subscription != null;
+    if (allowance.isBlocked) return false;
+    final remaining = allowance.remainingSeconds;
+    return remaining == null ? allowance.isManaged : remaining > 0;
+  }
+
+  /// Process held cloud audio with this month's minutes, newest first (contract §4). Only after
+  /// an explicit tap. Refreshes the subscription on every definitive answer.
+  Future<CloudHeldProcessOutcome> processCloudHeldAudio({String? conversationId}) async {
+    final target = conversationId ?? '';
+    if (_cloudHeldInFlight.contains(target)) return const CloudHeldProcessFailed();
+    final generation = _sessionGeneration;
+    final key = _cloudHeldKeys[target] ??= const Uuid().v4();
+    _cloudHeldInFlight.add(target);
+    notifyListeners();
+    try {
+      var outcome = await _cloudHeldProcessRequest(idempotencyKey: key, conversationId: conversationId);
+      // One tap releases everything that fits: the server bounds each request (`truncated`), and
+      // each continuation is a new request with a new key (contract §4).
+      for (var more = 0;
+          more < _maxProcessContinuations &&
+              generation == _sessionGeneration &&
+              outcome is CloudHeldProcessReleased &&
+              outcome.truncated &&
+              outcome.releasedCount > 0 &&
+              (outcome.leftCount > 0 || outcome.leftSeconds > 0);
+          more++) {
+        final previous = outcome;
+        final next = await _cloudHeldProcessRequest(idempotencyKey: const Uuid().v4(), conversationId: conversationId);
+        if (next is! CloudHeldProcessReleased) break;
+        outcome = CloudHeldProcessReleased(
+          releasedCount: previous.releasedCount + next.releasedCount,
+          releasedSeconds: previous.releasedSeconds + next.releasedSeconds,
+          leftCount: next.leftCount,
+          leftSeconds: next.leftSeconds,
+          remainingSeconds: next.remainingSeconds,
+          truncated: next.truncated,
+        );
+      }
+      if (generation != _sessionGeneration) return const CloudHeldProcessFailed();
+      if (outcome is! CloudHeldProcessFailed) {
+        _cloudHeldKeys.remove(target);
+        final held = _subscription?.cloudHeldAudio;
+        if (outcome is CloudHeldProcessReleased && held != null && _subscription != null && conversationId == null) {
+          _subscription = _subscription!.withCloudHeldAudio(outcome.leftCount > 0 || outcome.leftSeconds > 0
+              ? CloudHeldAudio(
+                  count: outcome.leftCount, seconds: outcome.leftSeconds, processing: outcome.releasedCount > 0)
+              : null);
+        }
+        unawaited(fetchSubscription(fresh: true));
+      }
+      return outcome;
+    } catch (e) {
+      Logger.debug('Failed to process held cloud audio: $e');
+      return const CloudHeldProcessFailed();
+    } finally {
+      if (generation == _sessionGeneration) {
+        _cloudHeldInFlight.remove(target);
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Changes when the account is cleared, independently of ordinary plan refreshes.
+  int get accountSession => _sessionGeneration;
 
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
@@ -69,12 +206,12 @@ class UsageProvider with ChangeNotifier {
     final generation = _sessionGeneration;
     final idempotencyKey = _backlogIdempotencyKey ??= const Uuid().v4();
     _isProcessingBacklog = true;
-    _backlogMutationGeneration++;
+    _subscriptionMutationGeneration++;
     notifyListeners();
     try {
       final snapshot = await _processBacklogRequest(idempotencyKey: idempotencyKey);
       if (generation != _sessionGeneration || snapshot == null || _subscription == null) return false;
-      _backlogMutationGeneration++;
+      _subscriptionMutationGeneration++;
       _subscription = UserSubscriptionResponse.fromJson({
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
@@ -108,6 +245,135 @@ class UsageProvider with ChangeNotifier {
   /// Defaults to true when the subscription response hasn't loaded yet, so a
   /// network blip doesn't silently hide paid surfaces from real users.
   bool get showSubscriptionUI => _subscription?.showSubscriptionUi ?? true;
+
+  PlayBilling get playBillingService => _playBilling ?? PlayBilling.instance;
+
+  /// Google Play Billing setup; only on Android, and only when the server sent it for this build.
+  PlayBillingConfig? get playBilling =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? _subscription?.playBilling : null;
+
+  /// This client sells through Google Play (the server sent Play setup to this Android build), whatever
+  /// the current plan. A reader who already pays on Stripe keeps their plan and can cancel it, but sees
+  /// no action that starts a new Stripe charge.
+  ///
+  /// It follows the last successful subscription read: a failed refresh keeps the last known Play setup in
+  /// force (so no Stripe action reopens), and a failed first read is false while [billingProviderFailed] holds.
+  bool get buysThroughPlay => playBilling != null;
+
+  /// Android before the first subscription read: the billing provider is not known yet, so no
+  /// purchase surface may show a price (it could be the wrong provider's).
+  bool get billingProviderUnknown =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && _subscription == null;
+
+  /// The last subscription read failed, so the provider stays unknown until a retry. Only a subscription
+  /// read sets or clears this (not the shared [error], which usage and plans reads also clear).
+  bool get billingProviderFailed => billingProviderUnknown && _subscriptionReadFailed;
+  bool _subscriptionReadFailed = false;
+
+  /// The last subscription read failed: what [subscription] holds is from an earlier read.
+  bool get subscriptionReadFailed => _subscriptionReadFailed;
+
+  /// The last finished read of the plan failed, so [subscription] is an earlier answer. Unlike the
+  /// failure flag above it holds while the next read is in flight, until one succeeds.
+  bool get subscriptionStale => _subscriptionStale;
+  bool _subscriptionStale = false;
+
+  /// When the read that brought the plan on hand was sent, on this phone's clock, and how long ago
+  /// on a clock nobody can set. Both null until a read succeeds. A server deadline is timed from
+  /// here, not from the phone's date: counted from the send, a slow answer cannot outlive it.
+  DateTime? get subscriptionReadAt => _subscriptionReadAt;
+  Duration? get subscriptionAge => _subscriptionAge?.elapsed;
+  DateTime? _subscriptionReadAt;
+  Stopwatch? _subscriptionAge;
+  final Stopwatch Function() _newStopwatch;
+
+  void _markSubscriptionRead({DateTime? sentAt, Stopwatch? sinceSent}) {
+    _subscriptionReadAt = sentAt ?? clock.now();
+    _subscriptionAge = sinceSent ?? (_newStopwatch()..start());
+  }
+
+  /// The provider is not known yet and a read is (or will be) in flight: show loading, not an error.
+  bool get billingProviderPending => billingProviderUnknown && !billingProviderFailed;
+
+  /// New purchases go through Google Play. A live Stripe subscriber keeps today's Stripe management.
+  bool get playBilledPurchaser {
+    if (playBilling == null) return false;
+    final sub = _subscription!.subscription;
+    return !(sub.plan.isPaid && !sub.billedByPlay);
+  }
+
+  /// A paid plan not billed by Play on a build that sells through Google Play: an open native paywall has
+  /// nothing to sell this reader and closes. Resubscribe at the same price while a Stripe cancel is pending
+  /// stays (never for a prepaid plan, which ends on its own).
+  bool get paywallClosedForPlay {
+    if (!buysThroughPlay || playBilledPurchaser) return false;
+    final sub = _subscription!.subscription;
+    return sub.prepaid == true || !(sub.cancelAtPeriodEnd && sub.currentPriceId != null);
+  }
+
+  /// Play's prices for this Google account; null until loaded or when Play has no product.
+  PlayOffers? get playOffers => _playOffers;
+  bool get playOffersLoading => _playOffersLoading;
+
+  void retryPlayOffers() {
+    final config = playBilling;
+    if (config == null || _playOffersLoading) return;
+    _playOffersLoading = true;
+    notifyListeners();
+    unawaited(_loadPlayOffers(config, _sessionGeneration));
+  }
+
+  void _afterSubscriptionLoaded() {
+    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    // A token paid for before the switch or build gate turned this reader off is still delivered.
+    if (android && !_playPendingSent) {
+      _playPendingSent = true;
+      unawaited(_deliverPendingPlayTokens());
+    }
+    final config = playBilling;
+    if (config == null) return;
+    // Play decides trial eligibility per Google account: no trial offer listed, no trial promised.
+    final offers = _playOffers;
+    if (offers != null && !offers.hasTrial && _subscription!.trialEligible) {
+      _subscription = _subscription!.withTrialEligible(false);
+    }
+    if (offers == null && !_playOffersLoading) {
+      _playOffersLoading = true;
+      unawaited(_loadPlayOffers(config, _sessionGeneration));
+    }
+    playBillingService.startListening(obfuscatedAccountId: config.obfuscatedAccountId);
+  }
+
+  Future<void> _loadPlayOffers(PlayBillingConfig config, int generation) async {
+    try {
+      final offers = await playBillingService.loadOffers(config);
+      if (generation != _sessionGeneration) return;
+      _playOffers = offers;
+      if (offers != null && !offers.hasTrial && _subscription?.trialEligible == true) {
+        _subscription = _subscription!.withTrialEligible(false);
+      }
+      notifyListeners();
+    } catch (e) {
+      // No offers: the plans sheet shows its retry state.
+      _playOffers = null;
+      Logger.debug('Failed to load Play offers: $e');
+    } finally {
+      _playOffersLoading = false;
+      if (generation == _sessionGeneration) notifyListeners();
+    }
+  }
+
+  /// A purchase paid for in an earlier session whose server confirmation never arrived.
+  Future<void> _deliverPendingPlayTokens() async {
+    try {
+      if (await playBillingService.deliverPendingTokens()) await fetchSubscription(fresh: true);
+    } catch (e) {
+      // Try again on the next subscription read.
+      _playPendingSent = false;
+      Logger.debug('Failed to deliver pending Play purchases: $e');
+    }
+  }
+
   UsageStats? _todayUsage;
   int? _todayCacheKey;
   UsageStats? get todayUsage => _todayUsage;
@@ -158,6 +424,12 @@ class UsageProvider with ChangeNotifier {
 
   bool get _isPaidPlan => _subscription?.subscription.plan.isPaid ?? false;
 
+  /// Called when the persisted phone choice changed outside Settings (a paid plan or sign-out
+  /// released it, or "On Wi-Fi later" finished), so capture reconnects with the new source. Wired
+  /// by the home page to the capture provider.
+  VoidCallback? _onPhoneChoiceChanged;
+  set onPhoneChoiceChanged(VoidCallback? callback) => _onPhoneChoiceChanged = callback;
+
   bool get canAccessPhoneCalls => phoneCallQuota?.hasAccess ?? _isPaidPlan;
 
   bool get shouldShowPhoneCallsEntry {
@@ -193,9 +465,114 @@ class UsageProvider with ChangeNotifier {
     return true;
   }
 
+  /// Gets the on-device speech model ready before the cloud minutes run out (S17 flag on only),
+  /// and finishes an Android "On Wi-Fi later" choice once its model lands.
+  Future<void> _prepareOnDeviceNearCap(TranscriptionAllowanceSnapshot? allowance) async {
+    final prefs = SharedPreferencesUtil();
+    if (prefs.phoneModelOnWifiPending.isNotEmpty) return _finishPhoneOnWifi(prefs);
+    if (!OnDeviceSttPreparer.shouldPrepareFor(allowance)) return;
+    if (!FreeTierOnDeviceSttFlag.isEnabled() || await FreeTierOnDeviceSttFlag.killed()) return;
+    if (prefs.customSttConfig.isEnabled) return;
+    OnDeviceSttPreparer.prepare();
+  }
+
+  StreamSubscription<List<ConnectivityResult>>? _wifiWait;
+
+  /// Android "On Wi-Fi later": downloads the model on Wi-Fi, then persists the phone choice. It
+  /// never overrides a source chosen since, and decides pinning by the plan when it finishes.
+  Future<void> _finishPhoneOnWifi(SharedPreferencesUtil prefs) async {
+    final pending = prefs.phoneModelOnWifiPending;
+    // The reader picked another Custom STT since: that choice stands.
+    bool superseded() => prefs.customSttConfig.isEnabled && !PhoneTranscriptionChoice.isPinned(prefs);
+    if (superseded()) {
+      prefs.phoneModelOnWifiPending = '';
+      return;
+    }
+    if (pending == 'pin' && await FreeTierOnDeviceSttFlag.killed()) return;
+    await OnDeviceSttPreparer.prepareAndWait();
+    if (prefs.phoneModelOnWifiPending != pending) return;
+    final freemium = FreemiumTranscriptionService();
+    final config = freemium.readiness == FreemiumReadiness.ready ? freemium.getFreemiumConfig() : null;
+    if (config == null) return _retryOnWifi();
+    if (superseded()) {
+      prefs.phoneModelOnWifiPending = '';
+      return;
+    }
+    prefs.phoneModelOnWifiPending = '';
+    final onPhone = config.copyWith(sendRawAudioToOmi: false);
+    // Upgraded while the model downloaded: a paid plan with cloud minutes keeps the choice unpinned.
+    final allowance = _subscription?.transcriptionAllowance;
+    final paidManaged = _isPaidPlan && (allowance == null || allowance.isManaged);
+    if (pending == 'pin' && !paidManaged) {
+      await PhoneTranscriptionChoice.adopt(onPhone, prefs);
+    } else {
+      await prefs.saveCustomSttConfig(onPhone);
+    }
+    _onPhoneChoiceChanged?.call();
+  }
+
+  /// The preparer only checks Wi-Fi once; a pending choice listens for the next Wi-Fi itself.
+  void _retryOnWifi() {
+    if (_wifiWait != null) return;
+    _wifiWait = Connectivity().onConnectivityChanged.listen((networks) {
+      if (!networks.contains(ConnectivityResult.wifi)) return;
+      unawaited(_wifiWait?.cancel());
+      _wifiWait = null;
+      if (SharedPreferencesUtil().phoneModelOnWifiPending.isNotEmpty) {
+        unawaited(_finishPhoneOnWifi(SharedPreferencesUtil()));
+      }
+    });
+  }
+
+  // The one-time new-owner price (backend/utils/new_owner_offer.py). Read for a free, never-billed
+  // reader who buys through Stripe; never for a Google Play build, where the code cannot apply.
+  NewOwnerOffer? _newOwnerOffer;
+  NewOwnerOffer? get newOwnerOffer => _newOwnerOffer;
+  Future<NewOwnerOffer?>? _newOwnerOfferRead;
+
+  /// The reader may be offered the new-owner price on this build at all.
+  bool get mayOfferNewOwnerPrice =>
+      showSubscriptionUI &&
+      !playBilledPurchaser &&
+      !buysThroughPlay &&
+      !billingProviderUnknown &&
+      _subscription?.trialEligible == true &&
+      _subscription?.subscription.plan.isPaid != true;
+
+  /// Reads the offer once at a time; keeps the last answer when a read fails.
+  Future<NewOwnerOffer?> loadNewOwnerOffer({Future<NewOwnerOffer?> Function()? read}) {
+    if (!mayOfferNewOwnerPrice && _newOwnerOffer?.state != NewOwnerOfferState.open) {
+      return Future.value(_newOwnerOffer);
+    }
+    return _newOwnerOfferRead ??= (read ?? payment_api.getNewOwnerOffer)().then((offer) {
+      if (offer != null && offer != _newOwnerOffer) {
+        _newOwnerOffer = offer;
+        notifyListeners();
+      }
+      return _newOwnerOffer;
+    }).whenComplete(() => _newOwnerOfferRead = null);
+  }
+
+  /// Opens the window as the offer is about to be shown. Null when it could not be opened: then it is not shown.
+  Future<NewOwnerOffer?> startNewOwnerOffer({Future<NewOwnerOffer?> Function()? start}) async {
+    final offer = await (start ?? payment_api.startNewOwnerOffer)();
+    if (offer != null) {
+      _newOwnerOffer = offer;
+      notifyListeners();
+    }
+    return offer;
+  }
+
+  @visibleForTesting
+  void debugSetNewOwnerOffer(NewOwnerOffer? value) {
+    _newOwnerOffer = value;
+    notifyListeners();
+  }
+
   @visibleForTesting
   void debugSetSubscription(UserSubscriptionResponse? value) {
     _subscription = value;
+    if (value != null) _markSubscriptionRead();
     TranscriptionAllowanceCache.replace(value?.transcriptionAllowance);
     notifyListeners();
   }
@@ -231,9 +608,19 @@ class UsageProvider with ChangeNotifier {
   /// Wipes user-scoped state on logout so the next account doesn't inherit
   /// the previous account's subscription/usage (e.g. a stale Pro badge).
   void clearUserData() {
+    // The phone choice belongs to the account that made it; the next account starts on Omi.
+    unawaited(PhoneTranscriptionChoice.release(SharedPreferencesUtil()));
+    SharedPreferencesUtil().phoneModelOnWifiPending = '';
+    unawaited(_wifiWait?.cancel());
+    _wifiWait = null;
     _backlogIdempotencyKey = null;
     _backlogRefreshTimer?.cancel();
     _backlogRefreshTimer = null;
+    _playManageFollowUp?.cancel();
+    _playManageFollowUp = null;
+    _openedPlayManage = false;
+    _lastResumeRefreshAt = null;
+    _freshFetch = null;
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
     _subscription = null;
@@ -255,8 +642,16 @@ class UsageProvider with ChangeNotifier {
     _timeZoneLookupInFlight = null;
     _usageFetchInFlight = null;
     _availablePlans = null;
+    _playOffers = null;
+    _playPendingSent = false;
     _error = null;
+    _subscriptionReadFailed = false;
+    _subscriptionStale = false;
+    _subscriptionReadAt = null;
+    _subscriptionAge = null;
     _sessionGeneration++;
+    _cloudHeldKeys.clear();
+    _cloudHeldInFlight.clear();
     _isSubscriptionLoading = false;
     _isUsageLoading = false;
     _isPaymentLoading = false;
@@ -272,12 +667,62 @@ class UsageProvider with ChangeNotifier {
 
   Future<void>? _subscriptionFetch;
 
+  static const resumeRefreshInterval = Duration(minutes: 2);
+  static const playManageFollowUpDelay = Duration(seconds: 5);
+  DateTime? _lastResumeRefreshAt;
+  bool _openedPlayManage = false;
+  Timer? _playManageFollowUp;
+  Future<void>? _freshFetch;
+
+  /// The reader is leaving for Google Play's subscription page; the next resume reads twice.
+  void markOpenedPlayManage() => _openedPlayManage = true;
+
+  /// Google Play's subscription page did not open, so the next resume is an ordinary one.
+  void clearOpenedPlayManage() => _openedPlayManage = false;
+
+  /// The app came back to the foreground: the plan may have changed in Google Play or the Stripe
+  /// portal. At most one successful read per [resumeRefreshInterval]; none when signed out or while
+  /// a Play purchase is being confirmed (its sheet closing is not a return, and the purchase reads
+  /// on its own). After Play's subscription page, one more read [playManageFollowUpDelay] later,
+  /// because the server learns of the change from Play's notification a few seconds after the
+  /// reader returns.
+  Future<void> refreshOnResume({required bool signedIn}) async {
+    final fromPlay = _openedPlayManage;
+    _openedPlayManage = false;
+    if (!signedIn) return;
+    if (playBilling != null && playBillingService.busy) return;
+    final now = _now();
+    final last = _lastResumeRefreshAt;
+    if (!fromPlay && last != null && now.difference(last) < resumeRefreshInterval) return;
+    final generation = _sessionGeneration;
+    await fetchSubscription();
+    if (generation != _sessionGeneration) return;
+    if (!_subscriptionReadFailed) _lastResumeRefreshAt = now;
+    if (!fromPlay) return;
+    _playManageFollowUp?.cancel();
+    _playManageFollowUp = Timer(playManageFollowUpDelay, () {
+      _playManageFollowUp = null;
+      unawaited(fetchSubscription(fresh: true));
+    });
+  }
+
   /// Fetches the subscription; concurrent callers share the request in flight instead of
   /// returning before it lands (the after-sign-up paywall gate awaits this right after sign-in,
   /// while AppShell's own fetch is usually still running).
-  Future<void> fetchSubscription() {
+  ///
+  /// [fresh]: the server just changed (a purchase, cancel, code, plan switch). A read already in
+  /// flight may have started before that change and carry the old plan, so wait for it and then
+  /// read once more; fresh callers arriving meanwhile share that one later read.
+  Future<void> fetchSubscription({bool fresh = false}) {
     final inflight = _subscriptionFetch;
-    if (inflight != null) return inflight;
+    if (inflight != null) {
+      if (!fresh) return inflight;
+      final generation = _sessionGeneration;
+      return _freshFetch ??= inflight.then((_) async {
+        _freshFetch = null;
+        if (generation == _sessionGeneration) await fetchSubscription();
+      });
+    }
     final completer = Completer<void>();
     _subscriptionFetch = completer.future;
     _fetchSubscription().whenComplete(() {
@@ -287,27 +732,60 @@ class UsageProvider with ChangeNotifier {
     return completer.future;
   }
 
+  /// Restore Purchases: read the plan again. A read that failed is [RestoreOutcome.failed], never
+  /// "Free plan" (ux-contract §17.2): a paying reader must not be told they are free.
+  /// Why the last Google Play restore granted nothing (a server refusal code), or null.
+  String? get lastPlayRestoreRefusal => _lastPlayRestoreRefusal;
+  String? _lastPlayRestoreRefusal;
+
+  Future<RestoreOutcome> restorePurchases() async {
+    final config = playBilling;
+    _lastPlayRestoreRefusal = null;
+    if (config != null) {
+      final restored = await playBillingService.restore(obfuscatedAccountId: config.obfuscatedAccountId);
+      if (restored.outcome != PlayPurchaseOutcome.purchased) _lastPlayRestoreRefusal = restored.code;
+    }
+    await fetchSubscription(fresh: true);
+    final plan = _subscription?.subscription.plan;
+    if (_error != null || plan == null) return RestoreOutcome.failed;
+    return plan.isPaid ? RestoreOutcome.paid : RestoreOutcome.free;
+  }
+
   Future<void> _fetchSubscription() async {
     if (_isSubscriptionLoading) return;
 
     final generation = _sessionGeneration;
-    final backlogGeneration = _backlogMutationGeneration;
+    final mutationGeneration = _subscriptionMutationGeneration;
+    final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
+    _subscriptionReadFailed = false;
     _error = null;
     notifyListeners();
 
     try {
+      final sentAt = clock.now();
+      final sinceSent = _newStopwatch()..start();
       final subscription = await _subscriptionRequest();
-      if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
+      if (generation != _sessionGeneration || mutationGeneration != _subscriptionMutationGeneration) return;
       if (subscription == null) {
+        _subscriptionReadFailed = true;
+        _subscriptionStale = true;
         _error = 'Failed to load subscription data. Please try again later.';
         return;
       }
       _subscription = subscription;
+      _subscriptionStale = false;
+      _markSubscriptionRead(sentAt: sentAt, sinceSent: sinceSent);
+      _lastReadAskedCloudHeld = askedCloudHeld;
+      _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
+      unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
+      unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
       PlatformManager.instance.analytics.setSubscriptionTier(subscription.subscription.plan.name);
     } catch (e) {
       if (generation != _sessionGeneration) return;
+      _subscriptionReadFailed = true;
+      _subscriptionStale = true;
       _error = 'Failed to load subscription data. Please try again later.';
       Logger.debug('Failed to fetch subscription: $e');
     } finally {
@@ -326,20 +804,27 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
-  /// The paywall's "switch to free" persists on-device STT with raw audio off, and a persisted
-  /// Custom STT outranks the allowance. Once the server grants managed STT, release the pin so capture returns to Omi
-  /// (and audio reaches Omi again, e.g. for audio-bytes webhooks) instead of staying on-device.
-  /// Older servers omit the allowance, so retain their paid-plan release rule.
+  /// The free plan's phone choice ([PhoneTranscriptionChoice]: the cap switch, the at-cap sheet,
+  /// Settings, or the paywall's "switch to free") is permanent: the monthly reset keeps it, and the
+  /// reader switches back in Settings. Only a paid plan releases it, so capture returns to Omi (and
+  /// audio reaches Omi again, e.g. for audio-bytes webhooks) without the reader asking.
   Future<void> _releasePaywallOnDevicePin() async {
     final prefs = SharedPreferencesUtil();
-    final pinned = prefs.paywallOnDeviceSttConfigId;
-    final allowance = _subscription?.transcriptionAllowance ?? TranscriptionAllowanceCache.current;
-    final canUseManaged = allowance?.isManaged ?? _isPaidPlan;
-    if (!canUseManaged || pinned.isEmpty) return;
-    if (prefs.customSttConfig.sttConfigId == pinned) {
-      await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
-    }
-    prefs.paywallOnDeviceSttConfigId = '';
+    // A paid plan that is itself out of cloud minutes (a finite plan at its cap) stays on the phone.
+    final allowance = _subscription?.transcriptionAllowance;
+    final canUseManaged = _isPaidPlan && (allowance == null || allowance.isManaged);
+    if (!canUseManaged || prefs.paywallOnDeviceSttConfigId.isEmpty) return;
+    if (await PhoneTranscriptionChoice.release(prefs)) _onPhoneChoiceChanged?.call();
+  }
+
+  bool _lastReadAskedCloudHeld = false;
+
+  /// Phone-first turned on in this process after the last subscription read went without
+  /// [PhoneFirst.header] (the launch read usually starts before the on-device controller has
+  /// evaluated its gates): read once more so `cloud_held_audio` shows.
+  Future<void> refreshIfCloudHeldMissed() async {
+    if (_subscription == null || _lastReadAskedCloudHeld || !PhoneFirst.active) return;
+    await fetchSubscription(fresh: true);
   }
 
   /// Alias for fetchSubscription - refreshes subscription data from backend
@@ -485,41 +970,111 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
+  /// The server offers it (its switch, or any Google Play build) and no live paid plan: "Have a code?"
+  /// redeems a prepaid code with no card. On a Play build it only redeems a code the reader already has,
+  /// and never shows to a paid reader (Play or Stripe) or before Android knows its billing provider.
+  bool get canRedeemPrepaidCode {
+    final response = subscription;
+    if (response == null || !response.prepaidCodeRedeem) return false;
+    // Unknown provider, or the latest read failed after an earlier success: eligibility is stale. The cached
+    // Play setup still governs purchases (buysThroughPlay); only redemption waits for a good read.
+    if (billingProviderUnknown || _subscriptionReadFailed) return false;
+    final sub = response.subscription;
+    // A past-due Stripe agreement shows as Free but can still bill (the server would answer has_plan).
+    if (response.paymentIssue != null && sub.stripeSubscriptionId != null) return false;
+    if (buysThroughPlay && sub.plan.isPaid) return false;
+    return !(sub.plan.isPaid && sub.status == SubscriptionStatus.active);
+  }
+
+  /// The backend maps both Stripe active and trialing to active. Stripe itself
+  /// rechecks eligibility on redemption; this snapshot never grants a benefit.
+  bool get canRedeemSubscriptionCode {
+    final sub = _subscription?.subscription;
+    return showSubscriptionUI &&
+        sub != null &&
+        sub.plan.isPaid &&
+        sub.status == SubscriptionStatus.active &&
+        !sub.cancelAtPeriodEnd &&
+        sub.stripeSubscriptionId?.isNotEmpty == true;
+  }
+
+  Future<ApiResult<bool>> redeemUserSubscriptionCode(String code) async {
+    if (_isPaymentLoading || !canRedeemSubscriptionCode) {
+      return const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400));
+    }
+    final generation = _sessionGeneration;
+    _isPaymentLoading = true;
+    notifyListeners();
+    try {
+      final result = await _redeemCodeRequest(code, canSend: () => generation == _sessionGeneration);
+      if (generation != _sessionGeneration) {
+        return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+      }
+      if (result is ApiSuccess<bool> && result.data) {
+        // A pre-application read may be in flight: fresh waits for it, then reads post-application truth.
+        await fetchSubscription(fresh: true); // also replaces authoritative allowance cache
+        if (generation != _sessionGeneration) {
+          return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+        }
+      }
+      return result;
+    } finally {
+      if (generation == _sessionGeneration) {
+        _isPaymentLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
   // Payment-related methods
   Future<void> loadAvailablePlans() async {
     if (_isLoadingPlans) return;
 
+    final session = _sessionGeneration;
     _isLoadingPlans = true;
     _error = null;
     notifyListeners();
 
     try {
       final response = await getAvailablePlans();
+      if (session != _sessionGeneration) return;
       if (response != null) {
         _availablePlans = response;
       } else {
         _error = 'Failed to load available plans. Please try again later.';
       }
     } catch (e) {
+      if (session != _sessionGeneration) return;
       _error = 'Failed to load available plans. Please try again later.';
       Logger.debug('Error loading available plans: $e');
     } finally {
-      _isLoadingPlans = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isLoadingPlans = false;
+        notifyListeners();
+      }
     }
   }
 
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     if (_isPaymentLoading) return false;
 
+    final generation = _sessionGeneration;
+    final canceledId = _subscription?.subscription.stripeSubscriptionId;
     _isPaymentLoading = true;
     _error = null;
     notifyListeners();
 
     try {
       final success = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
+      if (generation != _sessionGeneration) return false;
+      final current = _subscription;
+      if (success && current != null && canceledId != null && current.subscription.stripeSubscriptionId == canceledId) {
+        _subscriptionMutationGeneration++;
+        _subscription = current.withCancellationConfirmed();
+        notifyListeners();
+      }
+      await fetchSubscription(fresh: true);
       if (success) {
-        await fetchSubscription();
         await loadAvailablePlans();
       }
       return success;
@@ -543,7 +1098,7 @@ class UsageProvider with ChangeNotifier {
     try {
       final result = await upgradeSubscription(priceId: priceId, promotionCode: promotionCode);
       if (result != null && result['error'] != true) {
-        await fetchSubscription();
+        await fetchSubscription(fresh: true);
         await loadAvailablePlans();
       }
       return result;
@@ -561,6 +1116,7 @@ class UsageProvider with ChangeNotifier {
     required String priceId,
     String? promotionCode,
     int? trialDays,
+    String? currency,
   }) async {
     if (_isPaymentLoading) return null;
 
@@ -569,8 +1125,8 @@ class UsageProvider with ChangeNotifier {
     notifyListeners();
 
     try {
-      final sessionData =
-          await createCheckoutSession(priceId: priceId, promotionCode: promotionCode, trialDays: trialDays);
+      final sessionData = await createCheckoutSession(
+          priceId: priceId, promotionCode: promotionCode, trialDays: trialDays, currency: currency);
       return sessionData;
     } catch (e) {
       _error = 'Failed to create checkout session. Please try again later.';

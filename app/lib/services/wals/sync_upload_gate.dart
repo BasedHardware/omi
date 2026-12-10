@@ -2,17 +2,21 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/mutex.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:uuid/uuid.dart';
 
 typedef SyncFilesUploader = Future<UploadFilesResult> Function(
@@ -31,6 +35,11 @@ typedef UploadTelemetryEmitter = void Function(String eventName, Map<String, dyn
 typedef UploadAttemptIdFactory = String Function();
 typedef UploadClock = DateTime Function();
 
+/// Raised before dispatch when this recording has an active custody wait.
+class SyncRecordingWaitException extends SyncUploadHttpException {
+  const SyncRecordingWaitException() : super(503, 'Recording custody is pending', reasonCode: recordCapturePending);
+}
+
 /// Account-global admission gate for every `custody upload` upload.
 ///
 /// Uploads are serialized so independent WAL, live-capture, and Transcribe
@@ -46,19 +55,22 @@ class SyncUploadGate {
     UploadAttemptIdFactory? attemptIdFactory,
     UploadClock? clock,
     ClientTelemetry? clientTelemetry,
+    RecordingWaitDeferrals? recordingWaits,
   })  : _limiter = limiter,
         _uploader = uploader,
         _fairUseStatusLoader = fairUseStatusLoader,
         _telemetryEmitter = telemetryEmitter,
         _attemptIdFactory = attemptIdFactory ?? _defaultAttemptId,
         _clock = clock ?? DateTime.now,
-        _clientTelemetry = clientTelemetry;
+        _clientTelemetry = clientTelemetry,
+        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now);
 
   static final SyncUploadGate instance = SyncUploadGate(
     limiter: SyncRateLimiter.instance,
     uploader: uploadLocalFilesV2,
     fairUseStatusLoader: getFairUseStatus,
     telemetryEmitter: _emitProductionTelemetry,
+    recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
   );
 
   static const int _statusRetryCooldownSeconds = 60;
@@ -70,13 +82,24 @@ class SyncUploadGate {
   final UploadAttemptIdFactory _attemptIdFactory;
   final UploadClock _clock;
   final ClientTelemetry? _clientTelemetry;
+  final RecordingWaitDeferrals _recordingWaits;
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
+
+  bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
+
+  bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
+    if (!_recordingWaits.hasActiveWaits) return false;
+    return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  }
 
   static String _defaultAttemptId() => const Uuid().v4();
 
   static void _emitProductionTelemetry(String eventName, Map<String, dynamic> properties) {
-    if (ClientTelemetryFlags.posthogRetirementEnabled) return;
+    if (ClientTelemetryFlags.posthogRetirementEnabled) {
+      AnalyticsManager.mirrorDeviceSignal(eventName, properties);
+      return;
+    }
     final analytics = AnalyticsManager();
     switch (eventName) {
       case RecordingUploadTelemetry.startedEvent:
@@ -86,6 +109,7 @@ class SyncUploadGate {
           fileCount: properties['file_count'] as int,
           totalBytes: properties['total_bytes'] as int,
           claimsLiveCapture: properties['claims_live_capture'] as bool,
+          heldForUser: properties['held_for_user'] as bool? ?? false,
         );
         return;
       case RecordingUploadTelemetry.completedEvent:
@@ -95,6 +119,7 @@ class SyncUploadGate {
           fileCount: properties['file_count'] as int,
           totalBytes: properties['total_bytes'] as int,
           claimsLiveCapture: properties['claims_live_capture'] as bool,
+          heldForUser: properties['held_for_user'] as bool? ?? false,
           durationSeconds: properties['duration_seconds'] as double,
           result: properties['result'] as String,
         );
@@ -106,6 +131,7 @@ class SyncUploadGate {
           fileCount: properties['file_count'] as int,
           totalBytes: properties['total_bytes'] as int,
           claimsLiveCapture: properties['claims_live_capture'] as bool,
+          heldForUser: properties['held_for_user'] as bool? ?? false,
           durationSeconds: properties['duration_seconds'] as double,
           failureClass: properties['failure_class'] as String,
         );
@@ -161,11 +187,13 @@ class SyncUploadGate {
     String? conversationId,
     String? captureEvidence,
     String? recordingSessionId,
+    String? recordingGroup,
     double? audioStartSeconds,
     double? audioEndSeconds,
     bool claimLiveCapture = false,
     Geolocation? geolocation,
     String telemetrySource = 'unknown',
+    bool heldForUser = false,
   }) async {
     await _uploadMutex.acquire();
     try {
@@ -192,6 +220,21 @@ class SyncUploadGate {
         );
       }
 
+      final recordingKey = RecordingWaitDeferrals.key(recordingGroup: recordingGroup);
+      final waitKeys = {
+        if (recordingKey != null)
+          recordingKey
+        else
+          for (final file in files)
+            if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
+      };
+      final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
+      final attemptWaitKeys = coverageRecovery
+          ? {if (RecordingWaitDeferrals.key(filePath: files.single.path) case final key?) key}
+          : waitKeys;
+      if (!coverageRecovery && waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
+
+      final owner = SharedPreferencesUtil().uid;
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
@@ -203,6 +246,7 @@ class SyncUploadGate {
           fileCount: files.length,
           totalBytes: totalBytes,
           claimsLiveCapture: claimLiveCapture,
+          heldForUser: heldForUser,
         ),
       );
       _mirrorUpload(
@@ -225,7 +269,13 @@ class SyncUploadGate {
           geolocation: geolocation,
         );
         SyncJobPoller.instance.validateOwner(result);
-        if (_limiter.reason != RateLimitReason.edgeThrottle) _limiter.clear();
+        if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(attemptWaitKeys);
+        if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
+          // A status GET can establish a new account cooldown during this POST.
+          if (!_limiter.isLimited) _limiter.clear();
+        } else if (_limiter.reason != RateLimitReason.edgeThrottle) {
+          _limiter.clear();
+        }
         final queued = result.isQueued;
         _emitTelemetry(
           RecordingUploadTelemetry.completedEvent,
@@ -235,6 +285,7 @@ class SyncUploadGate {
             fileCount: files.length,
             totalBytes: totalBytes,
             claimsLiveCapture: claimLiveCapture,
+            heldForUser: heldForUser,
             durationSeconds: _durationSeconds(startedAt),
             result: queued ? 'accepted' : 'completed',
           ),
@@ -269,6 +320,7 @@ class SyncUploadGate {
             fileCount: files.length,
             totalBytes: totalBytes,
             claimsLiveCapture: claimLiveCapture,
+            heldForUser: heldForUser,
             startedAt: startedAt,
             telemetrySource: telemetrySource,
           );
@@ -284,28 +336,55 @@ class SyncUploadGate {
         }
         rethrow;
       } catch (error) {
-        if (error is SyncUploadHttpException && error.statusCode >= 500 && (error.retryAfterSeconds ?? 0) > 0) {
+        if (error is SyncUploadHttpException &&
+            error.statusCode >= 500 &&
+            (error.retryAfterSeconds ?? 0) > 0 &&
+            !isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
           // An unscoped 5xx with an explicit Retry-After (sync dispatch
           // unavailable while an account gate holds, ledger-fence cutover) is
           // the server asking this account to pause — the same instruction a
           // scoped 503/429 encodes. Without this, a drain keeps failing every
           // remaining batch against the same gate for as long as it holds.
           // backendBusy is in-memory, so an app restart re-probes immediately.
+          // A recording-scoped custody wait is excluded: it holds only that
+          // recording, so pausing the account would stall every other WAL
+          // behind one stuck conversation (2026-11-07 503 storm).
           _limiter.markLimited(
             retryAfterSeconds: error.retryAfterSeconds,
             reason: RateLimitReason.backendBusy,
           );
         }
-        _recordUploadFailure(
-          error,
-          attemptId: attemptId,
-          recordingId: conversationId,
-          fileCount: files.length,
-          totalBytes: totalBytes,
-          claimsLiveCapture: claimLiveCapture,
-          startedAt: startedAt,
-          telemetrySource: telemetrySource,
-        );
+        if (error is SyncUploadHttpException && isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
+          if (owner == SharedPreferencesUtil().uid) {
+            // Install pacing under the same mutex that admits subsequent uploads.
+            await _recordingWaits.defer(
+              attemptWaitKeys,
+              error.retryAfterSeconds,
+              recordingWaitSeconds: error.recordingWaitSeconds,
+            );
+          }
+          // The WAL stays pending until its record is complete.
+          _mirrorUpload(
+            attemptId: attemptId,
+            phase: 'deferred',
+            source: telemetrySource,
+            occurredAt: _clock(),
+            latencyMs: _latencyMs(startedAt),
+            httpStatus: error.statusCode,
+          );
+        } else {
+          _recordUploadFailure(
+            error,
+            attemptId: attemptId,
+            recordingId: conversationId,
+            fileCount: files.length,
+            totalBytes: totalBytes,
+            claimsLiveCapture: claimLiveCapture,
+            heldForUser: heldForUser,
+            startedAt: startedAt,
+            telemetrySource: telemetrySource,
+          );
+        }
         rethrow;
       }
     } finally {
@@ -334,6 +413,7 @@ class SyncUploadGate {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
     required DateTime startedAt,
     required String telemetrySource,
   }) {
@@ -345,6 +425,7 @@ class SyncUploadGate {
         fileCount: fileCount,
         totalBytes: totalBytes,
         claimsLiveCapture: claimsLiveCapture,
+        heldForUser: heldForUser,
         durationSeconds: _durationSeconds(startedAt),
         failureClass: RecordingUploadTelemetry.failureClass(error),
       ),
@@ -425,6 +506,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
   }) =>
       _basePayload(
         attemptId: attemptId,
@@ -432,6 +514,7 @@ class RecordingUploadTelemetry {
         fileCount: fileCount,
         totalBytes: totalBytes,
         claimsLiveCapture: claimsLiveCapture,
+        heldForUser: heldForUser,
       );
 
   static Map<String, dynamic> completedPayload({
@@ -440,6 +523,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
     required double durationSeconds,
     required String result,
   }) =>
@@ -450,6 +534,7 @@ class RecordingUploadTelemetry {
           fileCount: fileCount,
           totalBytes: totalBytes,
           claimsLiveCapture: claimsLiveCapture,
+          heldForUser: heldForUser,
         ),
         'duration_seconds': durationSeconds < 0 ? 0.0 : durationSeconds,
         'result': result == 'completed' ? 'completed' : 'accepted',
@@ -461,6 +546,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
     required double durationSeconds,
     required String failureClass,
   }) =>
@@ -471,6 +557,7 @@ class RecordingUploadTelemetry {
           fileCount: fileCount,
           totalBytes: totalBytes,
           claimsLiveCapture: claimsLiveCapture,
+          heldForUser: heldForUser,
         ),
         'duration_seconds': durationSeconds < 0 ? 0.0 : durationSeconds,
         'failure_class': _failureClasses.contains(failureClass) ? failureClass : 'unknown',
@@ -515,6 +602,7 @@ class RecordingUploadTelemetry {
     required int fileCount,
     required int totalBytes,
     required bool claimsLiveCapture,
+    bool heldForUser = false,
   }) =>
       {
         'upload_attempt_id': attemptId,
@@ -522,6 +610,8 @@ class RecordingUploadTelemetry {
         'file_count': fileCount < 0 ? 0 : fileCount,
         'total_bytes': totalBytes < 0 ? 0 : totalBytes,
         'claims_live_capture': claimsLiveCapture,
+        // A Transcribe Later recording the person sent, apart from automatic sync.
+        'held_for_user': heldForUser,
         'upload_source': 'offline_audio_queue',
       };
 }

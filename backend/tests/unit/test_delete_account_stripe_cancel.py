@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.support.account_deletion_import_stubs import account_deletion_holds_stub, account_deletion_policy_stub
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -29,6 +30,8 @@ def users_service():
     """Load a fresh services.users.account_deletion against stubbed database/utils namespaces."""
     fakes = {
         "database": _pkg("database"),
+        "database.directory": _pkg("database.directory"),
+        "database.directory.wipe": AutoMockModule("database.directory.wipe"),
         "database.sync_jobs": AutoMockModule("database.sync_jobs"),
         "database._client": AutoMockModule("database._client"),
         "database.legal_holds": AutoMockModule("database.legal_holds"),
@@ -44,6 +47,8 @@ def users_service():
         "database.mcp_api_key": AutoMockModule("database.mcp_api_key"),
         "database.mcp_oauth": AutoMockModule("database.mcp_oauth"),
         "database.messaging": AutoMockModule("database.messaging"),
+        "database.account_deletion_policy": account_deletion_policy_stub(),
+        "database.account_deletion_operational_holds": account_deletion_holds_stub(),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
         "utils": _pkg("utils"),
         "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),
@@ -61,6 +66,7 @@ def users_service():
         "utils.memory.memory_system": AutoMockModule("utils.memory.memory_system"),
         "utils.retrieval": _pkg("utils.retrieval"),
         "utils.retrieval.frame_request_storage": AutoMockModule("utils.retrieval.frame_request_storage"),
+        "utils.other.lake_wipe": AutoMockModule("utils.other.lake_wipe"),
         "utils.other.storage": AutoMockModule("utils.other.storage"),
         "utils.sync": _pkg("utils.sync"),
         "utils.sync.cap_hold": AutoMockModule("utils.sync.cap_hold"),

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import hashlib
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 from prometheus_client import REGISTRY
 
 import pytest
@@ -25,6 +25,8 @@ from fastapi.responses import JSONResponse
 from routers import sync as router
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
+from utils.transcription_allowance import TranscriptionAllowance
+import utils.subscription as subscription
 from utils.sync import capture_clock, lanes, pipeline
 from utils.sync.capture_clock import CaptureTimeWindowError, SyncCaptureTimeRejected, capture_time_rejection
 from utils.sync.clock_run import clock_run_from_path
@@ -48,6 +50,7 @@ def _filename(seconds_from_now: float) -> str:
 def _default_skew(monkeypatch):
     monkeypatch.delenv('SYNC_CAPTURE_MAX_FUTURE_SKEW_SECONDS', raising=False)
     monkeypatch.delenv('SYNC_EARLY_CAPTURE_CLAMP_ENABLED', raising=False)
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
 
 
 # --- shared window ---
@@ -130,6 +133,39 @@ def test_retrieve_file_paths_v2_accepts_and_stages_within_tolerance_skew(tmp_pat
     assert _capture_time_counter('accepted_future_skew') == before + 1
 
 
+@pytest.mark.parametrize('failure', ['rejected_filename', 'partial_write'])
+def test_failed_staging_removes_only_this_requests_files(tmp_path, monkeypatch, failure):
+    monkeypatch.chdir(tmp_path)
+    first, second = _filename(-10), _filename(-20)
+    [other_path] = _retrieve_file_paths_v2([_Upload(first)], 'u1', 'other-job')
+    failed_directory = Path('syncing/u1/failed-job')
+    upload = _Upload(second)
+
+    if failure == 'partial_write':
+
+        class PartialRead(BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError('synthetic read failure')
+                return super().read(1)
+
+        upload.file = PartialRead(b'xx')
+        expected_status = 500
+        expected_detail = 'Unable to stage sync file'
+    else:
+        upload.filename = 'invalid.mp3'
+        expected_status = 400
+        expected_detail = {'code': 'invalid_file', 'message': 'Invalid sync file format'}
+
+    with pytest.raises(HTTPException) as exc_info:
+        _retrieve_file_paths_v2([_Upload(first), upload], 'u1', 'failed-job')
+
+    assert exc_info.value.status_code == expected_status
+    assert exc_info.value.detail == expected_detail
+    assert not failed_directory.exists()
+    assert Path(other_path).read_bytes() == b'\x00' * 32
+
+
 @pytest.mark.parametrize(
     'filename,expected_outcome',
     [
@@ -172,9 +208,13 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(router, 'get_sync_ledger_fence_mode', lambda: router.SyncLedgerFenceMode.ACTIVE)
     monkeypatch.setattr(router, 'get_hard_restriction_status', lambda _: (False, None))
     monkeypatch.setattr(router, 'is_daily_audio_ceiling_exceeded', lambda _: False)
-    monkeypatch.setattr(router, 'has_transcription_credits', lambda _: False)
-    monkeypatch.setattr(router, 'resolve_transcription_allowance', lambda _: Mock(reason='plan_allowance_exhausted'))
+    monkeypatch.setattr(
+        router,
+        'resolve_transcription_allowance',
+        lambda _: Mock(managed=False, reason='plan_allowance_exhausted'),
+    )
     monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *_a, **_k: [])
+    monkeypatch.setattr(router.legacy_dark, 'read_ledger_row', lambda _uid, _content_id: None)
     monkeypatch.setattr(router, '_cleanup_files', Mock())
     monkeypatch.setattr(router, 'is_cloud_tasks_dispatch_enabled', lambda: False)
     monkeypatch.setattr(router, 'has_byok_keys', lambda: False)
@@ -182,6 +222,10 @@ def client(monkeypatch, tmp_path):
 
     monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy())
     monkeypatch.setattr(router, 'compute_sync_content_id', lambda *_a: 'content-1')
+    # This ordinary-route fixture has no retained source metadata service.
+    # Recovery admission overrides this with the real owner/content lookup.
+    monkeypatch.setattr(router, 'retained_source_offsets', lambda *a, **k: {})
+    monkeypatch.setattr(router, 'recovery_source_conversation', lambda *a, **k: None)
     monkeypatch.setattr(router, 'create_sync_job', Mock())
     monkeypatch.setattr(router, 'claim_sync_content', lambda *_a: {'outcome': 'held', 'result': {}})
     monkeypatch.setattr(router, 'mark_job_completed', Mock())
@@ -205,6 +249,288 @@ def test_v2_route_accepts_capture_time_ahead_of_server_within_tolerance(client):
 
     assert response.status_code == 202, response.text
     assert response.json()['status'] == 'completed'
+
+
+def _set_single_resolve_lever(monkeypatch, percentage):
+    if percentage is None:
+        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    else:
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"sync_allowance_single_resolve": {percentage}}}')
+
+
+def _capture_allowance_dispatch(monkeypatch, dispatch):
+    from config.policy import BatchUnitPolicy
+
+    monkeypatch.setattr(router.legacy_dark, 'current_mode', lambda *_: router.legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(router, 'ramp_admission_policy', lambda *_a, **_kw: BatchUnitPolicy())
+    monkeypatch.setattr(router, 'claim_sync_content', lambda *_a: {'outcome': 'owned'})
+
+    async def legacy_route(**_kwargs):
+        return router.RecordUploadRoute.LEGACY
+
+    async def shadow(**_kwargs):
+        return None
+
+    monkeypatch.setattr(router, 'registered_record_response', legacy_route)
+    monkeypatch.setattr(router, '_offer_shadow_upload', shadow)
+
+    dispatched = {}
+    if dispatch == 'cloud_tasks':
+        monkeypatch.setattr(router, 'is_cloud_tasks_dispatch_enabled', lambda: True)
+
+        async def staged(_paths):
+            return None
+
+        def enqueue(payload):
+            dispatched['should_lock'] = payload['should_lock']
+
+        monkeypatch.setattr(router, '_stage_files_to_gcs_with_hold_recheck', staged)
+        monkeypatch.setattr(router, 'enqueue_sync_job', enqueue)
+    else:
+
+        def pipeline(*args, **_kwargs):
+            dispatched['should_lock'] = args[4]
+            return Mock()
+
+        monkeypatch.setattr(router, 'try_acquire_sync_job_run_lock', lambda _: 'inline-token')
+        monkeypatch.setattr(router, 'bind_or_converge_sync_ledger_completion', lambda **_kwargs: None)
+        monkeypatch.setattr(router, 'run_full_pipeline_background_async', pipeline)
+        monkeypatch.setattr(router, 'start_background_task', Mock())
+    return dispatched
+
+
+def _assert_queued_response(response):
+    assert response.status_code == 202, response.text
+    assert {key: value for key, value in response.json().items() if key != 'job_id'} == {
+        'status': 'queued',
+        'total_files': 1,
+        'total_segments': 0,
+        'poll_after_ms': 3000,
+        'lane': 'fresh',
+    }
+
+
+def test_v2_successful_staging_keeps_local_audio_for_inline_job(client, monkeypatch):
+    _capture_allowance_dispatch(monkeypatch, 'inline')
+    monkeypatch.setattr(router, '_cleanup_files', pipeline._cleanup_files)
+
+    async def read_staged_input(_job_id, _uid, paths, *_args, **_kwargs):
+        return [Path(path).read_bytes() for path in paths]
+
+    monkeypatch.setattr(router, 'run_full_pipeline_background_async', read_staged_input)
+    response = _post_sync(client, _filename(0))
+
+    _assert_queued_response(response)
+    (pending_job,), _ = router.start_background_task.call_args
+
+    async def finish_job():
+        return await pending_job
+
+    assert client.portal.call(finish_job) == [b'\x00' * 32]
+
+
+@pytest.mark.parametrize('single_resolve_percentage', [None, 100, 0], ids=['default', 'explicit-on', 'rollback'])
+@pytest.mark.parametrize('dispatch', ['cloud_tasks', 'inline'])
+@pytest.mark.parametrize(
+    'allowance,expected_lock',
+    [
+        pytest.param(
+            TranscriptionAllowance('managed', 600, 'plan_within_allowance', 18_000), False, id='free-available'
+        ),
+        pytest.param(
+            TranscriptionAllowance('managed', 600, 'plan_within_allowance', 90_000), False, id='paid-available'
+        ),
+        pytest.param(
+            TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', 18_000), True, id='free-exhausted'
+        ),
+        pytest.param(
+            TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', 90_000), True, id='paid-exhausted'
+        ),
+        pytest.param(TranscriptionAllowance('on_device', 0, 'subscription_inactive'), True, id='inactive'),
+        pytest.param(
+            TranscriptionAllowance('on_device', 0, 'usage_budget_exhausted', None), False, id='budget-exhausted'
+        ),
+        *(
+            pytest.param(TranscriptionAllowance('managed', None, reason, None), False, id=reason)
+            for reason in ('plan_unlimited', 'byok', 'marketplace_reviewer', 'release_probe', 'usage_budget_available')
+        ),
+        *(
+            pytest.param(TranscriptionAllowance('on_device', 0, reason), False, id=reason)
+            for reason in sorted(subscription.TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS)
+        ),
+    ],
+)
+def test_v2_one_allowance_drives_lock_and_both_dispatch_paths(
+    client, monkeypatch, dispatch, allowance, expected_lock, single_resolve_percentage
+):
+    """Stable free/paid answers preserve the response and lock; rollback uses the real legacy wrapper."""
+    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
+    resolver = Mock(return_value=allowance)
+    credits = Mock(wraps=subscription.has_transcription_credits)
+    monkeypatch.setattr(subscription, 'resolve_transcription_allowance', resolver)
+    monkeypatch.setattr(router, 'resolve_transcription_allowance', resolver)
+    monkeypatch.setattr(router, 'has_transcription_credits', credits)
+    dispatched = _capture_allowance_dispatch(monkeypatch, dispatch)
+    fallback = Mock()
+    monkeypatch.setattr(router, 'record_fallback', fallback)
+    attempts_before = (
+        REGISTRY.get_sample_value('omi_sync_dispatch_attempts_total', {'mode': 'inline', 'app_build': 'unknown'}) or 0.0
+    )
+
+    response = _post_sync(client, _filename(0))
+
+    _assert_queued_response(response)
+    assert dispatched['should_lock'] is expected_lock
+    if single_resolve_percentage == 0:
+        credits.assert_called_once_with('synthetic-uid')
+        expected_calls = [call('synthetic-uid', None)]
+        if not allowance.managed:
+            expected_calls.append(call('synthetic-uid'))
+        assert resolver.call_args_list == expected_calls
+    else:
+        credits.assert_not_called()
+        resolver.assert_called_once_with('synthetic-uid')
+    if dispatch == 'inline':
+        fallback.assert_called_once_with(
+            component='sync_dispatch',
+            from_mode='cloud_tasks',
+            to_mode='inline',
+            reason='dispatch_disabled',
+            outcome='recovered',
+        )
+        attempts_after = REGISTRY.get_sample_value(
+            'omi_sync_dispatch_attempts_total', {'mode': 'inline', 'app_build': 'unknown'}
+        )
+        assert attempts_after == attempts_before + 1
+    else:
+        fallback.assert_not_called()
+
+
+def _allowance(managed, reason):
+    return TranscriptionAllowance(
+        mode='managed' if managed else 'on_device',
+        remaining_seconds=60 if managed else 0,
+        reason=reason,
+        limit_seconds=60,
+    )
+
+
+@pytest.mark.parametrize('single_resolve_percentage', [None, 0], ids=['default', 'rollback'])
+@pytest.mark.parametrize('dispatch', ['cloud_tasks', 'inline'])
+@pytest.mark.parametrize(
+    'first,second,default_lock,rollback_lock',
+    [
+        (
+            _allowance(False, 'plan_allowance_exhausted'),
+            _allowance(False, 'allowance_unavailable'),
+            True,
+            False,
+        ),
+        (
+            _allowance(False, 'allowance_unavailable'),
+            _allowance(False, 'plan_allowance_exhausted'),
+            False,
+            True,
+        ),
+        (
+            _allowance(False, 'allowance_unavailable'),
+            _allowance(True, 'plan_within_allowance'),
+            False,
+            True,
+        ),
+    ],
+    ids=['persistent-then-transient', 'transient-then-persistent', 'nonmanaged-then-managed'],
+)
+def test_v2_allowance_sequence_races_and_rollback(
+    client, monkeypatch, dispatch, first, second, default_lock, rollback_lock, single_resolve_percentage
+):
+    """Real allowance objects distinguish the deliberate single-answer behavior from the legacy race."""
+    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
+    resolver = Mock(side_effect=[first, second])
+    credits = Mock(wraps=subscription.has_transcription_credits)
+    monkeypatch.setattr(subscription, 'resolve_transcription_allowance', resolver)
+    monkeypatch.setattr(router, 'resolve_transcription_allowance', resolver)
+    monkeypatch.setattr(router, 'has_transcription_credits', credits)
+    dispatched = _capture_allowance_dispatch(monkeypatch, dispatch)
+
+    response = _post_sync(client, _filename(0))
+
+    _assert_queued_response(response)
+    expected_lock = rollback_lock if single_resolve_percentage == 0 else default_lock
+    assert dispatched['should_lock'] is expected_lock
+    if single_resolve_percentage == 0:
+        credits.assert_called_once_with('synthetic-uid')
+        assert resolver.call_args_list == [call('synthetic-uid', None), call('synthetic-uid')]
+    else:
+        credits.assert_not_called()
+        resolver.assert_called_once_with('synthetic-uid')
+
+
+@pytest.mark.parametrize('single_resolve_percentage', [None, 0], ids=['default', 'rollback'])
+def test_v2_resolver_exception_never_durably_locks(client, monkeypatch, single_resolve_percentage):
+    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
+    answers = []
+    real_resolve = subscription.resolve_transcription_allowance
+
+    def resolve(uid, source=None):
+        answer = real_resolve(uid, source)
+        answers.append(answer)
+        return answer
+
+    resolver = Mock(side_effect=resolve)
+    credits = Mock(wraps=subscription.has_transcription_credits)
+    monkeypatch.setattr(subscription, 'resolve_transcription_allowance', resolver)
+    monkeypatch.setattr(subscription, 'is_marketplace_reviewer', lambda _: False)
+    monkeypatch.setattr(
+        subscription.users_db, 'is_byok_active', Mock(side_effect=RuntimeError('synthetic lookup failure'))
+    )
+    monkeypatch.setattr(router, 'resolve_transcription_allowance', resolver)
+    monkeypatch.setattr(router, 'has_transcription_credits', credits)
+    dispatched = _capture_allowance_dispatch(monkeypatch, 'cloud_tasks')
+
+    response = _post_sync(client, _filename(0))
+
+    _assert_queued_response(response)
+    assert dispatched['should_lock'] is False
+    assert [answer.reason for answer in answers] == ['allowance_unavailable'] * (
+        2 if single_resolve_percentage == 0 else 1
+    )
+    assert all(isinstance(answer, TranscriptionAllowance) for answer in answers)
+
+
+@pytest.mark.parametrize('single_resolve_percentage', [0, 100])
+@pytest.mark.parametrize('execution_managed', [False, True])
+async def test_capture_hold_resolves_independently_of_admission_lever(
+    tmp_path, monkeypatch, single_resolve_percentage, execution_managed
+):
+    from models.conversation_enums import ConversationSource
+    from unittest.mock import AsyncMock
+    from utils.sync import cap_hold
+
+    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
+    admission_resolver = Mock(side_effect=AssertionError('hold reused admission resolver'))
+    monkeypatch.setattr(router, 'resolve_transcription_allowance', admission_resolver)
+    monkeypatch.setattr(cap_hold, 'enabled', lambda *_: True)
+    reason = 'plan_within_allowance' if execution_managed else 'plan_allowance_exhausted'
+    execution_resolver = Mock(return_value=_allowance(execution_managed, reason))
+    monkeypatch.setattr(cap_hold, 'funded_allowance', execution_resolver)
+    hold = AsyncMock()
+    monkeypatch.setattr(cap_hold, '_hold_capture', hold)
+    admission = {}
+
+    held = await cap_hold.hold_capture_if_exhausted(
+        'synthetic-uid', [str(tmp_path / '1792152000.wav')], ConversationSource.omi, admission=admission
+    )
+
+    assert held is (not execution_managed)
+    execution_resolver.assert_called_once_with('synthetic-uid', lane='sync')
+    admission_resolver.assert_not_called()
+    if execution_managed:
+        hold.assert_not_awaited()
+        assert admission == {}
+    else:
+        hold.assert_awaited_once()
+        assert admission == {'reason': reason}
 
 
 def test_v2_route_rejects_five_year_future_stamp_with_typed_400(client):
@@ -369,6 +695,33 @@ async def test_coverage_derivatives_keep_original_early_clock_through_vad(monkey
     assert stamp - offsets[path] == 1800000000.0 - duration
 
 
+def test_fresh_upload_preserves_checkpoint_target_and_id(client, monkeypatch):
+    from uuid import uuid4
+    from unittest.mock import AsyncMock
+    from utils.conversations import end_checkpoint
+
+    end_id = str(uuid4())
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    monkeypatch.setattr(end_checkpoint, 'bind_batch_owner', AsyncMock(return_value='ending'))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    admitted = {}
+
+    async def accept(**kwargs):
+        admitted.update(kwargs)
+        kwargs['evidence'].batch_accepted = True
+        return JSONResponse(status_code=202, content={'job_id': 'batch'})
+
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        params={'end_id': end_id},
+        files=[('files', (_filename(-600), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    assert (admitted['lane'], admitted['conversation_id']) == ('fresh', 'ending')
+    assert admitted['intake_context']['end_id'] == end_id
+
+
 def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, monkeypatch):
     captured = {}
 
@@ -389,6 +742,47 @@ def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, mo
     assert response.status_code == 202, response.text
     assert captured['intake_context']['audio_start_seconds'] is None
     assert captured['intake_context']['audio_end_seconds'] is None
+
+
+@pytest.mark.parametrize(
+    'provenance,eligible',
+    [
+        ('device_bound', True),
+        ('unmatched', False),
+        ('legacy', False),
+        ('estimated', False),
+        ('recovered', False),
+        ('historical', False),
+    ],
+)
+def test_batch_tail_clock_requires_device_proof_and_original_fresh_lane(client, monkeypatch, provenance, eligible):
+    name = _filename(-86400 if provenance == 'historical' else -1800)
+    if provenance == 'estimated':
+        stem, stamp = name.rsplit('_', maxsplit=1)
+        name = f'{stem}_clkeabc123_{stamp}'
+    audio = b'\x01\0\0\0\x42'
+    claims = [{'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}]
+    captured = {}
+
+    async def accept(**kwargs):
+        captured.update(kwargs)
+        return JSONResponse(status_code=202, content={'job_id': 'tail', 'status': 'queued'})
+
+    async def record_route(**_kwargs):
+        return router.RecordUploadRoute.BATCH
+
+    monkeypatch.setattr(router, 'verify_capture_manifest', lambda *_: None if provenance == 'legacy' else claims)
+    # The manifest verifies in 'unmatched', but the capture does not match the server conversation.
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *_a, **_k: provenance != 'unmatched')
+    monkeypatch.setattr(router, 'registered_record_response', record_route)
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': '1234abcd'}
+    if provenance == 'recovered':
+        headers['X-Omi-Upload-Recovered'] = '1'
+
+    response = client.post('/v2/sync-local-files', files=[('files', (name, audio))], headers=headers)
+    assert response.status_code == 202, response.text
+    assert (captured['tail_capture_received_at'] is not None) is eligible
 
 
 @pytest.mark.parametrize('delta', [None, -10, 170], ids=['early', 'normal', 'future-skew'])
@@ -693,6 +1087,12 @@ def test_minimal_redrive_attach_lookup_compares_on_server_clock(
     assert attached['start'] == pytest.approx(now_test - 10, abs=1.0)
     assert attached['end'] == pytest.approx(now_test, abs=1.0)
     assert len(conversations(store)) == 1
+    # The applied shift is kept beside the row end it describes, for the end-of-recording proof.
+    (stored,) = conversations(store)
+    hold_state = stored['sync_processing_hold']
+    assert hold_state['content_clock_offset'] == 181.0
+    assert hold_state['content_clock_end'] == pytest.approx(stored['finished_at'].timestamp(), abs=0.001)
+    assert '_sync_capture_clock_offset' not in stored
 
 
 # --- fix round 2: v1 staging keeps the pre-PR zero future tolerance ---
@@ -1061,7 +1461,7 @@ def test_v2_invalid_filename_returns_closed_code_with_legacy_string_detail(clien
 
 
 def test_v2_non400_http_failures_keep_original_status(client, monkeypatch):
-    def denied(*_args):
+    def denied(*_args, **_kwargs):
         raise HTTPException(status_code=403, detail='Synthetic denial')
 
     monkeypatch.setattr(router, '_retrieve_file_paths_v2', denied)
@@ -1145,9 +1545,9 @@ def test_v2_route_admits_collision_suffixed_upload_with_sound_clock(client, monk
     staged = []
     real_retrieve = router._retrieve_file_paths_v2
 
-    def capture(files, uid, job_id):
+    def capture(files, uid, job_id, **kwargs):
         staged.extend(f.filename for f in files)
-        return real_retrieve(files, uid, job_id)
+        return real_retrieve(files, uid, job_id, **kwargs)
 
     monkeypatch.setattr(router, '_retrieve_file_paths_v2', capture)
     before = _capture_time_counter('rejected_malformed')

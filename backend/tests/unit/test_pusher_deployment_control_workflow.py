@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import runpy
 import shlex
@@ -15,6 +16,21 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 MANUAL = (ROOT / ".github/workflows/gcp_backend_pusher.yml").read_text(encoding="utf-8")
 AUTO = (ROOT / ".github/workflows/gcp_backend_pusher_auto_deploy.yml").read_text(encoding="utf-8")
+
+
+def test_prod_semantic_probe_finishes_before_canary_recording_rechecks_listen():
+    workflow = yaml.safe_load(MANUAL)
+    step = next(
+        step
+        for step in workflow['jobs']['deploy']['steps']
+        if step.get('name') == 'Exercise isolated production Pusher finalization semantics'
+    )
+    script = step['run']
+    probe = script.index('python3 backend/scripts/pusher_semantic_probe.py')
+    record = script.index('python3 backend/scripts/pusher_prod_canary.py record-canary')
+    verify = script.index('python3 backend/scripts/verify_pusher_promotion_evidence.py')
+    assert probe < record < verify
+    assert '--listener-receipt pusher-prod-canary-listener-receipt.json' in script[record:verify]
 
 
 def test_dev_semantic_probe_uses_the_cluster_service_for_streaming_and_readback():
@@ -238,6 +254,8 @@ def test_prod_pusher_requires_successful_dev_attestation_and_never_rebuilds() ->
     selection = MANUAL.index("Select development-qualified Pusher digest for production")
     build = MANUAL.index("- name: Build and Push Docker image")
     promotion = MANUAL.index("Promote qualified Pusher digest into the production registry")
+    listener_preflight = MANUAL.index("Preflight the active production Listen slot")
+    canary_config = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
     helm = MANUAL.index('image.digest=${PUSHER_IMAGE_DIGEST}')
 
     assert "pusher_image_digest:" in MANUAL
@@ -250,7 +268,12 @@ def test_prod_pusher_requires_successful_dev_attestation_and_never_rebuilds() ->
     assert "--canary-evidence pusher-prod-canary-evidence.json" in MANUAL
     assert "pusher-prod-canary-evidence" in MANUAL
     assert "gcloud container images add-tag --quiet" in MANUAL
-    assert selection < promotion < helm
+    assert selection < listener_preflight < promotion < canary_config < helm
+    assert "pusher_prod_canary.py preflight-listener" in MANUAL[listener_preflight:promotion]
+    assert "--source-deployment" not in MANUAL
+    assert "--source-service" not in MANUAL
+    cleanup = MANUAL.index("Remove isolated production Pusher canary")
+    assert "env.PUSHER_CANARY_CONFIG != ''" in MANUAL[cleanup : cleanup + 300]
     # Plan B B3: development may skip the build for an admitted backend-pusher
     # digest; production still never builds.
     assert (
@@ -261,7 +284,8 @@ def test_prod_pusher_requires_successful_dev_attestation_and_never_rebuilds() ->
 
 
 def test_prod_evidence_failure_halts_before_any_registry_or_helm_mutation() -> None:
-    qualification_verifier = MANUAL.index("verify_pusher_promotion_evidence.py")
+    selection = MANUAL.index("Select development-qualified Pusher digest for production")
+    qualification_verifier = MANUAL.index("verify_pusher_promotion_evidence.py", selection)
     registry_mutation = MANUAL.index("gcloud container images add-tag --quiet")
     canary_verifier = MANUAL.index("verify_pusher_promotion_evidence.py", qualification_verifier + 1)
     config_mutation = MANUAL.index("Apply non-secret pusher runtime config")
@@ -354,13 +378,13 @@ def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_as_the_named_signer
     assert "GCP_CREDENTIALS key rotated to another" in block
 
 
-def test_dev_rechecks_pusher_attributed_telemetry_after_rollout_before_semantic_probe() -> None:
+def test_dev_auto_deploy_skips_retired_dev_grafana_and_still_runs_semantic_probe() -> None:
     record = AUTO.index("Record exact live development Pusher deployment receipt")
-    telemetry = AUTO.index("Verify deployed development finalization telemetry and alert route")
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
 
-    assert record < telemetry < probe
-    assert "--phase postrollout" in AUTO[telemetry:probe]
+    assert record < probe
+    assert "monitor.omiapi.com" not in AUTO
+    assert "python3 backend/scripts/verify_pusher_live_alert_route.py" not in AUTO
 
 
 def test_prod_records_runtime_identity_after_rollout_without_calling_workflow_success_state() -> None:
@@ -385,24 +409,24 @@ def test_dev_and_prod_validate_semantic_runtime_admission_before_cluster_mutatio
     dev_helm = AUTO.index("helm -n ${{ vars.ENV }}-omi-backend upgrade --install")
     prod_admission = MANUAL.index('validate-backend-runtime-env.py --env "${{ vars.ENV }}"')
     prod_publish = MANUAL.index('gcloud container images add-tag --quiet')
-    prod_canary = MANUAL.index('helm -n prod-omi-backend upgrade --install "$PUSHER_CANARY"')
+    prod_canary = MANUAL.index('backend/scripts/pusher_canary_from_live.py workload')
 
     assert dev_admission < dev_publish < dev_helm
     assert prod_admission < prod_publish < prod_canary
 
 
-def test_dev_and_prod_require_the_live_finalization_alert_route_before_publishing() -> None:
-    dev_alert = AUTO.index("verify_pusher_live_alert_route.py")
-    dev_publish = AUTO.index('docker push "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}"')
+def test_prod_requires_the_live_finalization_alert_route_before_publishing() -> None:
     prod_alert = MANUAL.index("verify_pusher_live_alert_route.py")
     prod_publish = MANUAL.index("gcloud container images add-tag --quiet")
 
-    assert dev_alert < dev_publish
     assert prod_alert < prod_publish
-    assert "secrets.MONITOR_GRAFANA_TOKEN" in AUTO
-    assert "secrets.GRAFANA_TOKEN" not in AUTO
+    assert "monitor.omiapi.com" not in MANUAL
     assert "secrets.MONITOR_GRAFANA_TOKEN" in MANUAL
     assert "secrets.GRAFANA_TOKEN" not in MANUAL
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    assert steps["Verify live finalization alert route before publishing"]["if"] == (
+        "env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'"
+    )
 
 
 def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass() -> None:
@@ -413,6 +437,28 @@ def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass(
     assert live_receipt < final_alert < final_verify
     assert MANUAL.count("verify_pusher_live_alert_route.py") == 2
 
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    deploy = steps["Deploy Pusher to GKE cluster using Helm"]
+    receipt = steps["Record exact live production Pusher deployment receipt"]
+    alert = steps["Reverify live finalization alert route after production rollout"]
+    final = steps["Verify final production Pusher matches the canary-qualified candidate"]
+    marker = 'echo "pusher_helm_attempted=true" >> "$GITHUB_OUTPUT"'
+    assert deploy["run"].index(marker) < deploy["run"].index("upgrade --install")
+    for step in (receipt, alert, final):
+        assert "!cancelled()" in step["if"]
+        assert f"steps.{deploy['id']}.outputs.pusher_helm_attempted == 'true'" in step["if"]
+        assert "success()" not in step["if"]
+
+    for deploy_outcome, receipt_outcome, error in (
+        ("failure", "success", "Pusher Helm deploy or rollout check failed"),
+        ("success", "failure", "Pusher Helm upgrade applied, but the live receipt failed"),
+    ):
+        command = final["run"].replace("${{ steps.deploy-gke.outcome }}", deploy_outcome)
+        command = command.replace("${{ steps.pusher-prod-receipt.outcome }}", receipt_outcome)
+        result = subprocess.run(["bash", "-e", "-c", command], capture_output=True, text=True)
+        assert result.returncode == 1
+        assert f"::error::{error}" in result.stdout
+
 
 def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_identical() -> None:
     proposed = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
@@ -420,15 +466,23 @@ def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_iden
     shared = MANUAL.index("Apply non-secret pusher runtime config")
     final_receipt = MANUAL.index("Record exact live production Pusher deployment receipt")
     final_verify = MANUAL.index("Verify final production Pusher matches the canary-qualified candidate")
+    upload = MANUAL.index("Upload exact live production Pusher deployment receipt")
 
     assert proposed < canary < shared < final_receipt < final_verify
-    assert 'CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG"' in MANUAL[proposed:canary]
-    assert '--config-map-name "$PUSHER_CANARY_CONFIG"' in MANUAL[canary:shared]
-    assert "--phase final" in MANUAL[final_verify : final_verify + 2000]
+    assert 'backend/scripts/pusher_canary_from_live.py config-map' in MANUAL[proposed:canary]
+    assert '--live-config-map prod-omi-backend-config' in MANUAL[proposed:canary]
+    assert '--canary-config-map "$PUSHER_CANARY_CONFIG"' in MANUAL[proposed:canary]
+    # SCA-4763: only the isolated canary-only producer copies the live config. An
+    # ordinary full deploy still renders the proposed config its canary exercises.
     assert (
-        "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify : final_verify + 2000]
+        'CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG" backend/scripts/deploy-backend-config.sh'
+        in MANUAL[proposed:canary]
     )
-    assert '--expected-canary-source-sha "$CHECKED_OUT_SHA"' in MANUAL[final_verify : final_verify + 2000]
+    assert 'if [[ "$CANARY_ONLY" == \'true\' ]]' in MANUAL[proposed:canary]
+    assert '--config-map-name "$PUSHER_CANARY_CONFIG"' in MANUAL[canary:shared]
+    assert "--phase final" in MANUAL[final_verify:upload]
+    assert "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify:upload]
+    assert '--expected-canary-source-sha "$CHECKED_OUT_SHA"' in MANUAL[final_verify:upload]
 
 
 def test_prod_pusher_compares_full_dockerfile_source_closure_not_subset() -> None:
@@ -499,8 +553,111 @@ def test_real_config_and_capacity_gates_precede_every_pusher_helm_mutation() -> 
 
 
 def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
-    canary = MANUAL.index('helm -n prod-omi-backend upgrade --install "$PUSHER_CANARY"')
+    canary = MANUAL.index('Create isolated production Pusher and listener canary')
     rollout = MANUAL.index('kubectl -n prod-omi-backend rollout status "deployment/$PUSHER_CANARY"')
     install = MANUAL[canary:rollout]
+    # The ordinary deploy keeps its Helm canary on the shared KSA.
     assert "--set serviceAccount.create=false" in install
     assert "--set-string serviceAccount.name=prod-omi-pusher" in install
+    # SCA-4763: the isolated canary copies the live PodTemplate, so it inherits
+    # that same shared KSA instead of creating a release-named one.
+    assert 'backend/scripts/pusher_canary_from_live.py workload' in install
+    assert '--live-deployment prod-omi-pusher' in install
+
+
+def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
+    jobs = yaml.safe_load(MANUAL)['jobs']
+    verify = jobs['pusher-verify-only']
+    assert verify['if'] == "inputs.pusher_verify_helm_revision != ''"
+    assert all(
+        jobs[job]['if'].startswith("inputs.pusher_verify_helm_revision == '' &&")
+        for job in ('deploy', 'pusher-image-only')
+    )
+    assert all(jobs['deploy']['permissions'][name] == access for name, access in verify['permissions'].items())
+    assert verify['environment'] == 'prod'
+    deploy_steps = {step.get('name'): step for step in jobs['deploy']['steps']}
+    verify_steps = {step['name']: step for step in verify['steps']}
+    compare_step = verify_steps['Compare stored Helm and dispatch ConfigMap to live Pusher']
+    bind_lease_inputs = 'Bind shared record token lease rollout inputs'
+    assert verify_steps[bind_lease_inputs] == deploy_steps[bind_lease_inputs]
+    assert verify['steps'].index(verify_steps[bind_lease_inputs]) < verify['steps'].index(compare_step)
+    assert compare_step['env'] == deploy_steps['Apply non-secret pusher runtime config']['env']
+    assert (
+        verify_steps['Resolve production pusher runtime targets']['run']
+        == deploy_steps['Resolve production pusher runtime targets']['run']
+    )
+    assert verify_steps['Google Auth (prod WIF)']['with'] == deploy_steps['Google Auth (prod WIF)']['with']
+
+
+@pytest.mark.parametrize('drift', [None, 'template', 'monitor', 'bulk_monitor', 'config'])
+def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys, drift):
+    monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
+    import verify_pusher_helm_baseline as verifier
+
+    def template(flag):
+        env = [{'name': 'MEMORY_ENABLED', 'value': 'on'}, {'name': 'FLAG', 'value': flag}]
+        return {'spec': {'containers': [{'name': 'pusher', 'env': env}]}}
+
+    stored = [
+        {'kind': 'Deployment', 'metadata': {'name': verifier.RELEASE}, 'spec': {'template': template('stored-value')}},
+        *(
+            {'kind': 'PodMonitoring', 'metadata': {'name': monitor}, 'spec': {'private': 'monitor-value'}}
+            for monitor in verifier.MONITORS
+        ),
+    ]
+    config = {'metadata': {'name': verifier.CONFIG, 'resourceVersion': '123'}, 'data': {'KEY': 'config-value'}}
+    commands = {
+        (
+            'helm',
+            '-n',
+            verifier.NAMESPACE,
+            'get',
+            'manifest',
+            verifier.RELEASE,
+            '--revision',
+            '207',
+        ): yaml.safe_dump_all(stored),
+        ('backend/scripts/deploy-backend-config.sh', '--render-only'): json.dumps(config),
+    }
+    live = {
+        ('deployment', verifier.RELEASE): {
+            'metadata': {'generation': 3400, 'annotations': {'deployment.kubernetes.io/revision': '270'}},
+            'spec': {'template': template('stored-value')},
+        },
+        ('configmap', verifier.CONFIG): config,
+        **{('podmonitoring', monitor): {'spec': {'private': 'monitor-value'}} for monitor in verifier.MONITORS},
+    }
+    if drift == 'template':
+        live_template = template('live-value')
+        live_template['spec']['nodeSelector'] = {'pool': 'private-pool'}
+        live['deployment', verifier.RELEASE]['spec']['template'] = live_template
+    elif drift in ('monitor', 'bulk_monitor'):
+        monitor = verifier.MONITORS[drift == 'bulk_monitor']
+        live['podmonitoring', monitor]['spec']['private'] = 'live-monitor-value'
+    elif drift == 'config':
+        live['configmap', verifier.CONFIG] = {**config, 'data': {'KEY': 'live-config-value'}}
+
+    monkeypatch.setattr(verifier, 'read', lambda _label, *command: commands[command])
+    monkeypatch.setattr(verifier, 'live_json', lambda kind, name: live[kind, name])
+    monkeypatch.setenv('ENVIRONMENT', 'prod')
+    monkeypatch.setenv('HELM_REVISION', '207')
+    assert verifier.main() == int(drift is not None)
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report['helm_revision'] == 207
+    assert report['deployment_revision'] == '270'
+    template_evidence = report['pod_template']
+    assert (template_evidence['stored_sha256'] != template_evidence['live_sha256']) == (drift == 'template')
+    assert template_evidence['env']['changed'] == (['FLAG'] if drift == 'template' else [])
+    if drift == 'template':
+        assert 'differing pod fields: nodeSelector' in template_evidence['semantic_difference']
+    for name, monitor_drift in zip(verifier.MONITORS, ('monitor', 'bulk_monitor')):
+        spec = report['pod_monitoring'][name]
+        assert (spec['stored_spec_sha256'] != spec['live_spec_sha256']) == (drift == monitor_drift)
+        assert spec['changed'] == (['private'] if drift == monitor_drift else [])
+    config_evidence = report['config_map']
+    assert (config_evidence['dispatch_sha256'] != config_evidence['live_sha256']) == (drift == 'config')
+    assert config_evidence['changed'] == (['KEY'] if drift == 'config' else [])
+    assert all(
+        value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value', 'private-pool')
+    )

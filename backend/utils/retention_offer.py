@@ -11,6 +11,9 @@ from typing import Any, Optional
 
 import stripe
 
+from config import prepaid_code_redeem
+from utils import local_currency
+
 logger = logging.getLogger(__name__)
 
 COUPON_ID = 'omi-retention-50off-3mo'
@@ -66,6 +69,10 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     """Pure eligibility check over a retrieved Stripe subscription (with price) and its customer."""
     if sub is None:
         return _ineligible('no_subscription')
+    # A prepaid no-card plan ends on its own; accepting would clear cancel_at and renew it unpaid.
+    # A "once" code leaves no discount after its first invoice, so the discount check alone misses it.
+    if _get(_get(sub, 'metadata') or {}, prepaid_code_redeem.SUBSCRIPTION_MARKER) == '1':
+        return _ineligible('prepaid')
     if _get(sub, 'status') not in _ELIGIBLE_STATUSES:
         return _ineligible('status')
     if _get(_get(sub, 'metadata') or {}, APPLIED_METADATA_KEY):
@@ -86,6 +93,14 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     if _get(recurring, 'interval') != 'month' or int(_get(recurring, 'interval_count', 1) or 1) != 1:
         return _ineligible('not_monthly')
     amount = _get(price, 'unit_amount')
+    currency = _get(price, 'currency')
+    try:
+        option = local_currency.billed_option_amount(price, _get(sub, 'currency'))
+    except local_currency.OptionLookupFailed:
+        return _ineligible('unavailable')
+    if option is not None:
+        # Billed through a currency option of the Price: show that amount, never the base USD one.
+        amount, currency = option, _get(sub, 'currency')
     if not amount:
         return _ineligible('free_price')
     quantity = int(_get(items[0], 'quantity', 1) or 1)
@@ -95,7 +110,7 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
         reason='eligible',
         regular_amount=regular,
         discounted_amount=regular * (100 - PERCENT_OFF) // 100,
-        currency=_get(price, 'currency'),
+        currency=currency,
     )
 
 

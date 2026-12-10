@@ -1,6 +1,7 @@
 """Batch capacity cannot share live GPUs; HPA and imports use real delivery paths."""
 
 import subprocess
+import re
 import sys
 from pathlib import Path
 
@@ -25,7 +26,11 @@ def rendered(batch):
     ]
     if batch:
         command += ['-f', str(CHART / 'prod_omi_diarizer_batch_values.yaml')]
-    return {o['kind']: o for o in yaml.safe_load_all(subprocess.check_output(command, text=True)) if o}
+    return {
+        o['kind']: o
+        for o in yaml.safe_load_all(subprocess.check_output(command, text=True))
+        if o and not o['metadata']['name'].endswith('-fallback')
+    }
 
 
 def test_batch_scheduling_and_resources_are_disjoint_from_embedding():
@@ -35,12 +40,12 @@ def test_batch_scheduling_and_resources_are_disjoint_from_embedding():
     # taint, so the old and new pool both serve during a move.
     assert 'cloud.google.com/gke-nodepool' not in pod['nodeSelector']
     assert pod['nodeSelector'] == {'service': 'diarizer-batch', 'env': 'prod'}
-    assert 'affinity' not in pod
+    assert not pod['affinity']['nodeAffinity'].get('requiredDuringSchedulingIgnoredDuringExecution')
     assert {t['key']: t['value'] for t in pod['tolerations']}['omi.ai/diarizer-batch'] == 'true'
     assert live['Deployment']['spec']['template']['spec']['affinity']['nodeAffinity']
     assert all(batch[k]['metadata']['name'] != live[k]['metadata']['name'] for k in batch if k in live)
     assert batch['HorizontalPodAutoscaler']['spec']['minReplicas'] == 1
-    assert batch['HorizontalPodAutoscaler']['spec']['maxReplicas'] == 18
+    assert batch['HorizontalPodAutoscaler']['spec']['maxReplicas'] == 5  # C031 burst ceiling; no warm fallback
     assert live['BackendConfig']['spec']['timeoutSec'] == 30
     assert batch['BackendConfig']['spec']['timeoutSec'] == 900
     assert 'Ingress' not in batch
@@ -76,7 +81,7 @@ def test_batch_pod_fits_the_n1_standard_4_pool_and_surges_on_rollout():
     assert live['spec']['template']['spec']['containers'][0]['resources']['limits']['memory'] == '12Gi'
 
 
-def test_hpa_metric_has_scrape_resource_labels_and_per_pod_adapter_mapping():
+def test_hpa_metric_has_scrape_resource_labels_and_busiest_pod_adapter_mapping():
     monitoring = ROOT / 'backend/charts/monitoring'
     values = yaml.safe_load((monitoring / 'kube-prometheus-stack/prod_omi_monitoring_values.yaml').read_text())
     scrape = next(
@@ -86,16 +91,23 @@ def test_hpa_metric_has_scrape_resource_labels_and_per_pod_adapter_mapping():
     )
     labels = {r['target_label']: r['source_labels'] for r in scrape['relabel_configs'] if 'target_label' in r}
     assert labels == {'namespace': ['__meta_kubernetes_namespace'], 'pod': ['__meta_kubernetes_pod_name']}
-    assert any(r.get('regex') == 'prod-omi-diarizer-batch' and r['action'] == 'keep' for r in scrape['relabel_configs'])
+    instance_filter = next(
+        r['regex']
+        for r in scrape['relabel_configs']
+        if r.get('source_labels') == ['__meta_kubernetes_pod_label_app_kubernetes_io_instance']
+    )
+    assert re.fullmatch(instance_filter, 'prod-omi-diarizer-batch')
+    assert not re.fullmatch(instance_filter, 'prod-omi-diarizer')
     hpa_metric = rendered(True)['HorizontalPodAutoscaler']['spec']['metrics'][0]
-    assert hpa_metric['type'] == 'Pods'
+    assert hpa_metric['type'] == 'External'
     rules = yaml.safe_load((monitoring / 'prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text())['rules'][
-        'custom'
+        'external'
     ]
-    rule = next(r for r in rules if r['name']['as'] == hpa_metric['pods']['metric']['name'])
-    assert rule['resources']['overrides'] == {'namespace': {'resource': 'namespace'}, 'pod': {'resource': 'pod'}}
+    rule = next(r for r in rules if r['name']['as'] == hpa_metric['external']['metric']['name'])
+    assert rule['resources']['overrides'] == {'namespace': {'resource': 'namespace'}}
     assert 'job="diarizer-batch-metrics"' in rule['seriesQuery'] and 'pod!=""' in rule['seriesQuery']
-    assert '<<.LabelMatchers>>' in rule['metricsQuery'] and 'by (<<.GroupBy>>)' in rule['metricsQuery']
+    assert '<<.LabelMatchers>>' in rule['metricsQuery'] and 'max by (namespace)' in rule['metricsQuery']
+    assert 'kube_pod_status_ready' in rule['metricsQuery']
     assert 'vector(0)' not in rule['metricsQuery']
 
 

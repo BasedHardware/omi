@@ -7,15 +7,25 @@ utils/cloud_tasks.py, and the structural contract of the /v2/sync-jobs/run
 handler in routers/sync.py.
 """
 
+from types import SimpleNamespace
+
+from routers import (
+    enrichment as real_enrichment_adapter,
+)  # noqa: F401 - retain the canonical adapter across package stubs
+from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
+
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
 from utils.other import owned_paths  # noqa: F401 - retain real scratch guard across legacy package stubs
 from models import conversation_continuity  # noqa: F401 - retain pure policy across legacy package stubs
 from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across legacy package stubs
 from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
+from utils.stt import pod_drain  # noqa: F401 - retain the process drain marker across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
 from utils.stt import voiceprints  # noqa: F401 - retain pure voiceprint policy across legacy package stubs
+from utils.stt import allowance_session  # noqa: F401 - retain operation scopes across legacy package stubs
+from utils.stt import allowance_watch  # noqa: F401 - retain observer metrics across legacy package stubs
 from utils.observability import speaker_identification  # noqa: F401 - retain telemetry across legacy package stubs
 from utils.observability import sync_phases  # noqa: F401 - retain aggregate telemetry across legacy package stubs
 from config.sync_telemetry import SyncFailureReason
@@ -936,7 +946,7 @@ class TestVerifyCloudTasksOidc:
                 cloud_tasks.enqueue_sync_job(
                     _valid_sync_task_payload(lane='backfill', enqueued_at=1000000, recording_age_seconds=age)
                 )
-            assert [call.kwargs['schedule_at'] for call in enqueue.call_args_list] == [1000013, 1000075]
+            assert all('schedule_at' not in call.kwargs for call in enqueue.call_args_list)
             cloud_tasks.enqueue_sync_job(_valid_sync_task_payload(lane='backfill', sequencer_epoch=1))
             assert 'schedule_at' not in enqueue.call_args.kwargs
 
@@ -1241,7 +1251,6 @@ def _load_sync_router_for_fast_path():
         'database.sync_ledger',
         'database.legal_holds',
         'database.sync_empty_recovery',
-        'database.sync_backfill_sequencer',
         'database.firestore_read_metrics',
         'firebase_admin',
         'google',
@@ -1293,8 +1302,6 @@ def _load_sync_router_for_fast_path():
         'utils.sync.files',
         'utils.sync.playback',
         'utils.sync.backfill',
-        'utils.sync.uid_sequencer',
-        'utils.sync.backfill_cutover',
         'utils.sync.content_id',
         'utils.speaker_assignment',
         'utils.speaker_permissions',
@@ -1325,6 +1332,11 @@ def _load_sync_router_for_fast_path():
     sys.modules['utils.conversations.deterministic_minimum'] = MagicMock()
 
     sys.modules['utils'].__path__ = []
+    # The upload-time unlimited_v2 backfill day cap defaults off; a bare MagicMock
+    # attribute would read as enabled and defer every historical upload.
+    sys.modules['utils'].backfill_hours_cap = types.SimpleNamespace(
+        cap_enabled=lambda: False, defers_upload=lambda *_a, **_k: False
+    )
     # These tests exercise Cloud Tasks dispatch, not voiceprint acquisition.
     # Register the new shared dependency under the existing non-package stubs.
     sys.modules['utils.stt.owner_profile'].load_owner_embedding = MagicMock(return_value=None)
@@ -1342,12 +1354,18 @@ def _load_sync_router_for_fast_path():
         ctx = contextvars.copy_context()
         return executor.submit(ctx.run, fn, *args, **kwargs)
 
+    async def _passthrough_run_blocking(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
     mock_executors = MagicMock()
     mock_executors.critical_executor = MagicMock()
     mock_executors.sync_executor = MagicMock()
     mock_executors.postprocess_executor = MagicMock()
     mock_executors.storage_executor = MagicMock()
     mock_executors.submit_with_context = _submit_with_context
+    # Imported helpers also await this API. Installing the async contract before
+    # router import keeps their executor seam identical to the router's seam.
+    mock_executors.run_blocking = _passthrough_run_blocking
     saved_modules['utils.executors'] = sys.modules.get('utils.executors')
     sys.modules['utils.executors'] = mock_executors
 
@@ -1381,7 +1399,18 @@ def _load_sync_router_for_fast_path():
     sys.modules['utils.fair_use'].get_enforcement_stage = MagicMock(return_value='off')
     sys.modules['utils.fair_use'].FAIR_USE_ENABLED = False
     sys.modules['utils.fair_use'].FAIR_USE_RESTRICT_DAILY_DG_MS = 0
-    sys.modules['utils.subscription'].has_transcription_credits = MagicMock(return_value=True)
+    sys.modules['utils.subscription'].resolve_transcription_allowance = MagicMock(
+        return_value=types.SimpleNamespace(managed=True, reason='plan_within_allowance')
+    )
+    subscription_stub = sys.modules['utils.subscription']
+
+    def has_transcription_credits(uid, source=None):
+        return subscription_stub.resolve_transcription_allowance(uid, source).managed
+
+    subscription_stub.has_transcription_credits = MagicMock(side_effect=has_transcription_credits)
+    sys.modules['utils.subscription'].TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS = frozenset(
+        {'allowance_unavailable', 'usage_invalid'}
+    )
     sys.modules['utils.request_validation'].parse_sync_filename_timestamp = MagicMock(return_value=time.time())
     sys.modules['utils.sync.files'].get_timestamp_from_path = MagicMock(return_value=time.time())
     saved_modules['utils.sync'] = prior_utils_sync
@@ -1415,11 +1444,7 @@ def _load_sync_router_for_fast_path():
     sys.modules['database.sync_ledger'].release_sync_content_claim_after_job_retired = MagicMock()
     sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
     sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
-    sys.modules['utils.sync.backfill'].try_acquire_backfill_slot = MagicMock(return_value=True)
     sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
-    sys.modules['database.sync_backfill_sequencer'].enabled = MagicMock(return_value=False)
-    sys.modules['database'].sync_backfill_sequencer = sys.modules['database.sync_backfill_sequencer']
-    sys.modules['utils.sync'].uid_sequencer = sys.modules['utils.sync.uid_sequencer']
     sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
         return_value=MagicMock(allowed=True, reason=None, retry_after=None)
     )
@@ -1482,14 +1507,6 @@ def _load_sync_router_for_fast_path():
             'utils.observability.journeys': journeys_mod,
         },
     )
-    # The pipeline schedules the episodes finalize hook at module scope; the
-    # fire-and-forget hook is no sync-coordinator concern, so the whole package
-    # stubs like observability above (MagicMock('utils') is not a package).
-    saved_modules.setdefault('utils.episodes', sys.modules.get('utils.episodes'))
-    episodes_pkg = types.ModuleType('utils.episodes')
-    episodes_pkg.__path__ = []  # type: ignore[attr-defined]
-    sys.modules['utils.episodes'] = episodes_pkg
-    install_package_submodule_stubs('utils.episodes', saved_modules)
     sys.modules['utils.conversation_shape'] = shape_mod
     sys.modules['utils.stt.outcomes'] = actual_outcomes
     # Keep the empty-success guard's vendor-state reads real (stdlib+prometheus
@@ -1538,28 +1555,13 @@ def _load_sync_router_for_fast_path():
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.sync_redrive = types.SimpleNamespace(
-        enabled=lambda: os.getenv('SYNC_DURABLE_REDRIVE_GUARD') == 'true',
-        legacy_convergence_enabled=lambda: os.getenv('SYNC_LEGACY_COMPLETION_CONVERGENCE') == 'true',
-        preserve_missing_job=MagicMock(return_value='redrive_required'),
-        converge_legacy_completion=MagicMock(return_value=None),
-    )
-    module.redrive_policy = module.sync_redrive
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
-    module.uid_sequencer.production_fence_mode = MagicMock(
-        side_effect=lambda: module.get_sync_ledger_fence_mode() if module.uid_sequencer.production_stage() else None
-    )
-    module.uid_sequencer.foreign_delivery = MagicMock(
-        side_effect=lambda payload: not module.uid_sequencer.production_stage()
-        and isinstance(payload, dict)
-        and (payload.get('sequencer_epoch') is not None or payload.get('lane') == 'backfill')
-    )
-
-    async def _passthrough_run_blocking(_executor, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
+    module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])
+    # This route harness uses synthetic paths without source bytes or metadata.
+    # Real retained-anchor classification is covered by recovery admission tests.
+    module.retained_source_offsets = MagicMock(return_value={})
     module._capture_matches_server_conversation = MagicMock(return_value=True)
     module._stage_files_to_gcs = MagicMock()
     module._cleanup_files = MagicMock()
@@ -1919,51 +1921,6 @@ def test_polling_active_terminal_retries_claim_cleanup_before_exposing_result():
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
         sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = original
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('switch', ['on', 'off'])
-async def test_sequenced_task_prepares_only_after_run_lock_and_kill_switch_skips(monkeypatch, switch):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(module, pipeline_error=None, latest_job={'status': 'completed'})
-    request.json.return_value.update(lane='backfill', sequencer_epoch=7)
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED', switch)
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY', '4')
-    calls = []
-    tasks = []
-
-    def acquire(_job):
-        calls.append('locked')
-        return '1:lock-token'
-
-    def warm(*args):
-        assert calls[0] == 'locked'
-        calls.append(args)
-
-    def start(coro, *, name):
-        task = asyncio.create_task(coro)
-        tasks.append(task)
-        return task
-
-    module.try_acquire_sync_job_run_lock = MagicMock(side_effect=acquire)
-    module.warm_owner = warm
-    module.start_background_task = start
-    try:
-        # Enter the production body with a previously validated sequencer
-        # identity; the public wrapper's lease behavior has separate coverage.
-        response = await module._run_sync_job_body(request, task_retry_count=0)
-        await asyncio.gather(*tasks)
-        assert response.status_code == 200
-        assert calls == (['locked', ('test-uid', 'job-1', 7)] if switch == 'on' else ['locked'])
-        module.run_full_pipeline_background_async.assert_awaited_once()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
         for mod_name, original in saved_modules.items():
             if original is None:
                 sys.modules.pop(mod_name, None)
@@ -2340,9 +2297,6 @@ async def test_sync_task_persistence_fence_terminalizes_backfill_and_releases_it
     )
     request.json.return_value['lane'] = 'backfill'
     setattr(module, 'finalize_sync_job_superseded', AsyncMock())
-    # Sequencer off: the direct path goes straight to the processor without the
-    # adoption read, so only the processor's own job reads happen.
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
 
     try:
         response = await module.run_sync_job(request, task_retry_count=0)
@@ -2363,6 +2317,49 @@ async def test_sync_task_persistence_fence_terminalizes_backfill_and_releases_it
         module._finalize_sync_job_failure.assert_not_awaited()
         module.fenced_mark_job_queued_for_retry.assert_not_called()
         module.release_job_run_lock.assert_called_once_with('job-1', '1:lock-token')
+    finally:
+        sys.modules.pop('routers.sync', None)
+        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
+        for mod_name, orig in saved_modules.items():
+            if orig is None:
+                sys.modules.pop(mod_name, None)
+            else:
+                sys.modules[mod_name] = orig
+
+
+@pytest.mark.asyncio
+async def test_sync_task_superseded_assignment_is_terminal_and_consumes_the_delivery():
+    """A user-managed sync anchor answers the Cloud Tasks delivery, never a retry."""
+    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
+    request = _configure_task_handler(
+        module,
+        pipeline_error=module.SyncAssignmentSuperseded('sync anchor is user managed'),
+        latest_job={
+            'job_id': 'job-1',
+            'status': 'processing',
+            'stt_provider': 'deepgram',
+            'stt_model': 'nova-3',
+        },
+    )
+    request.json.return_value['lane'] = 'backfill'
+    setattr(module, 'finalize_sync_job_superseded', AsyncMock())
+
+    try:
+        response = await module.run_sync_job(request, task_retry_count=0)
+
+        assert response.status_code == 200
+        assert json.loads(response.body) == {'status': 'superseded'}
+        module.finalize_sync_job_superseded.assert_awaited_once_with(
+            job_id='job-1',
+            run_lock_token='1:lock-token',
+            lane='backfill',
+            provider='deepgram',
+            model='nova-3',
+        )
+        module._finalize_sync_job_failure.assert_not_awaited()
+        module.fenced_mark_job_queued_for_retry.assert_not_called()
+        module.release_sync_content_claim_after_job_retired.assert_called_once_with('test-uid', 'content-1', 'job-1')
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -2781,11 +2778,13 @@ async def test_sync_post_enqueue_cleanup_does_not_unstage(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch():
+@pytest.mark.parametrize('single_resolve_percentage', [0, 100])
+async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch(monkeypatch, single_resolve_percentage):
     """A fresh V2 upload over the hard ceiling must leave its WAL audio untouched."""
     from starlette.datastructures import UploadFile
 
     module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"sync_allowance_single_resolve": {single_resolve_percentage}}}')
     module.is_daily_audio_ceiling_exceeded = MagicMock(return_value=True)
     module._fair_use_restriction_response = AsyncMock(
         return_value=module.JSONResponse(status_code=429, content={'code': 'fair_use_restricted'})
@@ -2817,6 +2816,7 @@ async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch():
         module.claim_sync_content.assert_not_called()
         module.enqueue_sync_job.assert_not_called()
         module.start_background_task.assert_not_called()
+        module.resolve_transcription_allowance.assert_not_called()
         module.has_transcription_credits.assert_not_called()
     finally:
         sys.modules.pop('routers.sync', None)
@@ -2836,7 +2836,6 @@ async def test_backfill_admission_does_not_consume_fresh_daily_ceiling():
 
     module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
     module.is_daily_audio_ceiling_exceeded = MagicMock(return_value=True)
-    module.try_acquire_backfill_slot = MagicMock(side_effect=ConnectionError('retired slot unavailable'))
     module.start_background_task = MagicMock()
     module.classify_sync_lane = MagicMock(
         return_value=types.SimpleNamespace(
@@ -2854,7 +2853,6 @@ async def test_backfill_admission_does_not_consume_fresh_daily_ceiling():
 
         assert response.status_code == 202
         module.is_daily_audio_ceiling_exceeded.assert_not_called()
-        module.try_acquire_backfill_slot.assert_not_called()
         mock_sync_jobs.create_sync_job.assert_called_once()
     finally:
         sys.modules.pop('routers.sync', None)
@@ -3373,307 +3371,9 @@ async def test_backfill_enqueue_failure_never_falls_back_inline(monkeypatch):
         assert response.status_code == 202
         assert json.loads(response.body)['status'] == 'queued'
         assert module.enqueue_sync_job.call_count == 2
-        module.backfill_cutover.note_direct_admission.assert_called_once()
-        assert module.backfill_cutover.note_direct_admission.call_args.args == (
-            'test-uid',
-            module.enqueue_sync_job.call_args.args[0]['job_id'],
-        )
         module.start_background_task.assert_not_called()
         module.delete_staged_blobs_async.assert_not_awaited()
         assert not fallback_calls
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_backfill_uid_sequencer_accepts_202_without_redis_slot():
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value={})
-    module.sync_backfill_sequencer.register_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.try_acquire_backfill_slot = MagicMock(side_effect=AssertionError('old admission slot used'))
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='unbound_capture_time',
-            maximum_age_seconds=60,
-            oldest_capture_at=time.time() - 60,
-            automatic_recovery_allowed=True,
-        )
-    )
-    try:
-        response = await module.sync_local_files_v2(
-            files=[UploadFile(filename='recent-offline.opus', file=BytesIO(b'\x00' * 10))], uid='test-uid'
-        )
-        assert response.status_code == 202
-        assert json.loads(response.body)['status'] == 'queued'
-        module.sync_backfill_sequencer.register_job.assert_called_once()
-        module.uid_sequencer.kick.assert_called_once_with('test-uid')
-        module.enqueue_sync_job.assert_not_called()
-        module.try_acquire_backfill_slot.assert_not_called()
-        assert module.create_sync_job.call_args.kwargs['dispatch_mode'] == 'sequenced'
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_backfill_registration_error_never_acks_202_or_releases_ambiguous_claim():
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.register_job = MagicMock(side_effect=ConnectionError('write acknowledgement lost'))
-    module.sync_backfill_sequencer.is_registered = MagicMock(side_effect=ConnectionError('read unavailable'))
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='unbound_capture_time',
-            maximum_age_seconds=60,
-            oldest_capture_at=time.time() - 60,
-            automatic_recovery_allowed=True,
-        )
-    )
-    try:
-        with pytest.raises(module.HTTPException) as error:
-            await module.sync_local_files_v2(
-                files=[UploadFile(filename='recent-offline.opus', file=BytesIO(b'\x00' * 10))], uid='test-uid'
-            )
-        assert error.value.status_code == 500
-        module.release_sync_content_claim.assert_not_called()
-        module.enqueue_sync_job.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_known_unregistered_backfill_cleans_up_and_returns_retryable_503():
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.register_job = MagicMock(side_effect=ConnectionError('write rejected'))
-    module.sync_backfill_sequencer.is_registered = MagicMock(return_value=False)
-    module.delete_staged_blobs_async = AsyncMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            trust=types.SimpleNamespace(value='legacy'),
-            reason='unbound_capture_time',
-            maximum_age_seconds=60,
-            oldest_capture_at=time.time() - 60,
-            automatic_recovery_allowed=True,
-        )
-    )
-    try:
-        response = await module.sync_local_files_v2(
-            files=[UploadFile(filename='recent-offline.opus', file=BytesIO(b'\x00' * 10))], uid='test-uid'
-        )
-        assert response.status_code == 503
-        assert json.loads(response.body)['code'] == 'sync_dispatch_unavailable'
-        module.delete_staged_blobs_async.assert_awaited_once()
-        module._finalize_sync_job_failure.assert_awaited_once()
-        module.enqueue_sync_job.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('idle_owner', [{}, {'epoch': 3, 'reconcile_at': 0}])
-async def test_old_backfill_task_migrates_on_flag_on_and_runs_direct_when_off(idle_owner):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    payload = {
-        'uid': 'test-uid',
-        'job_id': 'job-1',
-        'lane': 'backfill',
-        'enqueued_at': 1000.0,
-        'recording_age_seconds': 60,
-    }
-    request = MagicMock()
-    request.json = AsyncMock(return_value=payload)
-    module.get_sync_job = MagicMock(return_value={'status': 'queued'})
-    module.uid_sequencer.enabled.return_value = True
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value=idle_owner)
-    module.sync_backfill_sequencer.has_pending = MagicMock(return_value=False)
-    module.sync_backfill_sequencer.register_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'done'}))
-    try:
-        migrated = await module.run_sync_job(request, task_retry_count=0)
-        assert migrated.status_code == 200
-        module.sync_backfill_sequencer.register_job.assert_called_once()
-        assert module.sync_backfill_sequencer.register_job.call_args.args[-1] == 940.0
-        module._run_sync_job_body.assert_not_awaited()
-
-        # Kill switch: a sequenced backlog must not pull direct work back into
-        # the one-per-UID queue, nor pause that queue's drain.
-        module.uid_sequencer.enabled.return_value = False
-        module.backfill_cutover.refresh_direct_run.reset_mock()
-        for owner, has_pending in (
-            (idle_owner, False),
-            ({'active_job_id': 'older-sequenced-job'}, False),
-            (idle_owner, True),
-        ):
-            module.sync_backfill_sequencer.get_owner.return_value = owner
-            module.sync_backfill_sequencer.has_pending.return_value = has_pending
-            direct = await module.run_sync_job(request, task_retry_count=0)
-            assert direct.status_code == 200
-        assert module.sync_backfill_sequencer.register_job.call_count == 1
-        assert module._run_sync_job_body.await_count == 3
-        module.backfill_cutover.refresh_direct_run.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'payload',
-    [
-        {'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill', 'sequencer_epoch': 3},
-        {'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'},
-    ],
-    ids=['sequenced', 'legacy-backfill'],
-)
-async def test_dev_sync_job_route_acks_before_shared_state_access(payload):
-    module, saved_modules, mock_sync_jobs, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value=payload)
-    module.uid_sequencer.production_stage = MagicMock(return_value=False)
-    module.get_sync_ledger_fence_mode = MagicMock()
-    module._run_sync_job_body = AsyncMock()
-    module.get_sync_job = MagicMock()
-    module.try_acquire_job_run_lock = MagicMock()
-    module.sync_backfill_sequencer.reset_mock()
-    module.backfill_cutover.reset_mock()
-    mock_sync_jobs.reset_mock()
-    redis_client = sys.modules['database.redis_db'].r
-    redis_client.reset_mock()
-    try:
-        assert any(dep.dependency is module.sync_stage.require_http_stage for dep in module.router.dependencies)
-        route = next(route for route in module.router.routes if route.path == '/v2/sync-jobs/run')
-        response = await route.endpoint(request, task_retry_count=0)
-        assert response.status_code == 200
-        assert response.body == b'{"status":"foreign_stage"}'
-        module.get_sync_ledger_fence_mode.assert_not_called()
-        module.get_sync_job.assert_not_called()
-        module.try_acquire_job_run_lock.assert_not_called()
-        module._run_sync_job_body.assert_not_awaited()
-        assert module.sync_backfill_sequencer.mock_calls == []
-        assert module.backfill_cutover.mock_calls == []
-        assert mock_sync_jobs.mock_calls == []
-        assert redis_client.mock_calls == []  # No sync_backfill:uid_sequencer:* writes.
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_old_processing_backfill_emits_cutover_overlap_log(caplog):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'})
-    module.get_sync_job = MagicMock(return_value={'status': 'processing'})
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value={'active_job_id': 'sequenced-job'})
-    module.uid_sequencer.enabled.return_value = True
-    module.backfill_cutover.uid_hash = MagicMock(return_value='private-hash')
-    module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'done'}))
-    try:
-        with caplog.at_level(logging.ERROR):
-            response = await module.run_sync_job(request, task_retry_count=0)
-        assert response.status_code == 200
-        assert (
-            'action=cutover_overlap outcome=direct_and_sequenced job_id=job-1 sequenced_job_id=sequenced-job uid_hash=private-hash'
-            in caplog.text
-        )
-        assert 'test-uid' not in caplog.text
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
-@pytest.mark.asyncio
-async def test_sequenced_worker_retries_then_releases_terminal_failure_and_acks_duplicate():
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=[{'job': {'attempt': 2}}, {'job': {'attempt': 2}}, None]
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.get_sync_job = MagicMock(return_value={'status': 'failed', 'attempt': 2})
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-    module._run_sync_job_body = AsyncMock(
-        side_effect=[
-            module.JSONResponse(status_code=500, content={'status': 'retry'}),
-            module.JSONResponse(status_code=200, content={'status': 'failed_final'}),
-        ]
-    )
-    try:
-        retry = await module.run_sync_job(request, task_retry_count=0)
-        assert retry.status_code == 500
-        module.sync_backfill_sequencer.finish_job.assert_not_called()
-        terminal = await module.run_sync_job(request, task_retry_count=0)
-        assert terminal.status_code == 200
-        assert module._run_sync_job_body.call_args.args[1] == 2
-        module.sync_backfill_sequencer.finish_job.assert_called_once_with('test-uid', 'job-1', 3, 'failed')
-        module.uid_sequencer.kick.assert_called_once_with('test-uid')
-        duplicate = await module.run_sync_job(request, task_retry_count=0)
-        assert duplicate.status_code == 200
-        assert module._run_sync_job_body.await_count == 2
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -3698,11 +3398,6 @@ async def test_sequenced_request_budget_is_anchored_at_route_entry():
     request = MagicMock()
     request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
     module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
     module.get_sync_job = MagicMock(return_value={'status': 'completed', 'attempt': 1})
     module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
     captured = {}
@@ -3757,11 +3452,6 @@ async def test_sequenced_request_budget_is_anchored_at_middleware_request_start(
     # request started 42s before the handler began resolving dependencies.
     request.state = types.SimpleNamespace(omi_request_started_monotonic=time.monotonic() - 42.0)
     module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
     module.get_sync_job = MagicMock(return_value={'status': 'completed', 'attempt': 1})
     module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
     captured = {}
@@ -3902,22 +3592,12 @@ def _restore_modules(saved_modules):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('legacy_fresh_admits', [False, True])
-async def test_over_cap_upload_in_the_final_fresh_lane_is_not_rejected_by_the_backfill_cap(legacy_fresh_admits):
+async def test_over_cap_upload_in_the_final_fresh_lane_is_not_rejected_by_the_backfill_cap():
     from starlette.datastructures import UploadFile
     from utils.sync.input_limits import MAX_BACKFILL_FILES
 
     module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    if legacy_fresh_admits:
-        module.classify_sync_lane = MagicMock(
-            return_value=_decision(module, module.SyncLane.BACKFILL, 'recent_legacy_capture')
-        )
-        module.legacy_fresh = types.SimpleNamespace(
-            enabled_for=MagicMock(return_value=True),
-            admit=MagicMock(return_value=_decision(module, module.SyncLane.FRESH, 'recent_legacy_capture')),
-        )
-    else:
-        module.classify_sync_lane = MagicMock(return_value=_decision(module, module.SyncLane.FRESH))
+    module.classify_sync_lane = MagicMock(return_value=_decision(module, module.SyncLane.FRESH))
     module.validate_backfill_uploads = MagicMock()
     try:
         # Admission limits apply to audio payloads; empty clips now complete as no-ops.
@@ -3948,7 +3628,6 @@ async def test_backfill_limit_or_tmpfs_pressure_preserves_legacy_audio_and_claim
     payload = await request.json()
     payload['lane'] = 'backfill'
     request.json = AsyncMock(return_value=payload)
-    module.uid_sequencer.foreign_delivery = MagicMock(return_value=False)
     if not pressure:
         module.download_staged_files.side_effect = module.BackfillInputLimitExceeded('synthetic')
     try:
@@ -4011,30 +3690,63 @@ async def test_busy_upload_exposes_existing_owner_without_dispatching(owner_job_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'flag,percent,reply,expected',
-    [
-        ('false', '100', 1, 'backfill'),
-        ('true', '100', 1, 'fresh'),
-        ('true', '100', 0, 'backfill'),
-        ('true', '100', None, 'backfill'),
-        ('true', '0', 1, 'backfill'),
-    ],
-)
-async def test_legacy_fresh_budget_decides_persisted_and_dispatched_lane(monkeypatch, flag, percent, reply, expected):
-    """Exercise the production admission handler; proof stays LEGACY in both lanes."""
+@pytest.mark.parametrize('byok', [False, True])
+@pytest.mark.parametrize('mode_read', ['error', 'dark', 'draining'])
+async def test_ramp_read_failure_preserves_recent_unbound_upload_lane(monkeypatch, byok, mode_read):
+    """Use the real fail-safe mode reader; recent BYOK must keep its inline path."""
     from starlette.datastructures import UploadFile
-    from utils.sync import lanes, legacy_fresh
+    from utils.sync import lanes
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_ENABLED', flag)
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_PERCENT', percent)
     monkeypatch.setattr(lanes, 'parse_sync_filename_timestamp', lambda _: time.time() - 60)
-    redis = MagicMock()
-    redis.eval.return_value = reply
-    monkeypatch.setattr(legacy_fresh, 'redis_client', redis)
     module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.legacy_fresh = legacy_fresh
+    reader = MagicMock(return_value=mode_read)
+    if mode_read == 'error':
+        reader.side_effect = RuntimeError('synthetic ramp-read failure')
+    rollout = types.ModuleType('utils.rollout')
+    rollout.runtime_percent = types.SimpleNamespace(legacy_sync_mode=reader)
+    monkeypatch.setitem(sys.modules, 'utils.rollout', rollout)
+    monkeypatch.setattr(module.legacy_dark, 'read_ledger_row', lambda uid, content_id: None)
+    module.classify_sync_lane = MagicMock(wraps=lanes.classify_sync_lane)
+    module.verify_capture_manifest = MagicMock(return_value=None)
+    module.has_byok_keys = MagicMock(return_value=byok)
+    module.start_background_task = MagicMock(side_effect=lambda coro, **kwargs: coro.close())
+    try:
+        upload = UploadFile(filename='recent.bin', file=BytesIO(b'\x01\x00\x00\x00\x42'), size=5)
+        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
+        reader.assert_called_with('test-uid')
+        assert module.classify_sync_lane.call_args.kwargs['allow_legacy_fresh'] is (mode_read == 'error')
+        if mode_read != 'error':
+            assert response.status_code == 409
+            assert json.loads(response.body)['code'] == 'sync_content_retry_later'
+            module.create_sync_job.assert_not_called()
+            module.enqueue_sync_job.assert_not_called()
+            module.start_background_task.assert_not_called()
+            return
+        assert response.status_code == 202
+        assert json.loads(response.body)['lane'] == 'fresh'
+        assert module.create_sync_job.call_args.kwargs['lane'] == 'fresh'
+        assert module.create_sync_job.call_args.kwargs['capture_time_trust'] == 'legacy'
+        if byok:
+            module.enqueue_sync_job.assert_not_called()
+            module.start_background_task.assert_called_once()
+        else:
+            assert module.enqueue_sync_job.call_args.args[0]['lane'] == 'fresh'
+            assert module.enqueue_sync_job.call_args.args[0]['capture_time_trust'] == 'legacy'
+            module.start_background_task.assert_not_called()
+    finally:
+        _restore_modules(saved_modules)
+
+
+@pytest.mark.asyncio
+async def test_historical_unbound_upload_stays_in_backfill(monkeypatch):
+    """Exercise admission through persisted job and task payload."""
+    from starlette.datastructures import UploadFile
+    from utils.sync import lanes
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(lanes, 'parse_sync_filename_timestamp', lambda _: time.time() - 86400)
+    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
     module.classify_sync_lane = lanes.classify_sync_lane
     module.verify_capture_manifest = MagicMock(return_value=None)
     module.start_background_task = MagicMock()
@@ -4042,16 +3754,12 @@ async def test_legacy_fresh_budget_decides_persisted_and_dispatched_lane(monkeyp
         upload = UploadFile(filename='recent.bin', file=BytesIO(b'\x00' * 10), size=10)
         response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
         assert response.status_code == 202
-        assert json.loads(response.body)['lane'] == expected
-        assert module.create_sync_job.call_args.kwargs['lane'] == expected
+        assert json.loads(response.body)['lane'] == 'backfill'
+        assert module.create_sync_job.call_args.kwargs['lane'] == 'backfill'
         assert module.create_sync_job.call_args.kwargs['capture_time_trust'] == 'legacy'
-        assert module.enqueue_sync_job.call_args.args[0]['lane'] == expected
+        assert module.enqueue_sync_job.call_args.args[0]['lane'] == 'backfill'
         assert module.enqueue_sync_job.call_args.args[0]['capture_time_trust'] == 'legacy'
         module.start_background_task.assert_not_called()
-        if flag == 'false' or percent == '0':
-            redis.eval.assert_not_called()
-        else:
-            redis.eval.assert_called_once()
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -4063,25 +3771,16 @@ async def test_legacy_fresh_budget_decides_persisted_and_dispatched_lane(monkeyp
                 sys.modules[mod_name] = orig
 
 
-@pytest.mark.parametrize(
-    'reply,gate,expected',
-    [(1, None, 'fresh'), (0, None, 'backfill'), (1, 'hard_restriction', 'backfill'), (1, 'daily_ceiling', 'backfill')],
-)
-def test_legacy_fresh_http_multipart_measures_bytes_and_returns_lane(monkeypatch, reply, gate, expected):
+@pytest.mark.parametrize('gate', [None, 'hard_restriction', 'daily_ceiling'])
+def test_historical_unbound_http_multipart_returns_backfill(monkeypatch, gate):
     """HTTP multipart -> actual handler -> persisted task, with synthetic storage/auth."""
     from fastapi import FastAPI, File, UploadFile
     from fastapi.testclient import TestClient
-    from utils.sync import lanes, legacy_fresh
+    from utils.sync import lanes
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_ENABLED', 'true')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_PERCENT', '100')
-    monkeypatch.setattr(lanes, 'parse_sync_filename_timestamp', lambda _: time.time() - 60)
-    redis = MagicMock()
-    redis.eval.return_value = reply
-    monkeypatch.setattr(legacy_fresh, 'redis_client', redis)
+    monkeypatch.setattr(lanes, 'parse_sync_filename_timestamp', lambda _: time.time() - 86400)
     module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    module.legacy_fresh = legacy_fresh
     module.classify_sync_lane = lanes.classify_sync_lane
     module.verify_capture_manifest = MagicMock(return_value=None)
     module.get_hard_restriction_status = MagicMock(return_value=(gate == 'hard_restriction', 600))
@@ -4104,9 +3803,8 @@ def test_legacy_fresh_http_multipart_measures_bytes_and_returns_lane(monkeypatch
             '/v2/sync-local-files', files={'files': ('recent.bin', b'\x01\x00\x00\x00\x42', 'audio/opus')}
         )
         assert response.status_code == 202
-        assert response.json()['lane'] == expected
-        assert module.enqueue_sync_job.call_args.args[0]['lane'] == expected
-        assert redis.eval.call_args.args[-1] == 1
+        assert response.json()['lane'] == 'backfill'
+        assert module.enqueue_sync_job.call_args.args[0]['lane'] == 'backfill'
         module._fair_use_restriction_response.assert_not_awaited()
     finally:
         sys.modules.pop('routers.sync', None)
@@ -4123,20 +3821,14 @@ def test_legacy_fresh_http_multipart_measures_bytes_and_returns_lane(monkeypatch
 @pytest.mark.parametrize('trust', ['legacy', 'device_bound'])
 @pytest.mark.parametrize('gate', ['hard_restriction', 'daily_ceiling'])
 async def test_fresh_only_refusal_demotes_legacy_but_keeps_device_bound_429(monkeypatch, trust, gate):
-    """Optional LEGACY promotion must never turn backfill acceptance into 429."""
+    """Unbound uploads retain backfill acceptance; device-bound fresh keeps 429."""
     from starlette.datastructures import UploadFile
-    from utils.sync import lanes, legacy_fresh
+    from utils.sync import lanes
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_ENABLED', 'true')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_PERCENT', '100')
     monkeypatch.setenv('SYNC_BACKFILL_ENABLED', 'true')
     monkeypatch.setattr(lanes, 'parse_sync_filename_timestamp', lambda _: time.time() - 60)
-    redis = MagicMock()
-    redis.eval.return_value = 1
-    monkeypatch.setattr(legacy_fresh, 'redis_client', redis)
     module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.legacy_fresh = legacy_fresh
     module.classify_sync_lane = lanes.classify_sync_lane
     module.verify_capture_manifest = MagicMock(return_value=None if trust == 'legacy' else {})
     module.get_hard_restriction_status = MagicMock(return_value=(gate == 'hard_restriction', 600))
@@ -4177,7 +3869,6 @@ async def test_fresh_only_refusal_demotes_legacy_but_keeps_device_bound_429(monk
             module._retrieve_file_paths_v2.assert_not_called()
             module.create_sync_job.assert_not_called()
             module.enqueue_sync_job.assert_not_called()
-            redis.eval.assert_not_called()
             module.OMI_SYNC_LANE_ADMISSIONS_TOTAL.labels.assert_called_once_with(
                 lane='fresh', trust='device_bound', reason='recent_capture'
             )
@@ -4198,20 +3889,14 @@ async def test_fresh_only_refusal_demotes_legacy_but_keeps_device_bound_429(monk
 
 
 @pytest.mark.asyncio
-async def test_legacy_fresh_refusal_preserves_backfill_pause_instead_of_429(monkeypatch):
+async def test_unbound_upload_preserves_backfill_pause_instead_of_429(monkeypatch):
     from starlette.datastructures import UploadFile
-    from utils.sync import lanes, legacy_fresh
+    from utils.sync import lanes
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_ENABLED', 'true')
-    monkeypatch.setenv('SYNC_LEGACY_FRESH_PERCENT', '100')
     monkeypatch.setenv('SYNC_BACKFILL_ENABLED', 'false')
     monkeypatch.setattr(lanes, 'parse_sync_filename_timestamp', lambda _: time.time() - 60)
-    redis = MagicMock()
-    redis.eval.return_value = 1
-    monkeypatch.setattr(legacy_fresh, 'redis_client', redis)
     module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.legacy_fresh = legacy_fresh
     module.classify_sync_lane = lanes.classify_sync_lane
     module.verify_capture_manifest = MagicMock(return_value=None)
     module.get_hard_restriction_status = MagicMock(return_value=(True, 600))
@@ -4367,38 +4052,6 @@ async def test_cohort_prior_legacy_receipt_retains_original_claim_and_dispatch(m
 
 
 @pytest.mark.asyncio
-async def test_legacy_completion_convergence_before_provider_under_lock(monkeypatch):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('provider must not run'),
-        latest_job={'job_id': 'job-1', 'status': 'processing'},
-    )
-    try:
-        monkeypatch.setenv('SYNC_LEGACY_COMPLETION_CONVERGENCE', 'true')
-        module.sync_job_uses_ledger_fence = MagicMock(return_value=False)
-        module.get_sync_ledger_fence_mode = MagicMock(return_value=module.SyncLedgerFenceMode.LEGACY)
-        module.sync_redrive.converge_legacy_completion = MagicMock(return_value={'status': 'completed'})
-        response = await module.run_sync_job(request, task_retry_count=0)
-        assert response.status_code == 200
-        assert json.loads(response.body)['reconciled'] is True
-        module.sync_redrive.converge_legacy_completion.assert_called_once_with(
-            job_id='job-1', uid='test-uid', content_id='content-1', run_lock_token='legacy-lock-token'
-        )
-        module.download_staged_files.assert_not_called()
-        module.run_full_pipeline_background_async.assert_not_awaited()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
 async def test_sync_task_pipeline_budget_ends_attempt_before_platform_timeout():
     """A pipeline that outlives the in-request budget must be cancelled and the
     attempt handed back to Cloud Tasks without releasing ownership. Without the
@@ -4515,32 +4168,6 @@ async def test_sync_task_budget_counts_pre_pipeline_io_from_handler_entry():
         module._finalize_sync_job_failure.assert_not_awaited()
         module.delete_staged_blobs_async.assert_not_awaited()
         module.release_job_run_lock.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_missing_job_guard_retains_payload_before_ack_and_keeps_staged_bytes(monkeypatch):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(module, pipeline_error=RuntimeError('unused'), latest_job={})
-    try:
-        monkeypatch.setenv('SYNC_DURABLE_REDRIVE_GUARD', 'true')
-        module.get_sync_job = MagicMock(return_value=None)
-        response = await module.run_sync_job(request, task_retry_count=0)
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'redrive_required'}
-        module.sync_redrive.preserve_missing_job.assert_called_once()
-        module.delete_staged_blobs_async.assert_not_awaited()
-        module.release_sync_content_claim.assert_not_called()
-        module.release_sync_content_claim_after_job_retired.assert_not_called()
-        module.run_full_pipeline_background_async.assert_not_awaited()
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -4914,110 +4541,6 @@ def test_processing_transition_retires_the_deferral_marker():
 
 
 @pytest.mark.asyncio
-async def test_sequenced_budget_deferral_acks_without_finishing_sequencer_owner():
-    """A budget-expired sequenced delivery is an ack, not a completion claim:
-    the job is nonterminal and still owned by its epoch, so the wrapper must
-    pass the deferral through instead of converting it into a retry-burning
-    nonterminal_ack 500 or finishing the owner out from under the job."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.get_sync_job = MagicMock(return_value={'status': 'processing', 'attempt': 1})
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-    module._run_sync_job_body = AsyncMock(
-        return_value=module.JSONResponse(
-            status_code=200, content={'status': module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS}
-        )
-    )
-    try:
-        deferred = await module.run_sync_job(request, task_retry_count=0)
-
-        assert deferred.status_code == 200
-        assert json.loads(deferred.body)['status'] == module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS
-        module.get_sync_job.assert_called_with('job-1')  # prior-attempt read only
-        assert module.get_sync_job.call_count == 1
-        module.sync_backfill_sequencer.finish_job.assert_not_called()
-        module.uid_sequencer.kick.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_sequenced_delivery_heartbeat_drain_is_bounded():
-    """A heartbeat blocked in its Firestore renewal ignores the stop event, so
-    joining it after the attempt must be bounded: the deferral response has to
-    return inside the middleware/dispatch headroom, cancelling the heartbeat
-    rather than waiting out its executor leaf."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.get_sync_job = MagicMock(return_value={'status': 'processing', 'attempt': 1})
-    module._run_sync_job_body = AsyncMock(
-        return_value=module.JSONResponse(
-            status_code=200, content={'status': module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS}
-        )
-    )
-    module.SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS = 0.05
-
-    async def _heartbeat_blocked_in_renewal(uid, job_id, epoch, stop, owner):
-        await asyncio.sleep(30)
-
-    module._maintain_uid_sequencer_lease = _heartbeat_blocked_in_renewal
-    created = []
-
-    def _capture_task(coro, *, name):
-        task = asyncio.create_task(coro, name=name)
-        created.append(task)
-        return task
-
-    module.start_background_task = _capture_task
-    try:
-        started = time.monotonic()
-        deferred = await module.run_sync_job(request, task_retry_count=0)
-        elapsed = time.monotonic() - started
-
-        assert deferred.status_code == 200
-        assert json.loads(deferred.body)['status'] == module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS
-        # The join gave up on the stuck heartbeat instead of waiting for it:
-        # the response returned near the drain bound and the heartbeat was
-        # cancelled out of its renewal.
-        assert elapsed < 5
-        assert created and created[0].cancelled()
-        module.sync_backfill_sequencer.finish_job.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
 async def test_sync_task_budget_deferral_requires_marker_before_ack():
     """The deferred marker is a prerequisite for the ack, not best-effort: the
     preserved run lock expires before the replacement is due, so acking after
@@ -5151,12 +4674,15 @@ async def test_sync_task_budget_expiry_before_run_lock_keeps_queue_owned_retry()
         },
     )
     passthrough_run_blocking = module.run_blocking
+    fence_reads = {'n': 0}
 
     async def _fence_read_hangs(_executor, fn, *args, **kwargs):
-        # The handler's first read: expiring here cancels the attempt long
-        # before try_acquire_sync_job_run_lock is reached.
+        # The route preamble fence must return; the attempt's own fence read is
+        # the one that expires before try_acquire_sync_job_run_lock.
         if fn is module.get_sync_ledger_fence_mode:
-            await asyncio.sleep(30)
+            fence_reads['n'] += 1
+            if fence_reads['n'] > 1:
+                await asyncio.sleep(30)
         return await passthrough_run_blocking(_executor, fn, *args, **kwargs)
 
     try:
@@ -5306,350 +4832,6 @@ async def test_sync_task_budget_deferral_enqueue_failure_clears_deferred_marker(
             (('job-1', {'deferred_until': None}),),
         ]
         assert [call['reason'] for call in fallback_calls] == ['enqueue_failed']
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_sequenced_attempt_heartbeat_drain_is_bounded():
-    """A renewal blocked inside its Firestore run_blocking cannot be interrupted
-    by the stop event, and the heartbeat join sits between the attempt's
-    response and its return: unbounded, it holds the request open past every
-    wall the handler budget exists to stay under. The drain must cancel the
-    heartbeat at a bound and return the response."""
-
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 0.01
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.renew_job = MagicMock(return_value=True)
-    module.get_sync_job = MagicMock(return_value={'status': 'processing', 'attempt': 1})
-
-    renewal_started = asyncio.Event()
-
-    async def _body_returns_after_renewal_started(_request, _task_retry_count, *_args, **_kwargs):
-        # Synchronize with the blocked renewal instead of assuming a sleep
-        # gives the heartbeat enough scheduler time on a loaded runner.
-        await asyncio.wait_for(renewal_started.wait(), timeout=2)
-        return module.JSONResponse(status_code=200, content={'status': module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS})
-
-    passthrough_run_blocking = module.run_blocking
-    renewal_reached = False
-
-    async def _renewal_hangs(_executor, fn, *args, **kwargs):
-        nonlocal renewal_reached
-        if fn is module.sync_backfill_sequencer.renew_job:
-            renewal_reached = True
-            renewal_started.set()
-            await asyncio.sleep(10)
-        return await passthrough_run_blocking(_executor, fn, *args, **kwargs)
-
-    heartbeat_tasks = []
-
-    def _capture_heartbeat(coro, *, name):
-        task = asyncio.create_task(coro, name=name)
-        heartbeat_tasks.append(task)
-        return task
-
-    try:
-        module._run_sync_job_body = _body_returns_after_renewal_started
-        module.run_blocking = _renewal_hangs
-        module.start_background_task = _capture_heartbeat
-        module.SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS = 0.1
-
-        started = time.monotonic()
-        response = await module.run_sync_job(request, task_retry_count=0)
-        elapsed = time.monotonic() - started
-
-        assert response.status_code == 200
-        assert json.loads(response.body)['status'] == module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS
-        assert renewal_reached
-        # The blocked renewal is cancelled at the drain bound (~0.1s), not
-        # joined for its full 10s: the response returns inside the headroom.
-        assert elapsed < 5
-        assert heartbeat_tasks[0].cancelled()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_sequenced_budget_deferral_owner_write_failure_records_fallback():
-    """The owner-side chain count is a prerequisite, not a post-ack nicety: the
-    sweep's lease-expiry redrive reloads the original payload and restarts the
-    chain at zero, and repeated lost counts would restore an unbounded
-    whole-budget sequence. A write that fails must therefore abort the
-    deferral BEFORE any marker or replacement exists — the queue-owned 409
-    keeps the task and no orphaned schedule survives the lost count."""
-
-    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('pipeline must not complete'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-    base_payload = await request.json()
-    request.json = AsyncMock(
-        return_value={
-            **base_payload,
-            'sequencer_epoch': 3,
-            module.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY: 1,
-        }
-    )
-
-    async def _pipeline_that_never_finishes(*args, **kwargs):
-        await asyncio.sleep(30)
-
-    call_order = []
-
-    try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.run_full_pipeline_background_async = _pipeline_that_never_finishes
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-        reads = {'n': 0}
-
-        def _job_read(job_id):
-            reads['n'] += 1
-            return {
-                'job_id': job_id,
-                'status': 'queued' if reads['n'] == 1 else 'processing',
-                'lane': 'fresh',
-                'ledger_fence_mode': 'active',
-                'stt_provider': 'deepgram',
-                'stt_model': 'nova-3',
-            }
-
-        module.get_sync_job = MagicMock(side_effect=_job_read)
-
-        def _track_update(job_id, updates):
-            call_order.append(('marker' if updates.get('deferred_until') is not None else 'update', job_id))
-            return {'job_id': job_id, 'status': 'processing'}
-
-        module.update_sync_job = MagicMock(side_effect=_track_update)  # type: ignore[attr-defined]
-
-        def _track_owner_write(uid, job_id, epoch, deferrals):
-            call_order.append(('owner_write', job_id))
-            raise RuntimeError('firestore unavailable')
-
-        module.sync_backfill_sequencer.note_budget_deferral = MagicMock(side_effect=_track_owner_write)
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        # The queue keeps the task: no replacement, no marker, and the failed
-        # count never acks a schedule it cannot bound.
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        module.enqueue_sync_job_budget_replacement.assert_not_called()
-        assert call_order == [('owner_write', 'job-1')]
-        assert fallback_calls == [
-            {
-                'component': 'sync_dispatch',
-                'from_mode': 'budget_replacement',
-                'to_mode': 'queue_retry',
-                'reason': 'owner_write_failed',
-                'outcome': 'degraded',
-            }
-        ]
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_sequenced_budget_deferral_owner_write_shares_one_post_budget_deadline():
-    """The owner-count write, marker, and replacement enqueue share one absolute
-    post-budget deadline: each block getting its own margin-sized timeout would
-    sum to the whole route margin, letting the middleware 504 fire before the
-    deferral response is returned. Here the owner write spends 0.45s of the
-    0.9s shared deadline and the enqueue would still fit a fresh 0.9s timeout —
-    but only the ~0.45s remainder is left, so the whole deferral aborts at the
-    one deadline instead of running to the write's own 1.15s horizon."""
-
-    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('pipeline must not complete'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-    base_payload = await request.json()
-    request.json = AsyncMock(
-        return_value={
-            **base_payload,
-            'sequencer_epoch': 3,
-            module.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY: 1,
-        }
-    )
-
-    async def _pipeline_that_never_finishes(*args, **kwargs):
-        await asyncio.sleep(30)
-
-    owner_write_finished = False
-
-    async def _run_blocking(executor, fn, *args, **kwargs):
-        nonlocal owner_write_finished
-        if fn is module.sync_backfill_sequencer.note_budget_deferral:
-            # 0.45s: consumes half the shared 0.9s deadline and settles.
-            await asyncio.sleep(0.45)
-            owner_write_finished = True
-        if fn is module.enqueue_sync_job_budget_replacement:
-            # 0.7s: fits a fresh 0.9s timeout, but not the ~0.45s the shared
-            # deadline still has after the owner write above.
-            await asyncio.sleep(0.7)
-        return fn(*args, **kwargs)
-
-    try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS = 0.9
-        module.run_full_pipeline_background_async = _pipeline_that_never_finishes
-        module.update_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': 'processing'})
-        module.sync_backfill_sequencer.note_budget_deferral = MagicMock(return_value=True)
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-        module.run_blocking = _run_blocking
-        reads = {'n': 0}
-
-        def _job_read(job_id):
-            reads['n'] += 1
-            return {
-                'job_id': job_id,
-                'status': 'queued' if reads['n'] == 1 else 'processing',
-                'lane': 'fresh',
-                'ledger_fence_mode': 'active',
-                'stt_provider': 'deepgram',
-                'stt_model': 'nova-3',
-            }
-
-        module.get_sync_job = MagicMock(side_effect=_job_read)
-
-        started = time.monotonic()
-        response = await module.run_sync_job(request, task_retry_count=0)
-        elapsed = time.monotonic() - started
-
-        # The deadline fired during the enqueue (its create may or may not
-        # have landed, so the uncertain class keeps the marker and returns
-        # the queue-owned 409) at the one shared wall: a fresh per-block
-        # timeout would have let the enqueue finish and acked the 200
-        # deferral instead. The coarse stopwatch bound only tolerates CI
-        # scheduling and post-409 cleanup drain; the outcome above is the
-        # contract proof.
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        assert owner_write_finished is True
-        assert elapsed < 5
-        assert [call['reason'] for call in fallback_calls] == ['enqueue_uncertain']
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_sequenced_budget_deferral_persists_chain_count_on_owner():
-    """A sequenced deferral must persist its chain count on the sequencer
-    owner: the sweep's lease-expiry redrive re-dispatches the owner's original
-    ``active_payload`` — which carries no count — so without the owner-side
-    copy the redrive would restart the chain at zero and an over-budget job
-    could defer forever."""
-
-    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('pipeline must not complete'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-    base_payload = await request.json()
-    request.json = AsyncMock(
-        return_value={
-            **base_payload,
-            'sequencer_epoch': 3,
-            module.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY: 1,
-        }
-    )
-
-    async def _pipeline_that_never_finishes(*args, **kwargs):
-        await asyncio.sleep(30)
-
-    try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.run_full_pipeline_background_async = _pipeline_that_never_finishes
-        module.update_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': 'processing'})
-        module.sync_backfill_sequencer.note_budget_deferral = MagicMock()
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-        # The sequenced wrapper consumes one extra job read (prior attempt)
-        # before the attempt body; keep the queued→processing sequence without
-        # a bounded side_effect list.
-        reads = {'n': 0}
-
-        def _job_read(job_id):
-            reads['n'] += 1
-            return {
-                'job_id': job_id,
-                'status': 'queued' if reads['n'] == 1 else 'processing',
-                'lane': 'fresh',
-                'ledger_fence_mode': 'active',
-                'stt_provider': 'deepgram',
-                'stt_model': 'nova-3',
-            }
-
-        module.get_sync_job = MagicMock(side_effect=_job_read)
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS}
-        module.enqueue_sync_job_budget_replacement.assert_called_once()
-        # The replacement carries the incremented count and the owner is
-        # pinned to the same number so a lease-expiry redrive cannot restart
-        # the chain at zero.
-        payload, _schedule_at = module.enqueue_sync_job_budget_replacement.call_args.args
-        assert payload[module.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY] == 2
-        module.sync_backfill_sequencer.note_budget_deferral.assert_called_once_with('test-uid', 'job-1', 3, 2)
-        assert fallback_calls == []
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -5995,23 +5177,42 @@ async def test_sync_task_budget_deferral_timeout_during_enqueue_keeps_deferred_m
         },
     )
 
-    async def _pipeline_that_never_finishes(*args, **kwargs):
-        await asyncio.sleep(30)
+    pipeline = _pipeline_expiring_the_handler_budget(module)
+    passthrough = module.run_blocking
+    captured = []
+    parent_asyncio = module.asyncio
+
+    class EnqueueBudgetAsyncio:
+        def __getattr__(self, name):
+            return getattr(parent_asyncio, name)
+
+        def timeout_at(self, deadline):
+            context = asyncio.timeout_at(deadline)
+            captured.append(context)
+            return context
+
+    async def enqueue(*args, **kwargs):
+        # Expire the real shared context only after marker completion and
+        # entry into enqueue. Host scheduling cannot move expiry to setup.
+        captured[-1].reschedule(asyncio.get_running_loop().time())
+        await asyncio.Event().wait()
+
+    async def run_blocking(executor, fn, *args, **kwargs):
+        result = await passthrough(executor, fn, *args, **kwargs)
+        return await result if asyncio.iscoroutine(result) else result
 
     try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS = 0.05
-        module.run_full_pipeline_background_async = _pipeline_that_never_finishes
+        module.asyncio = EnqueueBudgetAsyncio()
+        module.run_full_pipeline_background_async = pipeline
+        module.run_blocking = run_blocking
         module.update_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': 'processing'})
-        # The shared post-budget deadline firing mid-enqueue surfaces as
-        # TimeoutError from the timeout_at context: the handler stopped
-        # waiting while the underlying create may still have landed.
-        module.enqueue_sync_job_budget_replacement = MagicMock(side_effect=TimeoutError('post-budget deadline'))
+        module.enqueue_sync_job_budget_replacement = MagicMock(side_effect=enqueue)
 
         response = await module.run_sync_job(request, task_retry_count=0)
 
         assert response.status_code == 409
         assert json.loads(response.body) == {'status': 'locked'}
+        module.enqueue_sync_job_budget_replacement.assert_called_once()
         assert module.update_sync_job.call_count == 1
         assert [call['reason'] for call in fallback_calls] == ['enqueue_uncertain']
     finally:
@@ -6126,179 +5327,6 @@ async def test_budget_expiry_after_terminal_transition_returns_terminal_cleanup_
 
 
 @pytest.mark.asyncio
-async def test_sequenced_cleanup_waits_share_one_deadline():
-    """The marker clear after a definitive enqueue failure and the sequenced
-    heartbeat drain must share one absolute cleanup deadline: a slow enqueue
-    that consumed the post-budget margin cannot buy each cleanup wait a fresh
-    margin-sized timeout whose sum reaches the attempt wall. Here the enqueue
-    fails quickly (definitive), the marker clear spends most of the shared
-    bound, and the heartbeat drain gets only the remainder — not another full
-    cleanup timeout."""
-
-    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(
-        return_value={
-            'job_id': 'job-1',
-            'uid': 'test-uid',
-            'sequencer_epoch': 3,
-            'raw_blob_paths': ['staged/audio.opus'],
-            'source': 'omi',
-            'lane': 'fresh',
-            'content_id': 'content-1',
-            'ledger_fence_mode': 'active',
-            module.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY: 1,
-        }
-    )
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.get_sync_ledger_fence_mode = MagicMock(return_value=module.SyncLedgerFenceMode.ACTIVE)
-    module.sync_job_uses_ledger_fence = MagicMock(
-        side_effect=lambda job: bool(job and job.get('ledger_fence_mode') == module.SyncLedgerFenceMode.ACTIVE.value)
-    )
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-    module.try_acquire_sync_job_run_lock = MagicMock(return_value='1:lock-token')
-    module.try_acquire_job_run_lock = MagicMock(return_value='legacy-lock-token')
-    module.download_staged_files = MagicMock(return_value=True)
-    reads = {'n': 0}
-
-    def _job_read(job_id):
-        reads['n'] += 1
-        return {
-            'job_id': job_id,
-            'status': 'queued' if reads['n'] == 1 else 'processing',
-            'lane': 'fresh',
-            'ledger_fence_mode': 'active',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        }
-
-    module.get_sync_job = MagicMock(side_effect=_job_read)
-    module.get_sync_tasks_max_attempts = MagicMock(return_value=5)
-
-    async def _pipeline_that_never_finishes(*args, **kwargs):
-        await asyncio.sleep(30)
-
-    async def _heartbeat_blocked_in_renewal(uid, job_id, epoch, stop, owner):
-        await asyncio.sleep(30)
-
-    created = []
-
-    def _capture_task(coro, *, name):
-        task = asyncio.create_task(coro, name=name)
-        created.append(task)
-        return task
-
-    passthrough_run_blocking = module.run_blocking
-    marker_clear_started = threading.Event()
-
-    async def _run_blocking(executor, fn, *args, **kwargs):
-        if fn is module.update_sync_job and args and args[1] == {'deferred_until': None}:
-            marker_clear_started.set()
-            # 0.5s: runs past the post-budget deadline (~0.35s) but inside the
-            # clear's own bound (deadline + 0.3s), so the heartbeat drain is
-            # left only the shared window's remainder.
-            await asyncio.sleep(0.5)
-        if fn is module.enqueue_sync_job_budget_replacement:
-            raise RuntimeError('create_task failed')
-        return await passthrough_run_blocking(executor, fn, *args, **kwargs)
-
-    try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS = 0.3
-        module.SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS = 0.3
-        module.run_full_pipeline_background_async = _pipeline_that_never_finishes
-        module._maintain_uid_sequencer_lease = _heartbeat_blocked_in_renewal
-        module.start_background_task = _capture_task
-        module.run_blocking = _run_blocking
-        module.update_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': 'processing'})
-
-        started = time.monotonic()
-        response = await module.run_sync_job(request, task_retry_count=0)
-        elapsed = time.monotonic() - started
-
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        assert marker_clear_started.is_set()
-        # Shared window: budget expiry (~0.05) + enqueue timeout (0.3) + one
-        # cleanup window (0.3) bounds the whole tail. The pre-fix behavior —
-        # the clear spending its fresh 0.3s to completion (~0.86s) and the
-        # drain adding another 0.3s (~1.16s) — is what this bound excludes.
-        assert elapsed < 0.05 + 0.3 + 0.3 + 0.1
-        assert created and created[0].cancelled()
-        assert [call['reason'] for call in fallback_calls] == ['enqueue_failed']
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_route_preamble_stall_in_begin_job_ends_request_at_the_route_deadline():
-    """Thread: the route-entry budget anchor must be enforced, not just
-    recorded. The sequenced wrapper performs fence read, parse, begin_job and
-    the prior-job read before the attempt body's budget arms; without a
-    timeout around those awaits a stalled begin_job hangs the request open
-    past the Cloud Tasks dispatch deadline and the middleware cap — the exact
-    lingering-request path this PR exists to end. A stall there owns nothing
-    (no run lock), so the request ends through the queue-owned 409."""
-
-    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-    passthrough_run_blocking = module.run_blocking
-
-    async def _begin_job_stalls(_executor, fn, *args, **kwargs):
-        if fn is module.sync_backfill_sequencer.begin_job:
-            await asyncio.sleep(30)
-        return await passthrough_run_blocking(_executor, fn, *args, **kwargs)
-
-    try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.run_blocking = _begin_job_stalls
-        started = time.monotonic()
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-        elapsed = time.monotonic() - started
-
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        assert elapsed < 5
-        # The stall owned nothing: no attempt body ever ran, no lock was
-        # acquired, no replacement or marker exists.
-        module.try_acquire_sync_job_run_lock.assert_not_called()
-        module.enqueue_sync_job_budget_replacement.assert_not_called()
-        module.update_sync_job.assert_not_called()
-        module.release_job_run_lock.assert_not_called()
-        assert [call['reason'] for call in fallback_calls] == ['preamble_timeout']
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
 async def test_route_preamble_stall_in_fence_read_ends_request_at_the_route_deadline():
     """Thread: the very first await — the production-fence read — must be
     inside the route deadline too. A stalled fence read hangs the request
@@ -6308,11 +5336,11 @@ async def test_route_preamble_stall_in_fence_read_ends_request_at_the_route_dead
     module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
     request = MagicMock()
     request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.uid_sequencer.production_fence_mode = AsyncMock()  # never reached
+    module.get_sync_ledger_fence_mode = MagicMock()  # stalled via run_blocking, never returns
     passthrough_run_blocking = module.run_blocking
 
     async def _fence_read_stalls(_executor, fn, *args, **kwargs):
-        if fn is module.uid_sequencer.production_fence_mode:
+        if fn is module.get_sync_ledger_fence_mode:
             await asyncio.sleep(30)
         return await passthrough_run_blocking(_executor, fn, *args, **kwargs)
 
@@ -6348,24 +5376,15 @@ def _legacy_preamble_module(job_status, stalled_fn_name=None, raises=None):
     module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
     request = MagicMock()
     request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'})
-    module.uid_sequencer.foreign_delivery = MagicMock(return_value=False)
-    module.uid_sequencer.production_stage = MagicMock(return_value=True)
-    module.uid_sequencer.enabled = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
     module.get_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': job_status})
     module.update_sync_job = MagicMock(return_value={'job_id': 'job-1'})
-    module.sync_backfill_sequencer.get_owner = MagicMock(return_value={})
-    module.sync_backfill_sequencer.register_job = MagicMock()
-    module.backfill_cutover.refresh_direct_run = MagicMock(side_effect=raises)
     module.warm_rollout_cohorts = AsyncMock()
     module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'body'}))
     module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
     passthrough = module.run_blocking
 
     async def _stalling(executor, fn, *args, **kwargs):
-        if stalled_fn_name and fn is getattr(module.uid_sequencer, stalled_fn_name, None):
-            await asyncio.sleep(30)
-        if stalled_fn_name == 'refresh_direct_run' and fn is module.backfill_cutover.refresh_direct_run:
+        if stalled_fn_name and fn is getattr(module, stalled_fn_name, None):
             await asyncio.sleep(30)
         return await passthrough(executor, fn, *args, **kwargs)
 
@@ -6382,58 +5401,6 @@ def _restore_sync_modules(saved_modules):
             sys.modules.pop(name, None)
         else:
             sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_route_preamble_stall_in_legacy_kick_still_acks_the_registered_job():
-    """Registration already committed, so a kick stall ends inside the route
-    deadline with the 200 ack; a 409 would redeliver a payload that no longer
-    needs the queue."""
-    module, saved_modules, request, fallback_calls = _legacy_preamble_module('queued', stalled_fn_name='kick')
-    try:
-        started = time.monotonic()
-        response = await module.run_sync_job(request, task_retry_count=0)
-        assert time.monotonic() - started < 5
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'sequenced_legacy_job'}
-        module.sync_backfill_sequencer.register_job.assert_called_once()
-        module._run_sync_job_body.assert_not_awaited()
-        assert fallback_calls == []
-    finally:
-        _restore_sync_modules(saved_modules)
-
-
-@pytest.mark.asyncio
-async def test_route_preamble_stall_in_direct_refresh_defers_with_the_queue_owned_409():
-    module, saved_modules, request, fallback_calls = _legacy_preamble_module(
-        'processing', stalled_fn_name='refresh_direct_run'
-    )
-    try:
-        started = time.monotonic()
-        response = await module.run_sync_job(request, task_retry_count=0)
-        assert time.monotonic() - started < 5
-        assert response.status_code == 409
-        assert json.loads(response.body) == {'status': 'locked'}
-        module._run_sync_job_body.assert_not_awaited()
-        assert [call['reason'] for call in fallback_calls] == ['preamble_timeout']
-    finally:
-        _restore_sync_modules(saved_modules)
-
-
-@pytest.mark.asyncio
-async def test_direct_refresh_error_continues_into_the_attempt_body_instead_of_a_fast_500():
-    module, saved_modules, request, fallback_calls = _legacy_preamble_module(
-        'processing', raises=RuntimeError('redis down')
-    )
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'body'}
-        module.backfill_cutover.refresh_direct_run.assert_called_once()
-        module._run_sync_job_body.assert_awaited_once()
-        assert fallback_calls == []
-    finally:
-        _restore_sync_modules(saved_modules)
 
 
 @pytest.mark.asyncio
@@ -6545,76 +5512,6 @@ async def test_terminal_cleanup_retry_requires_a_confirmed_lock_release():
 
 
 @pytest.mark.asyncio
-async def test_stale_epoch_skips_cohort_job_reads_heartbeat_and_work():
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'synthetic', 'job_id': 'job', 'sequencer_epoch': 3})
-    module.sync_backfill_sequencer.begin_job = MagicMock(return_value=None)
-    module.warm_rollout_cohorts = AsyncMock()
-    module.get_sync_job = MagicMock()
-    module.start_background_task = MagicMock()
-    module._run_sync_job_body = AsyncMock()
-    try:
-        response = await module.run_sync_job(request, task_retry_count=4)
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': 'stale_sequencer_epoch'}
-        module.sync_backfill_sequencer.begin_job.assert_called_once_with('synthetic', 'job', 3)
-        module.warm_rollout_cohorts.assert_not_awaited()
-        module.get_sync_job.assert_not_called()
-        module.start_background_task.assert_not_called()
-        module._run_sync_job_body.assert_not_awaited()
-    finally:
-        _restore_sync_modules(saved_modules)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('queue_attempt,prior_attempt,expected', [(0, 4, 4), (4, 1, 4), (0, 'invalid', 0)])
-async def test_claim_snapshot_carries_retry_history_without_a_router_prior_read(queue_attempt, prior_attempt, expected):
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'synthetic', 'job_id': 'job', 'sequencer_epoch': 3})
-    module.sync_backfill_sequencer.begin_job = MagicMock(return_value={'job': {'attempt': prior_attempt}})
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-    module.get_sync_job = MagicMock(side_effect=AssertionError('unexpected prior read'))
-    module.warm_rollout_cohorts = AsyncMock()
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-    module._run_sync_job_body = AsyncMock(
-        return_value=module.JSONResponse(status_code=500, content={'status': 'retry'})
-    )
-    try:
-        response = await module.run_sync_job(request, task_retry_count=queue_attempt)
-        assert response.status_code == 500
-        assert module._run_sync_job_body.await_args.args[1] == expected
-        module.get_sync_job.assert_not_called()
-        module.sync_backfill_sequencer.finish_job.assert_not_called()
-    finally:
-        _restore_sync_modules(saved_modules)
-
-
-@pytest.mark.asyncio
-async def test_claim_snapshot_never_shortcuts_real_work_or_the_final_terminal_check():
-    module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
-    request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'synthetic', 'job_id': 'job', 'sequencer_epoch': 3})
-    module.sync_backfill_sequencer.begin_job = MagicMock(return_value={'job': {'status': 'completed', 'attempt': 4}})
-    module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.get_sync_job = MagicMock(return_value={'status': 'processing'})
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-    module._run_sync_job_body = AsyncMock(return_value=module.JSONResponse(status_code=200, content={'status': 'done'}))
-    try:
-        response = await module.run_sync_job(request, task_retry_count=0)
-        assert response.status_code == 500
-        assert json.loads(response.body) == {'status': 'nonterminal_ack'}
-        assert module._run_sync_job_body.await_args.args[1] == 4
-        module.get_sync_job.assert_called_once_with('job')
-        module.sync_backfill_sequencer.finish_job.assert_not_called()
-        module.uid_sequencer.kick.assert_not_called()
-    finally:
-        _restore_sync_modules(saved_modules)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['work', 'locked', 'terminal', 'converged'])
 async def test_only_real_sync_work_warms_cohorts(mode):
     module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
@@ -6661,9 +5558,6 @@ async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expi
     module.get_sync_tasks_max_attempts = MagicMock(return_value=5)
     if sequenced:
         request.json.return_value['sequencer_epoch'] = 3
-        module.sync_backfill_sequencer.begin_job = MagicMock(return_value={'job': job})
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.note_budget_deferral = MagicMock(return_value=True)
         module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
 
     expire_budget = _pipeline_expiring_the_handler_budget(module)
@@ -6693,8 +5587,6 @@ async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expi
         module.run_full_pipeline_background_async.assert_not_awaited()
         module._finalize_sync_job_failure.assert_not_awaited()
         module.release_job_run_lock.assert_not_called()
-        if sequenced:
-            module.sync_backfill_sequencer.finish_job.assert_not_called()
     finally:
         _restore_sync_modules(saved_modules)
 
@@ -6911,90 +5803,6 @@ async def test_terminal_cleanup_replacement_survives_the_attempt_cap():
 
 
 @pytest.mark.asyncio
-async def test_owner_count_write_timeout_drains_and_rescues_the_deferral():
-    """Thread: the owner-count write timeout cancels only the await — the
-    Firestore transaction can still commit in db_executor. A drained True
-    must rescue the deferral (the sweep will read exactly the count this
-    chain carries, with its marker and replacement behind it); only a write
-    that cannot settle keeps the queue-owned 409."""
-
-    module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
-    request = _configure_task_handler(
-        module,
-        pipeline_error=RuntimeError('pipeline must not complete'),
-        latest_job={
-            'job_id': 'job-1',
-            'status': 'processing',
-            'stt_provider': 'deepgram',
-            'stt_model': 'nova-3',
-        },
-    )
-    base_payload = await request.json()
-    request.json = AsyncMock(
-        return_value={**base_payload, 'sequencer_epoch': 1, module.SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY: 1}
-    )
-
-    async def _pipeline_that_never_finishes(*args, **kwargs):
-        await asyncio.sleep(30)
-
-    owner_events = []
-
-    async def _owner_count_commits_just_past_deadline(uid, job_id, epoch, count):
-        owner_events.append(('write_started', count))
-        # Consumes the whole deadline, then commits — still inside the
-        # cleanup allowance the drain waits on.
-        await asyncio.sleep(0.15)
-        owner_events.append(('write_committed', count))
-        return True
-
-    async def _awaiting_run_blocking(_executor, fn, *args, **kwargs):
-        result = fn(*args, **kwargs)
-        if asyncio.iscoroutine(result):
-            result = await result
-        return result
-
-    try:
-        module.SYNC_JOB_HANDLER_BUDGET_SECONDS = 0.05
-        module.SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS = 0.05
-        module.run_full_pipeline_background_async = _pipeline_that_never_finishes
-        module.run_blocking = _awaiting_run_blocking
-        module.sync_backfill_sequencer.note_budget_deferral = _owner_count_commits_just_past_deadline
-        # The sequenced wrapper's preamble/heartbeat seams: begin admits the
-        # epoch, the real create_task drives _maintain_uid_sequencer_lease
-        # (HEARTBEAT_SECONDS must be a real number — the fixture's default
-        # MagicMock would break the heartbeat's wait_for), and finish/kick
-        # make the post-response owner handling inert.
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.begin_job = MagicMock(
-            side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-        )
-        module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-        module.uid_sequencer.kick = MagicMock(return_value=True)
-        module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
-        module.update_sync_job = MagicMock(return_value={'job_id': 'job-1', 'status': 'processing'})
-        module.enqueue_sync_job_budget_replacement = MagicMock()
-
-        response = await module.run_sync_job(request, task_retry_count=0)
-
-        assert response.status_code == 200
-        assert json.loads(response.body) == {'status': module.SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS}
-        # The late commit was drained and rescued the deferral: the marker
-        # and replacement landed behind the count the sweep will read.
-        assert owner_events == [('write_started', 2), ('write_committed', 2)]
-        module.enqueue_sync_job_budget_replacement.assert_called_once()
-        assert [call['reason'] for call in fallback_calls] == []
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
 async def test_terminal_cleanup_deferral_inherits_the_recovery_deadline():
     """Thread: the terminal-cleanup deferral must reuse the recovery's
     absolute deadline instead of minting a fresh enqueue allowance —
@@ -7041,25 +5849,15 @@ async def test_terminal_cleanup_deferral_inherits_the_recovery_deadline():
         module.release_job_run_lock_strict = MagicMock(side_effect=_strict_release)
         module.update_sync_job = MagicMock(return_value=None)
         module.run_blocking = _awaiting_run_blocking
-        # Sequenced-wrapper seams: a real heartbeat task needs a numeric
-        # HEARTBEAT_SECONDS and a real create_task driver.
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.begin_job = MagicMock(
-            side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-        )
-        module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-        module.uid_sequencer.kick = MagicMock(return_value=True)
         module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
         module.enqueue_sync_job_budget_replacement = MagicMock(side_effect=_enqueue_never_settles)
         reads = {'n': 0}
 
         def _job_read(job_id):
             reads['n'] += 1
-            # Sequenced delivery burns one read in the wrapper's prior-job
-            # preamble (n=1), the attempt reads at n=2/n=3 (nonterminal, so
-            # the pipeline runs and the budget expires mid-flight), and only
-            # the recovery's terminal read (n=4) sees the completed job.
-            status = 'completed' if reads['n'] > 3 else ('queued' if reads['n'] == 1 else 'processing')
+            # The attempt reads a nonterminal job so the pipeline runs and the
+            # budget expires mid-flight. The recovery's later read sees completed.
+            status = 'completed' if reads['n'] > 2 else 'processing'
             return {
                 'job_id': job_id,
                 'status': status,

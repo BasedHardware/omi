@@ -18,12 +18,15 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.cloud.storage.retry import DEFAULT_RETRY
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
+from config.record_wal_storage import canonical_regional_bucket
+from config.refactor_modes import default_on
+from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
 from utils.batch_pipeline.upload_policy import (
     UPLOAD_CHUNK_BYTES,
     UPLOAD_TIMEOUT,
@@ -52,6 +55,13 @@ class ProtectionContext:
             raise ValueError('invalid privacy generation')
 
 
+@dataclass
+class RecoveryObservation:
+    """Fresh metadata owned by a single staged recovery call."""
+
+    blob: Any
+
+
 class ArtifactStore:
     def __init__(
         self,
@@ -61,8 +71,9 @@ class ArtifactStore:
         namespace: str,
         authorize: Callable[[WorkItem], ProtectionContext],
         key_for_owner: Callable[[str], bytes],
-        register_artifact: Callable[[WorkItem, str, str, ProtectionContext], None],
+        register_artifact: Callable[..., None],
         shadow_result: Callable | None = None,
+        authorize_read: Callable | None = None,
     ) -> None:
         if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', bucket):
             raise ValueError('explicit staging bucket required')
@@ -73,6 +84,7 @@ class ArtifactStore:
         self.bucket_name = bucket
         self.namespace = namespace
         self.authorize = authorize
+        self.authorize_read = authorize_read
         self.key_for_owner = key_for_owner
         self.register_artifact = register_artifact
         self.shadow_result = shadow_result
@@ -105,8 +117,13 @@ class ArtifactStore:
             identity['shadow'] = True
         return json.dumps(identity, sort_keys=True, separators=(',', ':')).encode()
 
-    def _unchanged(self, item: WorkItem, context: ProtectionContext) -> None:
-        if self.authorize(item) != context:
+    def _authorize(self, item: WorkItem, read_budget=None):
+        if read_budget is not None and self.authorize_read is not None:
+            return self.authorize_read(item, read_budget=read_budget)
+        return self.authorize(item)
+
+    def _unchanged(self, item: WorkItem, context: ProtectionContext, *, read_budget=None) -> None:
+        if self._authorize(item, read_budget) != context:
             raise PermissionError('batch artifact policy changed during IO')
 
     def _seal(self, item: WorkItem, kind: str, context: ProtectionContext, body: bytes) -> bytes:
@@ -117,7 +134,17 @@ class ArtifactStore:
         sealed = leaf_timings.call('encrypt', AESGCM(key).encrypt, nonce, body, self._aad(item, kind, context))
         return MAGIC + nonce + sealed
 
-    def _write(self, item: WorkItem, kind: str, body: bytes, limit: int, *, result_key: str | None = None) -> str:
+    def _write(
+        self,
+        item: WorkItem,
+        kind: str,
+        body: bytes,
+        limit: int,
+        *,
+        result_key: str | None = None,
+        record_origin: bool | None = None,
+        record_lane_owner: str | None = None,
+    ) -> str:
         if not body or len(body) > limit:
             raise ValueError('batch artifact exceeds bounded payload size')
         context = self.authorize(item)
@@ -132,7 +159,14 @@ class ArtifactStore:
         # may erase this unique name before the provider returns its generation.
         registered_at = time.monotonic()
         leaf_timings.call(
-            'artifact_register', self.register_artifact, item, f'gs://{self.bucket_name}/{name}', kind, context
+            'artifact_register',
+            self.register_artifact,
+            item,
+            f'gs://{self.bucket_name}/{name}',
+            kind,
+            context,
+            **({'record_origin': record_origin} if record_origin is not None else {}),
+            **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
         )
         self._unchanged(item, context)
         if kind == 'voice_evidence':
@@ -206,33 +240,77 @@ class ArtifactStore:
         self._unchanged(item, context)
         return None
 
-    def _read(self, item: WorkItem, uri: str, kind: str, limit: int, *, read_budget=None) -> bytes:
-        context = self.authorize(item)
+    def _read(
+        self,
+        item: WorkItem,
+        uri: str,
+        kind: str,
+        limit: int,
+        *,
+        read_budget=None,
+        observed=None,
+        reuse_change='staging_metadata',
+    ) -> bytes:
+        context = self._authorize(item, read_budget)
         if item.privacy_generation is None or context.generation != item.privacy_generation:
             raise PermissionError('batch artifacts require the admitted privacy generation')
         name, generation = self._reference(item, uri, kind)
         blob = self.bucket.blob(name, generation=generation)
         if read_budget is not None:
             read_budget.begin()
-        leaf_timings.call(
-            'download_metadata',
-            blob.reload,
-            if_generation_match=generation,
-            timeout=read_budget.timeout(30) if read_budget is not None else 30,
-            retry=None,
-        )
-        if not blob.size or not 0 < blob.size <= limit + len(MAGIC) + 28:
-            raise ValueError('stored batch artifact exceeds bounded payload size')
+
+        def reload_size():
+            leaf_timings.call(
+                'download_metadata',
+                blob.reload,
+                if_generation_match=generation,
+                timeout=read_budget.timeout(30) if read_budget is not None else 30,
+                retry=None,
+            )
+            if observed is not None:
+                observed.blob = blob
+            return blob.size
+
+        def download(size, metageneration=None):
+            if not size or not 0 < size <= limit + len(MAGIC) + 28:
+                raise ValueError('stored batch artifact exceeds bounded payload size')
+            if read_budget is not None:
+                read_budget.reserve(size)
+            return leaf_timings.call(
+                'download',
+                blob.download_as_bytes,
+                if_generation_match=generation,
+                **({'if_metageneration_match': metageneration} if metageneration else {}),
+                timeout=read_budget.timeout(60) if read_budget is not None else 60,
+                retry=None,
+            )
+
+        listed = observed.blob if observed is not None else None
+        metageneration = getattr(listed, 'metageneration', None)
+        if (
+            default_on('BATCH_ARTIFACT_METADATA_REUSE_ENABLED')
+            and listed is not None
+            and type(metageneration) is int
+            and metageneration > 0
+            and listed.name == name
+            and listed.generation == generation
+            and listed.size is not None
+        ):
+            try:
+                sealed = download(listed.size, metageneration)
+            except PreconditionFailed:
+                WAVE1_EVENTS.labels(reuse_change, 'retry').inc()
+                WAVE1_EVENTS.labels(reuse_change, 'fallback').inc()
+                REPLACEMENT_CALLS.labels(reuse_change, 'metadata').inc()
+                size = reload_size()
+                REPLACEMENT_CALLS.labels(reuse_change, 'payload').inc()
+                sealed = download(size)
+            else:
+                avoided(reuse_change, 'metadata')
+        else:
+            sealed = download(reload_size())
         if read_budget is not None:
-            read_budget.reserve(blob.size)
-        sealed = leaf_timings.call(
-            'download',
-            blob.download_as_bytes,
-            if_generation_match=generation,
-            timeout=read_budget.timeout(60) if read_budget is not None else 60,
-            retry=None,
-        )
-        if read_budget is not None:
+            read_budget.received_bytes += len(sealed)
             read_budget.timeout(60)
         if len(sealed) > limit + len(MAGIC) + 28 or not sealed.startswith(MAGIC):
             raise ValueError('invalid batch artifact envelope')
@@ -244,7 +322,7 @@ class ArtifactStore:
             sealed[offset + 12 :],
             self._aad(item, kind, context),
         )
-        self._unchanged(item, context)
+        self._unchanged(item, context, read_budget=read_budget)
         return body
 
     def persist_voice_evidence(self, item: WorkItem, payload: dict) -> str:
@@ -288,23 +366,27 @@ class ArtifactStore:
             raise PermissionError('voice evidence expired or unbound')
         return payload
 
-    def stage_audio(self, item: WorkItem, wav: bytes) -> str:
+    def stage_audio(
+        self, item: WorkItem, wav: bytes, *, record_origin: bool | None = None, record_lane_owner: str | None = None
+    ) -> str:
         """Admission calls this before enqueue; audio AAD excludes its own URI."""
-        return self._write(item, 'audio', wav, AUDIO_LIMIT)
+        return self._write(
+            item, 'audio', wav, AUDIO_LIMIT, record_origin=record_origin, record_lane_owner=record_lane_owner
+        )
 
-    def stage_record_plan(self, item: WorkItem, plan: dict) -> str:
+    def stage_record_plan(self, item: WorkItem, plan: dict, *, record_lane_owner: str | None = None) -> str:
         """Small encrypted continuation, attached to the record coordinator.
 
         Uses the normal owner/privacy-fenced staging outbox. It contains only
         immutable source slices and is never sent to a compute worker.
         """
         body = json.dumps(plan, allow_nan=False, separators=(',', ':')).encode()
-        return self._write(item, 'audio', body, RESULT_LIMIT)
+        return self._write(item, 'audio', body, RESULT_LIMIT, record_origin=True, record_lane_owner=record_lane_owner)
 
     def load_record_plan(self, item: WorkItem, uri: str) -> dict:
         return json.loads(self._read(item, uri, 'audio', RESULT_LIMIT))
 
-    def fetch_audio(self, item: WorkItem, *, read_budget=None) -> bytes:
+    def fetch_audio(self, item: WorkItem, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         body = self._read(item, item.audio_uri, 'audio', AUDIO_LIMIT, read_budget=read_budget)
         if body.startswith(RECORD_MAGIC):
             conversation_id = item.conversation_id
@@ -313,25 +395,52 @@ class ArtifactStore:
             allowed = {
                 os.getenv('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync'),
                 os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
+                canonical_regional_bucket(),
             }
-            wav = materialize(
-                body,
-                item,
-                lambda ref: read_reference(
+
+            memo = ReadMemo()
+
+            def fetch(ref, *, fresh=False):
+                listing = None
+                if not fresh and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED') and 'metadata' in ref:
+                    listing = {
+                        'size': ref.get('source_size'),
+                        'metageneration': ref.get('source_metageneration'),
+                        'metadata': ref['metadata'],
+                        'source_metadata_reuse': True,
+                    }
+                return read_reference(
                     self.client,
                     ref,
                     item.owner_id,
                     conversation_id,
                     allowed,
                     self.key_for_owner(item.owner_id),
+                    source_metadata=True,
                     read_budget=read_budget,
-                ),
+                    listed_source=listing,
+                    report_payload_bytes=True,
+                    retry_stale_metadata=not fresh,
+                    memo=None if fresh else memo,
+                )
+
+            def confirm_mismatch(ref):
+                # The same privacy/ownership fence as the post-materialize check,
+                # applied before the single confirmation read of the same pinned ref.
+                self._authorize(item, read_budget)
+                return fetch(ref, fresh=True)
+
+            wav = materialize(
+                body,
+                item,
+                fetch,
+                confirm_mismatch=confirm_mismatch if confirm_retained_digest else None,
             )
-            self.authorize(item)
+            self._authorize(item, read_budget)
             return wav
         return body
 
-    def persist_result(self, item: WorkItem, payload: dict[str, Any]) -> str:
+    def persist_result(self, item: WorkItem, payload: dict[str, Any], *, record_origin: bool | None = None) -> str:
         if item.shadow:
             # Shadow transcripts/diarization never enter durable storage.
             if self.shadow_result is None:
@@ -340,7 +449,7 @@ class ArtifactStore:
             self.shadow_result(item, payload)
             return 'shadow:' + item.segment_id
         body = json.dumps(payload, allow_nan=False, separators=(',', ':')).encode()
-        return self._write(item, 'results', body, RESULT_LIMIT)
+        return self._write(item, 'results', body, RESULT_LIMIT, record_origin=record_origin)
 
     def persist_recovery_result(self, item: WorkItem, payload: dict[str, Any], token: str) -> str:
         if item.shadow:
@@ -348,7 +457,7 @@ class ArtifactStore:
         body = json.dumps(payload, allow_nan=False, separators=(',', ':')).encode()
         return self._write(item, 'results', body, RESULT_LIMIT, result_key=token)
 
-    def find_recovery_result(self, item: WorkItem, token: str) -> str | None:
+    def recover_result(self, item: WorkItem, token: str) -> tuple[str, dict[str, Any]] | None:
         if not re.fullmatch(r'[0-9a-f]{32}', token):
             raise ValueError('bounded recovery token required')
         context = self.authorize(item)
@@ -363,11 +472,30 @@ class ArtifactStore:
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
-        self.load_result(item, uri)
-        return uri
+        observed = RecoveryObservation(blob)
+        self.load_result(item, uri, _observed=observed)
+        if default_on('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED'):
+            # The consumer still reads and authorizes its own payload. Reuse
+            # only the size/version observation made by this recovery lookup.
+            payload = self.load_result(item, uri, _observed=observed, _reuse_change='staging_recovery_metadata')
+        else:
+            payload = self.load_result(item, uri)
+        return uri, payload
 
-    def load_result(self, item: WorkItem, uri: str, *, read_budget=None) -> dict[str, Any]:
-        payload = json.loads(self._read(item, uri, 'results', RESULT_LIMIT, read_budget=read_budget))
+    def load_result(
+        self, item: WorkItem, uri: str, *, read_budget=None, _observed=None, _reuse_change='staging_metadata'
+    ) -> dict[str, Any]:
+        payload = json.loads(
+            self._read(
+                item,
+                uri,
+                'results',
+                RESULT_LIMIT,
+                read_budget=read_budget,
+                observed=_observed,
+                reuse_change=_reuse_change,
+            )
+        )
         if not isinstance(payload, dict):
             raise ValueError('batch result must be a JSON object')
         return payload

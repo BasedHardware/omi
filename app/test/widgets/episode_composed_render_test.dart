@@ -11,12 +11,11 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
-import 'package:omi/pages/conversations/widgets/processing_conversation_row.dart';
 import 'package:omi/pages/episodes/episode_page.dart';
 import 'package:omi/pages/episodes/episode_sections.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -208,19 +207,14 @@ Episode _writing() {
   );
 }
 
-ServerConversation _rowFor(Episode episode) => ServerConversation(
-    id: 'episode:${episode.id}',
-    createdAt: episode.startedAt,
-    startedAt: episode.startedAt,
-    finishedAt: episode.lastActivityAt,
-    structured: Structured(episode.title, '', emoji: '🚀'));
-
-Future<void> _pump(WidgetTester tester, Episode episode, Brightness brightness, {Widget? home}) async {
+Future<void> _pump(WidgetTester tester, Episode episode, Brightness brightness,
+    {Widget? home, EpisodeDetailFetcher? detail}) async {
   OmiColors.active = OmiColors.forBrightness(brightness);
   final history = ConversationProvider(isSignedIn: () => true)..conversations = [...episode.members];
-  final episodes = EpisodeProvider()
-    ..debugSetLive(null)
-    ..debugSetHomeEpisodes([episode]);
+  final episodes =
+      EpisodeProvider(detail: detail ?? (_) async => const ApiFailure(ApiProblem(ApiProblemKind.transport)))
+        ..debugSetLive(null)
+        ..debugSetHomeEpisodes([episode]);
   final connectivity = ConnectivityProvider();
   addTearDown(history.dispose);
   addTearDown(episodes.dispose);
@@ -254,6 +248,28 @@ void main() {
     await _loadFonts();
   });
 
+  testWidgets('opening a deferred episode displays its lede-only composed detail', (tester) async {
+    tester.view.physicalSize = const Size(393, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final waiting = _writing();
+    final done = Episode(
+        id: waiting.id,
+        live: false,
+        startedAt: waiting.startedAt,
+        lastActivityAt: waiting.lastActivityAt,
+        title: 'Release checklist',
+        lede: 'Priya will review the checklist Thursday',
+        conversationIds: waiting.conversationIds,
+        members: waiting.members);
+    await _pump(tester, waiting, Brightness.light, detail: (_) async => ApiSuccess(done));
+    await tester.pump();
+    expect(find.byKey(const Key('episode_lede')), findsOneWidget);
+    expect(find.text(done.lede), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _capture(tester, '007-mobile-ios-episode-late-open.png');
+  });
+
   for (final brightness in [Brightness.light, Brightness.dark]) {
     testWidgets('a composed episode shows its lede, a section per moment and follow-ups (${brightness.name})',
         (tester) async {
@@ -285,33 +301,6 @@ void main() {
   }
 
   for (final brightness in [Brightness.light, Brightness.dark]) {
-    testWidgets('Home shows one row per stage, with no parts count (${brightness.name})', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      tester.view.physicalSize = const Size(393, 300);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final writing = _writing();
-      final done = _fictional();
-      await _pump(tester, done, brightness,
-          home: Scaffold(
-              body: Column(children: [
-            ProcessingConversationRow(conversation: _rowFor(writing), episode: writing),
-            ConversationListItem(
-                key: const ValueKey('finished'),
-                conversation: _rowFor(done),
-                date: done.startedAt,
-                conversationIdx: -1,
-                homeEpisode: done),
-          ])));
-      expect(find.textContaining('Writing notes…'), findsOneWidget);
-      expect(find.textContaining('1h 36m'), findsOneWidget);
-      expect(find.textContaining('parts'), findsNothing);
-      expect(tester.takeException(), isNull);
-      await _capture(tester, '00${brightness == Brightness.light ? 3 : 4}-mobile-ios-home-rows-${brightness.name}.png');
-      debugDefaultTargetPlatformOverride = null;
-      OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-    });
-
     testWidgets('the page reads Writing notes while the notes are written (${brightness.name})', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       tester.view.physicalSize = const Size(393, 852);
@@ -332,37 +321,59 @@ void main() {
     });
   }
 
-  testWidgets('a processing row opens the same page, which turns into the notes when they land', (tester) async {
-    OmiColors.active = OmiColors.forBrightness(Brightness.light);
-    final writing = _writing();
-    await _pump(tester, writing, Brightness.light,
-        home: Scaffold(body: ProcessingConversationRow(conversation: _rowFor(writing), episode: writing)));
-    await tester.tap(find.byKey(const Key('home_processing_row')));
+  testWidgets('a processing aggregate retains every owner and recording after one episode finishes', (tester) async {
+    final source = _fictional();
+    final first = Episode(
+      id: 'first',
+      live: false,
+      startedAt: _at,
+      lastActivityAt: _at,
+      title: 'First episode',
+      members: [source.members.first],
+      conversationIds: [source.members.first.id],
+    );
+    final second = Episode(
+      id: 'second',
+      live: false,
+      startedAt: _at,
+      lastActivityAt: _at,
+      title: 'Second episode',
+      members: [source.members.last],
+      conversationIds: [source.members.last.id],
+    );
+    final aggregate = Episode(
+      id: '',
+      live: false,
+      startedAt: _at,
+      lastActivityAt: _at,
+      members: source.members,
+      conversationIds: source.conversationIds,
+    );
+    await _pump(tester, aggregate, Brightness.light, home: EpisodePage(episode: aggregate, processingAggregate: true));
+    final provider = Provider.of<EpisodeProvider>(tester.element(find.byKey(const Key('episode_page'))), listen: false);
+    provider.debugSetHomeEpisodes([
+      Episode(
+          id: first.id,
+          live: false,
+          startedAt: _at,
+          lastActivityAt: _at,
+          title: first.title,
+          lede: 'Finished first episode fixture',
+          members: first.members,
+          conversationIds: first.conversationIds),
+      second,
+    ]);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byKey(const Key('episode_page')), findsOneWidget);
-    expect(find.byKey(const Key('episode_writing_notes')), findsOneWidget);
-    Provider.of<EpisodeProvider>(tester.element(find.byKey(const Key('episode_page'))), listen: false)
-        .debugSetHomeEpisodes([_fictional()]);
+    expect(find.byKey(const ValueKey('processing_episode_first')), findsOneWidget);
+    expect(find.byKey(const ValueKey('processing_episode_second')), findsOneWidget);
+    for (final member in source.members) {
+      expect(find.byKey(ValueKey('episode_member_${member.id}')), findsOneWidget);
+    }
+    // Opening either source uses its real identity; the aggregate never adopts the first source.
+    await tester.tap(find.byKey(const ValueKey('processing_episode_second')));
     await tester.pump();
-    expect(find.byKey(const Key('episode_writing_notes')), findsNothing);
-    expect(find.byKey(const Key('episode_lede')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('a row with no episode yet opens a page that still finds the notes when they land', (tester) async {
-    OmiColors.active = OmiColors.forBrightness(Brightness.light);
-    final writing = _writing();
-    await _pump(tester, writing, Brightness.light,
-        home: Scaffold(body: ProcessingConversationRow(conversation: writing.members.first)));
-    await tester.tap(find.byKey(const Key('home_processing_row')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byKey(const Key('episode_writing_notes')), findsOneWidget);
-    Provider.of<EpisodeProvider>(tester.element(find.byKey(const Key('episode_page'))), listen: false)
-        .debugSetHomeEpisodes([_fictional()]);
-    await tester.pump();
-    expect(find.byKey(const Key('episode_lede')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Second episode'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

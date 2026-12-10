@@ -285,6 +285,17 @@ def _calling_function() -> str:
         if module == this_module:
             frame = frame.f_back
             continue
+        if module == 'database.firestore_document_probe':
+            # SDK instrumentation forwards the operation to its product caller.
+            frame = frame.f_back
+            continue
+        if (
+            module == 'database.transcript_multipart'
+            and frame.f_code.co_qualname == 'bounded_read_attempt.<locals>.read'
+        ):
+            # The deadline wrapper adds no query. Keep the frame that issued the read.
+            frame = frame.f_back
+            continue
         if module == 'database.released_memory_projection':
             transparent = transparent or f'{module}.{frame.f_code.co_qualname}'
             frame = frame.f_back
@@ -361,7 +372,7 @@ class RecordingDocumentReference:
     def get(self, field_paths: Any = None, transaction: Any = None, **kwargs: Any) -> RecordingDocumentSnapshot:
         return RecordingDocumentSnapshot(self, self._client.documents.get(self.path))
 
-    def set(self, data: Any, merge: Any = False, *, timeout: float | None = None) -> Any:
+    def set(self, data: Any, merge: Any = False, *, retry: Any = None, timeout: float | None = None) -> Any:
         return _neutral_write_result()
 
     def create(self, data: Any) -> Any:

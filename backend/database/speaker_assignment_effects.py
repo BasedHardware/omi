@@ -16,11 +16,17 @@ from google.cloud import firestore
 from database.legal_holds import external_write_fence
 from database.people_generation import bump_people_generation
 from database import speaker_learning_jobs as learning_jobs, recurring_voice_assignments, recurring_voices
+from database.notes_identity import identifier_retraction
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from utils.observability.recurring_voices import profile_event
 from utils.observability.fallback import record_fallback
 from utils.owner_voice_evidence import retract_owner_contributions
 from utils.person_evidence import person_updates_for_assignment
 from utils.speakers import auto_enroll
+
+
+class AssignmentInvariantError(RuntimeError):
+    """A new-person assignment violates an internal transactional invariant."""
 
 
 @dataclass
@@ -33,7 +39,7 @@ class AssignmentBookkeeping:
 def run_assignment_transaction(client: Any, assign: Any, *, uid: str) -> Any:
     bookkeeping = AssignmentBookkeeping()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(transaction):
         bookkeeping.involved = False
         bookkeeping.recurring_events = ()
@@ -41,7 +47,7 @@ def run_assignment_transaction(client: Any, assign: Any, *, uid: str) -> Any:
             return assign(transaction, bookkeeping)
 
     try:
-        from database._client import run_transactional
+        from database.transcript_pointer import run_preloaded_transactional as run_transactional
 
         result = run_transactional(client, apply)
         for event in bookkeeping.recurring_events:
@@ -55,7 +61,7 @@ def run_assignment_transaction(client: Any, assign: Any, *, uid: str) -> Any:
             raise
     bookkeeping.enabled = False
     record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')
-    from database._client import run_transactional
+    from database.transcript_pointer import run_preloaded_transactional as run_transactional
 
     result = run_transactional(client, apply, attempts=1)
     for event in bookkeeping.recurring_events:
@@ -82,6 +88,7 @@ def persist_assignment_effects(
     donor_ids: Sequence[str],
     bookkeeping: AssignmentBookkeeping,
     owner_segment_ids: Optional[list] = None,
+    person_to_create: Optional[Mapping[str, Any]] = None,
 ) -> tuple[list[str], list[Mapping[str, Any]]]:
     """Return the removed sample paths and the relabeled previous segments."""
     # Read before writes; fence profiles and evidence atomically with the label.
@@ -100,10 +107,23 @@ def persist_assignment_effects(
     source = user_ref.collection('conversations').document(conversation_id).get(transaction=transaction).to_dict() or {}
     user_doc = user_ref.get(transaction=transaction).to_dict() or {}
     save_other = bool(user_doc.get('save_other_voice_profiles', True))
-    people = {
-        pid: (pref := user_ref.collection('people').document(pid), pref.get(transaction=transaction).to_dict())
-        for pid in previous | {p for p in (person_id, rejected_person_id) if p}
-    }
+    new_person_id = None
+    new_person_payload = None
+    if person_to_create is not None:
+        new_person_payload = {**person_to_create, 'is_user_created': True}
+        new_person_id = new_person_payload.get('id')
+        if not isinstance(new_person_id, str) or not new_person_id or new_person_id != person_id:
+            raise AssignmentInvariantError('New person must match the assigned person id')
+    people = {}
+    for pid in previous | {p for p in (person_id, rejected_person_id) if p}:
+        pref = user_ref.collection('people').document(pid)
+        snapshot = pref.get(transaction=transaction)
+        doc = snapshot.to_dict()
+        if pid == new_person_id:
+            if snapshot.exists:
+                raise AssignmentInvariantError('New person id already exists')
+            doc = new_person_payload
+        people[pid] = (pref, doc)
     if any(not people[pid][1] for pid in (person_id, rejected_person_id) if pid):
         raise LookupError('Person not found')
     docs, now = {pid: doc for pid, (_, doc) in people.items()}, datetime.now(timezone.utc)
@@ -116,6 +136,15 @@ def persist_assignment_effects(
         save_other_voice_profiles=save_other,
         source_conversation_ids=donor_ids,
     )
+    if rejection:
+        inferred_people = {
+            s.get('person_id')
+            for s in relabeled
+            if s.get('speaker_match_source') == 'notes_inferred' and s.get('person_id')
+        }
+        for pid in inferred_people:
+            if isinstance(pid, str) and docs.get(pid):
+                updates.setdefault(pid, {}).update(identifier_retraction(docs[pid], conversation_id))
     owner_update = retract_owner_contributions(user_doc, donor_ids, resolved, now)
     pool_changes = {}
     # Retraction is mandatory even when new enrollment/use is killed off.
@@ -185,7 +214,83 @@ def persist_assignment_effects(
         bookkeeping.recurring_events = tuple(recurring_events)
     if owner_update:
         transaction.update(user_ref, owner_update)
+    if new_person_id is not None:
+        assert new_person_payload is not None
+        person_ref, _ = people[new_person_id]
+        transaction.create(person_ref, {**new_person_payload, **updates.pop(new_person_id, {})})
+        bump_people_generation(transaction, person_ref)
     for pid, update in updates.items():
         transaction.update(people[pid][0], update)
         bump_people_generation(transaction, people[pid][0])
     return removed, relabeled
+
+
+def owner_confirmation_updates(
+    current, owner_confirmation, segment_only, selected_speaker_id, owner_segment_ids, selected_segment_ids, is_user
+):
+    owner_updates = {}
+    if owner_confirmation is not None:
+        # Read-only conversation consumers do not depend on prompt models.
+        # Load the authorization contract only for the explicit excerpt path.
+        from utils.speaker_tag_prompts.owner_confirmation import (
+            FIELD as OWNER_CONFIRMATION_FIELD,
+            StaleOwnerConfirmation,
+            validate_binding as validate_owner_confirmation,
+        )
+
+        binding = validate_owner_confirmation(
+            current,
+            owner_confirmation['prompt_id'],
+            owner_confirmation['evidence_id'],
+            selected_segment_ids,
+            require_played=True,
+        )
+        if not segment_only or selected_speaker_id != binding['speaker_id'] or owner_segment_ids:
+            raise StaleOwnerConfirmation('Owner excerpt cannot authorize whole-voice assignment or learning')
+        owner_updates[OWNER_CONFIRMATION_FIELD] = dict(binding, answered='yes' if is_user else 'no')
+    return owner_updates
+
+
+def record_shadow_correction(current, resolved, logger):
+    if any(s.get('speaker_grouping_shadow') for s in current.get('transcript_segments') or []):
+        try:
+            from utils.conversations.speaker_grouping_shadow import record_correction
+
+            record_correction(current, resolved)
+        except Exception as error:
+            # A committed user correction cannot fail because optional telemetry
+            # is unavailable (including its lazy import).
+            from utils.observability.fallback import record_fallback
+
+            record_fallback(
+                component='other',
+                from_mode='speaker_grouping',
+                to_mode='incumbent',
+                reason='other',
+                outcome='recovered',
+                log=logger,
+            )
+            logger.warning(
+                'event=speaker_grouping_correction outcome=unavailable exception_type=%s', type(error).__name__
+            )
+
+
+def record_assignment_commit(uid, result, logger):
+    """Best-effort observation must never turn a committed label into a failed outcome."""
+    from database.people_stats_cache import invalidate_people_stats_cache
+    from utils.observability.speaker_identification import record_speaker_review
+
+    current, resolved, _, before = result
+    if not resolved:
+        return
+    observations = (
+        lambda: invalidate_people_stats_cache(uid),
+        lambda: record_shadow_correction(current, resolved, logger),
+        lambda: record_speaker_review(uid, current['id'], before, current['transcript_segments']),
+        lambda: learning_jobs.record_speaker_learning_job_events(current.pop(learning_jobs.JOB_EVENTS_KEY, ())),
+    )
+    for observe in observations:
+        try:
+            observe()
+        except Exception:
+            record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')

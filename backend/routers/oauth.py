@@ -13,7 +13,8 @@ import httpx
 from database.apps import get_app_by_id_db
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
-from utils.http_client import safe_request_target, get_auth_client, UnsafeWebhookURLError
+from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
+from utils.plugin_transport import plugin_transport, replace_query_params
 from database.redis_db import enable_app, increase_app_installs_count
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
@@ -57,11 +58,10 @@ def oauth_authorize(
     app_id: str,
     state: Optional[str] = None,
 ):
-    app_data = get_app_by_id_db(app_id)
-    if not app_data:
+    # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
+    app = AppModel.deserialize_safe(get_app_by_id_db(app_id))
+    if not app:
         raise HTTPException(status_code=404, detail="App not found")
-
-    app = AppModel(**app_data)
 
     if not app.external_integration:
         raise HTTPException(status_code=400, detail="App does not support external integration")
@@ -192,14 +192,19 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_app_by_id_db, app_id))
+    if not app:
         raise HTTPException(status_code=404, detail="App not found")
-
-    app = AppModel(**app_data)
 
     if not app.external_integration or not app.external_integration.app_home_url:
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
+
+    try:
+        transport = plugin_transport(app.id)
+    except ValueError:
+        raise HTTPException(
+            status_code=503, detail='This app connection is not configured correctly. Please try later.'
+        )
 
     # Validate if the user has enabled this app, if not, try to enable it automatically
     if not await run_blocking(db_executor, is_user_app_enabled, uid, app_id):
@@ -212,13 +217,16 @@ async def oauth_token(
         # Check Setup completes
         if app.works_externally() and app.external_integration.setup_completed_url:
             try:
-                pinned_url, pin_kwargs = await run_blocking(
-                    db_executor, safe_request_target, app.external_integration.setup_completed_url
+                setup_url = app.external_integration.setup_completed_url
+                setup_url = (
+                    transport.setup_url(setup_url, uid, 'status')
+                    if transport
+                    else replace_query_params(setup_url, uid=uid)
                 )
-                client = get_auth_client()
-                separator = '&' if '?' in pinned_url else '?'
+                pinned_url, pin_kwargs = await run_blocking(db_executor, safe_request_target, setup_url)
+                client = get_pinned_delivery_client() if transport else get_auth_client()
                 res = await client.get(
-                    f'{pinned_url}{separator}uid={uid}',
+                    pinned_url,
                     headers=pin_kwargs['headers'],
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -268,5 +276,13 @@ async def oauth_token(
             )
 
     redirect_url = app.external_integration.app_home_url
+    if transport:
+        # A registered plugin's home page needs a setup grant for this account.
+        try:
+            redirect_url = transport.setup_url(redirect_url, uid)
+        except ValueError:
+            raise HTTPException(
+                status_code=503, detail='This app connection is not configured correctly. Please try later.'
+            )
 
     return {"uid": uid, "redirect_url": redirect_url, "state": state}

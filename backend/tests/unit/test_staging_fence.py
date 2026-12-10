@@ -1,6 +1,8 @@
 """Negative cases for the staging isolation fence: one per contract (i) bullet, plus the clean case."""
 
 import hashlib
+import os
+from unittest.mock import Mock
 
 import pytest
 
@@ -44,6 +46,59 @@ def test_clean_staging_env_passes():
     env = _clean_env()
     assert staging_violations(env) == []
     assert_staging_isolation(env)
+
+
+@pytest.mark.parametrize('workers', ['', '2'])
+def test_staging_sync_entrypoint_fences_both_worker_shapes(monkeypatch, workers):
+    import backend_server
+
+    env = {**_clean_env(), 'K_SERVICE': 'backend-sync-staging', 'OMI_BACKEND_SYNC_WORKERS': workers}
+    monkeypatch.setattr(os, 'environ', env)
+    monkeypatch.setattr(staging_fence, '_checked', False)
+    exec_single = Mock(side_effect=SystemExit)
+    run_supervisor = Mock()
+    monkeypatch.setattr(backend_server.os, 'execvp', exec_single)
+    monkeypatch.setattr(backend_server, 'run_workers', run_supervisor)
+
+    monkeypatch.setitem(env, 'FIRESTORE_DATABASE_ID', '(default)')
+    with pytest.raises(StagingFenceError):
+        backend_server.main()
+    exec_single.assert_not_called()
+    run_supervisor.assert_not_called()
+
+    monkeypatch.setitem(env, 'FIRESTORE_DATABASE_ID', 'staging')
+    if workers == '2':
+        backend_server.main()
+        run_supervisor.assert_called_once_with('main:app', 8080)
+        exec_single.assert_not_called()
+    else:
+        with pytest.raises(SystemExit):
+            backend_server.main()
+        exec_single.assert_called_once()
+        run_supervisor.assert_not_called()
+
+
+@pytest.mark.parametrize('marker', [None, 'prod'], ids=['missing', 'invalid'])
+@pytest.mark.parametrize('workers', ['', '2'], ids=['single', 'two'])
+def test_staging_sync_refuses_missing_or_invalid_marker_before_launch(monkeypatch, marker, workers):
+    import backend_server
+
+    env = {**_clean_env(), 'K_SERVICE': 'backend-sync-staging', 'OMI_BACKEND_SYNC_WORKERS': workers}
+    if marker is None:
+        del env['OMI_DEPLOYMENT']
+    else:
+        env['OMI_DEPLOYMENT'] = marker
+    monkeypatch.setattr(os, 'environ', env)
+    exec_single = Mock(side_effect=SystemExit)
+    run_supervisor = Mock()
+    monkeypatch.setattr(backend_server.os, 'execvp', exec_single)
+    monkeypatch.setattr(backend_server, 'run_workers', run_supervisor)
+
+    with pytest.raises(StagingFenceError) as error:
+        backend_server.main()
+    assert error.value.reasons == [('deployment', 'OMI_DEPLOYMENT')]
+    exec_single.assert_not_called()
+    run_supervisor.assert_not_called()
 
 
 def test_non_staging_deployment_is_a_noop():
@@ -156,7 +211,14 @@ def test_prod_reference_anywhere_is_refused(value):
 
 # M1 review L02-1: prod ILBs (Parakeet, diarizer) and prod external LB addresses.
 @pytest.mark.parametrize(
-    'value', ['http://172.16.160.20/diarizer', 'http://172.16.160.20/diarizer-batch', '172.16.128.250', '34.54.223.100']
+    'value',
+    [
+        'http://172.16.160.20/diarizer',
+        'http://172.16.160.20/diarizer-batch',
+        '172.16.128.250',
+        '34.54.223.100',
+        '172.25.29.2',
+    ],
 )
 def test_prod_network_address_anywhere_is_refused(value):
     env = _clean_env()
@@ -165,7 +227,15 @@ def test_prod_network_address_anywhere_is_refused(value):
 
 
 @pytest.mark.parametrize(
-    'value', ['http://127.0.0.1:9', 'http://172.16.48.49/diarizer', '172.16.63.67', '172.20.207.3', 'nomi.mesh.dev']
+    'value',
+    [
+        'http://127.0.0.1:9',
+        'http://172.16.48.49/diarizer',
+        '172.16.63.67',
+        '172.20.207.3',
+        '172.25.29.20',
+        'nomi.mesh.dev',
+    ],
 )
 def test_dev_and_blackhole_addresses_are_allowed(value):
     env = _clean_env()
@@ -225,6 +295,91 @@ def test_client_allows_staging_db_only_for_staging_in_dev_project(monkeypatch):
         _client._firestore_database_id('based-hardware')
     with pytest.raises(RuntimeError, match='restricted'):
         _client._firestore_database_id(None)
+    staging_fence.reset_for_tests()
+
+
+def _set_prod_env(monkeypatch, database: str) -> None:
+    _set_env(monkeypatch, {'FIRESTORE_DATABASE_ID': database})
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    staging_fence.reset_for_tests()
+
+
+def test_client_allows_listed_prod_db_only_in_prod_project(monkeypatch):
+    _set_prod_env(monkeypatch, 'omi-uc1')
+    assert _client._firestore_database_id('based-hardware') == 'omi-uc1'
+    for project in ('based-hardware-dev', None):
+        with pytest.raises(RuntimeError, match='restricted'):
+            _client._firestore_database_id(project)
+    staging_fence.reset_for_tests()
+
+
+def test_client_refuses_unlisted_prod_db(monkeypatch):
+    _set_prod_env(monkeypatch, 'omi-uc2')
+    with pytest.raises(RuntimeError, match='restricted'):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+@pytest.mark.parametrize('value', ['', '(default)', '  '])
+def test_client_refuses_default_in_prod_but_keeps_it_in_dev(monkeypatch, value):
+    _set_prod_env(monkeypatch, value)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv(_client.DATA_PLANE_DATABASE_ENV, raising=False)
+    with pytest.raises(RuntimeError, match='requires FIRESTORE_DATABASE_ID'):
+        _client._firestore_database_id('based-hardware')
+    assert _client._firestore_database_id('based-hardware-dev') is None
+
+
+def test_staging_fence_refuses_prod_named_db(monkeypatch):
+    env = _clean_env()
+    env['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
+    _set_env(monkeypatch, env)
+    with pytest.raises(StagingFenceError):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+def test_staging_process_cannot_select_prod_named_db_even_past_the_fence(monkeypatch):
+    """The client's own is_staging() guard, independent of the (cached) isolation fence."""
+    env = _clean_env()
+    env['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
+    _set_env(monkeypatch, env)
+    monkeypatch.setattr(staging_fence, 'assert_staging_isolation', lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match='restricted'):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+def test_every_prod_client_seam_builds_on_the_listed_db(monkeypatch):
+    """Prod keyless runtime: default, customer, data-plane and pinned seams all select the listed database."""
+    built: list[dict] = []
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+
+    _set_prod_env(monkeypatch, 'omi-uc1')
+    for name in (
+        'SERVICE_ACCOUNT_JSON',
+        'GOOGLE_APPLICATION_CREDENTIALS',
+        'FIREBASE_AUTH_CREDENTIALS_PATH',
+        'FIRESTORE_EMULATOR_HOST',
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OMI_CUSTOMER_DATA_PROJECT', 'based-hardware')
+    monkeypatch.setenv('OMI_FIRESTORE_DATA_PLANE_PROJECT', 'based-hardware')
+    monkeypatch.setattr(_client.firestore, 'Client', _FakeClient)
+    monkeypatch.setattr(_client, '_firestore_client', None)
+
+    _client._build_firestore_client()
+    _client._build_customer_firestore_client()
+    _client._build_data_plane_firestore_client()
+    _client._build_pinned_data_plane_firestore_client('based-hardware')
+
+    assert len(built) == 4
+    for kwargs in built:
+        assert kwargs.get('database') == 'omi-uc1'
+        assert kwargs.get('project') == 'based-hardware'
     staging_fence.reset_for_tests()
 
 
@@ -294,7 +449,9 @@ def test_jobstore_shadow_refuses_the_prod_namespace_in_prod():
 
 
 def test_jobstore_shadow_admits_the_prod_namespace_in_staging_on_the_staging_db():
-    assert staging_fence.jobstore_shadow_admits('batch_pipeline_prod', _clean_env())
+    assert staging_fence.jobstore_shadow_admits(
+        'batch_pipeline_prod', {**_clean_env(), 'JOBSTORE_SHADOW_NAMESPACES': 'batch_pipeline_prod'}
+    )
 
 
 @pytest.mark.parametrize('database_id', [None, '', '(default)', 'prod'])
@@ -308,7 +465,10 @@ def test_jobstore_shadow_refuses_the_staging_flag_on_a_non_staging_db(database_i
 
 
 def test_jobstore_shadow_admits_other_namespaces():
-    assert staging_fence.jobstore_shadow_admits('batch_pipeline_dev', {})
+    assert not staging_fence.jobstore_shadow_admits('batch_pipeline_dev', {})
+    assert staging_fence.jobstore_shadow_admits(
+        'batch_pipeline_dev', {'JOBSTORE_SHADOW_NAMESPACES': 'batch_pipeline_dev'}
+    )
 
 
 def test_unset_key_with_a_prod_code_default_is_refused():

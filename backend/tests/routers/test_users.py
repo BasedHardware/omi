@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import types
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import AsyncMock, ANY, MagicMock, patch
+
+from tests.support.billing_stripe import read_subscription_endpoint
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
@@ -148,20 +150,33 @@ def test_location_context_consent_requires_disclosure_before_enabling():
     assert exc.value.status_code == 422
 
 
-def test_run_account_deletion_wipe_retries_failed_wipe(monkeypatch):
+@pytest.mark.parametrize(('setting', 'armed'), [(None, False), ('false', False), ('true', False), ('false', True)])
+def test_run_account_deletion_wipe_retries_failed_wipe(monkeypatch, setting, armed):
+    from database import go_queue_erase as receipt
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if setting is None:
+        monkeypatch.delenv('GO_QUEUE_ERASE_REQUIRED', raising=False)
+    else:
+        monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', setting)
+    setting_store = MagicMock(side_effect=RuntimeError('Firestore setting unavailable'))
+    monkeypatch.setattr(receipt, 'account_deletion_firestore_client', setting_store)
+    protected = setting == 'true' or armed
     calls = []
 
     async def run_wipe(*args):
         calls.append((users_router.run_deletion_wipe_with_lease, args))
         return False
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         calls.append((fn, args))
         if fn is users_router.resolve_deletion_wipe_job_id:
-            return {'outcome': 'resolved', 'uid': 'uid1'}
+            return {'outcome': 'resolved', 'uid': 'uid1', 'erase_armed': armed}
         if fn is users_router.try_acquire_job_run_lock:
             return 'lock-token'
         if fn is users_router.claim_deletion_wipe_for_task:
+            assert kwargs == ({'expected_job_id': 'job-1'} if protected else {})
             return 'claimed'
         if fn is users_router.release_job_run_lock:
             return None
@@ -177,23 +192,27 @@ def test_run_account_deletion_wipe_retries_failed_wipe(monkeypatch):
 
     assert response.status_code == 500
     assert json.loads(response.body) == {'status': 'retry'}
+    lease = (users_router.ERASE_LEASE_SECONDS,) if protected else ()
+    job = ('job-1',) if protected else ()
     assert calls == [
         (users_router.resolve_deletion_wipe_job_id, ('job-1',)),
-        (users_router.try_acquire_job_run_lock, ('account-deletion:uid1',)),
+        (users_router.try_acquire_job_run_lock, ('account-deletion:uid1', *lease)),
         (users_router.claim_deletion_wipe_for_task, ('uid1',)),
-        (users_router.run_deletion_wipe_with_lease, ('uid1', 0, False, 'lock-token')),
+        (users_router.run_deletion_wipe_with_lease, ('uid1', 0, False, 'lock-token', *job)),
         (users_router.release_job_run_lock, ('account-deletion:uid1', 'lock-token')),
     ]
+    setting_store.assert_not_called()
 
 
 def test_run_account_deletion_wipe_consumes_final_failed_attempt(monkeypatch):
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'false')
     background_args = []
 
     async def run_wipe(*args):
         background_args.append(args)
         return False
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         if fn is users_router.resolve_deletion_wipe_job_id:
             return {'outcome': 'resolved', 'uid': 'uid1'}
         if fn is users_router.try_acquire_job_run_lock:
@@ -222,7 +241,7 @@ def test_run_account_deletion_wipe_consumes_final_failed_attempt(monkeypatch):
 def test_run_account_deletion_wipe_defers_when_locked(monkeypatch):
     release = MagicMock()
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         if fn is users_router.resolve_deletion_wipe_job_id:
             return {'outcome': 'resolved', 'uid': 'uid1'}
         if fn is users_router.try_acquire_job_run_lock:
@@ -246,7 +265,7 @@ def test_run_account_deletion_wipe_defers_when_locked(monkeypatch):
 def test_run_account_deletion_wipe_drops_completed_job_without_mutation(monkeypatch):
     calls = []
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         calls.append((fn, args))
         if fn is users_router.resolve_deletion_wipe_job_id:
             return {'outcome': 'completed', 'uid': None}
@@ -267,7 +286,7 @@ def test_run_account_deletion_wipe_drops_completed_job_without_mutation(monkeypa
 def test_run_account_deletion_wipe_drops_unknown_or_ambiguous_job_without_mutation(monkeypatch, outcome):
     calls = []
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         calls.append((fn, args))
         if fn is users_router.resolve_deletion_wipe_job_id:
             return {'outcome': outcome, 'uid': None}
@@ -345,7 +364,7 @@ def test_persisted_wipe_recovers_after_enqueue_crash_and_handler_runs_once(monke
         state['status'] = 'completed'
         return True
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         if fn is users_router.resolve_deletion_wipe_job_id:
             if state['status'] == 'completed':
                 return {'outcome': 'completed', 'uid': None}
@@ -376,7 +395,7 @@ def test_persisted_wipe_recovers_after_enqueue_crash_and_handler_runs_once(monke
 
 
 def test_run_account_deletion_wipe_drops_non_actionable_job(monkeypatch):
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         if fn is users_router.resolve_deletion_wipe_job_id:
             return {'outcome': 'resolved', 'uid': 'uid1'}
         if fn is users_router.try_acquire_job_run_lock:
@@ -403,7 +422,7 @@ def test_run_account_deletion_wipe_preserves_lock_on_cancel(monkeypatch):
     async def run_wipe(*args):
         raise asyncio.CancelledError()
 
-    async def run_blocking(_executor, fn, *args):
+    async def run_blocking(_executor, fn, *args, **kwargs):
         if fn is users_router.resolve_deletion_wipe_job_id:
             return {'outcome': 'resolved', 'uid': 'uid1'}
         if fn is users_router.try_acquire_job_run_lock:
@@ -528,6 +547,13 @@ def _stub_transcription_allowance():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _no_play_history(monkeypatch):
+    """Trial eligibility also reads Google Play history; these readers have none."""
+    monkeypatch.setattr(users_router.play_subscriptions_db, 'is_play_customer', lambda uid: False)
+    monkeypatch.setattr(users_router.play_subscriptions_db, 'remember_account_once', lambda *args: None)
+
+
 @pytest.fixture
 def real_subscription_authority(monkeypatch):
     """Synthetic BYOK/reviewer display plans still resolve real account entitlements."""
@@ -554,9 +580,7 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
         'resolve_transcription_allowance',
         MagicMock(return_value=TranscriptionAllowance('managed', 480, 'plan_within_allowance', limit_seconds=600)),
     ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='uid1'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='uid1')
 
     assert response.subscription.plan == users_router.PlanType.unlimited
     assert response.subscription.features == ['byok']
@@ -582,9 +606,7 @@ def test_byok_llm_deepgram_subscription_returns_fully_unlimited_plan(real_subscr
     ), patch.object(
         users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
     ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='uid1'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='uid1')
 
     assert response.subscription.plan == users_router.PlanType.unlimited
     assert response.subscription.features == ['byok']
@@ -602,9 +624,7 @@ def test_marketplace_reviewer_subscription_endpoint_returns_unlimited_plan(real_
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': 'reviewer-uid'}
     ):
-        response = users_router.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='reviewer-uid'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='reviewer-uid')
 
     assert response.subscription.plan == users_router.PlanType.unlimited
     assert response.subscription.limits.words_transcribed is None
@@ -618,7 +638,7 @@ def test_subscription_endpoint_falls_back_to_basic_when_no_valid_subscription():
     # instead of the basic plan the branch exists to return.
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         users_router, 'get_user_subscription', MagicMock(return_value=None)
-    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', MagicMock()), patch.object(
+    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()), patch.object(
         users_router, 'get_user_valid_subscription', MagicMock(return_value=None)
     ), patch.object(
         users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={})
@@ -637,7 +657,7 @@ def test_subscription_endpoint_falls_back_to_basic_when_no_valid_subscription():
         'get_chat_quota_snapshot',
         MagicMock(return_value={'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None}),
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}),
             uid='uid-without-subscription',
             x_app_platform='ios',
@@ -842,7 +862,7 @@ def test_subscription_snapshot_carries_the_one_transcription_allowance_answer(re
     ), patch.object(
         users_router, 'resolve_transcription_allowance', resolver
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
         )
 
@@ -921,7 +941,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
     ), patch.object(
         users_router, 'get_user_subscription', MagicMock(return_value=subscription)
     ), patch.object(
-        users_router, 'reconcile_basic_plan_with_stripe', MagicMock()
+        users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()
     ), patch.object(
         users_router, 'get_user_valid_subscription', MagicMock(return_value=subscription)
     ), patch.object(
@@ -948,7 +968,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request(
                 {'type': 'http', 'headers': [] if identity_version is None else [(b'x-omi-plan-identity', b'1')]}
             ),
@@ -991,7 +1011,7 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     ), patch.object(
         users_router, 'record_fallback', MagicMock()
     ) as fallback:
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
         )
 
@@ -1085,7 +1105,7 @@ def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowa
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
-        response = users_router.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='ios'
         )
 
@@ -1186,7 +1206,7 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
     monkeypatch.setattr(users_router.users_db, 'get_stripe_customer_id', lambda uid: None)
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription)
-    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', lambda *args, **kwargs: None)
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(
         users_router,
         'get_user_valid_subscription',
@@ -1222,7 +1242,7 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
     if reason == 'allowance_unavailable':
         monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: True)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
-    response = users_router.get_user_subscription_endpoint(
+    response = read_subscription_endpoint(
         # Shipped clients do not declare the new six-plan capability.
         request=Request({'type': 'http', 'headers': []}),
         uid='fixture-user',
@@ -1266,7 +1286,7 @@ def test_subscription_http_negotiates_catalog_ids_before_response_validation(
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription.model_copy())
     monkeypatch.setattr(users_router, 'get_user_valid_subscription', lambda uid: subscription.model_copy())
-    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', lambda *args: None)
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
     monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
     monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: False)
@@ -1311,3 +1331,60 @@ def test_subscription_http_negotiates_catalog_ids_before_response_validation(
     assert body['transcription_allowance']['remaining_seconds'] == (
         89_990 if plan is users_router.PlanType.plus else None
     )
+
+
+@pytest.mark.parametrize('kill_switch', [False, True])
+@pytest.mark.parametrize('paid', [False, True])
+def test_subscription_http_serves_the_cancel_flag_only_while_a_paid_cancellation_is_pending(
+    monkeypatch, kill_switch, paid
+):
+    """#27543: a Basic row left with cancel_at_period_end blocked every checkout in both clients."""
+    import time
+
+    from utils import subscription as subscription_module
+
+    now = int(time.time())
+    subscription = users_router.Subscription(
+        plan=users_router.PlanType.plus if paid else users_router.PlanType.basic,
+        status=users_router.SubscriptionStatus.active,
+        cancel_at_period_end=True,
+        stripe_subscription_id='sub_fixture',
+        current_period_end=now + 86400 if paid else now - 86400,
+    )
+    if kill_switch:
+        monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', 'false')
+    else:
+        monkeypatch.delenv('BILLING_SERVED_CANCEL_FLAG_FIX', raising=False)
+    monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription.model_copy())
+    monkeypatch.setattr(users_router, 'get_user_valid_subscription', lambda uid: subscription.model_copy())
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
+    monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
+    monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
+    monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: False)
+    monkeypatch.setattr(
+        users_router,
+        'get_phone_call_quota_snapshot',
+        lambda *args, **kwargs: MagicMock(to_client_dict=lambda: {'has_access': True, 'is_paid': True}),
+    )
+    monkeypatch.setattr(
+        users_router,
+        'get_chat_quota_snapshot',
+        lambda *args, **kwargs: {'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None},
+    )
+    monkeypatch.setattr(
+        users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
+    )
+    monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
+    monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
+    app = FastAPI()
+    app.add_api_route(
+        '/v1/users/me/subscription',
+        users_router.get_user_subscription_endpoint,
+        response_model=users_router.UserSubscriptionResponse,
+    )
+    app.dependency_overrides[users_router.auth.get_current_user_uid_no_byok_validation] = lambda: 'fixture-user'
+    with TestClient(app) as client:
+        response = client.get('/v1/users/me/subscription', headers={'X-App-Platform': 'web', 'X-App-Version': '0.1.0'})
+    assert response.status_code == 200
+    assert response.json()['subscription']['cancel_at_period_end'] is (paid or kill_switch)

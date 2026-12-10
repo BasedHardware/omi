@@ -30,6 +30,13 @@ import 'package:omi/ui/omi_routes.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override

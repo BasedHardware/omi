@@ -25,7 +25,10 @@ import pytest
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+from prometheus_client import REGISTRY
+
 from database import conversation_finalization_jobs as jobs
+from database import conversation_terminal_effects as terminal_effects
 from database import conversation_terminal_title as terminal_title
 from database import conversations as conversations_db
 from database import processing_attention as attention
@@ -80,6 +83,7 @@ class _Transaction:
         self.strict = self.database.transaction()
         self.updates: list[tuple[_Ref, dict]] = []
         self.sets = []
+        self.merges = []
 
     def document(self, ref):
         path = tuple(ref.path.split('/'))
@@ -97,9 +101,9 @@ class _Transaction:
         self.strict.update(self.document(ref), data)
         self.updates.append((ref, data))
 
-    def set(self, ref, data):
-        self.strict.set(ref, data)
-        self.sets.append((ref, data))
+    def set(self, ref, data, merge=False):
+        self.strict.set(ref, data, merge=merge)
+        (self.merges if merge else self.sets).append((ref, data))
 
 
 def _job() -> _Ref:
@@ -121,6 +125,7 @@ def _conversation(extra: dict | None = None, *, child_photos: list[dict] | None 
         'conversation-1',
         {
             'status': 'processing',
+            'source': 'omi',
             'discarded': False,
             'finalization_job_id': 'job-1',
             'finalization_revision': 3,
@@ -140,18 +145,20 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
         zone_calls.append(uid)
         return time_zone
 
-    assert jobs._mark_finalization_dead_letter_txn(
-        transaction,
-        _job(),
-        3,
-        1,
-        5,
-        _NOW,
-        lambda uid, conversation_id: conversation,
-        None,
-        failure_code,
-        zone_for,
-    )
+    with terminal_effects.terminal_title_drop_after_commit(terminal_title.publish_terminal_title_drops):
+        assert jobs._mark_finalization_dead_letter_txn(
+            transaction,
+            _job(),
+            3,
+            1,
+            5,
+            _NOW,
+            lambda uid, conversation_id: conversation,
+            None,
+            failure_code,
+            zone_for,
+            terminal_title.prepare_calendar_probe(_UID, conversation.data),
+        )
     conversation_writes = [patch for ref, patch in transaction.updates if ref is conversation]
     assert len(conversation_writes) == 1
     patch = conversation_writes[0]
@@ -165,6 +172,9 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
     )
     assert item['conversation_id'] == conversation.id
     assert item['retryable'] == bool(patch.get('summary_retryable'))
+    # A retryable dead letter arms its one automatic summary retry in the same transaction (SCA-6950).
+    armed = [ref.path for ref, _data in transaction.merges if ref.path[2] == 'summary_auto_retry']
+    assert armed == ([('users', _UID, 'summary_auto_retry', conversation.id)] if item['retryable'] else [])
     patch['_zone_calls'] = zone_calls
     return patch
 
@@ -187,6 +197,8 @@ def test_transient_failure_with_transcript_is_titled_and_retryable(failure_code)
     # Only the title changes; the rest of the stored structured map survives.
     assert patch['structured'] == {'title': 'We picked the venue for Friday.', 'overview': '', 'category': 'other'}
     assert patch['summary_retryable'] is True
+    assert patch['relevance_decision']['verdict'] == 'keep'
+    assert patch['relevance_decision']['trigger'] == 'dead_letter'
     assert patch['_zone_calls'] == []  # a transcript title needs no zone lookup
 
 
@@ -426,23 +438,38 @@ def _near_limit_segments(slack: int) -> list[dict]:
     return _segments('Near the ceiling. ' + 'x' * filler)
 
 
-def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth():
+def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth(capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=8)})
+    metric = 'omi_conversation_terminal_title_dropped_total'
+    before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
 
     patch = _dead_letter(conversation)
-    patch.pop('_zone_calls')
+    events = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines() if line.strip()]
 
-    # Exactly the pre-existing status-only terminal: nothing that grows the document.
-    assert patch == {'status': 'completed', 'discarded': False, 'finalization_status': 'dead_letter'}
+    # The drop is never silent: the row terminalizes untitled, and the counter
+    # plus the revision-attributed event both fire exactly once.
+    assert patch['status'] == 'completed'
+    assert patch['relevance_decision']['reason'] == 'dead_letter_default'
+    assert 'structured' not in patch
+    assert REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) == before + 1
+    assert {
+        'event': 'terminal_title',
+        'outcome': 'dropped',
+        'path': 'dead_letter',
+        'conversation_id': 'conversation-1',
+    } in events
 
 
-def test_dead_letter_with_room_below_the_limit_keeps_title_and_retry():
+def test_dead_letter_with_room_below_the_limit_keeps_title_and_no_drop_count(capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=512)})
+    metric = 'omi_conversation_terminal_title_dropped_total'
+    before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
 
     patch = _dead_letter(conversation)
 
     assert patch['structured']['title'] == 'Near the ceiling.'
     assert patch['summary_retryable'] is True
+    assert REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) == before
 
 
 def test_orphan_at_the_document_limit_still_terminalizes_without_growth():
@@ -454,7 +481,9 @@ def test_orphan_at_the_document_limit_still_terminalizes_without_growth():
     transaction = _Transaction()
 
     assert processing_recovery._complete_orphan_conversation_txn(transaction, orphan, admitted, _NOW, _UID) is True
-    assert transaction.updates == [(orphan, {'status': 'completed'})]
+    assert transaction.updates[0][0] is orphan
+    assert transaction.updates[0][1]['status'] == 'completed'
+    assert transaction.updates[0][1]['relevance_decision']['reason'] == 'orphan_terminal_default'
 
 
 def _reference_size(value) -> int:
@@ -527,7 +556,7 @@ def test_many_action_item_maps_near_the_limit_drop_the_title():
     patch = _dead_letter(near_limit)
     patch.pop('_zone_calls')
 
-    assert patch == {'status': 'completed', 'discarded': False, 'finalization_status': 'dead_letter'}
+    assert patch == {'status': 'failed'}
     after = {**near_limit.data, **patch}
     assert _reference_document_size(after, near_limit.path) <= terminal_title.FIRESTORE_MAX_DOCUMENT_BYTES
 
@@ -549,3 +578,109 @@ def test_attention_read_after_a_terminal_write_is_rejected():
             'final_attempt_failed',
             _NOW,
         )
+
+
+def test_legacy_undescribed_child_photo_blocks_new_terminal_discard(monkeypatch):
+    monkeypatch.setattr(terminal_title, 'calendar_retains', lambda *_: False)
+    conversation = _conversation(
+        {'transcript_segments': _segments('Huh?'), 'has_photos': False}, child_photos=[{'description': ''}]
+    )
+    patch = _dead_letter(conversation)
+    assert patch['discarded'] is False
+    assert patch['relevance_decision']['verdict'] == 'keep'
+
+
+def test_terminal_rule_discard_is_atomic_with_job_dead_letter(monkeypatch):
+    monkeypatch.setattr(terminal_title, 'calendar_retains', lambda *_: False)
+    conversation = _conversation({'transcript_segments': _segments('Huh?'), 'relevance_decision': {}})
+    patch = _dead_letter(conversation)
+    assert patch['status'] == 'completed'
+    assert patch['finalization_status'] == 'dead_letter'
+    assert patch['discarded'] is True
+    assert patch['relevance_decision']['reason'] == 'filler_only'
+
+
+def test_calendar_overlap_blocks_terminal_rule_discard(monkeypatch):
+    monkeypatch.setattr(terminal_title, 'calendar_retains', lambda *_: True)
+    patch = _dead_letter(_conversation({'transcript_segments': _segments('Huh?')}))
+    assert patch['discarded'] is False
+    assert patch['relevance_decision']['reason'] == 'calendar_overlap'
+
+
+@pytest.mark.parametrize('segment', [None, 'unknown encoded content', {'text': None}, {'unknown': 'content'}])
+def test_malformed_segment_content_is_never_inferred_empty(monkeypatch, segment):
+    monkeypatch.setattr(terminal_title, 'calendar_retains', lambda *_: False)
+    patch = _dead_letter(_conversation({'transcript_segments': [segment]}))
+    assert patch['discarded'] is False
+    assert patch['relevance_decision']['verdict'] == 'keep'
+    assert patch['relevance_decision']['reason'] == 'dead_letter_default'
+
+
+@pytest.mark.parametrize('raw', [{}, '', b'', False, 0])
+def test_malformed_falsey_transcript_is_never_inferred_empty(monkeypatch, raw):
+    monkeypatch.setattr(terminal_title, 'calendar_retains', lambda *_: False)
+    patch = _dead_letter(_conversation({'transcript_segments': raw}))
+    assert patch['discarded'] is False
+    assert patch['relevance_decision']['reason'] == 'dead_letter_default'
+
+
+@pytest.mark.parametrize('include_discarded', [False, True])
+def test_failed_terminal_is_hidden_even_for_status_unfiltered_reader(include_discarded):
+    assert not conversations_db.is_visible_conversation(
+        {'status': 'failed', 'discarded': False}, include_discarded=include_discarded
+    )
+
+
+def test_calendar_timeout_still_commits_atomic_terminal_keep(monkeypatch):
+    def timeout(*_):
+        raise TimeoutError('provider timeout')
+
+    monkeypatch.setattr(terminal_title, 'calendar_retains', timeout)
+    patch = _dead_letter(_conversation({'transcript_segments': _segments('Huh?')}))
+    assert patch['status'] == 'completed'
+    assert patch['discarded'] is False
+    assert patch['relevance_decision']['verdict'] == 'keep'
+
+
+def test_calendar_probe_does_not_reuse_negative_evidence_after_window_change(monkeypatch):
+    monkeypatch.setattr(terminal_title, 'calendar_retains', lambda *_: False)
+    row = _conversation().data
+    probe = terminal_title.prepare_calendar_probe(_UID, row)
+    assert probe(row) is False
+    assert probe({**row, 'finished_at': _NOW}) is None
+
+
+def test_public_dead_letter_fetches_calendar_before_transaction_and_timeout_keeps(monkeypatch):
+    from unittest.mock import Mock
+
+    conversation = _conversation({'transcript_segments': _segments('Huh?')})
+    job = _job()
+    transaction = _Transaction()
+    events = []
+    client = Mock()
+    client.transaction.return_value = transaction
+    monkeypatch.setattr(jobs, '_job_ref', lambda *_: job)
+    monkeypatch.setattr(jobs, '_conversation_ref', lambda *_: conversation)
+    monkeypatch.setattr(jobs, '_record_projection_delta', lambda *_a, **_kw: None)
+    monkeypatch.setattr(jobs, 'user_time_zone', lambda *_: None)
+
+    def timeout(*_):
+        events.append('provider')
+        raise TimeoutError('provider deadline')
+
+    monkeypatch.setattr(terminal_title, 'calendar_retains', timeout)
+
+    def transactional(fn):
+        def run(*args):
+            events.append('transaction')
+            return fn(*args)
+
+        return run
+
+    monkeypatch.setattr(jobs.firestore, 'transactional', transactional)
+    assert jobs.mark_finalization_dead_letter('job-1', 3, 1, 5, firestore_client=client)
+    assert events == ['provider', 'transaction']
+    patch = next(patch for ref, patch in transaction.updates if ref is conversation)
+    assert patch['status'] == 'completed'
+    assert patch['discarded'] is False
+    assert patch['relevance_decision']['verdict'] == 'keep'

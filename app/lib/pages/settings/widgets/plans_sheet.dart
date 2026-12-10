@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,20 +10,26 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/plan_storefront.dart';
+import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/plan_storefront_api.dart';
 import 'package:omi/pages/settings/widgets/plans/storefront_plans_content.dart';
 import 'package:omi/services/experiments/plan_storefront_gate.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_cards.dart';
+import 'package:omi/pages/settings/widgets/plans/promo_code_field.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/pages/settings/widgets/plans/plans_hero.dart';
+import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans/training_data_option.dart';
+import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -33,6 +41,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 /// The old sheet keeps "Plans & Billing". "Plans" is only the storefront title, and only while its flag is on.
 Future<String> plansSheetTitle(BuildContext context, {Future<bool> Function()? sheetEnabled}) async {
@@ -94,8 +103,14 @@ class _PlansSheetState extends State<PlansSheet> {
   bool _isSwitchingToFree = false;
   final _promoCodeController = TextEditingController();
   String? _promoCodeError;
-  bool _showPromoCodeField = false;
-  bool _cancelSelectionTouched = false;
+  bool _isRedeemingCode = false;
+  bool _promoCodeApplied = false;
+  // A discount code typed into "Have a code?" lands here, in today's promo field, for checkout.
+  bool _showPromoField = false;
+  Timer? _codeRetryTimer;
+  bool _selectionTouched = false;
+  bool _seededCurrentPrice = false;
+  (UsageProvider, int)? _selectionSession;
   String? _renewalConfirmation;
   String? _purchaseError;
 
@@ -143,7 +158,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   Future<void> _selectStorefrontPrice(StorefrontTier tier, StorefrontPrice price) async {
-    if (_isUpgrading || !context.read<UsageProvider>().showSubscriptionUI) return;
+    if (_isUpgrading || _isRedeemingCode || !context.read<UsageProvider>().showSubscriptionUI) return;
     if (_storefrontDecision(tier, price) == StorefrontCheckoutDecision.refuse) return;
     setState(() => _isUpgrading = true);
     selectedTierId = tier.planId;
@@ -185,6 +200,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   Future<void> _handleCancelSubscription() async {
+    if (_isRedeemingCode) return;
     await CancelSubscriptionFlow.show(context);
   }
 
@@ -321,6 +337,7 @@ class _PlansSheetState extends State<PlansSheet> {
     StorefrontPrice? storefrontPrice,
     bool releaseUpgradingLock = true,
   }) async {
+    if (_isRedeemingCode) return;
     final bool isYearly = selectedPlan == 'yearly';
 
     // Get the price ID from the available plans
@@ -477,6 +494,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
+    final plansRoute = ModalRoute.of(context);
 
     // Confirm the exact offer rendered by this sheet. The subscription usage
     // response is a separate catalog and older servers may still put USD IDs
@@ -524,6 +542,8 @@ class _PlansSheetState extends State<PlansSheet> {
 
     setState(() => _isUpgrading = true);
     final promoCode = _promoCodeController.text.trim();
+    // A new checkout that was left or that failed. From a source that makes one offer it closes the sheet.
+    var checkoutEnded = false;
     try {
       Map<String, dynamic>? result;
 
@@ -539,7 +559,11 @@ class _PlansSheetState extends State<PlansSheet> {
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
         );
-        if (result != null && result['error'] == true) {
+        if (result != null && result['error'] == true && paymentRefusalMessage(result) != null) {
+          _surfacePurchaseError(paymentRefusalMessage(result)!);
+          if (result['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
+          return;
+        } else if (result != null && result['error'] == true) {
           final detail = isUpgradePendingCancelConflict(result['status_code'], detail: result['detail'] as String?)
               ? l10n.resubscribeFirstToChangePlans
               : result['detail'] as String? ?? l10n.invalidPromotionCode;
@@ -567,15 +591,20 @@ class _PlansSheetState extends State<PlansSheet> {
         final sessionData = await provider.createUserCheckoutSession(
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
+          currency: selectedOffer?['currency'] as String?,
         );
         if (!mounted) return;
         if (sessionData != null && sessionData['error'] == true) {
+          checkoutEnded = true;
           // Checkout's 409 is an existing subscription, not a pending cancellation.
           _surfacePurchaseError(
-            sessionData['status_code'] == 409
-                ? l10n.checkoutExistingSubscription
-                : sessionData['detail'] as String? ?? l10n.couldNotProcessSubscription,
+            paymentRefusalMessage(sessionData) ??
+                (sessionData['status_code'] == 409
+                    ? l10n.checkoutExistingSubscription
+                    : sessionData['detail'] as String? ?? l10n.couldNotProcessSubscription),
           );
+          // The server now sells this client through Google Play: read the plan again so the sheet shows Play.
+          if (sessionData['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
         } else if (sessionData != null) {
           // Check if this was a reactivation
           if (sessionData.containsKey('status') && sessionData['status'] == 'reactivated') {
@@ -596,14 +625,26 @@ class _PlansSheetState extends State<PlansSheet> {
               newPlan: targetPlan,
               billingInterval: billingInterval,
             );
-            await provider.fetchSubscription();
+            await provider.fetchSubscription(fresh: true);
             await provider.loadAvailablePlans();
           }
           // Otherwise, this is a new subscription requiring checkout
-          else if (sessionData.containsKey('url') && sessionData['url'] != null) {
-            final checkoutResult = await routeToPage(context, PaymentWebViewPage(checkoutUrl: sessionData['url']!));
+          else if (sessionData.containsKey('url') && sessionData['url'] != null && !provider.buysThroughPlay) {
+            final checkoutResult = await routeToPage(
+                context,
+                PaymentWebViewPage(
+                  checkoutUrl: sessionData['url']!,
+                  onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
+                    plan: targetPlan,
+                    billingInterval: billingInterval,
+                    source: widget.analyticsSource,
+                    provider: CheckoutOpenedProvider.stripe,
+                  ),
+                ));
 
             if (checkoutResult == true) {
+              // Checkout completion is not local entitlement proof; refresh the backend-owned state.
+              await provider.fetchSubscription(fresh: true);
               if (mounted) OmiFeedback.confirm(context, l10n.subscriptionSuccessfulCharged);
               PlatformManager.instance.analytics.upgradeSucceeded(
                 previousPlan: currentSub.plan.wireName,
@@ -611,21 +652,124 @@ class _PlansSheetState extends State<PlansSheet> {
                 billingInterval: billingInterval,
               );
             } else {
+              checkoutEnded = true;
               PlatformManager.instance.analytics.upgradeCancelled();
             }
           } else {
+            checkoutEnded = true;
             if (mounted) _surfacePurchaseError(l10n.couldNotProcessSubscription);
           }
         } else {
+          checkoutEnded = true;
           if (mounted) _surfacePurchaseError(l10n.couldNotLaunchUpgradePage);
         }
       }
     } catch (e) {
+      checkoutEnded = !currentSub.plan.isPaid;
       if (mounted) _surfacePurchaseError(l10n.anErrorOccurredTryAgain);
     } finally {
-      _loadAvailablePlans();
+      // The answer can arrive after the reader closed the plans.
+      if (mounted) _loadAvailablePlans();
       if (releaseUpgradingLock && mounted) setState(() => _isUpgrading = false);
     }
+    if (checkoutEnded && PaywallCheckout.singleOfferSources.contains(widget.analyticsSource)) {
+      _closeOffer(plansRoute);
+    }
+  }
+
+  /// Closes the route these plans were opened on, and only that one. A page the reader opened over
+  /// the plans while the checkout was starting (the code entry) stays where it is, and plans the
+  /// reader already closed are left alone.
+  void _closeOffer(ModalRoute<dynamic>? route) {
+    final navigator = route?.navigator;
+    if (route == null || navigator == null || !route.isActive || route.isFirst) return;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
+  }
+
+  /// A paid Stripe plan on a build that sells through Google Play: the plan, its date, and only Cancel, the stay
+  /// offer (inside Cancel) or Resubscribe at the same price. Nothing here starts a new Stripe charge.
+  Widget _stripePlanOnPlayBuild(UsageProvider provider, Subscription sub) {
+    final l10n = context.l10n;
+    final planName = currentPlanDisplayName(context, provider.subscription);
+    final periodEnd = sub.currentPeriodEnd;
+    final periodEndAt =
+        periodEnd != null && periodEnd > 0 ? DateTime.fromMillisecondsSinceEpoch(periodEnd * 1000) : null;
+    final date = periodEndAt == null ? '—' : OmiDateFormat.of(context).date(periodEndAt);
+    final periodEnded = periodEndAt != null && periodEndAt.isBefore(DateTime.now());
+    final cancelled = sub.cancelAtPeriodEnd;
+    final secondary = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
+    final status = _renewalConfirmation ??
+        (!cancelled
+            ? l10n.planRenewsOn(date)
+            : periodEndAt != null
+                ? l10n.yourPlanEndsOn(planName, date)
+                : l10n.subscriptionSetToCancel);
+    return DecoratedBox(
+      key: const ValueKey('plans_sheet_stripe_on_play'),
+      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.sheetTop),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.85,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
+          children: [
+            const SizedBox(height: OmiSpacing.xl),
+            Semantics(header: true, child: Text(planName, style: OmiType.title3, textAlign: TextAlign.center)),
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              status,
+              key: const ValueKey('plans_sheet_stripe_on_play_status'),
+              textAlign: TextAlign.center,
+              style: secondary,
+            ),
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              // "Cancel here" only where Cancel is the action; next to Resubscribe the plan is already ending.
+              cancelled ? l10n.playStripeBilledOnWebShort : l10n.playStripeBilledOnWeb,
+              key: const ValueKey('plans_sheet_stripe_on_play_note'),
+              textAlign: TextAlign.center,
+              style: secondary,
+            ),
+            const SizedBox(height: OmiSpacing.xl),
+            if (_purchaseError != null) ...[
+              Text(
+                _purchaseError!,
+                key: const ValueKey('plans_sheet_purchase_error'),
+                textAlign: TextAlign.center,
+                style: OmiType.subhead.copyWith(color: OmiColors.danger),
+              ),
+              const SizedBox(height: OmiSpacing.sm),
+            ],
+            if (cancelled && !periodEnded && _renewalConfirmation == null)
+              OmiButton(
+                key: const ValueKey('plans_sheet_resubscribe_button'),
+                label: l10n.resubscribe,
+                expand: true,
+                maxLines: 2,
+                isLoading: _isUpgrading,
+                onPressed: () {
+                  HapticFeedback.mediumImpact();
+                  return _resubscribeCurrent();
+                },
+              )
+            else if (!cancelled)
+              OmiButton(
+                key: const ValueKey('plans_sheet_cancel_button'),
+                label: l10n.cancelSubscription,
+                variant: OmiButtonVariant.tertiary,
+                expand: true,
+                // Wraps instead of truncating at the largest text sizes.
+                maxLines: 2,
+                onPressed: _handleCancelSubscription,
+              ),
+            const SizedBox(height: OmiSpacing.md),
+          ],
+        ),
+      ),
+    );
   }
 
   void _surfacePurchaseError(String message) {
@@ -664,14 +808,44 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
-  void _keepCurrentPriceSelected(List<Map<String, dynamic>> plans) {
-    if (_cancelSelectionTouched) return;
-    final sub = context.read<UsageProvider>().subscription?.subscription;
-    if (sub?.cancelAtPeriodEnd != true) return;
-    final current = plans.where((plan) => plan['id'] == sub?.currentPriceId).firstOrNull;
-    if (current == null) return;
-    selectedTierId = current['plan_id'] as String?;
-    selectedPlan = current['interval'] == 'year' ? 'yearly' : 'monthly';
+  void _keepCurrentPriceSelected(UsageProvider provider, List<Map<String, dynamic>> plans) {
+    if (_selectionTouched) return;
+
+    final sub = provider.subscription?.subscription;
+    // Revalidate the automatic selection against the current catalog until the reader taps a card.
+    if (_seededCurrentPrice) {
+      selectedPlan = 'yearly';
+      selectedTierId = null;
+      _seededCurrentPrice = false;
+    }
+    final priceId = sub?.currentPriceId;
+    if (sub == null || priceId == null || priceId.isEmpty) return;
+
+    if (sub.cancelAtPeriodEnd) {
+      final current = plans.firstWhereOrNull((plan) => plan['id'] == priceId);
+      if (current == null) return;
+      selectedTierId = current['plan_id'] as String?;
+      selectedPlan = current['interval'] == 'year' ? 'yearly' : 'monthly';
+      return;
+    }
+    if (!sub.plan.isPaid ||
+        sub.status != SubscriptionStatus.active ||
+        sub.stripeSubscriptionId?.isNotEmpty != true ||
+        provider.subscriptionStale) {
+      return;
+    }
+    final current = plans.where((plan) => plan['id'] == priceId).singleOrNull;
+    if (current == null || current['is_active'] != true) return;
+    final interval = current['interval'];
+    final tierId = current['plan_id'] as String?;
+    if ((interval != 'month' && interval != 'year') ||
+        (tierId != null && PlanType.fromWire(tierId) != sub.plan) ||
+        !identical(planForCheckout(plans, interval: interval as String, selectedTierId: tierId), current)) {
+      return;
+    }
+    selectedTierId = tierId;
+    selectedPlan = interval == 'year' ? 'yearly' : 'monthly';
+    _seededCurrentPrice = true;
   }
 
   bool _selectionMatchesCurrentPrice(UsageProvider provider) {
@@ -689,6 +863,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   Future<void> _openPaymentPortal() async {
+    if (_isRedeemingCode) return;
     final navigator = Navigator.of(context);
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
@@ -702,7 +877,7 @@ class _PlansSheetState extends State<PlansSheet> {
       // The user may have paid an overdue invoice or recovered a canceled plan inside the portal,
       // so refresh subscription state on return instead of leaving the UI showing Free until a
       // manual reload.
-      await provider.fetchSubscription();
+      await provider.fetchSubscription(fresh: true);
       await provider.loadAvailablePlans();
     } else if (mounted) {
       OmiFeedback.error(context, l10n.couldNotOpenPaymentSettings);
@@ -713,6 +888,8 @@ class _PlansSheetState extends State<PlansSheet> {
   void initState() {
     PaywallPacing.markShown();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Reopening the sheet re-reads the plan; the last answer stays on screen while it loads.
+      if (mounted) unawaited(context.read<UsageProvider>().fetchSubscription());
       _loadAvailablePlans();
       _initializeStorefront();
     });
@@ -721,17 +898,19 @@ class _PlansSheetState extends State<PlansSheet> {
 
   @override
   void dispose() {
+    _codeRetryTimer?.cancel();
     _promoCodeController.dispose();
     super.dispose();
   }
 
   /// Plan cards, their loading placeholder, or the failure state with Try Again.
-  Widget _plansOrPlaceholder(UsageProvider usageProvider) {
+  Widget _plansOrPlaceholder(UsageProvider usageProvider, List<Map<String, dynamic>> plans) {
     if (usageProvider.isLoadingPlans) {
       return const Column(children: [PlanOptionShimmer(), SizedBox(height: 18), PlanOptionShimmer()]);
     }
-    if (usageProvider.availablePlans != null) {
-      return _buildTierPlanCards(availablePlans: usageProvider.availablePlans!);
+    if (plans.isNotEmpty) {
+      _keepCurrentPriceSelected(usageProvider, plans);
+      return _buildTierPlanCards(plans);
     }
     return OmiErrorState(
       title: context.l10n.unableToLoadPlans,
@@ -754,10 +933,51 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
+  Widget _purchaseLegalLinks(BuildContext context) {
+    final l10n = context.l10n;
+    final style = OmiType.caption.copyWith(
+      color: OmiColors.textPrimary,
+      decoration: TextDecoration.underline,
+      decorationColor: OmiColors.textPrimary,
+    );
+    Widget link(String key, String label, void Function(AuthenticationProvider) open) => Semantics(
+          link: true,
+          child: InkWell(
+            key: ValueKey(key),
+            onTap: () => open(context.read<AuthenticationProvider>()),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs),
+                child: Center(widthFactor: 1, child: Text(label, textAlign: TextAlign.center, style: style)),
+              ),
+            ),
+          ),
+        );
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: OmiSpacing.xs,
+      children: [
+        link('plans_sheet_terms', l10n.termsOfUse, (auth) => auth.openTermsOfService()),
+        link('plans_sheet_privacy', l10n.privacyPolicy, (auth) => auth.openPrivacyPolicy()),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<UsageProvider>(
       builder: (context, provider, child) {
+        final session = (provider, provider.accountSession);
+        if (_selectionSession != session) {
+          _selectionSession = session;
+          _selectionTouched = false;
+          _seededCurrentPrice = false;
+          selectedPlan = 'yearly';
+          selectedTierId = null;
+        }
         // Pop on build if the server-driven visibility flag is off, in case any
         // caller bypassed the call-site check.
         if (!provider.showSubscriptionUI || (_storefrontEnabled && _storefront?.showSubscriptionUi == false)) {
@@ -766,8 +986,25 @@ class _PlansSheetState extends State<PlansSheet> {
           });
           return const SizedBox.shrink();
         }
+        // Home's free-minutes row is never shown on a build that sells through Google Play, but the
+        // phone can hold an older answer when its Upgrade is tapped. Once the read behind these plans
+        // says Google Play, they close: Play's Subscribe is never offered from that row.
+        if (provider.buysThroughPlay && PaywallCheckout.singleOfferSources.contains(widget.analyticsSource)) {
+          final route = ModalRoute.of(context);
+          WidgetsBinding.instance.addPostFrameCallback((_) => _closeOffer(route));
+          return const SizedBox.shrink();
+        }
+        if (provider.billingProviderUnknown) return const PlayPlansLoading();
+        if (provider.playBilledPurchaser || provider.subscription?.subscription.billedByPlay == true) {
+          return PlayPlansContent(analyticsSource: widget.analyticsSource);
+        }
+        final current = provider.subscription?.subscription;
+        if (provider.buysThroughPlay && current != null && current.plan.isPaid && current.prepaid != true) {
+          return _stripePlanOnPlayBuild(provider, current);
+        }
 
-        if (_storefrontEnabled) {
+        // A Play build never shows Stripe's storefront: only a prepaid plan reaches here, for its own body.
+        if (_storefrontEnabled && !provider.buysThroughPlay) {
           return StorefrontPlansContent(
             storefront: _storefront,
             loading: _storefrontLoading,
@@ -787,7 +1024,9 @@ class _PlansSheetState extends State<PlansSheet> {
         final isUnlimited = isPaidPlan; // backward-compat alias for UI branching
         final isCancelled = sub?.cancelAtPeriodEnd ?? false;
         final hasScheduledUpgrade = _hasScheduledUpgrade();
-        final plansLoaded = !provider.isLoadingPlans && provider.availablePlans != null;
+        final plans = (provider.availablePlans?['plans'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+        final plansLoaded = !provider.isLoadingPlans && plans.isNotEmpty;
+        final isOnAnnualPlan = _getCurrentPlanDetails()?['interval'] == 'year';
 
         String renewalDate = '—';
         final periodEnd = sub?.currentPeriodEnd;
@@ -799,6 +1038,35 @@ class _PlansSheetState extends State<PlansSheet> {
         final periodEnded = periodEndAt != null && periodEndAt.isBefore(DateTime.now());
         final knownFutureEnd = periodEndAt != null && periodEndAt.isAfter(DateTime.now());
         final secondary = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
+
+        // A prepaid no-card plan ends on its own: show when, and nothing to resubscribe, upgrade or cancel.
+        if (isPaidPlan && sub?.prepaid == true) {
+          final planName = currentPlanDisplayName(context, provider.subscription);
+          return DecoratedBox(
+            key: const ValueKey('plans_sheet_prepaid'),
+            decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.sheetTop),
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.85,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
+                children: [
+                  const SizedBox(height: OmiSpacing.xl),
+                  Semantics(
+                    header: true,
+                    child: Text(planName, style: OmiType.title3, textAlign: TextAlign.center),
+                  ),
+                  const SizedBox(height: OmiSpacing.xs),
+                  Text(
+                    l10n.yourPlanEndsOn(planName, renewalDate),
+                    key: const ValueKey('plans_sheet_prepaid_ends'),
+                    textAlign: TextAlign.center,
+                    style: secondary,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
 
         return DecoratedBox(
           // Paints the sheet surface itself too, for hosts that present it without showOmiSheet.
@@ -852,7 +1120,7 @@ class _PlansSheetState extends State<PlansSheet> {
                           key: const ValueKey('plans_sheet_cancel_status'),
                           textAlign: TextAlign.center,
                           style: OmiType.subhead.copyWith(
-                            color: _renewalConfirmation == null ? OmiColors.warning : OmiColors.success,
+                            color: _renewalConfirmation == null ? OmiColors.textSecondary : OmiColors.success,
                           ),
                         ),
                         if (_renewalConfirmation == null && knownFutureEnd) ...[
@@ -861,7 +1129,7 @@ class _PlansSheetState extends State<PlansSheet> {
                             l10n.resubscribeNowNoChargeUntil(renewalDate),
                             key: const ValueKey('plans_sheet_cancel_reassurance'),
                             textAlign: TextAlign.center,
-                            style: OmiType.subhead.copyWith(color: OmiColors.warning),
+                            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                           ),
                         ],
                       ] else if (_renewalConfirmation != null) ...[
@@ -906,53 +1174,61 @@ class _PlansSheetState extends State<PlansSheet> {
                           ),
                         ),
 
-                      if (isUnlimited && !isCancelled)
-                        Builder(
-                          builder: (context) {
-                            if (hasScheduledUpgrade) {
-                              return PlanStatusCard(
-                                icon: Icons.schedule,
-                                title: l10n.upgradeScheduled,
-                                message: l10n.annualPlanStartsAutomatically,
-                              );
-                            }
-                            if (_getCurrentPlanDetails()?['interval'] == 'year') {
-                              // Already on the annual plan - only the cancel option applies.
-                              return PlanStatusCard(
-                                icon: Icons.check_circle_outline,
-                                iconColor: OmiColors.success,
-                                title: l10n.youreOnAnnualPlan,
-                                message: l10n.alreadyBestValuePlan,
-                              );
-                            }
-                            return _plansOrPlaceholder(provider);
-                          },
+                      if (isUnlimited && !isCancelled && hasScheduledUpgrade)
+                        PlanStatusCard(
+                          icon: Icons.schedule,
+                          title: l10n.upgradeScheduled,
+                          message: l10n.annualPlanStartsAutomatically,
+                        )
+                      else if (isUnlimited && !isCancelled && isOnAnnualPlan)
+                        PlanStatusCard(
+                          icon: Icons.check_circle_outline,
+                          iconColor: OmiColors.success,
+                          title: l10n.youreOnAnnualPlan,
+                          message: l10n.alreadyBestValuePlan,
                         )
                       else
-                        // Cancelled (resubscribe) or on the free plan (upgrade).
-                        _plansOrPlaceholder(provider),
+                        _plansOrPlaceholder(provider, plans),
 
                       const SizedBox(height: OmiSpacing.xl),
-                      _buildPromoCodeField(),
+                      // One code entry: "Have a code?" redeems a prepaid code; a discount code goes to today's
+                      // promo field for checkout.
+                      if (provider.canRedeemPrepaidCode && !_showPromoField)
+                        PrepaidCodeEntry(
+                          onDiscountCode: (code) => setState(() {
+                            _promoCodeController.text = code;
+                            _promoCodeError = null;
+                            _showPromoField = true;
+                          }),
+                        )
+                      else
+                        _buildPromoCodeField(),
                       const SizedBox(height: OmiSpacing.md),
 
                       // Continue/Upgrade — hidden for same-tier annual (nothing to change) and for
                       // desktop-plan → mobile-tier switches.
                       if (shouldShowPlanContinueButton(
-                        isOnAnnualPlan: _getCurrentPlanDetails()?['interval'] == 'year',
+                        isOnAnnualPlan: isOnAnnualPlan,
                         hasScheduledUpgrade: hasScheduledUpgrade,
                         isCancelled: isCancelled,
                         plansLoaded: plansLoaded,
+                        selectedPriceId: planForCheckout(
+                          plans,
+                          interval: selectedPlan == 'yearly' ? 'year' : 'month',
+                          selectedTierId: selectedTierId,
+                        )?['id'] as String?,
                         selectedTierId: selectedTierId,
                         currentTierId: sub?.plan.wireName,
                         currentGrantsDesktop: sub?.plan.grantsDesktop ?? false,
                         selectedPriceIsCurrent: _selectedPriceIsCurrent(provider.availablePlans),
-                      ))
+                      )) ...[
                         // For basic users, show "Upgrade". For paid users upgrading, show "Continue".
                         _primaryAction(
                           key: const ValueKey('plans_sheet_upgrade_button'),
                           label: isUnlimited ? l10n.continueText : l10n.upgrade,
                         ),
+                        if (!isUnlimited) _purchaseLegalLinks(context),
+                      ],
 
                       // Freemium limitations and the downgrade option - basic users only
                       if (!isUnlimited) ...[
@@ -1002,7 +1278,7 @@ class _PlansSheetState extends State<PlansSheet> {
                           l10n.resubscribeFirstToChangePlans,
                           key: const ValueKey('plans_sheet_resubscribe_first'),
                           textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(color: OmiColors.warning),
+                          style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                         ),
                         const SizedBox(height: OmiSpacing.sm),
                       ],
@@ -1056,82 +1332,69 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
-  Widget _buildPromoCodeField() {
-    OutlineInputBorder border(Color color) => OutlineInputBorder(
-          borderRadius: OmiRadius.mdAll,
-          borderSide: BorderSide(color: color),
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Semantics(
-          button: true,
-          expanded: _showPromoCodeField,
-          child: InkWell(
-            onTap: () => setState(() => _showPromoCodeField = !_showPromoCodeField),
-            borderRadius: OmiRadius.smAll,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ExcludeSemantics(child: Icon(Icons.local_offer_outlined, color: OmiColors.textSecondary, size: 18)),
-                  const SizedBox(width: OmiSpacing.xs),
-                  Text(l10n.promoCode, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-                  const SizedBox(width: OmiSpacing.xxs),
-                  ExcludeSemantics(
-                    child: Icon(
-                      _showPromoCodeField ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                      color: OmiColors.textSecondary,
-                      size: 20,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (_showPromoCodeField) ...[
-          const SizedBox(height: OmiSpacing.xs),
-          TextField(
-            controller: _promoCodeController,
-            style: OmiType.callout,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              hintText: l10n.enterPromoCode,
-              hintStyle: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-              filled: true,
-              fillColor: OmiColors.surface2,
-              border: border(OmiColors.border),
-              enabledBorder: border(OmiColors.border),
-              focusedBorder: border(OmiColors.accent),
-              errorBorder: border(OmiColors.danger),
-              focusedErrorBorder: border(OmiColors.danger),
-              errorText: _promoCodeError,
-              contentPadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 14),
-              suffixIcon: _promoCodeController.text.isNotEmpty
-                  ? OmiIconButton(
-                      icon: const Icon(Icons.clear, size: 20),
-                      label: l10n.clear,
-                      color: OmiColors.textSecondary,
-                      onPressed: () {
-                        setState(() {
-                          _promoCodeController.clear();
-                          _promoCodeError = null;
-                        });
-                      },
-                    )
-                  : null,
-            ),
-            onChanged: (_) {
-              setState(() => _promoCodeError = null);
-            },
-          ),
-        ],
-      ],
-    );
+  Future<void> _applySubscriptionCode() async {
+    final provider = context.read<UsageProvider>();
+    final code = _promoCodeController.text.trim();
+    if (_isRedeemingCode ||
+        _isUpgrading ||
+        _codeRetryTimer != null ||
+        code.isEmpty ||
+        !provider.canRedeemSubscriptionCode) {
+      return;
+    }
+    setState(() {
+      _isRedeemingCode = true;
+      _promoCodeError = null;
+      _promoCodeApplied = false;
+    });
+    try {
+      final result = await provider.redeemUserSubscriptionCode(code);
+      if (!mounted) return;
+      if (result is ApiSuccess<bool> && result.data) {
+        setState(() {
+          _promoCodeApplied = true;
+          _promoCodeController.clear();
+        });
+      } else {
+        final problem = result is ApiFailure<bool> ? result.problem : null;
+        final status = problem?.statusCode;
+        if (status == 429) {
+          _codeRetryTimer = Timer(problem?.retryAfter ?? const Duration(hours: 1), () {
+            if (mounted) setState(() => _codeRetryTimer = null);
+          });
+        }
+        setState(() => _promoCodeError = l10n.subscriptionCodeResult(
+              status == 400 || status == 422
+                  ? 'refused'
+                  : status == 409
+                      ? 'conflict'
+                      : status == 429
+                          ? 'rateLimited'
+                          : 'error',
+            ));
+      }
+    } catch (_) {
+      // No exception text: payment errors may contain codes or identifiers.
+      if (mounted) setState(() => _promoCodeError = l10n.subscriptionCodeResult('error'));
+    } finally {
+      if (mounted) setState(() => _isRedeemingCode = false);
+    }
   }
+
+  Widget _buildPromoCodeField() => PlanPromoCodeField(
+        controller: _promoCodeController,
+        error: _promoCodeError,
+        canApply: context.read<UsageProvider>().canRedeemSubscriptionCode,
+        busy: _isRedeemingCode,
+        applyEnabled: !_isUpgrading && _codeRetryTimer == null,
+        applied: _promoCodeApplied,
+        initiallyExpanded: _showPromoField,
+        onApply: _applySubscriptionCode,
+        onChanged: () => setState(() {
+          _promoCodeError = null;
+          _promoCodeApplied = false;
+        }),
+      );
 
   AppLocalizations get l10n => context.l10n;
 
@@ -1149,10 +1412,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }
 
   /// Groups available plans by plan_id and shows one card per tier.
-  Widget _buildTierPlanCards({required Map<String, dynamic> availablePlans}) {
-    final plans = (availablePlans['plans'] as List).cast<Map<String, dynamic>>();
-    _keepCurrentPriceSelected(plans);
-
+  Widget _buildTierPlanCards(List<Map<String, dynamic>> plans) {
     // Group plans by plan_id
     final Map<String, List<Map<String, dynamic>>> grouped = {};
     for (final plan in plans) {
@@ -1193,7 +1453,7 @@ class _PlansSheetState extends State<PlansSheet> {
           isYearly: isYearly,
           savePercent: bestAnnualDiscountPercent(grouped.values),
           onChanged: (yearly) {
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = yearly ? 'yearly' : 'monthly');
           },
         ),
@@ -1219,7 +1479,7 @@ class _PlansSheetState extends State<PlansSheet> {
               desktopAccess: _tierGrantsDesktop(tierId),
               onTap: () {
                 HapticFeedback.lightImpact();
-                _cancelSelectionTouched = true;
+                _selectionTouched = true;
                 setState(() => selectedTierId = tierId);
               },
             ),
@@ -1231,7 +1491,6 @@ class _PlansSheetState extends State<PlansSheet> {
 
   /// Fallback for single-tier plan display (old monthly/yearly cards).
   Widget _buildLegacyPlanCards({required List<Map<String, dynamic>> plans}) {
-    _keepCurrentPriceSelected(plans);
     final tierId = plans.first['plan_id'];
     final desktopAccess = tierId is String ? _tierGrantsDesktop(tierId) : null;
     // A known tier shows its canonical name (e.g. Omi Pro), not a stale backend title.
@@ -1249,7 +1508,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = 'yearly');
           },
         ),
@@ -1260,7 +1519,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
+            _selectionTouched = true;
             setState(() => selectedPlan = 'monthly');
           },
         ),

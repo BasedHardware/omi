@@ -36,7 +36,7 @@ from config.policy.batch import resolve_batch_policy
 from database import batch_pipeline_intake
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from testing.pipeline_sim.store import CustomerData, SimStore
-from utils.batch_pipeline import provider_stt, route_selection
+from utils.batch_pipeline import overflow_pump, provider_stt, route_selection
 from utils.batch_pipeline import vendor_health as health_module
 from utils.batch_pipeline import vendor_route_metrics as vendor_metrics
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
@@ -138,7 +138,7 @@ class Unit:
     capture_at: float
     duration: float
     admitted_at: float
-    route: str  # gpu | modulate | soniox (admission selection)
+    route: str  # gpu | modulate | soniox (admission selection; a pump move to a vendor updates it)
 
 
 @dataclass
@@ -182,9 +182,9 @@ class DrillArtifacts:
         self.writes[item.segment_id] += 1
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'gs://drill/results/{item.segment_id}/{token}.enc'
-        return uri if uri in self.results else None
+        return (uri, self.load_result(item, uri)) if uri in self.results else None
 
     def load_result(self, item, uri):
         return self.results[uri]
@@ -213,6 +213,7 @@ class DrillWorld:
         queue_rate: float = 10.0,
         armed: bool = True,
         seed: int = 7,
+        overflow: bool = False,
     ):
         self.monkeypatch = monkeypatch
         self.clock = _Clock()
@@ -268,6 +269,11 @@ class DrillWorld:
             health=self.health,
         )
         self.merge = OrderedMerge(self.store)
+        # GPU-capacity overflow as serving runs it: admission stamps the units a vendor may take,
+        # and the real pump moves units that waited past the threshold into free vendor slots.
+        self.overflow = overflow
+        self.overflow_moves: list[tuple[float, str, str]] = []  # (time, segment, vendor)
+        self.slots_seen: dict[str, int] = {}  # most slots any vendor held at a pump tick
 
     # -- environment ------------------------------------------------------------------------------
 
@@ -291,8 +297,6 @@ class DrillWorld:
             'BATCH_VENDOR_HELD_REDRIVE_SECONDS',
             'BATCH_VENDOR_HELD_STALE_GRACE_SECONDS',
             'BATCH_VENDOR_HEALTH_THRESHOLDS',
-            'BATCH_VENDOR_ROUTING_UID_ALLOWLIST',
-            'BATCH_VENDOR_ROUTING_SHADOW_PERCENT',
             'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS',
         ):
             mp.delenv(name, raising=False)
@@ -351,6 +355,9 @@ class DrillWorld:
             self._push(t, 'merge_all', ())
         for t in _ticks(start, horizon, 15.0):
             self._push(t, 'observe', ())
+        if self.overflow:
+            for t in _ticks(start, horizon, overflow_pump.PUMP_INTERVAL_SECONDS):
+                self._push(t, 'pump', ())
         self._ticked_until = max(start, horizon + 1e-6)
         end = EPOCH + horizon
         while self.events and self.events[0][0] <= end:
@@ -375,7 +382,11 @@ class DrillWorld:
                 record_lane_owner='batch_live_v1', private_cloud_sync_enabled=True
             )
         decision = route_selection.select_route(
-            language, byok=False, uid=owner_id, batch_percent=100.0, vendor_eligible=True
+            language,
+            byok=False,
+            uid=owner_id,
+            batch_percent=100.0,
+            vendor_eligible=True,
         )
         route = decision.route
         provider = route.stt_route == 'provider'
@@ -400,7 +411,14 @@ class DrillWorld:
         enqueue = provider_stt_admission.provider_enqueue(route, _Outbox(), {}) if provider else None
         try:
             outcome = batch_pipeline_intake.admit(
-                self.store, [item], binding, now, namespace=self.store.namespace, enqueue=enqueue, policy=policy
+                self.store,
+                [item],
+                binding,
+                now,
+                namespace=self.store.namespace,
+                enqueue=enqueue,
+                policy=policy,
+                overflow_language=None if provider else route_selection.overflow_language(decision, language),
             )
         except BatchPrivacyBlocked as error:
             # The privacy fence refused custody: no unit, no audio kept, nothing to upload.
@@ -412,6 +430,29 @@ class DrillWorld:
         self.units[segment_id] = Unit(segment_id, owner_id, language, item.capture_at, duration, now, decision.selected)
         if provider:
             self._push_abs(now + 2.0, 'deliver', (segment_id,))
+
+    def _on_pump(self):
+        world = self
+
+        class _PumpOutbox(_Outbox):
+            def wake(self, row_id, wake_token):
+                job = world.store.get('jobs', row_id)
+                service = job['stt_route']['provider_service']
+                world.units[row_id] = replace(world.units[row_id], route=service)
+                world.overflow_moves.append((world.clock.elapsed(), row_id, service))
+                world._push_abs(world.clock.now + 1.0, 'deliver', (row_id,))
+
+        overflow_pump.run_pass(
+            self.store,
+            _PumpOutbox(),
+            self.health,
+            now=self.clock.now,
+            vendors_for=route_selection.overflow_vendors,
+            in_cohort=route_selection.overflow_in_cohort,
+        )
+        for service in ('modulate', 'soniox'):
+            held = self.health.shared.slots_in_use(service, self.clock.now)
+            self.slots_seen[service] = max(self.slots_seen.get(service, 0), held)
 
     # -- provider-stt queue (Cloud Tasks model) ----------------------------------------------------
 
@@ -473,6 +514,8 @@ class DrillWorld:
         self._push_abs(self.clock.now + latency, 'finish', (segment_id, claim, plan, response, latency))
 
     def _on_finish(self, segment_id, claim, plan, response, latency):
+        # Match the delivery drivers: the slot stays occupied until the vendor call ends.
+        self.stage._release_call_slot(plan)
         outcome = self.stage._guarded(segment_id, self.stage._finish, plan, response, latency)
         self._settled(segment_id, claim, outcome)
 

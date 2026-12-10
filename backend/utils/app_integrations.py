@@ -8,11 +8,12 @@ import os
 import time
 
 import httpx
-from utils.plugin_transport import plugin_transport
+from utils.plugin_transport import BACKUP_AUDIO, plugin_transport, replace_query_params
 
 from utils.http_client import (
     safe_request_target,
     UnsafeWebhookURLError,
+    get_pinned_delivery_client,
     get_webhook_client,
     get_webhook_circuit_breaker,
     get_webhook_semaphore,
@@ -68,7 +69,6 @@ import database.conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration, serialize_datetimes
 from utils.log_sanitizer import sanitize
-from utils.episodes.live import on_realtime_segments
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import ClientJourneyAttempt
@@ -267,10 +267,16 @@ async def trigger_external_integrations(
 
         url = app.external_integration.webhook_url
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', client_kind)
-        if '?' in url:
-            url += '&uid=' + uid
-        else:
-            url += '?uid=' + uid
+
+        try:
+            url = replace_query_params(url, uid=uid)
+            transport = plugin_transport(app.id)
+            if transport:
+                transport.validate_url(url)
+        except ValueError:
+            journey_attempt.fail('invalid_response')
+            logger.warning('Invalid plugin delivery configuration for app %s', app.id)
+            return
 
         # SSRF guard: a developer-configured webhook that resolves to a
         # private/loopback/link-local/metadata address is a configuration
@@ -297,18 +303,20 @@ async def trigger_external_integrations(
             return
 
         try:
-            payload = serialize_datetimes(conversation_dict)
+            payload = dict(serialize_datetimes(conversation_dict))
             headers = dict(pin_kwargs['headers'])
-            transport = plugin_transport(app.id)
-            if transport:
-                payload['_omi_backup_audio_token'] = transport.token(
-                    uid, 'audio', ttl=7 * 86400, conversation_id=conversation.id
-                )
-                headers.update(transport.delivery_headers(uid, url, payload))
             if idempotency_key:
                 headers['X-Omi-Idempotency-Key'] = idempotency_key
             async with get_webhook_semaphore():
-                client = get_webhook_client()
+                if transport:
+                    if BACKUP_AUDIO in transport.capabilities:
+                        payload['_omi_backup_audio_token'] = transport.token(
+                            uid, 'audio', conversation_id=conversation.id
+                        )
+                    headers.update(
+                        transport.delivery_headers(uid, url, payload, idempotency_key=idempotency_key or None)
+                    )
+                client = get_pinned_delivery_client() if transport else get_webhook_client()
                 response = await client.post(
                     pinned_url,
                     json=payload,
@@ -643,7 +651,7 @@ def _process_proactive_notification(uid: str, app: App, data):
 
 
 async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime_audio_bytes() and app.enabled]
     if not filtered_apps:
         return {}
@@ -661,10 +669,15 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
             return
 
         url = app.external_integration.webhook_url
-        # The configured webhook_url may already carry a query string (auth token,
-        # routing param), so pick the right separator instead of always using '?'.
-        separator = '&' if '?' in url else '?'
-        url += f'{separator}sample_rate={sample_rate}&uid={uid}'
+
+        try:
+            url = replace_query_params(url, sample_rate=str(sample_rate), uid=uid)
+            transport = plugin_transport(app.id)
+            if transport:
+                transport.validate_url(url)
+        except ValueError:
+            logger.warning('Invalid plugin delivery configuration for app %s', app.id)
+            return
 
         # SSRF guard (see trigger_external_integrations): a non-public
         # developer-configured webhook URL is a config error, not a delivery
@@ -679,16 +692,19 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
         if not cb.allow_request():
             return
 
+        body = bytes(data)
         try:
             headers = dict(pin_kwargs['headers'])
             headers['Content-Type'] = 'application/octet-stream'
             async with get_webhook_semaphore():
                 if not latest_wins_check(uid, version):
                     return  # Check again after acquiring semaphore
-                client = get_webhook_client()
+                if transport:
+                    headers.update(transport.raw_delivery_headers(uid, url, body))
+                client = get_pinned_delivery_client() if transport else get_webhook_client()
                 response = await client.post(
                     pinned_url,
-                    content=bytes(data),
+                    content=body,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -729,9 +745,7 @@ async def _async_trigger_realtime_integrations(
     *,
     client_kind: ClientKind = 'unknown',
 ) -> dict:
-    await on_realtime_segments(uid, segments, conversation_id, source)
-
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
     if not filtered_apps:
         return {}
@@ -747,10 +761,16 @@ async def _async_trigger_realtime_integrations(
 
         url = app.external_integration.webhook_url
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
-        if '?' in url:
-            url += '&uid=' + uid
-        else:
-            url += '?uid=' + uid
+
+        try:
+            url = replace_query_params(url, uid=uid)
+            transport = plugin_transport(app.id)
+            if transport:
+                transport.validate_url(url)
+        except ValueError:
+            journey_attempt.fail('invalid_response')
+            logger.warning('Invalid plugin delivery configuration for app %s', app.id)
+            return
 
         # SSRF guard (see trigger_external_integrations): a non-public
         # developer-configured webhook URL is a config error, not a delivery
@@ -768,13 +788,17 @@ async def _async_trigger_realtime_integrations(
             logger.info(f'trigger_realtime_integrations: circuit breaker open for {app.id}')
             return
 
+        payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
         try:
+            headers = dict(pin_kwargs['headers'])
             async with get_webhook_semaphore():
-                client = get_webhook_client()
+                if transport:
+                    headers.update(transport.delivery_headers(uid, url, payload))
+                client = get_pinned_delivery_client() if transport else get_webhook_client()
                 response = await client.post(
                     pinned_url,
-                    json={"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]},
-                    headers=pin_kwargs['headers'],
+                    json=payload,
+                    headers=headers,
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
                 )

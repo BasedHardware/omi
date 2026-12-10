@@ -2,12 +2,12 @@
 """Static workflow contract for main-push CI runner economy.
 
 A burst of main merges must not queue a full superseded CI suite for every
-intermediate SHA, and must not cancel the one run already in flight. The
-heavy main-push workflows therefore share one ref-keyed concurrency group per
-workflow with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`:
-PR runs still supersede that PR's older run, while on main the running run
-finishes and GitHub replaces only the pending run, so the newest main SHA
-always gets a complete run.
+intermediate SHA, and must not cancel the one run already in flight. Most
+workflows that retain main-push checks use a ref-keyed concurrency group with
+`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`: PR runs still
+supersede that PR's older run, while on main the running run finishes and
+GitHub replaces only the pending run. Workflows that no longer trigger on
+pushes keep their PR and nightly group behavior.
 
 Two workflows keep deliberate exceptions and are asserted as such:
 
@@ -15,17 +15,17 @@ Two workflows keep deliberate exceptions and are asserted as such:
   release planning (``plan-desktop-release.py``) requires this workflow's
   checks on the exact source SHA, so collapsing intermediate main SHAs would
   make them permanently unreleasable. It also must not gain push ``paths``.
-* ``mobile-app-checks.yml`` keys push runs per SHA for the same reason:
-  mobile release admission (``verify_mobile_release_admission.py``) consumes
-  a first-attempt push-event "Mobile App Checks" run on the exact release
-  SHA, and a pending push run replaced by a newer event leaves a cancelled
-  check no rerun can re-mint. It must not gain push ``paths`` either.
+* ``mobile-app-checks.yml`` now supplies release evidence from the merge queue
+  on the exact source SHA, while retaining ``workflow_dispatch`` for manual
+  re-minting. It deliberately has no main-push trigger because every main
+  commit has already passed its matching merge-group run.
 
-Workflows that also trigger on schedule, manual dispatch, or the merge queue
-(backend-hermetic-e2e, backend-unit-tests) guard the ref collapse with
-``github.event_name == 'push'`` so those events keep per-run groups: sharing
-the push group would let a cron or dispatch evict the newest pending push
-run, and a cancelled push check fails ``scripts/pre_push_ci_verified.py``.
+Backend unit tests still trigger on schedule, manual dispatch, or the merge
+queue, and guard the ref collapse with ``github.event_name == 'push'`` so those
+events do not share the main-push group. Its merge groups use their exact head
+SHA so groups stay independent of each other and main pushes. A cancelled push
+check fails ``scripts/pre_push_ci_verified.py``. Backend hermetic E2E no longer
+triggers on push, so its non-PR events keep per-run groups.
 
 Every workflow in COLLAPSE_WORKFLOW_GROUPS also isolates its nightly
 ``workflow_call`` runs (unique ``nightly-{run_id}``) from the push group.
@@ -42,23 +42,37 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 PR_CANCEL = "${{ github.event_name == 'pull_request' }}"
 NIGHTLY_SUFFIX = "${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}"
 
-# workflow file -> expected concurrency group expression. The PR segment keys
-# on the PR number; the non-PR fallback keys on github.ref so main pushes
-# collapse to one running + one newest-pending run.
+# workflow file -> expected concurrency group expression for workflows that
+# retain the ref-keyed main-push collapse.
 COLLAPSE_WORKFLOW_GROUPS = {
     "backend-checks.yml": "backend-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "desktop-checks.yml": "desktop-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "python-cli-ci.yml": "python-cli-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}-" + NIGHTLY_SUFFIX,
-    "repo-checks.yml": "repo-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action) && 'metadata' || 'code' }}-" + NIGHTLY_SUFFIX,
     "web-checks.yml": "web-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
 }
 
-# Same ref collapse, but these workflows also trigger on schedule, dispatch or
-# merge_group; the push key must be guarded so only push events share the
-# ref group and the other events keep per-run groups.
+# The backend-unit-tests workflow also triggers on schedule, dispatch or
+# merge_group; its push key must be guarded so other events keep per-run groups.
 COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
-    "backend-hermetic-e2e.yml": "backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
-    "backend-unit-tests.yml": "backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
+    "backend-unit-tests.yml": "backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
+}
+
+PUSH_RANGE_WORKFLOW_GROUPS = {
+    "backend-go-checks.yml": (
+        "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}",
+        "true",
+    ),
+    "repo-checks.yml": (
+        "repo-checks-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || github.ref }}-" + NIGHTLY_SUFFIX,
+        PR_CANCEL,
+    ),
+}
+
+TRIMMED_MAIN_PUSH_WORKFLOWS = {
+    "backend-checks.yml": {"workflow_call", "pull_request"},
+    "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "merge_group", "workflow_dispatch"},
+    "openapi-contract.yml": {"workflow_call", "pull_request", "workflow_dispatch"},
+    "backend-emulator-proofs.yml": {"workflow_call", "pull_request", "merge_group"},
 }
 
 # Workflows whose push-event runs are consumed as per-SHA release evidence;
@@ -66,7 +80,30 @@ COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
 # release admission treats as absent (skipped and absent never qualify).
 PER_SHA_PUSH_EVIDENCE_GROUPS = {
     "desktop-swift-ci.yml": "desktop-swift-${{ github.event.pull_request.number || github.sha }}-" + NIGHTLY_SUFFIX,
-    "mobile-app-checks.yml": "mobile-app-checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.sha) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
+}
+
+DRAFT_SKIP_WORKFLOWS = {
+    "backend-unit-tests.yml",
+    "backend-hermetic-e2e.yml",
+    "backend-emulator-proofs.yml",
+    "backend-go-checks.yml",
+    "mobile-pr-checks.yml",
+    "desktop-backend-contracts.yml",
+    "desktop-checks.yml",
+    "desktop-swift-ci.yml",
+    "desktop-windows-ci.yml",
+    "web-checks.yml",
+    "openapi-contract.yml",
+    "role_images.yml",
+    "runtime_image_contracts.yml",
+}
+DRAFT_GUARD = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+PUSH_ONLY_JOBS = {
+    "backend-go-checks.yml": {"port-tasks"},
+    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet", "post-merge-failure-issues"},
+    "desktop-swift-ci.yml": {"post-merge-failure-issue"},
+    "mobile-pr-checks.yml": {"route"},
+    "runtime_image_contracts.yml": {"image-smoke"},
 }
 
 # workflow file -> push paths minimum set. These mirror the detect-changes /
@@ -102,14 +139,16 @@ PUSH_PATH_MIRRORS = {
 
 # Workflows whose push-event runs are consumed as per-SHA release evidence;
 # path-filtering their push trigger would make non-matching SHAs unreleasable.
-NO_PUSH_PATHS_WORKFLOWS = ("desktop-swift-ci.yml", "mobile-app-checks.yml")
+NO_PUSH_PATHS_WORKFLOWS = ("desktop-swift-ci.yml",)
 
 # Deploy/release/nightly workflows whose concurrency semantics are
 # load-bearing and outside this contract. Exact expected values guard against
 # accidental edits while this contract evolves.
 UNTOUCHED_CONCURRENCY = {
     "gcp_backend.yml": ("deploy-backend-stack-", "false"),
-    "gcp_firestore_indexes.yml": ("firestore-schema-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'prod' }}", "false"),
+    # Schema writer locks are job-scoped; local push/PR checks cannot queue
+    # ahead of a release-pinned dispatch. Dedicated schema tests cover writers.
+    "gcp_firestore_indexes.yml": (None, None),
     "main_nightly_full.yml": ("main-nightly-full-${{ github.ref }}", "true"),
     "release-eligibility.yml": (None, None),
 }
@@ -139,6 +178,31 @@ def push_paths(doc: dict):
 
 
 class MainPushCICollapseContractTests(unittest.TestCase):
+    def test_heavy_pull_request_workflows_skip_drafts_and_run_when_ready(self):
+        for name in DRAFT_SKIP_WORKFLOWS:
+            with self.subTest(workflow=name):
+                doc = load_workflow(name)
+                pull_request = doc["on"]["pull_request"]
+                self.assertIn("ready_for_review", pull_request.get("types", []))
+                jobs = doc["jobs"]
+                support_jobs = {"changes", "scope", "admit"} & set(jobs)
+                for job_name, job in jobs.items():
+                    if job_name in support_jobs | PUSH_ONLY_JOBS.get(name, set()):
+                        continue
+                    condition = str(job.get("if") or "")
+                    # Queue-only and explicitly non-PR jobs never start on a draft.
+                    if "github.event_name == 'merge_group'" in condition and "pull_request" not in condition:
+                        continue
+                    if "github.event_name != 'pull_request'" in condition and DRAFT_GUARD not in condition:
+                        continue
+                    self.assertIn(DRAFT_GUARD, condition, f"{name}/{job_name}: draft guard missing")
+                for job_name in PUSH_ONLY_JOBS.get(name, set()):
+                    with self.subTest(workflow=name, push_only_job=job_name):
+                        self.assertNotIn(DRAFT_GUARD, jobs[job_name].get("if") or "")
+
+        mobile = load_workflow("mobile-pr-checks.yml")
+        self.assertNotIn("branches", mobile["on"]["pull_request"], "stacked PRs must keep triggering mobile checks")
+
     def test_heavy_workflows_collapse_superseded_main_pushes(self):
         expected = {**COLLAPSE_WORKFLOW_GROUPS, **COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS}
         for name, expected_group in expected.items():
@@ -152,7 +216,7 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                     "'true' lets a newer main merge cancel the running run"
                 ))
 
-    def test_push_only_workflows_never_key_main_runs_on_run_id(self):
+    def test_ref_keyed_workflows_do_not_use_per_run_groups_for_main(self):
         for name in COLLAPSE_WORKFLOW_GROUPS:
             with self.subTest(workflow=name):
                 doc = load_workflow(name)
@@ -163,8 +227,7 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 ))
                 group = doc["concurrency"]["group"]
                 self.assertNotIn("github.run_id)", group.split(NIGHTLY_SUFFIX)[0], (
-                    f"{name}: a per-run-id fallback gives every main push its own group, so "
-                    "superseded suites all run; the non-PR fallback must be github.ref"
+                    f"{name}: the non-nightly fallback must stay ref-keyed, not per-run-id"
                 ))
 
     def test_scheduled_or_dispatched_workflows_guard_the_push_collapse(self):
@@ -179,6 +242,84 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                     "same group evicts the newest pending push run and leaves a cancelled push check"
                 ))
                 self.assertIn("|| format('run-{0}', github.run_id)", group, f"{name}: non-push events must keep per-run groups")
+
+    def test_backend_merge_groups_are_keyed_by_head_and_never_cancel_pushes(self):
+        doc = load_workflow("backend-unit-tests.yml")
+        concurrency = doc["concurrency"]
+        self.assertIn(
+            "github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)",
+            concurrency["group"],
+        )
+        self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
+        self.assertIn("github.event_name == 'push' && github.ref", concurrency["group"])
+
+    def test_backend_go_publisher_keeps_main_pushes_without_running_checks(self):
+        workflow = load_workflow("backend-go-checks.yml")
+        triggers = workflow["on"]
+        self.assertEqual(
+            {
+                "branches": ["main"],
+                "paths": triggers["pull_request"]["paths"],
+            },
+            triggers["push"],
+        )
+
+        jobs = workflow["jobs"]
+        self.assertIn("github.event_name == 'push'", jobs["port-tasks"]["if"])
+        self.assertIn("github.event_name == 'pull_request'", jobs["port-task-tests"]["if"])
+        self.assertNotIn("github.event_name == 'push'", jobs["port-task-tests"]["if"])
+        self.assertEqual(
+            "${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}",
+            jobs["port-tasks"]["outputs"]["go_changed"],
+        )
+        self.assertIn(
+            "github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true'",
+            jobs["check"]["if"],
+        )
+
+    def test_main_push_ranges_keep_distinct_workflow_runs(self):
+        for name, (expected_group, expected_cancel) in PUSH_RANGE_WORKFLOW_GROUPS.items():
+            with self.subTest(workflow=name):
+                concurrency = load_workflow(name)["concurrency"]
+                self.assertEqual(expected_group, concurrency["group"])
+                actual_cancel = concurrency["cancel-in-progress"]
+                if not (isinstance(expected_cancel, str) and expected_cancel.startswith("${{")):
+                    actual_cancel = str(actual_cancel).lower()
+                self.assertEqual(expected_cancel, actual_cancel)
+
+    def test_repo_checks_runs_only_the_per_commit_manifest_for_main_pushes(self):
+        workflow = load_workflow("repo-checks.yml")
+        push = workflow["on"]["push"]
+        self.assertEqual({"branches": ["main"]}, push)
+        self.assertNotIn("paths", push, "every main push range must reach the PR-body manifest")
+
+        jobs = workflow["jobs"]
+        self.assertEqual("github.event_name == 'push'", jobs["main-push-manifest"]["if"])
+        self.assertIn("github.event_name != 'push'", jobs["hygiene"]["if"])
+        self.assertIn("github.event_name != 'push'", jobs["formatting"]["if"])
+        self.assertEqual("read", workflow["permissions"]["pull-requests"])
+
+        run_step = next(
+            step for step in jobs["main-push-manifest"]["steps"]
+            if step.get("name") == "Run main-push deterministic check manifest"
+        )
+        self.assertEqual("${{ github.token }}", run_step["env"]["GITHUB_TOKEN"])
+        self.assertEqual("${{ github.repository }}", run_step["env"]["GITHUB_REPOSITORY"])
+        self.assertIn("--base \"$DIFF_BASE\"", run_step["run"])
+        self.assertIn("--head \"$GITHUB_SHA\"", run_step["run"])
+        self.assertIn("--pr-body-per-commit", run_step["run"])
+        self.assertNotIn("--skip-pr-body-checks", run_step["run"])
+
+    def test_backend_hermetic_keeps_pr_and_non_push_runs_isolated(self):
+        workflow = load_workflow("backend-hermetic-e2e.yml")
+        group = workflow["concurrency"]["group"]
+        expected = (
+            "backend-hermetic-e2e-${{ github.event_name == 'pull_request' && "
+            "format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-"
+            + NIGHTLY_SUFFIX
+        )
+        self.assertEqual(expected, group)
+        self.assertEqual(PR_CANCEL, workflow["concurrency"]["cancel-in-progress"])
 
     def test_path_filtered_workflows_mirror_their_internal_filters(self):
         for name, minimum in PUSH_PATH_MIRRORS.items():
@@ -205,6 +346,19 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 ))
                 self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
 
+    def test_mobile_release_evidence_uses_merge_group_without_main_push(self):
+        doc = load_workflow("mobile-app-checks.yml")
+        on = doc.get("on") or {}
+        self.assertNotIn("push", on)
+        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(on))
+        self.assertNotIn("pull_request", on)
+        self.assertEqual(
+            "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
+            doc["jobs"]["mobile-release-eligibility"]["if"],
+        )
+        self.assertIn("merge_group", doc["jobs"]["dart-tests-kiritimati"]["if"])
+        self.assertIn("merge_group", doc["jobs"]["dart-tests-pago-pago"]["if"])
+
     def test_load_bearing_workflows_keep_their_concurrency(self):
         for name, (group, cancel) in UNTOUCHED_CONCURRENCY.items():
             with self.subTest(workflow=name):
@@ -215,6 +369,13 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 self.assertIsInstance(concurrency, dict, f"{name}: workflow-level concurrency required")
                 self.assertIn(group, concurrency.get("group", ""), f"{name}: concurrency group changed")
                 self.assertEqual(cancel, str(concurrency.get("cancel-in-progress")).lower(), f"{name}: cancel-in-progress changed")
+
+    def test_trimmed_workflows_keep_their_non_push_triggers(self):
+        for name, expected_triggers in TRIMMED_MAIN_PUSH_WORKFLOWS.items():
+            with self.subTest(workflow=name):
+                on = load_workflow(name).get("on") or {}
+                self.assertNotIn("push", on, f"{name}: main-push trigger still runs")
+                self.assertEqual(expected_triggers, set(on), f"{name}: non-push triggers changed")
 
 
 if __name__ == "__main__":

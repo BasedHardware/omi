@@ -29,6 +29,7 @@ yarn.lock
 .coordination/
 
 # General
+/.agent-brief/
 /.pr-body.md
 .idea/
 .next/
@@ -129,6 +130,8 @@ hs_err_pid*
 
 # Servers
 src/recordings
+# Firmware devkit client.py runtime captures
+omi/firmware/scripts/devkit/recordings/
 
 # Apps
 /app/lib/firebase_options.dart
@@ -263,6 +266,8 @@ builds-snapshot.md
 
 .hermes/
 backend/.venv
+# The batch-model runtime (prod-parity batch worker, OMI_LOCAL_STT=parakeet): ~2 GB, never committed.
+backend/.venv-eval
 backend/.harness/
 
 # Rust / Cargo
@@ -305,3 +310,9 @@ pnpm-workspace.yaml
 
 .github/firestore-workflow
 .github/firestore-source
+
+# Track this admission change's UI proof even with shared agent-artifact excludes.
+!.agent-artifacts/
+.agent-artifacts/*
+!.agent-artifacts/ui-evidence/
+.agent-artifacts/ui-evidence/*

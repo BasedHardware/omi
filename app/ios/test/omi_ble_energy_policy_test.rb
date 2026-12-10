@@ -8,6 +8,203 @@ class OmiBleEnergyPolicyTest < Minitest::Test
   IOS_ROOT = File.expand_path('..', __dir__)
   POLICY_SOURCE = File.join(IOS_ROOT, 'Runner', 'Ble', 'OmiBleEnergyPolicy.swift')
 
+  def test_audio_batch_deadline_size_and_link_retirement
+    Dir.mktmpdir('omi-ble-audio-batches') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'audio-batch-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+
+        final class Link {}
+        typealias Batches = OmiBleAudioBatches<Link>
+        var timers: [() -> Void] = []
+        var cancellations = 0
+        var deliveries: [[UInt8]] = []
+        let batches = Batches(schedule: { delay, task in
+            precondition(delay == 0.2)
+            timers.append(task)
+            return { cancellations += 1 }
+        }, send: { _, _, frames in
+            deliveries.append(frames.map { $0.first! })
+        })
+        let stream = Batches.Stream(service: "service", characteristic: "audio")
+        let original = Link()
+        batches.begin("device", link: original)
+        for i in 0..<12 {
+            batches.append("device", link: original, stream: stream, value: Data([UInt8(i)]))
+        }
+        precondition(deliveries == [(0..<12).map(UInt8.init)])
+        precondition(cancellations == 1)
+
+        batches.append("device", link: original, stream: stream, value: Data([12]))
+        timers[0]() // A cancelled task cannot flush the next batch on the same link.
+        precondition(deliveries.count == 1)
+        timers[1]()
+        precondition(deliveries.last == [12])
+
+        batches.append("device", link: original, stream: stream, value: Data([13]))
+        batches.flush("device", stream: stream)
+        precondition(deliveries.last == [13])
+        batches.append("device", link: original, stream: stream, value: Data([14]))
+        batches.end("device")
+        precondition(deliveries.last == [14])
+
+        let replacement = Link()
+        batches.begin("device", link: replacement)
+        batches.append("device", link: replacement, stream: stream, value: Data([15]))
+        batches.append("device", link: original, stream: stream, value: Data([99]))
+        timers[3]()
+        precondition(deliveries.count == 4)
+        batches.flushAll()
+        precondition(deliveries.last == [15])
+        precondition(cancellations == 5)
+
+        precondition(OmiBleRssiDiagnostics.trend(samples: [], nowMs: 25_000) == "gap")
+        precondition(OmiBleRssiDiagnostics.trend(samples: [(24_000, -70)], nowMs: 25_000) == "unknown")
+        precondition(OmiBleRssiDiagnostics.trend(samples: [(1, -70)], nowMs: 25_000) == "gap")
+        precondition(OmiBleRssiDiagnostics.ageMs(samples: [], nowMs: 25_000) == -1)
+      SWIFT
+
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
+  def test_background_batch_cap_deadline_resume_and_control_flush
+    Dir.mktmpdir('omi-ble-background-audio-batches') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'audio-batch-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+
+        final class Link {}
+        typealias Batches = OmiBleAudioBatches<Link>
+        var timers: [(delay: TimeInterval, fire: () -> Void)] = []
+        var events: [(uuid: String, frames: [UInt8])] = []
+        let batches = Batches(schedule: { delay, task in
+            timers.append((delay, task))
+            return {}
+        }, send: { uuid, _, frames in
+            events.append((uuid, frames.map { $0.first! }))
+        })
+        let suite = "omi-ble-background-window-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stream = Batches.Stream(service: "service", characteristic: "audio")
+        let secondStream = Batches.Stream(service: "service", characteristic: "other-audio")
+        let link = Link()
+        let otherLink = Link()
+        batches.begin("device", link: link)
+        batches.begin("other", link: otherLink)
+
+        batches.setBackground(OmiBleEnergyPolicy.audioBackgroundWindowEnabled(in: defaults))
+        for i in 0..<63 {
+            batches.append("device", link: link, stream: stream, value: Data([UInt8(i)]))
+        }
+        precondition(timers.count == 1 && timers[0].delay == 1.0 && events.isEmpty)
+        batches.append("device", link: link, stream: stream, value: Data([63]))
+        precondition(events.last?.frames == (0..<64).map(UInt8.init))
+
+        batches.append("device", link: link, stream: stream, value: Data([64]))
+        timers[0].fire() // Cancelled cap timer cannot deliver the next batch.
+        precondition(events.count == 1)
+        timers[1].fire()
+        precondition(events.last?.frames == [64])
+
+        batches.append("device", link: link, stream: stream, value: Data([65]))
+        batches.append("device", link: link, stream: secondStream, value: Data([66]))
+        batches.append("other", link: otherLink, stream: stream, value: Data([67]))
+        batches.flush("device") // Immediately before delivering a control notification.
+        events.append(("control", []))
+        precondition(events.count == 5 && events.last?.uuid == "control")
+        precondition(events[2..<4].allSatisfy { $0.uuid == "device" })
+        precondition(Set(events[2..<4].flatMap { $0.frames }) == [65, 66])
+
+        batches.setBackground(false)
+        precondition(events.count == 6 && events.last?.uuid == "other" && events.last?.frames == [67])
+        batches.append("other", link: otherLink, stream: stream, value: Data([68]))
+        precondition(timers.last?.delay == 0.2)
+        timers[4].fire() // Foreground transition invalidated the background deadline.
+        precondition(events.count == 6)
+        timers.last?.fire()
+        precondition(events.last?.frames == [68])
+
+        defaults.set(false, forKey: "bleAudioBackgroundWindowEnabled")
+        batches.setBackground(OmiBleEnergyPolicy.audioBackgroundWindowEnabled(in: defaults))
+        for i in 0..<12 {
+            batches.append("device", link: link, stream: stream, value: Data([UInt8(i)]))
+        }
+        precondition(timers.last?.delay == 0.2 && events.last?.frames == (0..<12).map(UInt8.init))
+      SWIFT
+
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
+  def test_packet_days_update_the_legacy_records_in_place
+    Dir.mktmpdir('omi-ble-packet-days') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'packet-days-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+
+        final class Recorder {
+            var days: [String: [[String: Any]]] = [:]
+            var loads = 0
+            var metadataReads = 0
+
+            func load() -> [[String: Any]] {
+                loads += 1
+                return (1...8).map { ["ts": Int64($0), "received": Int64(3), "expected": Int64(5), "firmware": "old"] }
+            }
+
+            func record(day: Int64, expected: Int64, now: Int64) {
+                OmiBleEnergyPolicy.recordPacketDay(&days["a", default: load()], day: day, expected: expected, now: now) {
+                    metadataReads += 1
+                    return ["firmware": "new", "identity_epoch": Int64(2), "app_build": "test"]
+                }
+            }
+        }
+
+        let recorder = Recorder()
+        recorder.record(day: 8, expected: 2, now: 10)
+        recorder.record(day: 8, expected: 1, now: 11)
+        let previous = recorder.days["a"]!.last!
+        precondition(previous["received"] as? Int64 == 5 && previous["expected"] as? Int64 == 8)
+        precondition(previous["last_at"] as? Int64 == 11 && previous["firmware"] as? String == "old")
+        recorder.record(day: 9, expected: 4, now: 12)
+        let days = recorder.days["a"]!
+        precondition(recorder.loads == 1 && recorder.metadataReads == 1)
+        precondition(days.count == 8 && days.first?["ts"] as? Int64 == 2)
+        let current = days.last!
+        precondition(current["ts"] as? Int64 == 9 && current["last_at"] as? Int64 == 12)
+        precondition(current["received"] as? Int64 == 1 && current["expected"] as? Int64 == 4)
+        precondition(current["firmware"] as? String == "new" && current["identity_epoch"] as? Int64 == 2)
+        precondition(current["app_build"] as? String == "test")
+      SWIFT
+
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
+  def test_manager_switches_windows_and_flushes_before_forwarding_control
+    manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
+    assert_match(/bleAudioBatchingEnabled = UserDefaults.*?"bleAudioBatchingEnabled"/, manager)
+    assert_match(/bleAudioBackgroundWindowEnabled = OmiBleEnergyPolicy\.audioBackgroundWindowEnabled\(\)/, manager)
+    assert_match(/func markBackgroundTelemetryStart\(\) \{\s+audioBatches\.setBackground\(bleAudioBackgroundWindowEnabled\)/, manager)
+    assert_match(/func markBackgroundTelemetryEnd\(\) \{\s+audioBatches\.setBackground\(false\)/, manager)
+    assert_match(/let isAudio = route\.isAudio \|\| \(charUuid == Self\.plaudNotify && data\.first == 2\)/, manager)
+    assert_match(/if !isAudio \{ audioBatches\.flush\(uuid\) \}\s+let typedData = [^\n]+\s+flutterApi\.onCharacteristicValueUpdated/, manager)
+  end
+
   def test_recovery_backfills_retained_history_after_retry_storms
     Dir.mktmpdir('omi-ble-recovery-history') do |directory|
       harness = File.join(directory, 'main.swift')
@@ -25,7 +222,7 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                 events.append(["timestamp": timestamp, "eventType": type, "timeToReconnectMs": Int64(0)])
                 events = diagnostics.retainedHistory(
                     events, nowMs: timestamp, retentionMs: retentionMs, limit: 500,
-                    timestampOf: { $0["timestamp"] as? Int64 ?? 0 }
+                    timestampOf: OmiBleReconnectDiagnostics.eventTimestamp
                 )
             }
 
@@ -35,7 +232,9 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                 let stored = try! PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as! [[String: Any]]
                 return diagnostics.backfilledHistory(
                     stored, nowMs: timestamp, hadConnection: hadConnection,
-                    timestampOf: { $0["timestamp"] as? Int64 ?? 0 },
+                    timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
+                    resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
+                    onLookupMiss: { _ in },
                     withDuration: { event, duration in
                         var updated = event
                         updated["timeToReconnectMs"] = duration
@@ -156,7 +355,9 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                 let open: [[String: Any]] = [["timestamp": Int64(1_000), "timeToReconnectMs": Int64(0)]]
                 let backfilled = diagnostics.backfilledHistory(
                     open, nowMs: 2_000, hadConnection: true,
-                    timestampOf: OmiBleReconnectDiagnostics.retentionTimestamp,
+                    timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
+                    resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
+                    onLookupMiss: { _ in },
                     withDuration: { event, duration in
                         var updated = event
                         updated["timeToReconnectMs"] = duration
@@ -164,6 +365,47 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                     }
                 )
                 precondition(backfilled?[0]["timeToReconnectMs"] as? Int64 == 1_000)
+
+                // Resolved reconnect matching must also key off the start timestamp,
+                // not lostAudioResolvedAt.
+                diagnostics.recordEvent(timestampMs: 1_000, eventType: "disconnect", isManual: false)
+                let resolvedHistory: [[String: Any]] = [["timestamp": Int64(1_000), "lostAudioResolvedAt": Int64(1_500), "timeToReconnectMs": Int64(0)]]
+                let backfilledResolved = diagnostics.backfilledHistory(
+                    resolvedHistory, nowMs: 2_000, hadConnection: true,
+                    timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
+                    resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
+                    onLookupMiss: { _ in },
+                    withDuration: { event, duration in
+                        var updated = event
+                        updated["timeToReconnectMs"] = duration
+                        return updated
+                    }
+                )
+                guard let resolvedUpdated = backfilledResolved, !resolvedUpdated.isEmpty else {
+                    fatalError("Resolved outage row was not found because lookup used retentionTimestamp")
+                }
+                precondition(resolvedUpdated[0]["timeToReconnectMs"] as? Int64 == 500)
+
+                var misses: [Int64] = []
+                func recover(_ history: [[String: Any]]) -> [[String: Any]]? {
+                    diagnostics.recordEvent(timestampMs: 1_000, eventType: "disconnect", isManual: false)
+                    return diagnostics.backfilledHistory(
+                        history, nowMs: 1_000, hadConnection: true,
+                        timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
+                        resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
+                        onLookupMiss: { misses.append($0) },
+                        withDuration: { event, duration in
+                            var updated = event
+                            updated["timeToReconnectMs"] = duration
+                            return updated
+                        }
+                    )
+                }
+                let immediate = recover([["timestamp": Int64(1_000)]])
+                precondition(immediate?[0]["timeToReconnectMs"] as? Int64 == 0)
+                precondition(misses.isEmpty)
+                precondition(recover([["timestamp": Int64(999)]]) == nil)
+                precondition(misses == [1_000])
             }
         }
       SWIFT
@@ -340,6 +582,32 @@ class OmiBleEnergyPolicyTest < Minitest::Test
                     precondition(partial["last_off_charger_mv"] == nil)
                 }
                 precondition((try? PropertyListSerialization.data(fromPropertyList: [parsed], format: .binary, options: 0)) != nil)
+                let connectionKeys = ["conn_interval", "conn_latency", "conn_timeout", "tx_phy", "rx_phy"]
+                for length in [25, 30, 31, 32, 33, 34, 35, 36, 37] {
+                    var incomplete = diagnostic
+                    incomplete.append(Data(repeating: 0xff, count: length - 25))
+                    let p = OmiBleFirmwareDiagnostics.parse(incomplete, timestampMs: 1)!
+                    for key in connectionKeys { precondition(p[key] == nil) }
+                }
+                var connection = diagnostic
+                connection.append(contentsOf: [255, 255, 255, 255, 255, 0x34, 0x12, 0x78, 0x56, 0x58, 2, 2, 4])
+                let conn = OmiBleFirmwareDiagnostics.parse(connection, timestampMs: 123)!
+                for (key, value) in zip(connectionKeys, [0x1234, 0x5678, 600, 2, 4]) {
+                    precondition(conn[key] as? NSNumber == NSNumber(value: value))
+                }
+                for (key, value) in parsed { precondition((value as AnyObject).isEqual(conn[key])) }
+                for key in ["last_off_charger_mv", "charge_pin_edges", "soc_frozen"] { precondition(conn[key] == nil) }
+                precondition((try? PropertyListSerialization.data(fromPropertyList: [conn], format: .binary, options: 0)) != nil)
+                connection.append(contentsOf: [99, 98])
+                precondition(NSDictionary(dictionary: conn).isEqual(to: OmiBleFirmwareDiagnostics.parse(connection, timestampMs: 123)!))
+                for offset in 30...37 { connection[offset] = 0xff }
+                let noConnection = OmiBleFirmwareDiagnostics.parse(connection, timestampMs: 123)!
+                for key in connectionKeys { precondition(noConnection[key] == nil) }
+                // Zero latency and 1M PHY are real values, not unavailable.
+                for offset in 30...37 { connection[offset] = 0 }
+                connection[36] = 1; connection[37] = 1
+                let zero = OmiBleFirmwareDiagnostics.parse(connection, timestampMs: 123)!
+                precondition(zero["conn_latency"] as? NSNumber == 0 && zero["tx_phy"] as? NSNumber == 1)
                 var unknown = Data(repeating: 0xff, count: 25)
                 unknown[0] = 1
                 let unknownParsed = OmiBleFirmwareDiagnostics.parse(unknown, timestampMs: 456)!
@@ -371,6 +639,154 @@ class OmiBleEnergyPolicyTest < Minitest::Test
 
       stdout, stderr, run_status = Open3.capture3(binary)
       assert run_status.success?, "policy assertions failed:\n#{stdout}\n#{stderr}"
+    end
+  end
+end
+
+
+# Ring-read metadata shares this gate and its existing path trigger.
+class RingReadDiagnosticsTest < Minitest::Test
+  def test_disconnect_snapshot_and_plist_round_trip
+    Dir.mktmpdir('ring-read-diagnostics') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+        @main struct Test {
+            static func main() throws {
+                let state = OmiRingReadDiagnostics()
+                let characteristic = OmiRingReadDiagnostics.characteristic
+                let read = Data([0x11] + Array(repeating: 0, count: 8))
+                let begin = Data([0x05] + Array(repeating: 0, count: 12))
+                let done = Data([0x04] + Array(repeating: 0, count: 9))
+                precondition(state.disconnected("restored", now: 0).isEmpty)
+                state.connected("a")
+                state.requested("a", characteristic: characteristic, data: read)
+                precondition(state.disconnected("a", now: 2)["ring_read_active"] as? Bool == false)
+                state.connected("a")
+                state.requested("a", characteristic: characteristic, data: Data([0x11] + Array(repeating: 0, count: 5)))
+                state.received("a", characteristic: characteristic, data: Data([0x05] + Array(repeating: 0, count: 82)), now: 1)
+                state.received("a", characteristic: characteristic, data: begin, now: 1)
+                precondition(state.disconnected("a", now: 2)["ring_read_active"] as? Bool == false)
+                state.connected("a")
+                state.received("a", characteristic: "other", data: begin, now: 1)
+                state.received("a", characteristic: characteristic, data: Data([0x05]), now: 1)
+                precondition(state.disconnected("a", now: 2)["ring_read_active"] as? Bool == false)
+                state.connected("a")
+                state.requested("a", characteristic: characteristic, data: read)
+                state.rejected("a", characteristic: characteristic, data: read)
+                state.received("a", characteristic: characteristic, data: begin, now: 1)
+                precondition(state.disconnected("a", now: 2)["ring_read_active"] as? Bool == false)
+                state.connected("a")
+                state.requested("a", characteristic: characteristic, data: read)
+                var mismatch = begin
+                mismatch[8] = 1
+                state.received("a", characteristic: characteristic, data: mismatch, now: 1)
+                precondition(state.disconnected("a", now: 2)["ring_read_active"] as? Bool == false)
+                state.connected("a")
+                state.connected("b")
+                state.requested("a", characteristic: characteristic, data: read)
+                state.received("a", characteristic: characteristic, data: begin, now: 1)
+                state.received("a", characteristic: characteristic, data: Data([0x04]), now: 2)
+                let snapshot = state.disconnected("a", now: 5.5)
+                precondition(snapshot["ring_read_active"] as? Bool == true)
+                precondition(snapshot["ring_read_age_ms"] as? Int64 == 4500)
+                precondition(state.disconnected("b", now: 5.5)["ring_read_active"] as? Bool == false)
+                precondition(state.disconnected("a", now: 6).isEmpty)
+                state.connected("a")
+                precondition(state.disconnected("a", now: 7)["ring_read_active"] as? Bool == false)
+                for status in [UInt8(0), 1, 2, 6] {
+                    state.requested("a", characteristic: characteristic, data: read)
+                    state.received("a", characteristic: characteristic, data: begin, now: 8)
+                    var terminal = done
+                    terminal[1] = status
+                    state.received("a", characteristic: characteristic, data: terminal, now: 9)
+                    let stopped = state.disconnected("a", now: 10)
+                    precondition(stopped["ring_read_active"] as? Bool == false)
+                    precondition(stopped["ring_read_age_ms"] == nil)
+                }
+                state.requested("a", characteristic: characteristic, data: read)
+                state.received("a", characteristic: characteristic, data: begin, now: 1)
+                state.requested("a", characteristic: characteristic, data: read)
+                state.received("a", characteristic: characteristic, data: begin, now: 3)
+                precondition(state.disconnected("a", now: 5)["ring_read_age_ms"] as? Int64 == 2000)
+                precondition(OmiRingReadDiagnostics().disconnected("a", now: 5).isEmpty)
+                let bytes = try PropertyListSerialization.data(fromPropertyList: snapshot, format: .binary, options: 0)
+                let stored = try PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as! [String: Any]
+                precondition(stored["ring_read_active"] as? Bool == true)
+                precondition(stored["ring_read_age_ms"] as? Int64 == 4500)
+            }
+        }
+      SWIFT
+      source = File.expand_path('../Runner/Ble/OmiBleEnergyPolicy.swift', __dir__)
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', source, harness, '-o', binary)
+      assert compile.success?, "#{stdout}\n#{stderr}"
+      stdout, stderr, run = Open3.capture3(binary)
+      assert run.success?, "#{stdout}\n#{stderr}"
+    end
+  end
+end
+
+class RingReadRecoveryWindowTest < Minitest::Test
+  def test_production_notification_guards_observe_ring_during_capture_cancel
+    manager = File.read(File.expand_path('../Runner/Ble/OmiBleManager.swift', __dir__))
+    start = manager.index('        // Handle notification')
+    finish = manager.index('        let wasTransferring', start)
+    guards = manager[start...finish].gsub('OmiRingReadDiagnostics.now()', 'testNow')
+    Dir.mktmpdir('ring-recovery-window') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+        enum State { case connected, disconnected }
+        final class Peripheral { var state = State.connected }
+        struct Characteristic { let value: Data? }
+        struct Recovery { let disconnected: Bool }
+        @main struct Test {
+            static func main() {
+                let uuid = "a"
+                let charUuid = OmiRingReadDiagnostics.characteristic
+                let peripheral = Peripheral()
+                var peripherals = [uuid: peripheral]
+                let captureReconnects = [uuid: Recovery(disconnected: false)]
+                let ringReadDiagnostics = OmiRingReadDiagnostics()
+                var testNow = 1.0
+                let read = Data([0x11] + Array(repeating: 0, count: 8))
+                let begin = Data([0x05] + Array(repeating: 0, count: 12))
+                let done = Data([0x04] + Array(repeating: 0, count: 9))
+                func deliver(_ data: Data, error: Error? = nil) {
+                    let characteristic = Characteristic(value: data)
+        #{guards}
+                }
+                ringReadDiagnostics.connected(uuid)
+                ringReadDiagnostics.requested(uuid, characteristic: charUuid, data: read)
+                deliver(begin)
+                let active = ringReadDiagnostics.disconnected(uuid, now: 5.5)
+                precondition(active["ring_read_active"] as? Bool == true)
+                precondition(active["ring_read_age_ms"] as? Int64 == 4500)
+                ringReadDiagnostics.connected(uuid)
+                ringReadDiagnostics.requested(uuid, characteristic: charUuid, data: read)
+                deliver(begin)
+                testNow = 2
+                deliver(done)
+                precondition(ringReadDiagnostics.disconnected(uuid, now: 3)["ring_read_active"] as? Bool == false)
+                ringReadDiagnostics.connected(uuid)
+                ringReadDiagnostics.requested(uuid, characteristic: charUuid, data: read)
+                deliver(begin, error: NSError(domain: "test", code: 1))
+                precondition(ringReadDiagnostics.disconnected(uuid, now: 3)["ring_read_active"] as? Bool == false)
+                ringReadDiagnostics.connected(uuid)
+                ringReadDiagnostics.requested(uuid, characteristic: charUuid, data: read)
+                peripherals[uuid] = Peripheral()
+                deliver(begin)
+                precondition(ringReadDiagnostics.disconnected(uuid, now: 3)["ring_read_active"] as? Bool == false)
+            }
+        }
+      SWIFT
+      source = File.expand_path('../Runner/Ble/OmiBleEnergyPolicy.swift', __dir__)
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', source, harness, '-o', binary)
+      assert compile.success?, "#{stdout}\n#{stderr}"
+      stdout, stderr, run = Open3.capture3(binary)
+      assert run.success?, "#{stdout}\n#{stderr}"
     end
   end
 end

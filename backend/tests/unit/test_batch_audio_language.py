@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.policy import BatchUnitPolicy
-
+from utils.batch_pipeline import intake_support
 from utils.stt import batch_language as lid
 from utils.stt import pre_recorded as stt
 
@@ -429,7 +429,6 @@ def test_language_gate_and_vendor_guard_metrics_survive_the_sync_export_allowlis
     for counter in (
         language_gate.SELF_REQUESTS,
         language_gate.SHADOW,
-        language_gate.ENFORCED,
         language_gate.CONFIDENT_SKIPS,
         vendor_guard.VENDOR_AUDIO_SECONDS,
     ):
@@ -455,10 +454,11 @@ async def test_cpu_intake_freezes_detection_proof_with_inheritance_disabled(monk
     captured = []
 
     def authorize(store, seed, snapshots):
-        snapshots['user'] = {'language': 'en', 'transcription_preferences': {'single_language_mode': False}}
+        if snapshots is not None:
+            snapshots['user'] = {'language': 'en', 'transcription_preferences': {'single_language_mode': False}}
         return ProtectionContext('standard', 0)
 
-    def stage(work, body):
+    def stage(work, body, *, record_origin):
         captured.append(read_context(body))
         raise RuntimeError('stop after synthetic staging')
 
@@ -468,7 +468,7 @@ async def test_cpu_intake_freezes_detection_proof_with_inheritance_disabled(monk
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     response = await intake.accept_upload(
         uid='synthetic-owner',
@@ -493,7 +493,7 @@ async def test_cpu_intake_freezes_detection_proof_with_inheritance_disabled(monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('sample_value', [1, 2])
-async def test_self_lid_intake_context_roundtrips_through_real_batch_worker(monkeypatch, sample_value):
+async def test_self_lid_outage_fallback_context_roundtrips_through_real_batch_worker(monkeypatch, sample_value):
     from types import SimpleNamespace
     from utils.batch_pipeline import intake
     from utils.batch_pipeline.audio import audio_unit, read_context
@@ -503,23 +503,28 @@ async def test_self_lid_intake_context_roundtrips_through_real_batch_worker(monk
     from tests.unit.test_batch_pipeline_scheduler import MemoryStore
     from utils.batch_pipeline.contracts import ValidationFailureWork
 
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    cohort = Mock(wraps=language_gate.enforced_for)
-    monkeypatch.setattr(language_gate, 'enforced_for', cohort)
     monkeypatch.setattr(
         language_gate,
         'self_detect',
         lambda _probe, *, surface: language_gate.SelfVerdict('en', 0.99, 0.99, 6.0),
     )
-    monkeypatch.setattr(lid, 'detect', lambda *args, **kwargs: pytest.fail('valid self-LID must skip vendor LID'))
+
+    def vendor_outage(*args, outcome_sink, **kwargs):
+        outcome_sink.append('timeout')
+        return lid.LanguageDecision('und', 0.0, 'unavailable')
+
+    vendor = Mock(side_effect=vendor_outage)
+    # The vendor probe is down, so the shadow self verdict is the outage fallback.
+    monkeypatch.setattr(lid, 'detect', vendor)
     monkeypatch.setattr(batch_providers, 'write_event', Mock())
     staged = []
 
     def authorize(store, seed, snapshots):
-        snapshots['user'] = {'language': 'multi', 'transcription_preferences': {'single_language_mode': False}}
+        if snapshots is not None:
+            snapshots['user'] = {'language': 'multi', 'transcription_preferences': {'single_language_mode': False}}
         return ProtectionContext('standard', 0)
 
-    def stage(work, body):
+    def stage(work, body, *, record_origin):
         staged.append((work, body))
         raise RuntimeError('stop after synthetic staging')
 
@@ -529,7 +534,7 @@ async def test_self_lid_intake_context_roundtrips_through_real_batch_worker(monk
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     response = await intake.accept_upload(
         uid='synthetic-owner',
@@ -546,8 +551,7 @@ async def test_self_lid_intake_context_roundtrips_through_real_batch_worker(monk
         policy=BatchUnitPolicy(batch_enabled=True, live_record_enabled=False),
     )
     assert response.status_code == 503 and len(staged) == 1
-    assert cohort.call_count == 1
-    assert cohort.call_args.args[0] == 'synthetic-owner'
+    assert vendor.call_count == 1
     work, body = staged[0]
     context = read_context(body)
     assert context['stt_language'] == 'en'
@@ -597,10 +601,14 @@ async def test_legacy_off_keeps_language_probe_and_never_parakeet_for_unsupporte
         return routes[-1]
 
     def authorize(store, seed, snapshots):
-        snapshots['user'] = {'language': user_language, 'transcription_preferences': {'single_language_mode': single}}
+        if snapshots is not None:
+            snapshots['user'] = {
+                'language': user_language,
+                'transcription_preferences': {'single_language_mode': single},
+            }
         return ProtectionContext('standard', 0)
 
-    def stage(work, body):
+    def stage(work, body, *, record_origin):
         captured.append(read_context(body))
         raise RuntimeError('stop after synthetic staging')
 
@@ -612,7 +620,7 @@ async def test_legacy_off_keeps_language_probe_and_never_parakeet_for_unsupporte
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     response = await intake.accept_upload(
         uid='synthetic-owner',
@@ -700,32 +708,8 @@ def test_self_lid_evidence_without_a_recorded_probe_length_is_not_proof(probe_se
     assert stt_language(context) is None
 
 
-def test_batch_intake_enforces_the_self_gate_on_its_uid_cohort(monkeypatch):
-    client = detector(monkeypatch)
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    monkeypatch.delenv('HOSTED_PARAKEET_API_URL', raising=False)
-    monkeypatch.setattr(
-        lid.language_gate,
-        'self_detect',
-        Mock(return_value=lid.language_gate.SelfVerdict('en', 0.99, 0.99, 8.0)),
-    )
-    decision = lid.resolve_language('multi', wav(8), surface='batch', cohort_key='synthetic-owner')
-    assert decision.evidence == 'self_lid' and decision.parakeet_safe
-    client.post.assert_not_called()
-
-
-def test_batch_enforced_gate_failure_falls_back_to_the_vendor_probe(monkeypatch):
-    client = detector(monkeypatch, 'en', 0.99)
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
-    monkeypatch.setattr(lid.language_gate, 'self_detect', Mock(return_value=None))
-    decision = lid.resolve_language('multi', wav(), surface='batch', cohort_key='synthetic-owner')
-    assert decision.evidence == 'audio_lid' and decision.parakeet_safe
-    client.post.assert_called_once()
-
-
 def test_shadow_authorization_denial_blocks_both_self_and_vendor_probes(monkeypatch):
     client = detector(monkeypatch)
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     model = Mock(return_value=None)
     monkeypatch.setattr(lid.language_gate, 'self_detect', model)
     refused = Mock(return_value=False)
@@ -733,7 +717,6 @@ def test_shadow_authorization_denial_blocks_both_self_and_vendor_probes(monkeypa
         'multi',
         wav(),
         surface='batch',
-        cohort_key='synthetic-owner',
         before_self_probe=refused,
         before_probe=refused,
     )
@@ -747,19 +730,20 @@ def test_shadow_rechecks_authorization_between_model_and_vendor(monkeypatch):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     client = detector(monkeypatch)
-    monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GATE_PERCENT', '100')
     model = Mock(return_value=None)
     monkeypatch.setattr(lid.language_gate, 'self_detect', model)
-    check = Mock(side_effect=[True, BatchPrivacyBlocked('synthetic revocation')])
+    revoked = BatchPrivacyBlocked('synthetic revocation')
+    check = Mock(side_effect=[True, revoked, revoked])
     decision = lid.resolve_language(
         'multi',
         wav(),
         surface='batch',
-        cohort_key='synthetic-owner',
         before_self_probe=check,
         before_probe=check,
     )
     assert not decision.parakeet_safe
-    assert check.call_count == 2
+    # Self probe, vendor probe, then the vendor-outage fallback's own self-probe check:
+    # each one asks again, and the revocation stops both later probes.
+    assert check.call_count == 3
     model.assert_called_once()
     client.post.assert_not_called()

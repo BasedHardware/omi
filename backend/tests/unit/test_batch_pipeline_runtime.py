@@ -181,13 +181,103 @@ def test_health_and_readiness_are_distinct_and_shutdown_closes_admission():
         state.stopping = True
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(base + '/ready')
-        assert urllib.request.urlopen(base + '/metrics').status == 200
+        with urllib.request.urlopen(base + '/metrics') as response:
+            assert response.status == 200
+            assert b'omi_batch_result_protocol_refused_total' in response.read()
         state.ticked_at -= 61
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(base + '/health')
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_firestore_probe_is_served_by_every_child_before_parent_merge():
+    from prometheus_client.parser import text_string_to_metric_families
+    from database.firestore_document_probe import FIRESTORE_BILLED_READS, FIRESTORE_BILLED_READS_BY_CALLER
+
+    FIRESTORE_BILLED_READS.labels('other', 'query', 'unattributed').inc(7)
+    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export', 'other', 'other').inc(7)
+    pages = []
+    for index in range(2):
+        registry = CollectorRegistry()
+        server = runtime.health_server(runtime.RuntimeState(), registry, 0, '127.0.0.1')
+        try:
+            assert FIRESTORE_BILLED_READS in registry._collector_to_names
+            assert FIRESTORE_BILLED_READS_BY_CALLER in registry._collector_to_names
+            with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+                pages.append((index, response.read()))
+        finally:
+            server.shutdown()
+            server.server_close()
+    samples = [
+        sample
+        for family in text_string_to_metric_families(runtime.merge_metrics(pages).decode())
+        for sample in family.samples
+    ]
+    for name in ('omi_firestore_billed_reads_total', 'omi_firestore_billed_reads_by_caller_total'):
+        observed = [s for s in samples if s.name == name and s.labels['collection'] == 'other']
+        assert {s.labels['worker_process'] for s in observed} == {'0', '1'}
+        assert all(s.value >= 7 for s in observed)
+
+
+def test_enforced_write_audit_metrics_are_scraped_through_the_worker_pod():
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from database import batch_privacy_write_audit as audit
+
+    audit.AUDIT_BY_ROLE.labels('worker', 'disagree_beyond_window').inc()
+    audit.AUDIT.labels('lease', 'disagree_beyond_window').inc()
+    audit.INCOMPLETE.labels('lease', 'dropped').inc()
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = runtime.merge_metrics([(0, response.read())])
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = {
+        (sample.name, frozenset(sample.labels.items())): sample.value
+        for family in text_string_to_metric_families(page.decode())
+        for sample in family.samples
+    }
+    for name, labels in (
+        ('omi_batch_pipeline_privacy_tokenless_audit_total', {'role': 'worker', 'outcome': 'disagree_beyond_window'}),
+        (
+            'omi_batch_pipeline_privacy_tokenless_write_audit_total',
+            {'site': 'lease', 'outcome': 'disagree_beyond_window'},
+        ),
+        ('omi_batch_pipeline_privacy_tokenless_write_audit_incomplete_total', {'site': 'lease', 'outcome': 'dropped'}),
+    ):
+        assert samples[name, frozenset({**labels, 'worker_process': '0'}.items())] >= 1
+
+
+def test_packing_probe_origin_is_exposed_once_by_worker_and_default_registry():
+    from prometheus_client import generate_latest
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_ORIGIN
+
+    origin = 'job:batch_packing_counterfactual'
+    labels = {'origin': origin, 'collection': 'other', 'kind': 'query'}
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        FIRESTORE_BILLED_READS_BY_ORIGIN.labels(**labels).inc()
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            worker_metrics = response.read()
+        for exposition in (worker_metrics, generate_latest()):
+            samples = [
+                sample
+                for family in text_string_to_metric_families(exposition.decode())
+                for sample in family.samples
+                if sample.name == 'omi_firestore_billed_reads_by_origin_total' and sample.labels == labels
+            ]
+            assert len(samples) == 1
+            assert samples[0].value >= 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        FIRESTORE_BILLED_READS_BY_ORIGIN.remove(origin, 'other', 'query')
 
 
 def test_supervision_drains_after_stop_before_readiness_closes():
@@ -331,7 +421,8 @@ def test_startup_pins_precision_reuses_segmentation_and_owns_one_gpu(monkeypatch
     assert calls == startup_calls
 
 
-def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
+@pytest.mark.parametrize('missing_go_setting', [None, 'URL', 'AUDIENCE'])
+def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, caplog, missing_go_setting):
     captured = {}
     model_worker = SimpleNamespace()
     monkeypatch.setattr(runtime, 'load_worker', lambda artifacts: model_worker)
@@ -341,6 +432,11 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     monkeypatch.delenv('BATCH_PIPELINE_WORKER_PIPELINE_DEPTH', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_STAGE_PROFILING_ENABLED', raising=False)
     monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1' if missing_go_setting else '0')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://workerd.invalid')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', 'workerd-test')
+    if missing_go_setting:
+        monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_' + missing_go_setting, ' ')
 
     class Pump:
         def __init__(self, scheduler, worker, **kwargs):
@@ -352,10 +448,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
             assert captured['timings'] is model_worker.timings is captured['worker'].timings
             snapshot = captured['capacity']()
             assert snapshot.available_slots == 4 and snapshot.max_item_seconds == 3600
-            assert (
-                not snapshot.shared_with_live
-                and snapshot.limits(snapshot.observed_at, shared_live_enabled=False)[0] == 4
-            )
+            assert snapshot.limits(snapshot.observed_at)[0] == 4
             stop.set()
 
     monkeypatch.setattr(runtime, 'Pump', Pump)
@@ -364,6 +457,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     asyncio.run(runtime.run_process(object(), object(), registry, state))
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
+    assert ('Go batch compute disabled' in caplog.text) == bool(missing_go_setting)
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]
 
@@ -402,12 +496,12 @@ def test_worker_pipeline_depth_ships_on_and_one_restores_serial_pump(monkeypatch
     assert worker_pipeline_depth() == expected
 
 
-def test_process_refuses_shared_live_before_model_startup(monkeypatch):
+def test_process_refuses_retired_shared_live_pool_kind_before_model_startup(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'shared_live')
     monkeypatch.delenv('BATCH_PIPELINE_UNIT_SECONDS', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_PADDED_SECONDS', raising=False)
     monkeypatch.setattr(runtime, 'load_worker', lambda *a: pytest.fail('shared-live loaded local GPU models'))
-    with pytest.raises(ValueError, match='dedicated'):
+    with pytest.raises(ValueError, match='unknown GPU pool kind'):
         asyncio.run(runtime.run_process(object(), object(), CollectorRegistry(), runtime.RuntimeState()))
 
 
@@ -506,7 +600,9 @@ def test_a2_parity_collector_failure_keeps_the_worker_metrics(monkeypatch):
     monkeypatch.setattr(builtins, '__import__', refuse)
     from database.batch_pipeline_shadow_hook import shadow_parity_collectors
 
-    assert shadow_parity_collectors() == ()
+    from database.batch_pipeline_recovery_metrics import RECOVERY_COLLECTORS
+
+    assert shadow_parity_collectors() == RECOVERY_COLLECTORS
 
 
 @pytest.mark.parametrize('raw,expected', [(None, 1), ('2', 2), ('1', 1), ('3', 3), ('0', 1), ('4', 1), ('two', 1)])
@@ -656,7 +752,7 @@ def test_real_child_processes_receive_sigterm_and_a_crash_exit_code_survives(tmp
     assert time.monotonic() - started < 10  # The surviving sibling drained on SIGTERM, not its sleep.
 
 
-def test_pod_probes_need_every_child_and_metrics_carry_each_child_once():
+def test_pod_probes_need_every_child_and_metrics_carry_each_child_once(monkeypatch):
     from prometheus_client import Counter, Gauge
     from prometheus_client.parser import text_string_to_metric_families
 
@@ -664,6 +760,21 @@ def test_pod_probes_need_every_child_and_metrics_carry_each_child_once():
     for index in range(2):
         state, registry = runtime.RuntimeState(), CollectorRegistry()
         Counter('omi_batch_pipeline_synthetic_events', 'synthetic', registry=registry).inc(index + 1)
+        # Each real worker is a separate process with its own privacy counter.
+        negative = Counter(
+            'privacy_negative_lookup_total', 'synthetic', ['collection', 'mode', 'result'], registry=None
+        )
+        negative.labels('conversations', 'shadow', 'hit').inc(index + 1)
+        monkeypatch.setattr(runtime, 'NEGATIVE_LOOKUPS', negative)
+        errors = Counter('privacy_owner_shadow_error_total', 'synthetic', ['shape', 'error_class'], registry=None)
+        errors.labels('attempt', 'timeout').inc(index + 1)
+        monkeypatch.setattr(runtime, 'OWNER_SHADOW_ERRORS', errors)
+        kill = Gauge('privacy_ttl_cache_disabled', 'synthetic', registry=None)
+        kill.set(index)
+        monkeypatch.setattr(runtime, 'TTL_KILL', kill)
+        switch_reads = Counter('privacy_ttl_cache_switch_reads_total', 'synthetic', ['result'], registry=None)
+        switch_reads.labels('disabled' if index else 'clear').inc(index + 1)
+        monkeypatch.setattr(runtime, 'TTL_SWITCH_READS', switch_reads)
         if index == 0:  # Only the sampling child exports queue gauges.
             Gauge('omi_batch_pipeline_ready_units', 'ready', ['priority'], registry=registry).labels('fresh').set(7)
         server = runtime.health_server(state, registry, 0, '127.0.0.1')
@@ -689,7 +800,29 @@ def test_pod_probes_need_every_child_and_metrics_carry_each_child_once():
             family.name: family
             for family in text_string_to_metric_families(urllib.request.urlopen(base + '/metrics').read().decode())
         }
+        assert sorted(
+            (s.labels['worker_process'], s.value) for s in families['privacy_ttl_cache_disabled'].samples
+        ) == [
+            ('0', 0.0),
+            ('1', 1.0),
+        ]
+        assert sorted(
+            (s.labels['worker_process'], s.labels['result'], s.value)
+            for s in families['privacy_ttl_cache_switch_reads'].samples
+            if s.name.endswith('_total')
+        ) == [('0', 'clear', 1.0), ('1', 'disabled', 2.0)]
+        errors = families['privacy_owner_shadow_error'].samples
+        assert sorted((s.labels['worker_process'], s.value) for s in errors if s.name.endswith('_total')) == [
+            ('0', 1.0),
+            ('1', 2.0),
+        ]
+        assert all(s.labels['shape'] == 'attempt' and s.labels['error_class'] == 'timeout' for s in errors)
         events = families['omi_batch_pipeline_synthetic_events'].samples
+        lookups = families['privacy_negative_lookup'].samples
+        assert sorted((s.labels['worker_process'], s.value) for s in lookups if s.name.endswith('_total')) == [
+            ('0', 1.0),
+            ('1', 2.0),
+        ]
         assert sorted((s.labels['worker_process'], s.value) for s in events if s.name.endswith('_total')) == [
             ('0', 1.0),
             ('1', 2.0),

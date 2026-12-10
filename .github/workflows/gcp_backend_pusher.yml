@@ -64,6 +64,30 @@ on:
         required: false
         default: false
         type: boolean
+      pusher_image_only:
+        description: 'Protected production Pusher image-only operation (requires Release evidence)'
+        required: false
+        default: 'disabled'
+        type: choice
+        options:
+          - disabled
+          - preview
+          - canary
+          - promote
+          - rollback
+      pusher_image_only_evidence:
+        description: 'Protected production Pusher image-only evidence: non-secret JSON of run and record ids (schema 2)'
+        required: false
+        default: ''
+      pusher_verify_helm_revision:
+        description: 'Verify-only on prod Pusher. Enter the stored Helm revision (not the Deployment revision).'
+        required: false
+        default: ''
+      pusher_canary_only:
+        description: 'Production Pusher only: stop after the isolated canary qualifies (no shared-config apply, no Helm)'
+        required: false
+        default: false
+        type: boolean
 
 # The LLM Gateway path reapplies shared backend-secrets; standalone pusher only
 # mutates its own GKE release and therefore keeps a separate environment lock.
@@ -71,8 +95,17 @@ on:
 # prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# David's 2026-11-28 protected-Pusher-slot ruling (SCA-4763) splits the two lanes
+# that touch only the Pusher release -- the isolated canary and the protected
+# image-only preview/canary/promote/rollback -- onto the same per-target Pusher
+# lock, so a Cloud Run train keeps prod-train while Pusher qualifies and rolls.
+# This is a concurrency carve-out only: every admission gate is unchanged, the
+# protected job still refuses break-glass options, and the ordinary full Pusher
+# deploy (canary_only=false, pusher_image_only=disabled) keeps prod-train: it applies
+# the shared backend-config ConfigMap (deploy-backend-config.sh), as Listen does, so
+# the 2026-12-02 per-surface prod locks leave it on the shared lock.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -85,7 +118,13 @@ env:
 
 jobs:
   deploy:
+    if: inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
+    env:
+      # A canary_only run stops after the isolated canary and its inverse receipt.
+      # Every promote step below is gated on this, so no shared-config apply and no
+      # Helm happen; a green conclusion means "canary qualified".
+      CANARY_ONLY: ${{ inputs.pusher_canary_only }}
     permissions:
       actions: 'read'
       contents: 'read'
@@ -98,7 +137,23 @@ jobs:
         # through env, never inline ${{ }} interpolation (script injection).
         env:
           PUSHER_ROLE_IMAGE_DIGEST_INPUT: ${{ github.event.inputs.pusher_role_image_digest }}
+          CANARY_ONLY_INPUT: ${{ github.event.inputs.pusher_canary_only }}
+          CANARY_ONLY_ENV: ${{ github.event.inputs.environment }}
+          CANARY_ONLY_SERVICE: ${{ env.SERVICE }}
+          CANARY_ONLY_DIGEST: ${{ github.event.inputs.pusher_image_digest }}
+          CANARY_ONLY_QUALIFICATION: ${{ github.event.inputs.pusher_dev_qualification_run_id }}
+          CANARY_ONLY_SKIP_CAPACITY: ${{ github.event.inputs.skip_live_capacity_gate }}
+          CANARY_ONLY_SKIP_LOCK: ${{ github.event.inputs.break_glass_lock }}
         run: |
+          if [[ "${CANARY_ONLY_INPUT:-false}" == "true" ]]; then
+            if [[ "$CANARY_ONLY_ENV" != "prod" || "$CANARY_ONLY_SERVICE" != "pusher" ||
+                  ! "$CANARY_ONLY_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
+                  ! "$CANARY_ONLY_QUALIFICATION" =~ ^[1-9][0-9]*$ ||
+                  "$CANARY_ONLY_SKIP_CAPACITY" == "true" || "$CANARY_ONLY_SKIP_LOCK" == "true" ]]; then
+              echo "canary_only requires a prod Pusher dispatch with the qualified digest and qualification run, and no break-glass options." >&2
+              exit 1
+            fi
+          fi
           if [[ "${{ github.event.inputs.environment }}" != "development" && "${{ github.event.inputs.environment }}" != "prod" ]]; then
             echo "Invalid environment: ${{ github.event.inputs.environment }}. Must be 'development' or 'prod'."
             exit 1
@@ -115,6 +170,31 @@ jobs:
             echo "pusher_role_image_digest applies only to a development Pusher deploy; production ships a dev-qualified digest via pusher_image_digest."
             exit 1
           fi
+
+      - name: Bind shared record token lease rollout inputs
+        shell: bash
+        env:
+          RECORD_TOKEN_LEASE_MODE: ${{ vars.RECORD_TOKEN_LEASE_MODE || 'off' }}
+          RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT: ${{ vars.RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT || '0' }}
+          RECORD_TOKEN_LEASE_SECONDS: ${{ vars.RECORD_TOKEN_LEASE_SECONDS || '3600' }}
+          RECORD_TOKEN_LEASE_DEPLOYED_AT: ${{ vars.RECORD_TOKEN_LEASE_DEPLOYED_AT || '0' }}
+        run: |
+          python3 - <<'PYTHON'
+          import math, os
+          mode = os.environ['RECORD_TOKEN_LEASE_MODE']
+          percent = int(os.environ['RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'])
+          seconds = int(os.environ['RECORD_TOKEN_LEASE_SECONDS'])
+          epoch = float(os.environ['RECORD_TOKEN_LEASE_DEPLOYED_AT'])
+          if mode not in {'off', 'shadow', 'serve'} or not 0 <= percent <= 100 or not 1800 <= seconds <= 7200:
+              raise ValueError('invalid record token lease rollout vector')
+          if not math.isfinite(epoch) or epoch < 0 or (mode != 'off' and epoch <= 0):
+              raise ValueError('enabled record token leases require a pinned release epoch')
+          epoch_value = str(int(epoch)) if epoch.is_integer() else repr(epoch)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              for key, value in {'RECORD_TOKEN_LEASE_MODE': mode, 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT': percent,
+                                 'RECORD_TOKEN_LEASE_SECONDS': seconds, 'RECORD_TOKEN_LEASE_DEPLOYED_AT': epoch_value}.items():
+                  output.write(f'{key}={value}\n')
+          PYTHON
 
       - name: Validate live-capacity-gate break-glass inputs
         if: env.SERVICE == 'pusher' && github.event.inputs.skip_live_capacity_gate == 'true'
@@ -135,15 +215,50 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch }}
+          ref: ${{ github.event.inputs.environment == 'prod' && github.workflow_sha || github.event.inputs.branch }}
           fetch-depth: 0
 
       - name: Admit checked-out production source and image identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH_INPUT: ${{ github.event.inputs.branch }}
+          WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
+          if [[ "${{ github.event.inputs.environment }}" == prod ]]; then
+            # Dispatch stays on main for WIF. Execute admission using immutable
+            # workflow controls before switching to the separately pinned runtime.
+            if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_SHA" != "$WORKFLOW_CONTROL_SHA" ]]; then
+              echo "Production Pusher requires an immutable main workflow dispatch." >&2
+              exit 1
+            fi
+            PINNED_PUSHER_RELEASE_SHA="$BRANCH_INPUT"
+            if [[ "$BRANCH_INPUT" == main ]]; then
+              PINNED_PUSHER_RELEASE_SHA=''
+            elif [[ ! "$BRANCH_INPUT" =~ ^[0-9a-f]{40}$ || "$BRANCH_INPUT" == "0000000000000000000000000000000000000000" ]]; then
+              echo "Production branch must be main or a full nonzero lowercase commit SHA." >&2
+              exit 1
+            fi
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            # Admission compares only the Pusher/shared ConfigMap projection.
+            python3 -m pip install -q pyyaml
+            DEPLOY_SHA="$(python3 backend/scripts/verify_pusher_promotion_evidence.py --admit-source \
+              --release-sha "$PINNED_PUSHER_RELEASE_SHA" --workflow-sha "$WORKFLOW_CONTROL_SHA")"
+            if [[ -n "$PINNED_PUSHER_RELEASE_SHA" ]]; then
+              PROOF="$RUNNER_TEMP/pusher-release-eligibility.json"
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}" > "$PROOF"
+              python3 .github/scripts/verify_backend_release_admission.py \
+                --sha "$DEPLOY_SHA" --repository "$GITHUB_REPOSITORY" \
+                --workflow-runs "$PROOF" --require-first-attempt
+            fi
+            git checkout --detach "$DEPLOY_SHA"
+          fi
           CHECKED_OUT_SHA=$(git rev-parse HEAD)
           if [[ "${{ github.event.inputs.environment }}" == prod ]]; then
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if [[ "$CHECKED_OUT_SHA" != "$DEPLOY_SHA" ]]; then
+              echo "Runtime checkout does not match admitted source." >&2
+              exit 1
+            fi
             if ! git merge-base --is-ancestor "$CHECKED_OUT_SHA" origin/main; then
               echo "ERROR: checked-out HEAD $CHECKED_OUT_SHA is not an ancestor of fresh origin/main $(git rev-parse origin/main)." >&2
               exit 1
@@ -153,6 +268,9 @@ jobs:
           echo "Admitted deployment source: $CHECKED_OUT_SHA"
           echo "CHECKED_OUT_SHA=$CHECKED_OUT_SHA" >> "$GITHUB_ENV"
           echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+          if [[ "${{ github.event.inputs.environment }}" == prod ]]; then
+            echo "PINNED_PUSHER_RELEASE_SHA=$PINNED_PUSHER_RELEASE_SHA" >> "$GITHUB_ENV"
+          fi
 
       - name: Select development-qualified Pusher digest for production
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -170,8 +288,6 @@ jobs:
             echo "Production Pusher requires a numeric successful development qualification run ID." >&2
             exit 1
           fi
-          # The promotion contract fingerprint reads the Pusher slice of runtime_env.yaml.
-          python3 -m pip install -q pyyaml
           QUALIFICATION_DIR="$RUNNER_TEMP/pusher-dev-qualification-$QUALIFICATION_RUN_ID"
           mkdir -p "$QUALIFICATION_DIR"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALIFICATION_RUN_ID" > "$QUALIFICATION_DIR/run.json"
@@ -211,8 +327,13 @@ jobs:
             --expected-digest "$REQUESTED_DIGEST" \
             --expected-repository "$DEV_PUSHER_REPOSITORIES" \
             --expected-workflow-id "$EXPECTED_WORKFLOW_ID" \
+            --expected-qualification-source-sha "$PINNED_PUSHER_RELEASE_SHA" \
             --expected-run-id "$QUALIFICATION_RUN_ID"
           QUALIFIED_SOURCE_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "${EVIDENCE_FILES[0]}")"
+          if [[ -n "$PINNED_PUSHER_RELEASE_SHA" && "$QUALIFIED_SOURCE_SHA" != "$CHECKED_OUT_SHA" ]]; then
+            echo "Explicit production source must match the development qualification source exactly." >&2
+            exit 1
+          fi
           # git 2.54 regressed "<full-sha>^{commit}" peeling; type check instead.
           if ! [ "$(git cat-file -t "${QUALIFIED_SOURCE_SHA}" 2>/dev/null)" = "commit" ] || ! git merge-base --is-ancestor "$QUALIFIED_SOURCE_SHA" origin/main; then
             echo "Development qualification source is not a commit on fresh origin/main." >&2
@@ -269,12 +390,14 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ env.FIRESTORE_GATE_SOURCE_SHA }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -342,11 +465,9 @@ jobs:
           python3 backend/scripts/validate-backend-runtime-env.py --env "${{ vars.ENV }}"
 
       - name: Verify live finalization alert route before publishing
-        if: env.SERVICE == 'pusher'
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         env:
-          # Dest: repo MONITOR_GRAFANA_TOKEN → monitor.omiapi.com
-          # Prod: environment MONITOR_GRAFANA_TOKEN → monitor.omi.me
-          # Use only the environment-specific monitor token above.
+          # Prod: environment MONITOR_GRAFANA_TOKEN → monitor.omi.me (dev monitoring retired).
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
           set -euo pipefail
@@ -355,14 +476,9 @@ jobs:
           cleanup() { rm -f "$token_file"; unset MONITOR_GRAFANA_TOKEN; }
           trap cleanup EXIT
           test -n "$MONITOR_GRAFANA_TOKEN"
-          case "${{ vars.ENV }}" in
-            dev|development) grafana_url=https://monitor.omiapi.com ;;
-            prod) grafana_url=https://monitor.omi.me ;;
-            *) echo "Unsupported Grafana environment." >&2; exit 1 ;;
-          esac
           printf '%s' "$MONITOR_GRAFANA_TOKEN" > "$token_file"
           python3 backend/scripts/verify_pusher_live_alert_route.py \
-            --grafana-url "$grafana_url" \
+            --grafana-url https://monitor.omi.me \
             --token-file "$token_file" \
             --phase prepublish
 
@@ -400,7 +516,9 @@ jobs:
               --dockerfile backend/Dockerfile \
               --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
           else
-            docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
+            docker build \
+              --label "org.opencontainers.image.revision=${CHECKED_OUT_SHA}" \
+              -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/pusher/Dockerfile \
               --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
@@ -422,6 +540,31 @@ jobs:
             echo "PUSHER_IMAGE_DIGEST=$PUSHER_IMAGE_DIGEST"
             echo "PUSHER_IMAGE_REFERENCE=${PUSHER_IMAGE_REPOSITORY}@${PUSHER_IMAGE_DIGEST}"
           } >> "$GITHUB_ENV"
+          python3 backend/scripts/verify_pusher_image_revision_label.py \
+            --repository "$PUSHER_IMAGE_REPOSITORY" \
+            --digest "$PUSHER_IMAGE_DIGEST" \
+            --expected-sha "$CHECKED_OUT_SHA"
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      # A Listen roll observed during qualification fails the run by design.
+      # Release re-dispatches qualification after the Listen roll completes.
+      - name: Preflight the active production Listen slot
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        run: |
+          set -euo pipefail
+          helper_paths=(backend/scripts/pusher_prod_canary.py backend/scripts/listen_canary_routes.py backend/scripts/listen_canary_guard.py)
+          if ! git diff --quiet "$GITHUB_WORKFLOW_SHA" -- "${helper_paths[@]}"; then
+            echo "The runtime checkout's listener source controls differ from the workflow-control revision." >&2
+            exit 1
+          fi
+          PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py preflight-listener \
+            --namespace prod-omi-backend
 
       - name: Promote qualified Pusher digest into the production registry
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -452,13 +595,6 @@ jobs:
           python3 backend/scripts/verify_pusher_rollout_gate.py preflight
           python3 backend/scripts/verify_pusher_cohost_env_diff.py
           python3 backend/scripts/verify_pusher_dev_observability.py
-
-      - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
-        with:
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ env.REGION }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Resolve production pusher runtime targets
         if: env.SERVICE == 'pusher' && vars.ENV == 'prod'
@@ -518,6 +654,7 @@ jobs:
           RAPID_API_HOST: ${{ vars.RAPID_API_HOST }}
           REDIS_DB_HOST: ${{ vars.REDIS_DB_HOST }}
           STT_PRERECORDED_MODEL: parakeet,modulate-velma-2
+          PRERECORDED_SONIOX_FAILOVER_ENABLED: "true"
           STT_SERVICE_MODELS: dg-nova-3,modulate-velma-2,parakeet
           SYNC_TASKS_HANDLER_URL: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_handler_url }}
           SYNC_TASKS_INVOKER_SA: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_invoker_sa }}
@@ -537,7 +674,61 @@ jobs:
             echo "PUSHER_CANARY=$PUSHER_CANARY"
             echo "LISTENER_CANARY=$LISTENER_CANARY"
           } >> "$GITHUB_ENV"
-          CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG" backend/scripts/deploy-backend-config.sh
+          # SCA-4763: the isolated image-only chain must prove the candidate against
+          # the environment an image-only promote preserves, so on the canary-only
+          # producer it copies the live ConfigMap and live PodTemplate. That is what
+          # refused run 46139487564 with effective_environment_differs. An ordinary
+          # full deploy keeps rendering the proposed configuration it will apply, so
+          # its canary still exercises the new config.
+          if [[ "$CANARY_ONLY" == 'true' ]]; then
+            python3 backend/scripts/pusher_canary_from_live.py config-map \
+              --namespace prod-omi-backend \
+              --live-config-map prod-omi-backend-config \
+              --canary-config-map "$PUSHER_CANARY_CONFIG"
+          else
+            CONFIG_MAP_NAME_OVERRIDE="$PUSHER_CANARY_CONFIG" backend/scripts/deploy-backend-config.sh
+          fi
+
+      # The inverse receipt names GITHUB_WORKFLOW_SHA as its producer, so the helper
+      # and its first-party import run from that immutable revision, not from the
+      # runtime source checkout; the runtime copies must also be byte-identical
+      # (source admission binds the same paths) or the step refuses.
+      - name: Stage the canary inverse helper from workflow controls
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        run: |
+          set -euo pipefail
+          helper_paths=(.github/scripts/pusher_canary_inverse.py .github/scripts/pusher_image_rehearsal.py)
+          controls="$RUNNER_TEMP/pusher-canary-inverse-controls"
+          rm -rf "$controls"
+          mkdir -p "$controls"
+          git archive "$GITHUB_WORKFLOW_SHA" -- "${helper_paths[@]}" | tar -x -C "$controls"
+          if ! git diff --quiet "$GITHUB_WORKFLOW_SHA" -- "${helper_paths[@]}"; then
+            echo "The runtime checkout's canary inverse helper differs from the workflow-control revision." >&2
+            exit 1
+          fi
+          echo "PUSHER_CANARY_INVERSE=$controls/.github/scripts/pusher_canary_inverse.py" >> "$GITHUB_ENV"
+
+      # Round-1 delta-2: the dependency evidence starts before the canary's first pod
+      # loads its environment. Metadata only (UID and resourceVersion) of every
+      # Secret and ConfigMap the canary will reference, its isolated runtime
+      # ConfigMap included; the canary Deployment must not exist yet.
+      - name: Snapshot canary dependency versions before the canary starts
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        run: |
+          set -euo pipefail
+          test -f "$PUSHER_CANARY_INVERSE"
+          test -n "$PUSHER_CANARY" -a -n "$PUSHER_CANARY_CONFIG"
+          python3 "$PUSHER_CANARY_INVERSE" --snapshot \
+            --namespace prod-omi-backend \
+            --name "$PUSHER_CANARY" \
+            --candidate-image "$PUSHER_IMAGE_REPOSITORY@$PUSHER_IMAGE_DIGEST" \
+            --baseline-deployment prod-omi-pusher \
+            --canary-config-map "$PUSHER_CANARY_CONFIG" \
+            --live-config-map prod-omi-backend-config \
+            --run-id "$GITHUB_RUN_ID" \
+            --source-sha "$CHECKED_OUT_SHA" \
+            --workflow-sha "$GITHUB_WORKFLOW_SHA" \
+            --output pusher-prod-canary-dependencies-prestart.json
 
       - name: Create isolated production Pusher and listener canary
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -545,44 +736,100 @@ jobs:
           set -euo pipefail
           python3 -m pip install -q pyyaml websockets==12.0
           test -n "$PUSHER_CANARY" -a -n "$LISTENER_CANARY" -a -n "$PUSHER_CANARY_CONFIG"
-          helm -n prod-omi-backend upgrade --install "$PUSHER_CANARY" ./backend/charts/pusher \
-            -f ./backend/charts/pusher/prod_omi_pusher_values.yaml \
-            --set-string "fullnameOverride=$PUSHER_CANARY" \
-            --set serviceAccount.create=false \
-            --set-string serviceAccount.name=prod-omi-pusher \
-            --set autoscaling.enabled=false \
-            --set replicaCount=1 \
-            --set ingress.enabled=false \
-            --set-json podDisruptionBudget=null \
-            --set-string "service.backendConfig=$PUSHER_CANARY-backend-config" \
-            --set-json 'service.annotations={}' \
-            --set-string "runtimeConfigMapName=$PUSHER_CANARY_CONFIG" \
-            --set-string "image.repository=$PUSHER_IMAGE_REPOSITORY" \
-            --set-string "image.digest=$PUSHER_IMAGE_DIGEST" \
-            --set-string image.tag= \
-            --set-string image.pullPolicy=IfNotPresent
-          # The isolated canary is exactly one replica with HPA disabled; this
-          # covers the committed per-pod startup budget without inheriting the
-          # fourteen-wave timeout required by the shared 40-pod release.
+          if [[ "$CANARY_ONLY" == 'true' ]]; then
+            # SCA-4763 (Release, 2026-11-28): copy the live Pusher PodTemplate,
+            # changing only the candidate image, the canary identity labels and the
+            # ConfigMap references (redirected to the copied live map). Nothing is
+            # rendered from the dispatching main, so the canary's startup inputs are
+            # the ones an image-only promote preserves. The Service selects only the
+            # canary pod and carries no ingress, NEG or backend-config annotation.
+            python3 backend/scripts/pusher_canary_from_live.py workload \
+              --namespace prod-omi-backend \
+              --live-deployment prod-omi-pusher \
+              --live-service prod-omi-pusher \
+              --canary-name "$PUSHER_CANARY" \
+              --canary-config-map "$PUSHER_CANARY_CONFIG" \
+              --image "$PUSHER_IMAGE_REPOSITORY@$PUSHER_IMAGE_DIGEST"
+          else
+            helm -n prod-omi-backend upgrade --install "$PUSHER_CANARY" ./backend/charts/pusher \
+              -f ./backend/charts/pusher/prod_omi_pusher_values.yaml \
+              --set-string "fullnameOverride=$PUSHER_CANARY" \
+              --set serviceAccount.create=false \
+              --set-string serviceAccount.name=prod-omi-pusher \
+              --set autoscaling.enabled=false \
+              --set replicaCount=1 \
+              --set ingress.enabled=false \
+              --set-json podDisruptionBudget=null \
+              --set-string "service.backendConfig=$PUSHER_CANARY-backend-config" \
+              --set-json 'service.annotations={}' \
+              --set-string "runtimeConfigMapName=$PUSHER_CANARY_CONFIG" \
+              --set-string "image.repository=$PUSHER_IMAGE_REPOSITORY" \
+              --set-string "image.digest=$PUSHER_IMAGE_DIGEST" \
+              --set-string image.tag= \
+              --set-string image.pullPolicy=IfNotPresent
+          fi
+          # The isolated canary is exactly one replica with no HPA; this covers the
+          # committed per-pod startup budget without inheriting the fourteen-wave
+          # timeout required by the shared 40-pod release.
           kubectl -n prod-omi-backend rollout status "deployment/$PUSHER_CANARY" --timeout=900s
-          python3 backend/scripts/pusher_release_receipt.py record-live \
-            --environment prod \
+          if [[ "$CANARY_ONLY" == 'true' ]]; then
+            python3 backend/scripts/pusher_release_receipt.py record-live \
+              --environment prod \
+              --namespace prod-omi-backend \
+              --repository "$PUSHER_IMAGE_REPOSITORY" \
+              --digest "$PUSHER_IMAGE_DIGEST" \
+              --source-sha "$CHECKED_OUT_SHA" \
+              --run-id "$GITHUB_RUN_ID" \
+              --release-name "$PUSHER_CANARY" \
+              --isolated-canary \
+              --config-map-name "$PUSHER_CANARY_CONFIG" \
+              --derived-from-live \
+              --live-release-name prod-omi-pusher \
+              --live-config-map-name prod-omi-backend-config \
+              --output pusher-prod-canary-deployment-receipt.json
+          else
+            python3 backend/scripts/pusher_release_receipt.py record-live \
+              --environment prod \
+              --namespace prod-omi-backend \
+              --repository "$PUSHER_IMAGE_REPOSITORY" \
+              --digest "$PUSHER_IMAGE_DIGEST" \
+              --source-sha "$CHECKED_OUT_SHA" \
+              --run-id "$GITHUB_RUN_ID" \
+              --release-name "$PUSHER_CANARY" \
+              --isolated-canary \
+              --config-map-name "$PUSHER_CANARY_CONFIG" \
+              --output pusher-prod-canary-deployment-receipt.json
+          fi
+          PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py create-listener \
             --namespace prod-omi-backend \
-            --repository "$PUSHER_IMAGE_REPOSITORY" \
-            --digest "$PUSHER_IMAGE_DIGEST" \
-            --source-sha "$CHECKED_OUT_SHA" \
-            --run-id "$GITHUB_RUN_ID" \
-            --release-name "$PUSHER_CANARY" \
-            --isolated-canary \
-            --config-map-name "$PUSHER_CANARY_CONFIG" \
-            --output pusher-prod-canary-deployment-receipt.json
-          python3 backend/scripts/pusher_prod_canary.py create-listener \
-            --namespace prod-omi-backend \
-            --source-deployment prod-omi-backend-listen \
-            --source-service prod-omi-backend-listen \
             --name "$LISTENER_CANARY" \
             --pusher-url "http://$PUSHER_CANARY.prod-omi-backend.svc.cluster.local:8080" \
             --output pusher-prod-canary-listener-receipt.json
+
+      # Condition 2 of the Pipeline lead's SCA-4763 ruling: prove the inverse at
+      # the smallest blast radius. The canary is a separate one-replica object,
+      # so the candidate→baseline server dry-run runs here, immediately after the
+      # canary move and before any Pusher promote. It is read-only. It runs only
+      # on the canary_only producer: a regular deploy may redeploy the serving
+      # image, where a candidate→baseline inverse does not apply.
+      - name: Prove the canary inverse admission at one replica
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        run: |
+          set -euo pipefail
+          test -n "$PUSHER_CANARY" -a -n "$PUSHER_CANARY_CONFIG" -a -n "$PUSHER_IMAGE_REPOSITORY" -a -n "$PUSHER_IMAGE_DIGEST"
+          test -f "$PUSHER_CANARY_INVERSE"
+          python3 "$PUSHER_CANARY_INVERSE" \
+            --namespace prod-omi-backend \
+            --name "$PUSHER_CANARY" \
+            --candidate-image "$PUSHER_IMAGE_REPOSITORY@$PUSHER_IMAGE_DIGEST" \
+            --baseline-deployment prod-omi-pusher \
+            --canary-config-map "$PUSHER_CANARY_CONFIG" \
+            --live-config-map prod-omi-backend-config \
+            --run-id "$GITHUB_RUN_ID" \
+            --source-sha "$CHECKED_OUT_SHA" \
+            --workflow-sha "$GITHUB_WORKFLOW_SHA" \
+            --prestart pusher-prod-canary-dependencies-prestart.json \
+            --output pusher-prod-canary-inverse-receipt.json
 
       - name: Exercise isolated production Pusher finalization semantics
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -627,7 +874,8 @@ jobs:
             --namespace prod-omi-backend \
             --run-id "$GITHUB_RUN_ID" \
             --output pusher-prod-canary-semantic-probe.json
-          python3 backend/scripts/pusher_prod_canary.py record-canary \
+          # record-canary rechecks the live Listen route before writing qualification evidence.
+          PYTHONPATH=backend python3 backend/scripts/pusher_prod_canary.py record-canary \
             --semantic-evidence pusher-prod-canary-semantic-probe.json \
             --pusher-receipt pusher-prod-canary-deployment-receipt.json \
             --listener-receipt pusher-prod-canary-listener-receipt.json \
@@ -653,7 +901,27 @@ jobs:
             --expected-run-id "$PUSHER_QUALIFICATION_RUN_ID" \
             --expected-canary-workflow-id "$EXPECTED_CANARY_WORKFLOW_ID" \
             --expected-canary-run-id "$GITHUB_RUN_ID" \
-            --expected-canary-source-sha "$CHECKED_OUT_SHA"
+            --expected-canary-source-sha "$CHECKED_OUT_SHA" \
+            --expected-canary-workflow-sha "$GITHUB_SHA"
+
+      # Condition 3 of the round-1 delta review: the Secret and ConfigMap identities
+      # recorded before the canary started must still hold after the semantic probe.
+      # Metadata only (UID and resourceVersion); no value is read.
+      - name: Recheck canary dependency versions after the probe
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        run: |
+          set -euo pipefail
+          test -f "$PUSHER_CANARY_INVERSE"
+          python3 "$PUSHER_CANARY_INVERSE" --recheck \
+            --namespace prod-omi-backend \
+            --name "$PUSHER_CANARY" \
+            --candidate-image "$PUSHER_IMAGE_REPOSITORY@$PUSHER_IMAGE_DIGEST" \
+            --baseline-deployment prod-omi-pusher \
+            --canary-config-map "$PUSHER_CANARY_CONFIG" \
+            --run-id "$GITHUB_RUN_ID" \
+            --source-sha "$CHECKED_OUT_SHA" \
+            --workflow-sha "$GITHUB_WORKFLOW_SHA" \
+            --output pusher-prod-canary-inverse-receipt.json
 
       - name: Upload protected production Pusher canary evidence
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -668,8 +936,19 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Upload the canary inverse receipt
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && inputs.pusher_canary_only
+        uses: actions/upload-artifact@v7
+        with:
+          name: pusher-prod-canary-inverse-receipt
+          path: |
+            pusher-prod-canary-inverse-receipt.json
+            pusher-prod-canary-dependencies-prestart.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Remove isolated production Pusher canary
-        if: always() && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        if: always() && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.PUSHER_CANARY_CONFIG != ''
         run: |
           set +e
           cleanup_failed=0
@@ -681,12 +960,31 @@ jobs:
           fi
           kubectl -n prod-omi-backend delete service "$LISTENER_CANARY" --ignore-not-found=true --wait=true || cleanup_failed=1
           kubectl -n prod-omi-backend delete deployment "$LISTENER_CANARY" --ignore-not-found=true --wait=true || cleanup_failed=1
-          helm -n prod-omi-backend uninstall "$PUSHER_CANARY" --wait || cleanup_failed=1
+          # The canary-only producer builds a plain Deployment and Service, not a
+          # Helm release; an ordinary deploy still owns its canary through Helm.
+          if [[ "$CANARY_ONLY" == 'true' ]]; then
+            kubectl -n prod-omi-backend delete service "$PUSHER_CANARY" --ignore-not-found=true --wait=true || cleanup_failed=1
+            kubectl -n prod-omi-backend delete deployment "$PUSHER_CANARY" --ignore-not-found=true --wait=true || cleanup_failed=1
+          fi
+          # A run that refuses before the canary install has no release to remove (run 46027266977).
+          # Only Helm's own "release: not found" means absent; any other status failure fails cleanup.
+          # The lookup stays for a canary created by a pre-derivation revision.
+          helm_status_out="$(helm -n prod-omi-backend status "$PUSHER_CANARY" 2>&1)"
+          helm_status_rc=$?
+          if [ "$helm_status_rc" -eq 0 ]; then
+            helm -n prod-omi-backend uninstall "$PUSHER_CANARY" --wait || cleanup_failed=1
+          elif printf '%s\n' "$helm_status_out" | grep -qx 'Error: release: not found'; then
+            echo "No Helm release $PUSHER_CANARY to remove."
+          else
+            echo "helm status for $PUSHER_CANARY failed (exit $helm_status_rc); cannot prove the release is gone." >&2
+            printf '%s\n' "$helm_status_out" >&2
+            cleanup_failed=1
+          fi
           kubectl -n prod-omi-backend delete configmap "$PUSHER_CANARY_CONFIG" --ignore-not-found=true --wait=true || cleanup_failed=1
           exit "$cleanup_failed"
 
       - name: Apply non-secret pusher runtime config
-        if: env.SERVICE == 'pusher'
+        if: env.SERVICE == 'pusher' && env.CANARY_ONLY != 'true'
         env:
           LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
           LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
@@ -710,6 +1008,7 @@ jobs:
           RAPID_API_HOST: ${{ vars.RAPID_API_HOST }}
           REDIS_DB_HOST: ${{ vars.REDIS_DB_HOST }}
           STT_PRERECORDED_MODEL: parakeet,modulate-velma-2
+          PRERECORDED_SONIOX_FAILOVER_ENABLED: "true"
           STT_SERVICE_MODELS: modulate-velma-2,soniox,dg-nova-3,parakeet
           SYNC_TASKS_HANDLER_URL: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_handler_url }}
           SYNC_TASKS_INVOKER_SA: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_invoker_sa }}
@@ -722,14 +1021,14 @@ jobs:
         run: backend/scripts/deploy-backend-config.sh
 
       - name: Verify reconciled pusher ConfigMap and Secret references
-        if: env.SERVICE == 'pusher'
+        if: env.SERVICE == 'pusher' && env.CANARY_ONLY != 'true'
         run: |
           python3 -m pip install -q pyyaml
           python3 backend/scripts/verify_pusher_config_references.py \
             --environment ${{ vars.ENV }} --namespace ${{ vars.ENV }}-omi-backend
 
       - name: Verify live Pusher surge capacity and digest render
-        if: env.SERVICE == 'pusher' && github.event.inputs.skip_live_capacity_gate != 'true'
+        if: env.SERVICE == 'pusher' && github.event.inputs.skip_live_capacity_gate != 'true' && env.CANARY_ONLY != 'true'
         run: |
           python3 backend/scripts/verify_pusher_live_deployment_gate.py \
             --environment ${{ vars.ENV }} \
@@ -737,6 +1036,8 @@ jobs:
             --image "$PUSHER_IMAGE_REFERENCE"
 
       - name: Deploy Pusher to GKE cluster using Helm
+        id: deploy-gke
+        if: env.CANARY_ONLY != 'true'
         env:
           LLM_GATEWAY_GSA: ${{ vars.LLM_GATEWAY_GSA }}
           ENVIRONMENT: ${{ vars.ENV }}
@@ -770,6 +1071,7 @@ jobs:
             fi
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service llm-gateway
           else
+            echo "pusher_helm_attempted=true" >> "$GITHUB_OUTPUT"
             helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-pusher ./backend/charts/pusher -f ./backend/charts/pusher/${{ vars.ENV }}_omi_pusher_values.yaml --set-string "image.repository=${PUSHER_IMAGE_REPOSITORY}" --set-string "image.digest=${PUSHER_IMAGE_DIGEST}" --set-string image.tag= --set-string image.pullPolicy=IfNotPresent
             # Must cover the chart-derived Pusher rollout budget (fourteen
             # availability waves at the current production HPA ceiling).
@@ -780,8 +1082,11 @@ jobs:
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service pusher
           fi
 
+      # A failed Helm command can leave some resources updated. Run the readbacks
+      # after the attempt, and require a successful deploy for final attestation.
       - name: Record exact live production Pusher deployment receipt
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        id: pusher-prod-receipt
+        if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         run: |
           python3 backend/scripts/pusher_release_receipt.py record-live \
             --environment "${{ vars.ENV }}" \
@@ -793,7 +1098,7 @@ jobs:
             --output pusher-prod-deployment-receipt.json
 
       - name: Reverify live finalization alert route after production rollout
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
@@ -811,10 +1116,18 @@ jobs:
             --attempts 12
 
       - name: Verify final production Pusher matches the canary-qualified candidate
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "${{ steps.deploy-gke.outcome }}" != success ]]; then
+            echo "::error::Pusher Helm deploy or rollout check failed and may have changed production. Cannot attest the rollout."
+            exit 1
+          fi
+          if [[ "${{ steps.pusher-prod-receipt.outcome }}" != success ]]; then
+            echo "::error::Pusher Helm upgrade applied, but the live receipt failed. Cannot attest the production rollout."
+            exit 1
+          fi
           EXPECTED_CANARY_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gcp_backend_pusher.yml" --jq .id)"
           python3 backend/scripts/verify_pusher_promotion_evidence.py \
             --phase final \
@@ -833,10 +1146,11 @@ jobs:
             --expected-run-id "$PUSHER_QUALIFICATION_RUN_ID" \
             --expected-canary-workflow-id "$EXPECTED_CANARY_WORKFLOW_ID" \
             --expected-canary-run-id "$GITHUB_RUN_ID" \
-            --expected-canary-source-sha "$CHECKED_OUT_SHA"
+            --expected-canary-source-sha "$CHECKED_OUT_SHA" \
+            --expected-canary-workflow-sha "$GITHUB_SHA"
 
       - name: Upload exact live production Pusher deployment receipt
-        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: pusher-prod-deployment-receipt
@@ -927,6 +1241,7 @@ jobs:
 
       # If required, use the Cloud Run url output in later steps
       - name: Show Output
+        if: env.CANARY_ONLY != 'true'
         run: echo "${{ env.SERVICE }} deployed to ${{ github.event.inputs.environment }}"
 
       - name: Record live-capacity-gate break-glass use
@@ -951,20 +1266,354 @@ jobs:
               "The gate being unusable is the defect. Fix the gate, then close this.")" || true
 
       - name: Generate deployment summary
-        if: always() && github.event.inputs.environment == 'prod'
+        if: always() && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true'
         uses: ./.github/actions/deployment-summary
         with:
+          deployment_tag: ${{ env.IMAGE_TAG }}
           environment: ${{ github.event.inputs.environment }}
           release_version: ${{ github.event.inputs.release_version }}
           status: ${{ job.status }}
           service: ${{ env.SERVICE }}
 
+      - name: Summarize canary-only qualification
+        if: always() && inputs.pusher_canary_only
+        run: |
+          # A green canary_only run means the isolated canary qualified; nothing was promoted.
+          {
+            echo "### Pusher canary-only qualification"
+            echo ""
+            echo "The isolated canary ran the qualified digest, the canary inverse receipt was recorded, and the canary was removed. No shared-config apply or Helm promote ran. This run is the canary evidence for the protected image-only promote."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod'
+        if: always() && github.event.inputs.environment == 'prod' && env.CANARY_ONLY != 'true'
         uses: ./.github/actions/deployment-notifier
         with:
+          deployment_tag: ${{ env.IMAGE_TAG }}
           environment: ${{ github.event.inputs.environment }}
           release_version: ${{ github.event.inputs.release_version }}
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  pusher-image-only:
+    if: inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'
+    environment: prod
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    # Every path has at most one 160-minute rollout wait: the post-move inverse is
+    # decided before the forward wait, and a failed forward wait holds instead of
+    # reversing. 220 = 160 rollout + 10 for the two 5-minute status reports +
+    # about 20 for checkout, auth, evidence and dry-run checks + about 30 so the
+    # receipt upload, summary and page land before the ceiling. A shorter ceiling
+    # also bounds how long the run holds prod-train.
+    timeout-minutes: 220
+    steps:
+      - name: Validate protected image-only dispatch
+        env:
+          MODE: ${{ inputs.pusher_image_only }}
+          TARGET_ENV: ${{ inputs.environment }}
+          TARGET_SERVICE: ${{ env.SERVICE }}
+          SOURCE_SHA: ${{ inputs.branch }}
+          REQUESTED_DIGEST: ${{ inputs.pusher_image_digest }}
+          QUALIFICATION_RUN_ID: ${{ inputs.pusher_dev_qualification_run_id }}
+          ROLE_DIGEST: ${{ inputs.pusher_role_image_digest }}
+          SKIP_CAPACITY: ${{ inputs.skip_live_capacity_gate }}
+          SKIP_LOCK: ${{ inputs.break_glass_lock }}
+          BREAK_GLASS_CONFIRM: ${{ inputs.break_glass_confirm }}
+          BREAK_GLASS_REASON: ${{ inputs.break_glass_reason }}
+          EVIDENCE: ${{ inputs.pusher_image_only_evidence }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in preview|canary|promote|rollback) ;; *) exit 1 ;; esac
+          if [[ "$GITHUB_REPOSITORY" != BasedHardware/omi || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA" || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$TARGET_ENV" != prod || "$TARGET_SERVICE" != pusher ||
+                "$SKIP_CAPACITY" == true || "$SKIP_LOCK" == true ||
+                -n "$ROLE_DIGEST" || -n "$BREAK_GLASS_CONFIRM" || -n "$BREAK_GLASS_REASON" ||
+                ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ || "$SOURCE_SHA" == 0000000000000000000000000000000000000000 ||
+                ! "$REQUESTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ || ! "$QUALIFICATION_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Image-only operations require a first-attempt main dispatch to prod Pusher, exact source and digest, and no break-glass options." >&2
+            exit 1
+          fi
+          # The evidence packet is a non-secret dispatch input. It is parsed here only
+          # for shape and size; pusher_image_only.py re-fetches every run it names.
+          if [[ -z "$EVIDENCE" || ${#EVIDENCE} -gt 16384 ]]; then
+            echo "Image-only operations require a bounded non-secret evidence packet." >&2
+            exit 1
+          fi
+          python3 -c 'import json,os,sys; value=json.loads(os.environ["EVIDENCE"]); sys.exit(0 if isinstance(value,dict) else 1)'
+
+      - name: Check out immutable workflow controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout immutable Firestore gate controls
+        if: inputs.pusher_image_only != 'rollback'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .github/firestore-workflow
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/firestore-readiness
+            backend/scripts
+            backend/database
+            backend/deploy
+
+      - name: Verify serving Firestore indexes for the pinned image source
+        if: inputs.pusher_image_only != 'rollback'
+        uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
+        with:
+          source_sha: ${{ inputs.branch }}
+          project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: omi-uc1
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Install image-only verifier dependencies
+        run: python3 -m pip install -q pyyaml
+
+      - name: Verify production Pusher runtime capability admission
+        if: inputs.pusher_image_only != 'rollback'
+        run: python3 backend/scripts/validate-backend-runtime-env.py --env prod
+
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: based-hardware
+
+      - name: Verify evidence and execute the selected image-only operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_ONLY_MODE: ${{ inputs.pusher_image_only }}
+          SOURCE_SHA: ${{ inputs.branch }}
+          REQUESTED_DIGEST: ${{ inputs.pusher_image_digest }}
+          QUALIFICATION_RUN_ID: ${{ inputs.pusher_dev_qualification_run_id }}
+          PUSHER_IMAGE_ONLY_EVIDENCE: ${{ inputs.pusher_image_only_evidence }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/pusher-image-only"
+          # Made durable before every live patch; read by the detector even if this
+          # process dies before printing its receipt.
+          export PUSHER_IMAGE_ONLY_WRITE_MARKER="$RUNNER_TEMP/pusher-image-only/write-attempted"
+          rm -f "$PUSHER_IMAGE_ONLY_WRITE_MARKER"
+          export LIVE_CONTEXT
+          LIVE_CONTEXT="$(kubectl config current-context)"
+          python3 .github/scripts/pusher_image_only.py | tee "$RUNNER_TEMP/pusher-image-only/receipt.json"
+
+      - name: Upload redacted image-only receipt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pusher-image-only-receipt
+          path: |
+            ${{ runner.temp }}/pusher-image-only/receipt.json
+            ${{ runner.temp }}/pusher-image-only/write-attempted
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Detect a held or reversed image-only write
+        id: hold
+        if: always()
+        run: |
+          set -euo pipefail
+          # A write marker with a missing, empty or invalid receipt is a HOLD that pages.
+          python3 .github/scripts/pusher_image_only_detect.py output \
+            "$RUNNER_TEMP/pusher-image-only/receipt.json" \
+            "$RUNNER_TEMP/pusher-image-only/write-attempted" >> "$GITHUB_OUTPUT"
+
+      # The escalation uses only existing credentials: the job summary and the
+      # deploy-channel notifier. No issue is opened (the job token has no
+      # issues: write). The receipt holds categorical values and object ids only.
+      - name: Summarize the held or reversed image-only write
+        if: always() && (steps.hold.outputs.status == 'HOLD' || steps.hold.outputs.status == 'REVERSED')
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/pusher_image_only_detect.py summary \
+            "$RUNNER_TEMP/pusher-image-only/receipt.json" \
+            "$RUNNER_TEMP/pusher-image-only/write-attempted" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify Release of the held image-only write
+        if: always() && steps.hold.outputs.status == 'HOLD'
+        uses: ./.github/actions/deployment-notifier
+        with:
+          deployment_tag: ${{ inputs.pusher_image_digest }}
+          environment: prod
+          # Built from a closed character set by the detect step.
+          release_version: ${{ steps.hold.outputs.page }}
+          status: failure
+          telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Notify Release of the reversed image-only write
+        if: always() && steps.hold.outputs.status == 'REVERSED'
+        uses: ./.github/actions/deployment-notifier
+        with:
+          deployment_tag: ${{ inputs.pusher_image_digest }}
+          environment: prod
+          release_version: ${{ steps.hold.outputs.page }}
+          status: failure
+          telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  pusher-verify-only:
+    if: inputs.pusher_verify_helm_revision != ''
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HELM_REVISION: ${{ inputs.pusher_verify_helm_revision }}
+    steps:
+      - name: Validate verify-only dispatch
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          SOURCE: ${{ inputs.branch }}
+          IMAGE_ONLY: ${{ inputs.pusher_image_only }}
+          CANARY_ONLY: ${{ inputs.pusher_canary_only }}
+          SKIP_LOCK: ${{ inputs.break_glass_lock }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != BasedHardware/omi || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA" || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$TARGET_ENV" != prod || "$SERVICE" != pusher ||
+                ( "$SOURCE" != main && "$SOURCE" != "$GITHUB_WORKFLOW_SHA" ) ||
+                ! "$HELM_REVISION" =~ ^[1-9][0-9]{0,8}$ ||
+                ( -n "$IMAGE_ONLY" && "$IMAGE_ONLY" != disabled ) ||
+                "$CANARY_ONLY" == true || "$SKIP_LOCK" == true ]]; then
+            echo "Verify-only requires a first-attempt prod Pusher dispatch on immutable main, with a Helm revision and no competing mode." >&2
+            exit 1
+          fi
+
+      - name: Check out immutable workflow controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: based-hardware
+
+      - name: Resolve production pusher runtime targets
+        id: pusher-runtime-targets
+        run: |
+          set -euo pipefail
+          SYNC_SERVICE_URL="$(
+            gcloud run services describe backend-sync \
+              --region="${{ env.REGION }}" \
+              --project="${{ vars.GCP_PROJECT_ID }}" \
+              --format='value(status.url)'
+          )"
+          SYNC_TASKS_INVOKER_SA="$(
+            gcloud run services describe backend-sync \
+              --region="${{ env.REGION }}" \
+              --project="${{ vars.GCP_PROJECT_ID }}" \
+              --format=json \
+              | jq -r '.spec.template.spec.containers[0].env[]? | select(.name == "SYNC_TASKS_INVOKER_SA") | .value'
+          )"
+          test -n "$SYNC_SERVICE_URL"
+          test -n "$SYNC_TASKS_INVOKER_SA"
+          {
+            echo "account_deletion_handler_url=${SYNC_SERVICE_URL}/v1/users/account-deletion-wipes/run"
+            echo "sync_tasks_handler_url=${SYNC_SERVICE_URL}/v2/sync-jobs/run"
+            echo "sync_tasks_invoker_sa=${SYNC_TASKS_INVOKER_SA}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bind shared record token lease rollout inputs
+        shell: bash
+        env:
+          RECORD_TOKEN_LEASE_MODE: ${{ vars.RECORD_TOKEN_LEASE_MODE || 'off' }}
+          RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT: ${{ vars.RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT || '0' }}
+          RECORD_TOKEN_LEASE_SECONDS: ${{ vars.RECORD_TOKEN_LEASE_SECONDS || '3600' }}
+          RECORD_TOKEN_LEASE_DEPLOYED_AT: ${{ vars.RECORD_TOKEN_LEASE_DEPLOYED_AT || '0' }}
+        run: |
+          python3 - <<'PYTHON'
+          import math, os
+          mode = os.environ['RECORD_TOKEN_LEASE_MODE']
+          percent = int(os.environ['RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'])
+          seconds = int(os.environ['RECORD_TOKEN_LEASE_SECONDS'])
+          epoch = float(os.environ['RECORD_TOKEN_LEASE_DEPLOYED_AT'])
+          if mode not in {'off', 'shadow', 'serve'} or not 0 <= percent <= 100 or not 1800 <= seconds <= 7200:
+              raise ValueError('invalid record token lease rollout vector')
+          if not math.isfinite(epoch) or epoch < 0 or (mode != 'off' and epoch <= 0):
+              raise ValueError('enabled record token leases require a pinned release epoch')
+          epoch_value = str(int(epoch)) if epoch.is_integer() else repr(epoch)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              for key, value in {'RECORD_TOKEN_LEASE_MODE': mode, 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT': percent,
+                                 'RECORD_TOKEN_LEASE_SECONDS': seconds, 'RECORD_TOKEN_LEASE_DEPLOYED_AT': epoch_value}.items():
+                  output.write(f'{key}={value}\n')
+          PYTHON
+
+      # The workflow contract test keeps these bindings paired with the deploy step.
+      - name: Compare stored Helm and dispatch ConfigMap to live Pusher
+        env:
+          LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
+          LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
+          LADDER_V1_PRO_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PRO_MONTH_PRICE_ID }}
+          LADDER_V1_PRO_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PRO_YEAR_PRICE_ID }}
+          LADDER_V1_ARCHITECT_MONTH_PRICE_ID: ${{ vars.LADDER_V1_ARCHITECT_MONTH_PRICE_ID }}
+          LADDER_V1_ARCHITECT_YEAR_PRICE_ID: ${{ vars.LADDER_V1_ARCHITECT_YEAR_PRICE_ID }}
+          ACCOUNT_DELETION_HANDLER_URL: ${{ steps.pusher-runtime-targets.outputs.account_deletion_handler_url }}
+          CONVERSATION_SUMMARIZED_APP_IDS: ${{ vars.CONVERSATION_SUMMARIZED_APP_IDS }}
+          ENVIRONMENT: ${{ vars.ENV }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          MCP_AUTHORIZATION_SERVER_URL: ${{ vars.MCP_AUTHORIZATION_SERVER_URL }}
+          MCP_OAUTH_CHATGPT_CLIENT_ID: ${{ vars.MCP_OAUTH_CHATGPT_CLIENT_ID }}
+          MCP_OAUTH_CHATGPT_REDIRECT_URIS: ${{ vars.MCP_OAUTH_CHATGPT_REDIRECT_URIS }}
+          MCP_OAUTH_CLAUDE_CLIENT_ID: ${{ vars.MCP_OAUTH_CLAUDE_CLIENT_ID }}
+          MCP_OAUTH_CLAUDE_CLIENT_NAME: ${{ vars.MCP_OAUTH_CLAUDE_CLIENT_NAME }}
+          MCP_OAUTH_CLAUDE_REDIRECT_URIS: ${{ vars.MCP_OAUTH_CLAUDE_REDIRECT_URIS }}
+          MCP_OAUTH_PUBLIC_CLIENT_ID: ${{ vars.MCP_OAUTH_PUBLIC_CLIENT_ID }}
+          MCP_OAUTH_PUBLIC_REDIRECT_URIS: ${{ vars.MCP_OAUTH_PUBLIC_REDIRECT_URIS }}
+          MCP_RESOURCE_URL: ${{ vars.MCP_RESOURCE_URL }}
+          RAPID_API_HOST: ${{ vars.RAPID_API_HOST }}
+          REDIS_DB_HOST: ${{ vars.REDIS_DB_HOST }}
+          STT_PRERECORDED_MODEL: parakeet,modulate-velma-2
+          PRERECORDED_SONIOX_FAILOVER_ENABLED: "true"
+          STT_SERVICE_MODELS: modulate-velma-2,soniox,dg-nova-3,parakeet
+          SYNC_TASKS_HANDLER_URL: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_handler_url }}
+          SYNC_TASKS_INVOKER_SA: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_invoker_sa }}
+          TYPESENSE_HOST: ${{ vars.TYPESENSE_HOST }}
+          TWILIO_ACCOUNT_SID: ${{ vars.TWILIO_ACCOUNT_SID }}
+          TWILIO_API_KEY_SID: ${{ vars.TWILIO_API_KEY_SID }}
+          TWILIO_TWIML_APP_SID: ${{ vars.TWILIO_TWIML_APP_SID }}
+          X_OAUTH_CLIENT_ID: ${{ vars.X_OAUTH_CLIENT_ID }}
+          X_OAUTH_REDIRECT_URI: ${{ vars.X_OAUTH_REDIRECT_URI }}
+        run: |
+          python3 -m pip install -q pyyaml
+          python3 backend/scripts/verify_pusher_helm_baseline.py

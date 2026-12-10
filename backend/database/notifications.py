@@ -19,14 +19,17 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
 from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_daily_summary_depth
+from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
+from datetime import datetime
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +39,12 @@ def _typed_doc(doc: Any) -> Dict[str, Any]:
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
 
 
-def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) -> None:
+def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) -> bool:
     """
     Store token in subcollection with device key as document ID
     Structure: users/{uid}/fcm_tokens/{device_key}
     Also maintains time_zone in main user document for backward compatibility
-    Migrates legacy fcm_token to subcollection
+    Migrates legacy fcm_token to subcollection. Returns False for a superseded write.
     """
     device_key = data.get('device_key', 'unknown_default')
     token = data.get('fcm_token')
@@ -49,8 +52,38 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user_ref = client.collection('users').document(uid)
+    token_ref = user_ref.collection('fcm_tokens').document(device_key)
+    token_patch = {'token': token, 'time_zone': time_zone, 'created_at': firestore.SERVER_TIMESTAMP}
+    schedule_patch = {'time_zone': time_zone} if is_schedulable_time_zone(time_zone) else {}
+    registration_order = data.get('registration_order')
 
-    # Step 1: Migrate legacy token if exists
+    if registration_order is not None:
+
+        @firestore.transactional
+        def save_ordered(transaction):
+            token_snapshot = token_ref.get(transaction=transaction)
+            current = _typed_doc(token_snapshot) if token_snapshot.exists else {}
+            previous = current.get('registration_order')
+            if previous is not None and registration_order <= previous:
+                # A transport retry may repeat the accepted POST. Its timezone
+                # must not overwrite a newer schedule setting on that retry.
+                return registration_order == previous and (token, time_zone) == (
+                    current.get('token'),
+                    current.get('time_zone'),
+                )
+            user_snapshot = user_ref.get(transaction=transaction)
+            defaults = daily_summary_schedule_defaults(_typed_doc(user_snapshot) if user_snapshot.exists else {})
+            transaction.set(token_ref, {**token_patch, 'registration_order': registration_order}, merge=True)
+            if defaults or schedule_patch:
+                transaction.set(user_ref, {**defaults, **schedule_patch}, merge=True)
+            return True
+
+        if not run_with_transaction_contention_retry(
+            client.transaction, save_ordered, operation_name='notification_token_registration'
+        ):
+            return False
+
+    # Migrate legacy tokens only after an ordered registration is accepted.
     user_doc = user_ref.get()
     user_data: Dict[str, Any] = {}
     if getattr(user_doc, "exists", False):
@@ -63,7 +96,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
                 t for t in (_typed_doc(d).get('token') for d in user_ref.collection('fcm_tokens').stream())
             ]
 
-            if legacy_token not in existing_tokens:
+            if legacy_token not in existing_tokens and (registration_order is None or device_key != 'unknown_default'):
                 # Migrate to unknown_default
                 user_ref.collection('fcm_tokens').document('unknown_default').set(
                     {
@@ -87,15 +120,12 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
             if unknown_token == token:
                 unknown_ref.delete()
 
-    # Step 3: Save new token to subcollection
-    user_ref.collection('fcm_tokens').document(device_key).set(
-        {'token': token, 'time_zone': time_zone, 'created_at': firestore.SERVER_TIMESTAMP}, merge=True
-    )
-
-    # Migration's earlier snapshot must not decide which schedule fields are
-    # absent: another client can opt out while its token is being registered.
-    schedulable_tz = time_zone if is_schedulable_time_zone(time_zone) else None
-    _update_summary_schedule(uid, {'time_zone': schedulable_tz} if schedulable_tz else {}, firestore_client=client)
+    if registration_order is None:
+        # Released clients still use the unversioned request. Read schedule
+        # defaults transactionally so migration cannot undo a concurrent opt-out.
+        token_ref.set(token_patch, merge=True)
+        _update_summary_schedule(uid, schedule_patch, firestore_client=client)
+    return True
 
 
 def get_user_time_zone(uid: str) -> Optional[str]:
@@ -106,6 +136,33 @@ def get_user_time_zone(uid: str) -> Optional[str]:
         tz = user_data.get('time_zone')
         return str(tz) if tz is not None else None
     return None
+
+
+def get_cached_user_time_zone(uid: str, *, read_budget: Optional[ListReadBudget] = None) -> Optional[str]:
+    """The stored IANA zone for read-time labels, reused for 10 minutes per process.
+
+    Projected field read only. A missing zone is cached as absent too, so Home
+    rows without one never re-read per row. Callers treat ``None`` as UTC.
+    """
+
+    def fetch() -> str:
+        ref = db.collection('users').document(uid)
+        doc = budgeted_document_get(ref, read_budget, field_paths=['time_zone'])
+        if getattr(doc, "exists", False):
+            tz = _typed_doc(doc).get('time_zone')
+            return str(tz) if tz else ''
+        return ''
+
+    cache = get_memory_cache()
+    key = f"home_time_zone:{uid}"
+    if read_budget is None:
+        return cache.get_or_fetch(key, fetch, ttl=600) or None
+    value = cache.get(key)
+    if value is None:
+        # An unbudgeted reader can hold the singleflight lock during its RPC.
+        value = fetch()
+        cache.set(key, value, ttl=600)
+    return value or None
 
 
 def set_user_time_zone(uid: str, time_zone: str, *, firestore_client: Any = None) -> None:
@@ -130,7 +187,7 @@ def resolve_user_timezone(uid: str) -> str:
     return "UTC"
 
 
-def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
+def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str], *, strict: bool = False) -> str:
     """Persist a client-reported IANA timezone when it changes and return the resolved zone."""
     if not request_tz:
         return resolve_user_timezone(uid)
@@ -146,6 +203,9 @@ def sync_user_time_zone_from_client(uid: str, request_tz: Optional[str]) -> str:
                 "sync_user_time_zone_from_client - failed to persist time_zone uid=%s",
                 uid,
             )
+            # The time-zone route reports the failure so the phone retries; chat keeps going.
+            if strict:
+                raise
     return request_tz
 
 
@@ -462,6 +522,119 @@ def get_users_for_daily_summary_indexed(
             query_count,
             complete,
         )
+
+
+# The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
+# single-field indexes, and none of them writes.
+_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
+
+# Conversation sources an Omi pendant writes ('friend' is its earlier name).
+OMI_DEVICE_SOURCES = ('omi', 'friend')
+# The phone app names its platform on every capture it relays. A client that names no source is
+# tagged ``omi`` by default, so the source alone proves no pendant; the phone app saying so does.
+PHONE_APP_PLATFORMS = ('ios', 'android')
+# A card cut from more recordings than this is not proven at all: one read per recording, per account.
+MAX_PROVEN_RECORDINGS = 8
+
+
+class NewestConversation(NamedTuple):
+    """What the silent-device push reads off an account's newest conversation."""
+
+    last_activity_at: datetime  # its end when stored, else its start
+    source: Optional[str]
+    client_platform: Optional[str]
+    recording_ids: Tuple[str, ...]  # the recordings a server-cut conversation came from; empty when too many
+
+
+def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
+    """Up to ``limit`` accounts whose stored plan is a paid one, as ``(uid, fields)``.
+
+    A past_due or fully cancelled subscription is stored as Basic (utils/subscription_state_machine.py),
+    so those accounts are not read at all.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .where(filter=FieldFilter('subscription.plan', 'in', sorted(PAID_PLAN_IDS)))
+        .limit(limit)
+        .select(_SILENT_DEVICE_USER_FIELDS)
+    )
+    return [(str(doc.id), _typed_doc(doc)) for doc in query.stream()]
+
+
+def get_silent_device_user(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """One account's fields as ``get_paid_plan_users`` reads them, fresh; None when it is gone."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = client.collection('users').document(uid).get(field_paths=_SILENT_DEVICE_USER_FIELDS)
+    return _typed_doc(doc) if doc.exists else None
+
+
+def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Optional[NewestConversation]:
+    """The account's newest conversation of any source; None when it has none with a creation time."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(1)
+        .select(
+            [
+                'created_at',
+                'finished_at',
+                'recorded_end',
+                'source',
+                'client_platform',
+                'recording_pieces',
+                'v3_recording_ids',
+            ]
+        )
+    )
+    for doc in query.stream():
+        fields = _typed_doc(doc)
+        created_at = fields.get('created_at')
+        if not isinstance(created_at, datetime):
+            return None
+        ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
+        source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
+        # Every recording the card was cut from: the ones that gave it words (``v3_recording_ids``;
+        # a capture can give words and no audio piece) and the ones that gave it audio. Not the last
+        # in a list: neither list is in time order.
+        worded = fields.get('v3_recording_ids')
+        named = list(worded) if isinstance(worded, list) else []
+        named += [
+            piece.get('recording_id')
+            for piece in (pieces if isinstance(pieces, list) else ())
+            if isinstance(piece, dict)
+        ]
+        recording_ids = tuple(dict.fromkeys(rid for rid in named if isinstance(rid, str) and rid))
+        return NewestConversation(
+            last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
+            source=source if isinstance(source, str) else None,
+            client_platform=platform if isinstance(platform, str) else None,
+            recording_ids=recording_ids if len(recording_ids) <= MAX_PROVEN_RECORDINGS else (),
+        )
+    return None
+
+
+def recording_relayed_by_phone_app(uid: str, recording_id: Optional[str], *, firestore_client: Any = None) -> bool:
+    """Whether the phone app relayed this recording and named it an Omi pendant's.
+
+    The proof behind a conversation the server cut from uploaded audio, which carries no platform
+    itself. The server keeps no pairing record, so this is as close as it gets to a paired Omi.
+    """
+    if not recording_id:
+        return False
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .document(recording_id)
+        .get(field_paths=['source', 'client_platform'])
+    )
+    fields = _typed_doc(doc) if doc.exists else {}
+    return fields.get('source') in OMI_DEVICE_SOURCES and fields.get('client_platform') in PHONE_APP_PLATFORMS
 
 
 def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:

@@ -126,9 +126,12 @@ def user_snapshot(uid, client, fields=None):
             key = (uid, ('user_snapshot', plane_id(client)))
             if key not in holder.values:
                 _event('request_read_dedupe', 'snapshot_miss')
-                holder.values[key] = (
-                    client.collection('users').document(uid).get(['subscription', 'byok', 'stripe_customer_id'])
-                )
+                from config.referral_campaign import GRANT_FIELD, campaign_enabled
+
+                projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state']
+                if campaign_enabled():
+                    projection.append(GRANT_FIELD)
+                holder.values[key] = client.collection('users').document(uid).get(projection)
             else:
                 _event('request_read_dedupe', 'snapshot_hit')
             return holder.values[key]
@@ -275,6 +278,9 @@ def cached_read(
     cacheable=lambda value: True,
     validate=lambda value: True,
     shadow=False,
+    on_hit=None,
+    metadata=None,
+    on_hit_with_metadata=None,
 ):
     """CAS publication prevents a read started before a write from repopulating."""
     if _bypass.get() or family in _fresh_families.get() or (not shadow and not lever_enabled(family, uid)):
@@ -294,6 +300,13 @@ def cached_read(
                 and validate(envelope['payload'])
             ):
                 _event(family, 'hit')
+                try:
+                    if on_hit is not None:
+                        on_hit(envelope['payload'])
+                    if on_hit_with_metadata is not None:
+                        on_hit_with_metadata(envelope['payload'], envelope.get('metadata'))
+                except Exception:
+                    pass  # Observation cannot turn a hit into a durable read.
                 return copy.deepcopy(envelope['payload'])
     except Exception:
         _failure(family, 'read')
@@ -308,7 +321,10 @@ def cached_read(
     remaining_ms = int((seconds - (time.monotonic() - started)) * 1000)
     if remaining_ms > 0 and cacheable(value):
         try:
-            encoded = json.dumps({'generation': generation, 'payload': value}, default=_json_default)
+            envelope = {'generation': generation, 'payload': value}
+            if metadata:
+                envelope['metadata'] = metadata
+            encoded = json.dumps(envelope, default=_json_default)
             # Redis time anchors expiry before the durable read: neither client clock
             # skew nor delayed serialization/network publication can extend the bound.
             deadline_ms = int(observed_ms or 0) + int(seconds * 1000)

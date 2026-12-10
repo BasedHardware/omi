@@ -1,3 +1,4 @@
+import 'package:omi/backend/http/api/recording_speakers.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -41,10 +42,15 @@ class MockCaptureExternalActions extends NoopCaptureExternalActions {
   Completer<bool>? assignmentCompleter;
   int assignmentCalls = 0;
   int? assignedSpeaker;
+  (String, String)? assignedVoice;
+  List<String>? assignedIds;
   @override
-  Future<bool> assignSpeaker(String conversationId, List<String> ids, String personId, {int? speakerId}) async {
+  Future<bool> assignSpeaker(String conversationId, List<String> ids, String personId,
+      {int? speakerId, (String, String)? voice}) async {
     assignmentCalls++;
     assignedSpeaker = speakerId;
+    assignedVoice = voice;
+    assignedIds = ids;
     return assignmentCompleter == null ? assignmentResult : await assignmentCompleter!.future;
   }
 
@@ -264,39 +270,6 @@ class _HangingConversationLocationCapture extends ConversationLocationCapture {
   }
 }
 
-class _FakeBatchMicRecorder implements IMicRecorderService {
-  int startBatchCalls = 0;
-  bool emitRecordingOnStart = false;
-
-  @override
-  Future<void> start({
-    required Function(Uint8List bytes) onByteReceived,
-    Function()? onRecording,
-    Function()? onStop,
-    Function()? onInitializing,
-    Function()? onStalled,
-    Function(bool began)? onInterruption,
-  }) async {
-    if (emitRecordingOnStart) onRecording?.call();
-  }
-
-  @override
-  Future<void> startBatch({
-    Function()? onStop,
-    Function(bool began)? onInterruption,
-    Function()? onBatchStalled,
-    Function(String code, String message)? onError,
-  }) async {
-    startBatchCalls++;
-  }
-
-  @override
-  void stop() {}
-
-  @override
-  void probeStallAfterForeground() {}
-}
-
 class _IdentifiedSocketService extends TranscriptSegmentSocketService {
   _IdentifiedSocketService(this.id, this.onSubscribed)
       : super.withSocket(16000, BleAudioCodec.pcm16, 'en', _TrackingSocket());
@@ -438,6 +411,151 @@ void main() {
     expect(provider.liveHeldAudio.sessionId, 'connection-2');
     expect(provider.liveHeldAudio.heldSeconds, 3);
     provider.dispose();
+  });
+
+  test('live whole-recording rename fences reused ids across reconnect scopes', () async {
+    final actions = MockCaptureExternalActions()..assignmentResult = true;
+    final provider = CaptureProvider(
+        externalActions: actions,
+        inProgressConversationLoader: () async {},
+        conversationLocationCapture: _CountingConversationLocationCapture());
+    provider.applyInProgressConversation(ServerConversation.fromJson({
+      'id': 'scoped',
+      'created_at': '2026-09-21T00:00:00Z',
+      'started_at': null,
+      'finished_at': null,
+      'structured': {},
+      'status': 'in_progress',
+      'transcript_segments': [],
+    }));
+    final a = _segment('a', 'first')..speakerIdScope = 'stream:1';
+    final b = _segment('b', 'reconnect')..speakerIdScope = 'stream:2';
+    provider.onSegmentReceived([a, b]);
+    await Future<void>.delayed(Duration.zero);
+    expect(await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'], applyToSpeaker: true), isTrue);
+    expect(a.personId, 'maya');
+    expect(b.personId, isNull);
+    expect(actions.assignedIds, ['a']);
+    expect(actions.assignedVoice, ('stream:1', 'SPEAKER_0'));
+    final later = _segment('later', 'same scope')..speakerIdScope = 'stream:1';
+    final other = _segment('other', 'another reconnect')..speakerIdScope = 'stream:2';
+    provider.onSegmentReceived([later, other]);
+    await Future<void>.delayed(Duration.zero);
+    expect(later.personId, 'maya');
+    expect(other.personId, isNull);
+    provider.dispose();
+  });
+
+  test('live renames queue while the first is in flight and both persist', () async {
+    final actions = MockCaptureExternalActions()..assignmentCompleter = Completer<bool>();
+    final provider = CaptureProvider(
+        externalActions: actions,
+        inProgressConversationLoader: () async {},
+        conversationLocationCapture: _CountingConversationLocationCapture());
+    provider.applyInProgressConversation(ServerConversation.fromJson({
+      'id': 'queued',
+      'started_at': null,
+      'finished_at': null,
+      'created_at': '2026-09-21T00:00:00Z',
+      'structured': {},
+      'status': 'in_progress',
+      'transcript_segments': [_segment('a', 'one').toJson(), _segment('b', 'two').toJson()],
+    }));
+    provider.onSegmentReceived([_segment('a', 'one')]);
+    await Future<void>.delayed(Duration.zero);
+    final first = provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a']);
+    expect(await provider.assignSpeakerToConversation(0, 'sam', 'Sam', ['missing']), isFalse);
+    final second = provider.assignSpeakerToConversation(0, 'sam', 'Sam', ['b']);
+    expect(provider.segments.map((s) => s.personId), ['maya', 'sam']);
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.assignmentCalls, 1);
+    actions.assignmentCompleter!.complete(true);
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+    expect(actions.assignmentCalls, 2);
+    expect(provider.segments.map((s) => s.personId), ['maya', 'sam']);
+    provider.dispose();
+  });
+
+  test('overlapping live renames stay protected until the last save finishes', () async {
+    final firstGate = Completer<bool>();
+    final secondGate = Completer<bool>();
+    final actions = MockCaptureExternalActions()..assignmentCompleter = firstGate;
+    final provider = CaptureProvider(
+        externalActions: actions,
+        inProgressConversationLoader: () async {},
+        conversationLocationCapture: _CountingConversationLocationCapture());
+    provider.applyInProgressConversation(ServerConversation.fromJson({
+      'id': 'overlap',
+      'created_at': '2026-09-21T00:00:00Z',
+      'started_at': null,
+      'finished_at': null,
+      'structured': {},
+      'status': 'in_progress',
+      'transcript_segments': [_segment('a', 'one').toJson()],
+    }));
+    provider.onSegmentReceived([_segment('a', 'one')]);
+    await Future<void>.delayed(Duration.zero);
+    final first = provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a']);
+    await Future<void>.delayed(Duration.zero);
+    final second = provider.assignSpeakerToConversation(0, 'sam', 'Sam', ['a']);
+    actions.assignmentCompleter = secondGate;
+    firstGate.complete(true);
+    expect(await first, isTrue);
+    expect(provider.taggingSegmentIds, contains('a'));
+    expect(provider.segments.single.personId, 'sam');
+    secondGate.complete(true);
+    expect(await second, isTrue);
+    expect(provider.taggingSegmentIds, isEmpty);
+    expect(provider.segments.single.personId, 'sam');
+    provider.dispose();
+  });
+
+  test('overlapping failed live saves restore committed labels and keep each error specific', () async {
+    for (final firstSaved in [false, true]) {
+      final firstGate = Completer<bool>();
+      final secondGate = Completer<bool>();
+      final actions = MockCaptureExternalActions()..assignmentCompleter = firstGate;
+      final provider = CaptureProvider(
+          externalActions: actions,
+          inProgressConversationLoader: () async {},
+          conversationLocationCapture: _CountingConversationLocationCapture());
+      provider.applyInProgressConversation(ServerConversation.fromJson({
+        'id': 'failed-overlap',
+        'created_at': '2026-09-21T00:00:00Z',
+        'started_at': null,
+        'finished_at': null,
+        'structured': {},
+        'status': 'in_progress',
+        'transcript_segments': [_segment('a', 'one').toJson()],
+      }));
+      provider.onSegmentReceived([_segment('a', 'one')]);
+      await Future<void>.delayed(Duration.zero);
+      final outcomes = <({bool saved, int lines, bool stale, bool limited, bool partial, bool coverageComplete})>[];
+      final first = provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a'], onSettled: outcomes.add);
+      await Future<void>.delayed(Duration.zero);
+      final second = provider.assignSpeakerToConversation(0, 'sam', 'Sam', ['a'], onSettled: outcomes.add);
+      actions.assignmentCompleter = secondGate;
+      if (firstSaved) {
+        firstGate.complete(true);
+      } else {
+        firstGate.completeError(const StaleSpeakerException());
+      }
+      expect(await first, firstSaved);
+      expect(provider.segments.single.personId, 'sam');
+      expect(provider.taggingSegmentIds, contains('a'));
+      expect(outcomes.single.stale, !firstSaved);
+      if (firstSaved) {
+        secondGate.completeError(const StaleSpeakerException());
+      } else {
+        secondGate.complete(false);
+      }
+      expect(await second, isFalse);
+      expect(provider.segments.single.personId, firstSaved ? 'maya' : null);
+      expect(provider.taggingSegmentIds, isEmpty);
+      expect(outcomes.last.stale, firstSaved);
+      provider.dispose();
+    }
   });
 
   test('manual save requires acknowledgment and respects selected scope', () async {
@@ -632,35 +750,6 @@ void main() {
     provider.dispose();
   });
 
-  test('phone batch starts native audio before waiting for location metadata', () async {
-    await SharedPreferencesUtil().remove('phoneBatchGeolocation');
-    final locationCapture = _HangingConversationLocationCapture();
-    final micRecorder = _FakeBatchMicRecorder();
-    final provider = CaptureProvider(
-      conversationLocationCapture: locationCapture,
-      microphonePermissionRequester: () async => true,
-      phoneMicBatchRecorder: micRecorder,
-    );
-
-    await provider.startPhoneMicBatchForTesting().timeout(
-          const Duration(seconds: 2),
-          onTimeout: () => fail('phone batch start blocked on location capture'),
-        );
-
-    expect(micRecorder.startBatchCalls, 1);
-    expect(provider.recordingState, RecordingState.record);
-    expect(locationCapture.calls, 1);
-    var preferences = await SharedPreferences.getInstance();
-    expect(preferences.getString('phoneBatchGeolocation'), isNull);
-
-    locationCapture.complete();
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
-    preferences = await SharedPreferences.getInstance();
-    expect(preferences.getString('phoneBatchGeolocation'), isNotNull);
-    provider.dispose();
-  });
-
   test('homepage no-device streamDeviceRecording is check-only', () async {
     final locationCapture = _CountingConversationLocationCapture();
     final events = <({String name, Map<String, dynamic> properties})>[];
@@ -710,7 +799,7 @@ void main() {
     final captureIdentity = provider.activeCaptureSessionId;
     provider.onMessageEventReceived(SegmentsDeletedEvent(segmentIds: ['first']));
 
-    expect(captureIdentity, 'live-12345');
+    expect(captureIdentity, startsWith('live-12345-'));
     expect(provider.activeCaptureSessionId, captureIdentity);
     expect(provider.segments.single.id, 'second');
   });
@@ -1239,26 +1328,6 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('shows reconnecting warning when socket closes during phone mic recording', (tester) async {
-      final provider = CaptureProvider();
-      provider.onConnectionStateChanged(true);
-      provider.updateRecordingState(RecordingState.record);
-
-      await _pumpAppWithScaffold(tester);
-
-      provider.onClosed();
-      // Prevent keepalive reconnect branch from attempting websocket work in this test.
-      provider.updateRecordingState(RecordingState.stop);
-      await tester.pump();
-
-      final context = tester.element(find.byType(Scaffold));
-      final expectedText = AppLocalizations.of(context).transcriptionPausedReconnecting;
-
-      expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.text(expectedText), findsOneWidget);
-      provider.dispose();
-    });
-
     testWidgets('does not show reconnecting warning when not phone mic recording', (tester) async {
       final provider = CaptureProvider();
       provider.onConnectionStateChanged(true);
@@ -1325,19 +1394,6 @@ void main() {
   // interruption from an incoming call) left recordingState stuck at `record`,
   // so the UI kept claiming the session was live while the pipeline was dead.
   group('onClosed recordingState reflection (#6499)', () {
-    test('flips record to interrupted when socket drops during phone mic', () {
-      final provider = CaptureProvider();
-      provider.onConnectionStateChanged(true);
-      provider.updateRecordingState(RecordingState.record);
-
-      provider.onClosed();
-
-      expect(provider.recordingState, RecordingState.interrupted);
-      // Stop the state so the keepalive timer doesn't try to reconnect.
-      provider.updateRecordingState(RecordingState.stop);
-      provider.dispose();
-    });
-
     test('leaves deviceRecord state untouched when socket drops', () {
       final provider = CaptureProvider();
       provider.onConnectionStateChanged(true);
@@ -1402,39 +1458,6 @@ void main() {
       provider.dispose();
     });
 
-    test('onConnected restores record from interrupted', () async {
-      final mic = _FakeBatchMicRecorder()..emitRecordingOnStart = true;
-      final provider = CaptureProvider(
-        phoneMicRecorder: mic,
-        microphonePermissionRequester: () async => true,
-        openSocket: ({
-          required codec,
-          required sampleRate,
-          required language,
-          required force,
-          source,
-          clientConversationId,
-          customSttConfig,
-          geolocation,
-        }) async =>
-            null,
-      );
-      addTearDown(provider.dispose);
-      provider.onConnectionStateChanged(true);
-      await provider.streamRecording();
-      expect(provider.liveCaptureSource, 'phone');
-      expect(provider.recordingState, RecordingState.record);
-
-      provider.onClosed();
-      await provider.pendingSourceSwitch;
-      expect(provider.recordingState, RecordingState.interrupted);
-
-      provider.onConnected();
-      await provider.pendingSourceSwitch;
-      expect(provider.recordingState, RecordingState.record);
-      await provider.stopStreamRecording();
-    });
-
     test('onConnected does not alter stop state', () {
       final provider = CaptureProvider();
       provider.onConnectionStateChanged(true);
@@ -1443,16 +1466,6 @@ void main() {
       provider.onConnected();
 
       expect(provider.recordingState, RecordingState.stop);
-      provider.dispose();
-    });
-
-    test('recordingDeviceServiceReady includes interrupted state', () {
-      final provider = CaptureProvider();
-      provider.updateRecordingState(RecordingState.interrupted);
-
-      expect(provider.recordingDeviceServiceReady, isTrue);
-
-      provider.updateRecordingState(RecordingState.stop);
       provider.dispose();
     });
   });
@@ -1792,7 +1805,6 @@ void main() {
         final provider = _NullSocketCaptureProvider();
         provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
         provider.updateRecordingState(RecordingState.deviceRecord);
-        final timersBefore = async.pendingTimers.length;
         var completed = false;
 
         provider.changeAudioRecordProfile(audioCodec: BleAudioCodec.lc3FS1030).then((_) => completed = true);
@@ -1800,7 +1812,11 @@ void main() {
 
         expect(completed, isTrue);
         expect(SharedPreferencesUtil().getBool('nativeBleStreamingEnabled'), isFalse);
-        expect(async.pendingTimers.length, timersBefore + 1);
+        // The keepalive and continuity watchdog also own periodic timers.
+        expect(
+          async.pendingTimers.any((timer) => !timer.isPeriodic && timer.duration == const Duration(seconds: 1)),
+          isTrue,
+        );
         provider.dispose();
       });
     });
@@ -1913,14 +1929,61 @@ void main() {
       provider.dispose();
     });
 
-    test('pauseDeviceRecording persists the mute to prefs', () async {
+    test('pauseDeviceRecording cannot confirm mute without a device connection', () async {
       final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+
+      await expectLater(provider.pauseDeviceRecording(), throwsStateError);
+
+      expect(provider.isPaused, isFalse);
+      expect(SharedPreferencesUtil().capturePolicy.muted, isFalse);
+      provider.dispose();
+    });
+
+    test('pauseDeviceRecording persists local mute after the pendant acknowledges', () async {
+      final written = <bool>[];
+      final provider = CaptureProvider(
+        deviceMuteWriter: (id, muted) async {
+          expect(SharedPreferencesUtil().capturePolicy.muted, isFalse);
+          written.add(muted);
+        },
+      );
       provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
 
       await provider.pauseDeviceRecording();
 
+      expect(written, [true]);
       expect(provider.isPaused, isTrue);
       expect(SharedPreferencesUtil().capturePolicy.muted, isTrue);
+      provider.dispose();
+    });
+
+    test('reconnect restores paused UI from device mute state', () async {
+      await SharedPreferencesUtil().setCaptureMuted(false);
+      final provider = CaptureProvider();
+      expect(provider.isPaused, isFalse);
+
+      expect(await provider.applyReconnectMute(deviceMuted: true), isTrue);
+      expect(provider.isPaused, isTrue);
+      expect(SharedPreferencesUtil().deviceMuted, isTrue);
+      provider.dispose();
+    });
+
+    test('reconnect stays paused when device mute is unknown and local mute is set', () async {
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      final provider = CaptureProvider();
+      expect(await provider.applyReconnectMute(deviceMuted: null), isTrue);
+      expect(provider.isPaused, isTrue);
+      provider.dispose();
+    });
+
+    test('reconnect unpauses when the device reports unmuted', () async {
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      final provider = CaptureProvider();
+      expect(provider.isPaused, isTrue);
+      expect(await provider.applyReconnectMute(deviceMuted: false), isFalse);
+      expect(provider.isPaused, isFalse);
+      expect(SharedPreferencesUtil().deviceMuted, isFalse);
       provider.dispose();
     });
   });
@@ -2010,77 +2073,6 @@ void main() {
 
       provider.releaseAll();
       await next;
-      provider.dispose();
-    });
-
-    test('does not drop a forced attempt', () async {
-      final provider = _GatedSocketCaptureProvider();
-
-      final first = startAttempt(provider);
-      await settle();
-      expect(provider.openCalls, 1);
-
-      // Settings/profile changes stop the current socket and must replace it
-      // even while an attempt is in flight.
-      provider.updateRecordingState(RecordingState.record);
-      final forced = provider.onTranscriptionSettingsChanged();
-      await settle();
-      expect(provider.openCalls, 2, reason: 'a forced reconnect must not be gated');
-
-      provider.releaseAll();
-      await first;
-      await forced;
-      provider.dispose();
-    });
-
-    test('does not install a stale socket after a newer forced attempt', () async {
-      final provider = _GatedSocketCaptureProvider();
-      provider.returnSockets = true;
-
-      final first = startAttempt(provider);
-      await settle();
-      provider.updateRecordingState(RecordingState.record);
-      final forced = provider.onTranscriptionSettingsChanged();
-      await settle();
-      expect(provider.openCalls, 2);
-
-      provider.release(1);
-      try {
-        await forced;
-      } catch (error) {
-        expect(error, isA<StateError>());
-      }
-      expect(provider.lastSubscribedId, 1);
-
-      provider.release(0);
-      await first;
-      expect(provider.lastSubscribedId, 1);
-      provider.dispose();
-    });
-
-    test('stays gated while a forced attempt with the same parameters runs', () async {
-      final provider = _GatedSocketCaptureProvider();
-
-      final first = startAttempt(provider);
-      await settle();
-      expect(provider.openCalls, 1);
-
-      // Same parameters as the attempt in flight, so both share a guard key.
-      provider.updateRecordingState(RecordingState.record);
-      final forced = provider.onTranscriptionSettingsChanged();
-      await settle();
-      expect(provider.openCalls, 2);
-
-      // The first attempt finishing must not ungate the forced one still
-      // connecting, or the next keep-alive tick opens a third socket.
-      provider.release(0);
-      await first;
-
-      await startAttempt(provider);
-      expect(provider.openCalls, 2, reason: 'a repeat must stay gated while the forced attempt is in flight');
-
-      provider.releaseAll();
-      await forced;
       provider.dispose();
     });
 

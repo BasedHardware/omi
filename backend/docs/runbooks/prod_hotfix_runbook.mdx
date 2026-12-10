@@ -124,6 +124,12 @@ Run service, traffic, runtime env, GKE workload, or the `:latest` tag. If the
 re-push it. The run summary prints the follow-up
 `gcp_backend_listen_helm.yml ... image_tag=<sha7>` dispatch.
 
+In prod, the same workflow also takes `image_reference` in place of `image_tag`: one
+`gcr.io/<project>/backend@sha256:<digest>` reference, such as the digest the
+`build-only` summary records. It deploys that exact image instead of whatever
+the `<sha7>` tag points at. The digest must be labelled with a commit the
+checked-out source contains, and the two inputs are never given together.
+
 ## Runtime env source of truth
 
 Cloud Run env and secret bindings are declared in `backend/deploy/runtime_env.yaml` and rendered by `backend/scripts/render_backend_runtime_env.py`. After changing the manifest, run `./scripts/pre-deploy-check.sh`.
@@ -134,14 +140,7 @@ Prod Cloud Run intentionally omits `SERVICE_ACCOUNT_JSON` and `POSTHOG_PROJECT_A
 
 The `backend`, `backend-sync`, and `backend-integration` services own their routed pre-recorded STT selection and every provider dependency in `backend/deploy/runtime_env.yaml`. Dev Parakeet must use the isolated `http://parakeet.omiapi.com` endpoint—never production `parakeet.omi.me`; prod uses `http://parakeet.omi.me`. Serving policy is literal `modulate-velma-2,parakeet`, and the runtime validator requires both `MODULATE_API_KEY` and `HOSTED_PARAKEET_API_URL` for rendered and live Cloud Run revisions.
 
-After a dev revision is serving, run the opt-in smoke check with a valid dev authorization header:
-
-```bash
-python3 backend/scripts/smoke_dev_cloud_run_parakeet_batch_stt.py \
-  --execute --authorization "Bearer <dev-token>"
-```
-
-It is dry-run by default, rejects production hosts, synthesizes a deterministic spoken fixture on macOS (or accepts `--pcm-file` elsewhere), and requires the batch endpoint to report a Parakeet transcript.
+The credentialed remote Parakeet smoke is on hold pending verification of the dev upstream. The standalone smoke requires an explicit loopback `--url` and defaults to a dry run. The Beta API alias `api.omiapi.com` forwards to production.
 
 ## Related issue
 

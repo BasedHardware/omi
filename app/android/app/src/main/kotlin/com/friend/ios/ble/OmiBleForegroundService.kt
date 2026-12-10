@@ -43,6 +43,7 @@ class OmiBleForegroundService : Service() {
         private const val TAG = "OmiBle.FgService"
         private const val CHANNEL_ID = "omi_ble_channel"
         private const val NOTIFICATION_ID = 2001
+        private const val NOTIFICATION_TITLE = "Omi"
         private const val MTU_REQUEST_DELAY_MS = 100L
         private const val MTU_SIZE = 512
         private const val STABILITY_TIMER_MS = 60_000L
@@ -56,7 +57,8 @@ class OmiBleForegroundService : Service() {
         private const val KEY_DISCONNECT_HISTORY = "disconnect_history"
         private const val KEY_RECONNECT_COUNT = "reconnect_count"
         private const val KEY_FAIL_TO_CONNECT_COUNT = "fail_to_connect_count"
-        private const val MAX_DISCONNECT_HISTORY = 500
+        // Matches iOS: about one week at p90 fleet drop rates, bounding the synchronous rewrite.
+        private const val MAX_DISCONNECT_HISTORY = 1024
         private const val DISCONNECT_RETENTION_MS = 7L * 24 * 3600 * 1000
         // 15-minute reads over the worst-case catch-up window: 4/hour * 24 * 8.
         // maybeEmit can roll up yesterday - 6, whose start is nearly eight days
@@ -174,6 +176,8 @@ class OmiBleForegroundService : Service() {
 
     private val managedDevices = ConcurrentHashMap<String, ManagedDevice>()
     private val handler = Handler(Looper.getMainLooper())
+    private val notificationGate = ForegroundNotificationGate()
+    private val audioDayStart = LocalDayStart()
     private var isDestroying = false
     private var isBluetoothEnabled = true
     private val syncLock = Any()
@@ -185,7 +189,10 @@ class OmiBleForegroundService : Service() {
         pendingAudioRecovery.clear()
         packetDays.clear()
         for (addr in audioCounters.keys) audioCounters[addr] = BleAudioPacketCounter()
-        for (managed in managedDevices.values) managed.connectionStartTime = System.currentTimeMillis()
+        for (managed in managedDevices.values) {
+            managed.connectionStartTime = System.currentTimeMillis()
+            managed.hasEverConnected = false
+        }
         healthSessions.retire()
     }
 
@@ -214,12 +221,18 @@ class OmiBleForegroundService : Service() {
             val managed = managedDevices[addr] ?: return
 
             Log.i(TAG, "onGattConnected: $addr")
+            val diagnosticsPrefs = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
+            managed.hasEverConnected = managed.hasEverConnected ||
+                BleConnectionHistory.connectedBefore(diagnosticsPrefs, addr, DeviceHealthPersistence.enabled(this@OmiBleForegroundService))
             if (managed.hasEverConnected) {
                 incrementReconnectionCount(addr)
             }
             backfillTimeToReconnect(addr, managed)
             managed.retryCount = 0
             managed.hasEverConnected = true
+            if (DeviceHealthPersistence.enabled(this@OmiBleForegroundService)) {
+                BleConnectionHistory.connected(diagnosticsPrefs, addr)
+            }
             managed.currentAttemptEstablished = true
             managed.pendingReconnect?.let { handler.removeCallbacks(it) }
             managed.pendingReconnect = null
@@ -655,7 +668,9 @@ class OmiBleForegroundService : Service() {
 
         val cccdTimeout = status == OmiBleManager.CCCD_TIMEOUT_STATUS
         val retrying = handleRetryLogic(addr, status, discoveryBackoffMs)
-        val error = BleDisconnectReason.connectionErrorFromStatus(status, retrying)
+        val userDisconnected = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(PREFS_USER_DISCONNECTED, false)
+        val error = BleDisconnectReason.connectionErrorFromStatus(status, retrying, isManual = userDisconnected)
 
 
         val managed = managedDevices[addr]
@@ -899,6 +914,7 @@ class OmiBleForegroundService : Service() {
         // silently kills the whole process ("app just disappears"). Stop cleanly instead of crashing.
         try {
             startForeground(NOTIFICATION_ID, buildNotification("Connecting to Omi..."))
+            notificationGate.shouldPost(NOTIFICATION_TITLE, "Connecting to Omi...")
         } catch (e: Exception) {
             Log.e(TAG, "startForeground failed; stopping service instead of crashing", e)
             stopSelf()
@@ -1070,8 +1086,7 @@ class OmiBleForegroundService : Service() {
             val now = System.currentTimeMillis()
             val prefs = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
             val days = packetDays.getOrPut(addr) { try { JSONArray(prefs.getString("packet_days_$addr", "[]")) } catch (_: Exception) { JSONArray() } }
-            val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-            val day = calendar.timeInMillis
+            val day = audioDayStart.at(now)
             var row = (0 until days.length()).mapNotNull { days.optJSONObject(it) }.firstOrNull { it.optLong("ts") == day }
             if (row == null) { row = JSONObject().put("ts", day).put("received", 0L).put("expected", 0L)
                 .put("identity_epoch", DeviceHealthPersistence.epoch(this)).put("app_build", DeviceHealthPersistence.build(this))
@@ -1119,6 +1134,9 @@ class OmiBleForegroundService : Service() {
         eventType: String
     ) {
         synchronized(DeviceHealthPersistence) {
+            val ringRead = if (eventType == "disconnect") {
+                bleManager.ringReadDiagnostics.disconnected(address.uppercase(), android.os.SystemClock.elapsedRealtime())
+            } else emptyMap()
             if (!DeviceHealthPersistence.enabled(this)) return
             val now = System.currentTimeMillis()
             // Judge the marker before the new row exists. A later commit of that
@@ -1129,6 +1147,8 @@ class OmiBleForegroundService : Service() {
                 null
             }
             val prefs = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
+            // A manual disconnect never seeds a reconnect-latency marker.
+            if (eventType == "disconnect" && !isManual) BleConnectionHistory.disconnected(prefs, address, now)
             val key = historyKey(address)
             val historyJson = prefs.getString(key, "[]") ?: "[]"
             val history = try { JSONArray(historyJson) } catch (_: Exception) { JSONArray() }
@@ -1169,6 +1189,7 @@ class OmiBleForegroundService : Service() {
                 put("appState", currentAppState())
                 put("timeToReconnectMs", 0L)
                 put("rssiTrend", trend)
+                for ((field, value) in ringRead) put(field, value)
             }
             history.put(event)
             val recovery = managed?.reconnectDiagnostics ?: BleReconnectDiagnostics()
@@ -1237,7 +1258,7 @@ class OmiBleForegroundService : Service() {
         val key = historyKey(address)
         val historyJson = prefs.getString(key, "[]") ?: "[]"
         val history = try { JSONArray(historyJson) } catch (_: Exception) { JSONArray() }
-        val outage = prefs.getLong("audio_outage_${address.uppercase()}", 0L)
+        val outage = BleConnectionHistory.eventTimestamp(prefs, address)
         if (outage > 0L) managed.reconnectDiagnostics.record(outage, "disconnect", false)
         val updated = managed.reconnectDiagnostics.backfilledHistory(
             (0 until history.length()).mapNotNull { history.optJSONObject(it) },
@@ -1302,6 +1323,7 @@ class OmiBleForegroundService : Service() {
     // ── Notification ──
 
     private fun updateNotification(text: String) {
+        if (!notificationGate.shouldPost(NOTIFICATION_TITLE, text)) return
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(NOTIFICATION_ID, buildNotification(text))
@@ -1329,7 +1351,7 @@ class OmiBleForegroundService : Service() {
         } else null
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Omi")
+            .setContentTitle(NOTIFICATION_TITLE)
             .setContentText(contentText)
             .setSmallIcon(applicationInfo.icon)
             .setPriority(NotificationCompat.PRIORITY_LOW)

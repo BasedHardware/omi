@@ -21,6 +21,12 @@ lanes:
   omi:auto:file-chat-documents: explicit
   omi:auto:memory-l2: explicit
   omi:auto:memory-l2-flex: explicit
+  # Callers that send their own breakpoint or cache options keep them; the lane
+  # default now places an explicit breakpoint on the shared outline prefix.
+  omi:auto:conversation-v3-outline: explicit
+  # Cache the stable system instructions and schema before the user transcript.
+  omi:auto:conversation-v3-summary: explicit
+  omi:auto:conversation-v3-summary-open: explicit
   omi:auto:conv-structure: explicit
   omi:auto:conv-app-result: explicit
   omi:auto:memory-l1: explicit

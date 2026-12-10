@@ -114,30 +114,6 @@ static int lsm6dsl_timestamp_enable(void)
     return 0;
 }
 
-static int lsm6dsl_timestamp_disable(void)
-{
-    if (!device_is_ready(lsm6dsl_i2c.bus)) {
-        LOG_WRN("lsm6dso i2c bus not ready");
-        return -ENODEV;
-    }
-
-    uint8_t ctrl10;
-    int err = i2c_reg_read_byte_dt(&lsm6dsl_i2c, LSM6DS_REG_CTRL10_C, &ctrl10);
-    if (err) {
-        return err;
-    }
-
-    ctrl10 &= (uint8_t) ~LSM6DS_CTRL10_TIMER_EN;
-    err = i2c_reg_write_byte_dt(&lsm6dsl_i2c, LSM6DS_REG_CTRL10_C, ctrl10);
-    if (err) {
-        LOG_WRN("Failed to write CTRL10_C timer_en=0 (err %d)", err);
-        return err;
-    }
-
-    LOG_DBG("Timestamp disabled (CTRL10_C=0x%02x)", ctrl10);
-    return 0;
-}
-
 static int lsm6dsl_timestamp_reset(void)
 {
     /* LSM6DS3TR-C datasheet: to reset the timestamp timer, store 0xAA in TIMESTAMP2 (0x42). */
@@ -206,6 +182,30 @@ static int lsm6dsl_timestamp_read(uint32_t *ts)
     return 0;
 }
 
+void lsm6dsl_power_off(void)
+{
+    /* R4/R5 tie SDA/SCL to P1.12. Both CV1 I2C pinctrl states enable
+     * internal pull-ups; these would source current into the grounded rail.
+     * Park the two GPIOs after the bus releases them, also on an early boot
+     * where the bus is still deferred. No sensor transactions or NVS writes. */
+    if (device_is_ready(lsm6dsl_i2c.bus)) {
+        int rc = pm_device_action_run(lsm6dsl_i2c.bus, PM_DEVICE_ACTION_SUSPEND);
+        if (rc && rc != -EALREADY) {
+            LOG_WRN("IMU bus suspend failed (%d)", rc);
+        }
+    }
+    const struct device *port = DEVICE_DT_GET(DT_NODELABEL(gpio1));
+    int scl = gpio_pin_configure(port, 14, GPIO_DISCONNECTED);
+    int sda = gpio_pin_configure(port, 15, GPIO_DISCONNECTED);
+    if (scl || sda) {
+        LOG_ERR("IMU bus disconnect failed (SCL %d, SDA %d)", scl, sda);
+    }
+    int rc = gpio_pin_configure_dt(&lsm6dsl_en, GPIO_OUTPUT_INACTIVE);
+    if (rc) {
+        LOG_ERR("IMU rail disable failed (%d)", rc);
+    }
+}
+
 void lsm6dsl_time_prepare_for_system_off(void)
 {
     /* Requires a valid UTC epoch to be meaningful. */
@@ -271,6 +271,16 @@ int lsm6dsl_time_boot_adjust_rtc(void)
     if (base_epoch_s == 0) {
         LOG_DBG("boot adjust: no saved base");
         return 0;
+    }
+    /* An early critical cutoff can precede consumption of a saved base.
+     * A power-cycled sensor has lost its timer; never apply its wrapped delta. */
+    uint8_t ctrl;
+    err = i2c_reg_read_byte_dt(&lsm6dsl_i2c, LSM6DS_REG_CTRL10_C, &ctrl);
+    if (err) {
+        return err;
+    }
+    if (!(ctrl & LSM6DS_CTRL10_TIMER_EN)) {
+        return app_settings_save_lsm6dsl_time_base(0, 0);
     }
     LOG_INF("boot adjust: base_epoch_s=%llu base_ts=0x%06x", base_epoch_s, base_ts & 0x00FFFFFFu);
 

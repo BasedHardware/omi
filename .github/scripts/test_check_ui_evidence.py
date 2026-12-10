@@ -17,7 +17,7 @@ assert SPEC and SPEC.loader
 CHECK = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = CHECK
 SPEC.loader.exec_module(CHECK)
-UI_FILE = "desktop/macos/Desktop/Sources/Chat/Home.swift"
+UI_FILE = "desktop/macos/Desktop/Sources/Chat/HomeView.swift"
 IMAGE = ".agent-artifacts/ui-evidence/test-branch/001-desktop-macos-chat-home.png"
 
 
@@ -86,6 +86,103 @@ class UIEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(message, result.stderr)
         self.assertIn(CHECK.CONTRACT, result.stderr)
+
+    def run_bloat_check(self, base: str = "origin/main") -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_DIR / "check_ui_evidence_bloat.py"), "--base", base],
+            cwd=self.root, env=CHECK.clean_git_env(), capture_output=True, text=True, check=False,
+        )
+
+    def test_bloat_allows_only_this_prs_small_evidence_set(self) -> None:
+        self.add_image(".agent-artifacts/ui-evidence/older-pr/screenshot.png")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.add_image()
+        self.write(".agent-artifacts/ui-evidence/test-branch/nested/extra\nview.png", "screenshot")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bloat_rejects_multiple_top_level_directories(self) -> None:
+        self.add_image()
+        self.add_image(".agent-artifacts/ui-evidence/another-pr/screenshot.png")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertIn("'another-pr', 'test-branch'", result.stderr)
+        self.assertIn("Remove unrelated .agent-artifacts/ui-evidence/ history", result.stderr)
+
+    def test_bloat_caps_additions_and_edits_at_50_and_excludes_deletions(self) -> None:
+        directory = ".agent-artifacts/ui-evidence/test-branch"
+        self.write(f"{directory}/existing.png", "old")
+        self.write(f"{directory}/delete.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("rm", f"{directory}/delete.png")
+        self.write(f"{directory}/existing.png", "new")
+        for number in range(49):
+            self.write(f"{directory}/added-{number}.png", "screenshot")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.write(f"{directory}/added-49.png", "screenshot")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("adds or modifies 51 evidence files (limit 50)", result.stderr)
+
+    def test_bloat_allows_pure_multi_directory_deletions(self) -> None:
+        for slug in ("slug-a", "slug-b", "slug-c"):
+            self.write(f".agent-artifacts/ui-evidence/{slug}/shot.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        for slug in ("slug-a", "slug-b", "slug-c"):
+            self.git("rm", "-r", f".agent-artifacts/ui-evidence/{slug}")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bloat_rejects_modifications_across_multiple_directories(self) -> None:
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "old")
+        self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "new-a")
+        self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "new-b")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertIn("'slug-a', 'slug-b'", result.stderr)
+
+    def test_bloat_rejects_mixed_delete_and_edit_across_directories(self) -> None:
+        # Deleting slug-b while editing slug-a still triggers the 1-directory cap
+        # because changed_files > 0.
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "old")
+        self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("rm", ".agent-artifacts/ui-evidence/slug-b/shot.png")
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "edited")
+        self.write(".agent-artifacts/ui-evidence/slug-a/added.png", "new")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+
+    def test_bloat_checks_both_directories_of_a_move_and_fails_on_missing_base(self) -> None:
+        self.write(IMAGE, "screenshot")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        (self.root / ".agent-artifacts/ui-evidence/another-pr").mkdir()
+        self.git("mv", IMAGE, ".agent-artifacts/ui-evidence/another-pr/moved.png")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertNotEqual(self.run_bloat_check("missing-base").returncode, 0)
 
     def test_no_ui_passes_without_body(self) -> None:
         self.write("README.md", "updated\n")
@@ -232,21 +329,105 @@ class UIEvidenceTests(unittest.TestCase):
         self.assert_pass(self.run_check(absent_body=True))
 
     def test_added_ui_triggers(self) -> None:
-        self.write("app/lib/main.dart", "new\n")
+        self.write("app/lib/pages/home/page.dart", "new\n")
         self.commit()
         self.assert_fail(self.run_check(), "no tracked UI screenshot")
+
+    def test_client_logic_outside_ui_paths_needs_no_evidence(self) -> None:
+        # David 2026-11-29: the check fires on rendered UI, not on all client code.
+        for path in (
+            "app/lib/main.dart",
+            "app/lib/services/wals/live_wal_receipt.dart",
+            "app/lib/providers/home_provider.dart",
+            "app/lib/backend/http/api/conversations.dart",
+            "app/lib/utils/analytics/analytics_manager.dart",
+            "desktop/windows/src/main/transcription.ts",
+            "desktop/windows/src/renderer/src/lib/api.ts",
+            "web/frontend/src/lib/api.ts",
+            "web/admin/app/api/route.ts",
+            "web/frontend/src/components/Row.test.tsx",
+            "desktop/windows/src/renderer/src/BarApp.test.tsx",
+            "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift",
+        ):
+            self.write(path, "changed\n")
+        self.write("desktop/macos/Desktop/Sources/Services/TranscriptionService.swift", "import Foundation\nfinal class S {}\n")
+        self.commit()
+        self.assert_pass(self.run_check(absent_body=True))
+
+    def test_sampled_ui_paths_and_ui_declaring_files_still_need_evidence(self) -> None:
+        cases = {
+            "app/lib/pages/home/page.dart": "x",
+            "app/lib/widgets/row.dart": "x",
+            "app/lib/ui/atoms/pill.dart": "x",
+            "app/lib/l10n/app_localizations_en.dart": "x",
+            "desktop/macos/Desktop/Sources/Views/Card.swift": "struct Card {}",
+            "desktop/macos/Desktop/Sources/Chat/ChatPanel.swift": "final class ChatPanel {}",
+            "desktop/macos/Desktop/Sources/IntegrationNudges/IntegrationNudgeCard.swift": "import SwiftUI\nstruct C: View {}",
+            "desktop/macos/Desktop/Sources/Chrome/Custom.swift": "final class Custom: Base, NSPanel {}",
+            "desktop/macos/Desktop/Sources/AppState/Store.swift": "import AppKit\nfinal class Store {}",
+            "app/lib/main.dart": "void main() => runApp(const App());",
+            "app/lib/startup/failure.dart": "class Failure extends StatelessWidget {}",
+            "app/lib/utils/alerts/sheet.dart": "Future<void> ask(c) => showModalBottomSheet(context: c, builder: b);",
+            "app/lib/services/overlay.dart": "class _P extends CustomPainter {}",
+            "app/lib/utils/styles.dart": "const title = TextStyle(fontSize: 18);",
+            "desktop/windows/src/main/overlay.tsx": "x",
+            "desktop/windows/src/renderer/src/insightToast.tsx": "x",
+            "desktop/windows/src/renderer/src/components/bar/bar.css": "x",
+            "desktop/windows/src/renderer/src/styles/globals.css": "x",
+            "desktop/windows/src/renderer/src/assets/omilogo.svg": "x",
+            "desktop/windows/src/renderer/index.html": "x",
+            "app/lib/core/app_shell.dart": "class AppShell { Widget build(BuildContext context) => const MobileApp(); }",
+            "app/lib/startup_failure_app.dart": "class StartupFailureApp extends StatelessWidget {}",
+            "app/lib/theme.dart": "ThemeData buildOmiTheme() => ThemeData.dark();",
+            "web/frontend/src/Home.tsx": "x",
+            "web/frontend/src/styles/app.css": "x",
+            "web/admin/app/page.tsx": "x",
+        }
+        for path, text in cases.items():
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.write(path, text + "\n")
+                self.commit()
+                self.assert_fail(self.run_check(), "no tracked UI screenshot")
+                self.assert_pass(self.run_check("UI-Evidence: none -- reason"))
+
+    def test_unreadable_swift_counts_as_ui(self) -> None:
+        path = "desktop/macos/Desktop/Sources/AppState/Blob.swift"
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_bytes(b"\xff\xfe not utf-8 \xff")
+        self.commit()
+        self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        self.assertTrue(CHECK.is_ui_source(path))            # no source in hand: UI
+        self.assertFalse(CHECK.is_ui_source(path, "import Foundation\n"))
+        dart = "app/lib/services/blob.dart"
+        (self.root / dart).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / dart).write_bytes(b"\xff\xfe not utf-8 \xff")
+        self.git("checkout", "-q", "--detach", self.base)
+        (self.root / dart).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / dart).write_bytes(b"\xff\xfe not utf-8 \xff")
+        self.commit()
+        self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        self.assertFalse(CHECK.is_ui_source(dart, "class WalService {}\n"))
 
     def test_ui_paths_match_manifest_globs_in_both_lanes(self) -> None:
         from run_checks import load_manifest, resolve_checks
 
         manifest = load_manifest(SCRIPT_DIR.parent / "checks-manifest.yaml")
-        paths = ("app/lib/main.dart", UI_FILE, "desktop/macos/Desktop/Sources/Main.swift", "desktop/windows/src/main.ts", "desktop/windows/src/views/Home.tsx", "web/frontend/src/Home.tsx", "web/admin/app/page.tsx")
+        paths = ("app/lib/pages/home.dart", UI_FILE, "desktop/macos/Desktop/Sources/Main.swift", "desktop/windows/src/views/Home.tsx", "desktop/windows/src/renderer/src/styles/globals.css", "web/frontend/src/Home.tsx", "web/admin/app/page.tsx")
         for path in paths:
             self.assertTrue(CHECK.is_ui_source(path), path)
             for lane in ("local", "ci"):
                 self.assertIn("ui-evidence", {check.id for check in resolve_checks(manifest, [path], lane)}, (path, lane))
-        for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts"):
+        for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts", "desktop/windows/src/main.ts"):
             self.assertFalse(CHECK.is_ui_source(path), path)
+
+    def test_pure_dart_analytics_under_pages_needs_no_evidence(self) -> None:
+        path = "app/lib/pages/conversations/conversation_action_analytics.dart"
+        self.write(path, "import 'package:omi/utils/analytics/registry/events.g.dart';\nvoid track() {}\n")
+        self.commit()
+        self.assert_pass(self.run_check())
+        self.assertTrue(CHECK.is_ui_source(path))  # fail closed without source
+        self.assertTrue(CHECK.is_ui_source(path, "import 'package:flutter/material.dart';\nvoid track() {}\n"))
 
 
 if __name__ == "__main__":

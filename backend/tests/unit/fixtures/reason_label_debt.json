@@ -217,6 +217,14 @@
       "why": "pre-existing; unreviewed"
     },
     {
+      "path": "services/error_class_sentinel.py",
+      "function": "_tick",
+      "label": "outcome",
+      "shape": "name",
+      "count": 1,
+      "why": "error-class sweep outcome is a pinned four-value closed set (ok/truncated/error/permission_denied), not a failure reason"
+    },
+    {
       "path": "utils/account_cutover/telemetry.py",
       "function": "record_cutover_transition",
       "label": "reason",
@@ -369,14 +377,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/episodes/metrics.py",
-      "function": "record_moment_update",
-      "label": "outcome",
-      "shape": "name",
-      "count": 2,
-      "why": "main episodes/memory-source/held-content observability via sync 15 (2026-10-21); owner lane 14 to bound"
-    },
-    {
       "path": "utils/external_list_reads.py",
       "function": "_Entry.event",
       "label": "outcome",
@@ -461,8 +461,8 @@
       "function": "<module>",
       "label": "outcome",
       "shape": "name",
-      "count": 12,
-      "why": "pre-existing; unreviewed"
+      "count": 13,
+      "why": "pre-existing; +1 error-class sweep pre-zero loop (pinned four-value closed set)"
     },
     {
       "path": "utils/metrics.py",
@@ -1049,22 +1049,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/stt/edge_shadow.py",
-      "function": "EdgeShadowMirror._finish",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "main STT/notes observability via sync 15 (2026-10-21); owner lane 14 to bound"
-    },
-    {
-      "path": "utils/stt/legacy_replay.py",
-      "function": "reconnect_live_stt_socket",
-      "label": "reason",
-      "shape": "name",
-      "count": 4,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/stt/live_chain.py",
       "function": "_connect_backoff_event",
       "label": "provider",
@@ -1209,22 +1193,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/stt/paid_admission.py",
-      "function": "admit",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/paid_admission.py",
-      "function": "admit",
-      "label": "provider",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/stt/parakeet_window.py",
       "function": "WindowedParakeetSocket._post_and_parse",
       "label": "outcome",
@@ -1290,34 +1258,10 @@
     },
     {
       "path": "utils/stt/resilient_stream.py",
-      "function": "ResilientAudio.admit",
-      "label": "provider",
-      "shape": "name",
-      "count": 2,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/resilient_stream.py",
-      "function": "ResilientAudio.admit",
-      "label": "reason",
-      "shape": "name",
-      "count": 2,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/resilient_stream.py",
       "function": "ResilientAudio.record_replay",
       "label": "provider",
       "shape": "name",
       "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/resilient_stream.py",
-      "function": "reconnect_live_stt_socket",
-      "label": "reason",
-      "shape": "name",
-      "count": 6,
       "why": "pre-existing; unreviewed"
     },
     {
@@ -1543,6 +1487,22 @@
       "shape": "attribute",
       "count": 1,
       "why": "typed enum fields (Result.outcome / Result.reason are StrEnum members), closed by type; the scanner cannot see types. Remove when the check learns attribute typing."
+    },
+    {
+      "path": "routers/listen/live_words.py",
+      "function": "LiveWordsSession._shutdown",
+      "label": "outcome",
+      "shape": "name",
+      "count": 1,
+      "why": "Flag vendor_recognizer_on_opened_app: the close reason is one of the module's own literal stop reasons (client, idle, replaced, provider and so on), never free text."
+    },
+    {
+      "path": "routers/listen/live_words.py",
+      "function": "LiveWordsSession._retire_provider",
+      "label": "outcome",
+      "shape": "name",
+      "count": 1,
+      "why": "Flag vendor_recognizer_on_opened_app: the reason a provider stream is given back is one of the module's own literal reasons, never free text."
     }
   ]
 }

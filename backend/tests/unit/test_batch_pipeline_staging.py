@@ -7,8 +7,9 @@ import pytest
 
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_staging import artifact_id, ORPHAN_GRACE, reap_one
-from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.scheduler import owner_key
 
 NOW = datetime(2026, 10, 15, tzinfo=timezone.utc)
 
@@ -29,9 +30,11 @@ def stage(store, *, kind='audio', deadline=None):
 
 def test_abandoned_staging_becomes_durable_cleanup_obligation():
     store = MemoryStore()
-    work, key = stage(store)
+    deadline = NOW - ORPHAN_GRACE
+    _, key = stage(store, deadline=deadline)
     assert reap_one(store, key, NOW)
     assert store.rows['artifacts', key]['cleanup_after'] == NOW
+    assert store.rows['artifacts', key]['late_erasure_pending_until'] == deadline
     assert not reap_one(store, key, NOW)
 
 
@@ -73,3 +76,45 @@ def test_admission_and_reaping_serialize_on_the_staging_reservation(monkeypatch)
     )
     assert 'write_pending_until' not in store.rows['artifacts', key]
     assert not reap_one(store, key, NOW)
+
+
+def test_unpinned_orphan_cleanup_has_unchanged_receipt_and_one_extra_read(monkeypatch):
+    store = MemoryStore()
+    work, key = stage(store)
+    before = store.rows['artifacts', key].copy()
+    deadline = before.pop('write_pending_until')
+    reads = []
+    get = MemoryTransaction.get
+
+    def count(tx, table, key):
+        reads.append((table, key))
+        return get(tx, table, key)
+
+    monkeypatch.setattr(MemoryTransaction, 'get', count)
+    assert reap_one(store, key, NOW)
+    assert store.rows['artifacts', key] == {**before, 'cleanup_after': NOW, 'late_erasure_pending_until': deadline}
+    assert reads == [
+        ('artifacts', key),
+        ('jobs', work.segment_id),
+        ('coalesce_sources', work.segment_id),
+        ('owners', owner_key(work.owner_id)),
+    ]
+
+
+@pytest.mark.parametrize('ledger', [{'engine': 'go', 'job_id': 'bp_first'}, {'batch_go': {'digest': 'receipt'}}])
+def test_go_handle_or_receipt_protects_orphan_after_handback(ledger):
+    store = MemoryStore()
+    work, key = stage(store)
+    store.rows['artifacts', key]['go_content_id'] = 'content'
+    store.rows['owners', owner_key(work.owner_id)] = {'batch_engine': 'python', 'batch_engine_epoch': 9}
+    store.rows['content', f'{work.owner_id}/content'] = ledger
+    assert not reap_one(store, key, NOW)
+    assert 'cleanup_after' not in store.rows['artifacts', key]
+
+
+def test_owner_pin_protects_audio_before_the_go_ledger_bind():
+    store = MemoryStore()
+    work, key = stage(store)
+    store.rows['owners', owner_key(work.owner_id)] = {'batch_engine': 'to_go', 'batch_engine_epoch': 8}
+    assert not reap_one(store, key, NOW)
+    assert 'cleanup_after' not in store.rows['artifacts', key]

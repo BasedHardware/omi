@@ -36,10 +36,10 @@ def test_all_flags_share_one_read_and_refresh_at_sixty_seconds(monkeypatch):
     clock = [0]
     monkeypatch.setattr(cohorts.time, 'monotonic', lambda: clock[0])
     reads = []
-    cache(monkeypatch, lambda uid: reads.append(uid) or {'batch-pipeline': True, 'first-summary': True})
+    cache(monkeypatch, lambda uid: reads.append(uid) or {'batch-pipeline': True, 'audio-archive': True})
     for _ in range(1000):
         assert cohorts.in_rollout_cohort('synthetic-owner', 'batch-pipeline')
-        assert cohorts.in_rollout_cohort('synthetic-owner', 'first-summary')
+        assert cohorts.in_rollout_cohort('synthetic-owner', 'audio-archive')
         assert not cohorts.in_rollout_cohort('synthetic-owner', 'dream-agent')
     assert reads == ['synthetic-owner']
     clock[0] = 59.999
@@ -77,10 +77,10 @@ def test_missing_documents_negative_members_and_errors_are_cached(monkeypatch, c
 
 def test_firestore_false_revokes_retained_env_and_other_flags_are_independent(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_UID_ALLOWLIST', 'synthetic-owner')
-    cache(monkeypatch, lambda _: {'batch-pipeline': False, 'first-summary': True})
+    cache(monkeypatch, lambda _: {'batch-pipeline': False, 'audio-archive': True})
     assert not cohorts.in_rollout_cohort('synthetic-owner', 'batch-pipeline')
-    assert cohorts.in_rollout_cohort('synthetic-owner', 'first-summary')
-    assert not cohorts.in_rollout_cohort('synthetic-owner', 'first-summary-prefix')
+    assert cohorts.in_rollout_cohort('synthetic-owner', 'audio-archive')
+    assert not cohorts.in_rollout_cohort('synthetic-owner', 'audio-archive-prefix')
 
 
 def test_cache_capacity_evicts_completed_entries(monkeypatch):
@@ -179,16 +179,13 @@ def test_absent_keys_preserve_each_legacy_contract(monkeypatch):
     from config import summary_guarantee, sync_lineage
 
     cache(monkeypatch, lambda _: {})
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '0')
     monkeypatch.delenv('FIRST_SUMMARY_UID_ALLOWLIST', raising=False)
     monkeypatch.delenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', raising=False)
-    assert not summary_guarantee.enabled('owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'owner'})
     assert sync_lineage.sync_lineage_resolve_uid_allowed('owner')
-    # Main #22113 makes first-summary empty deny; lineage retains its legacy empty contract.
-    monkeypatch.setenv('FIRST_SUMMARY_UID_ALLOWLIST', '')
+    # First-summary admission is universal; lineage retains its legacy empty contract.
     monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', '')
-    assert not summary_guarantee.enabled('owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'owner'})
     assert sync_lineage.sync_lineage_resolve_uid_allowed('owner')
 
 
@@ -236,7 +233,7 @@ def test_operator_dry_run_or_single_merge_write_without_uid(
     assert operator().main(args, client_factory=factory) == 0
     assert 'synthetic-private-owner' not in capsys.readouterr().out
     if apply:
-        factory.assert_called_once_with(project='based-hardware')
+        factory.assert_called_once_with(project='based-hardware', database='omi-uc1')
         factory.return_value.collection.return_value.document.return_value.set.assert_called_once_with(
             {'cohorts': {environment: {'batch-pipeline': operation == '--add'}}}, merge=True, timeout=3.0, retry=None
         )
@@ -269,7 +266,7 @@ def test_operator_suppresses_sdk_document_paths_and_requires_operator_tier(monke
     assert 'synthetic-private-owner' not in capsys.readouterr().err
 
 
-@pytest.mark.parametrize('members', [{'first-summary': False, 'sync-lineage-resolve': False}, None])
+@pytest.mark.parametrize('members', [{'audio-archive': False, 'sync-lineage-resolve': False}, None])
 def test_firestore_denial_beats_even_legacy_enable_all(monkeypatch, members):
     from config import summary_guarantee, sync_lineage
 
@@ -279,11 +276,8 @@ def test_firestore_denial_beats_even_legacy_enable_all(monkeypatch, members):
         return members
 
     cache(monkeypatch, read)
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_ENABLED', 'true')
-    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '0')
-    monkeypatch.setenv('FIRST_SUMMARY_UID_ALLOWLIST', '')
     monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', '')
-    assert not summary_guarantee.enabled('owner')
+    assert summary_guarantee.first_summary_pending({'uid': 'owner'})
     assert not sync_lineage.sync_lineage_resolve_uid_allowed('owner')
 
 
@@ -325,21 +319,21 @@ def test_shared_customer_project_never_unions_dev_and_prod_members(monkeypatch):
     value = cohorts._TTLReads(
         lambda uid: reads.append(uid)
         or {
-            'dev': {'batch-pipeline': True, 'first-summary': False},
-            'prod': {'batch-pipeline': False, 'first-summary': True},
+            'dev': {'batch-pipeline': True, 'audio-archive': False},
+            'prod': {'batch-pipeline': False, 'audio-archive': True},
         }
     )
     monkeypatch.setattr(cohorts, '_cache', value)
     for _ in range(100):
         monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
         assert cohorts.in_rollout_cohort('owner', 'batch-pipeline')
-        assert not cohorts.in_rollout_cohort('owner', 'first-summary')
+        assert not cohorts.in_rollout_cohort('owner', 'audio-archive')
         monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
         assert not cohorts.in_rollout_cohort('owner', 'batch-pipeline')
-        assert cohorts.in_rollout_cohort('owner', 'first-summary')
+        assert cohorts.in_rollout_cohort('owner', 'audio-archive')
     assert reads == ['owner']
     monkeypatch.setenv('OMI_ENV_STAGE', 'typo')
-    assert not cohorts.in_rollout_cohort('owner', 'first-summary')
+    assert not cohorts.in_rollout_cohort('owner', 'audio-archive')
 
 
 def test_background_discovery_is_environment_scoped(monkeypatch):
@@ -401,3 +395,33 @@ def test_serving_composition_roots_bind_private_cohort_runtime():
         text = (Path(__file__).parents[2] / relative).read_text()
         assert 'from utils.rollout_cohorts import configure_rollout_runtime' in text
         assert 'configure_rollout_runtime()' in text
+
+
+def test_ramp_with_retired_go_finalization_names_still_parses():
+    # Prod `_ramp` revision 63 carries both retired names. A reader that drops either from
+    # RAMP_NAMES rejects the whole document, including batch-pipeline and legacy-sync (H1).
+    from database import rollout_cohorts as store
+
+    assert {'go-finalization', 'go-finalization-bucket-percent'} <= set(store.RAMP_NAMES)
+    document = store.normalize_ramp_document(
+        {
+            'schema_version': store.RAMP_SCHEMA_VERSION,
+            'revision': 63,
+            'envs': {
+                'prod': {
+                    'percents': {
+                        'batch-pipeline': 100.0,
+                        'batch-vendor-routing': 100.0,
+                        'go-finalization': 100.0,
+                        'go-finalization-bucket-percent': 0,
+                    },
+                    'legacy_sync': 'dark',
+                }
+            },
+        }
+    )
+    percents = document['envs']['prod']['percents']
+    assert percents['go-finalization'] == 100.0
+    assert percents['go-finalization-bucket-percent'] == 0.0
+    assert percents['batch-pipeline'] == 100.0
+    assert document['envs']['prod']['legacy_sync'] == 'dark'

@@ -27,7 +27,8 @@ class TaskSuggestionsSection extends StatelessWidget {
             children: [
               OmiSectionHeader(l10n.reviewTitle),
               if (state.loading) const LinearProgressIndicator(),
-              if (state.loadProblem != null) ...[
+              // Try Again hides while its reload runs, so the bar is the one indicator.
+              if (state.loadProblem != null && !state.loading) ...[
                 Text(l10n.reviewLoadFailed, style: OmiType.subhead),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -57,7 +58,7 @@ class TaskSuggestionsSection extends StatelessWidget {
                             key: ValueKey('accept_task_${item.candidateId}'),
                             label: state.saved(item.candidateId) ? l10n.tryAgain : l10n.reviewAddTask,
                             size: OmiButtonSize.compact,
-                            isLoading: state.busy(item.candidateId),
+                            // Spins for its own tap only; a Dismiss in flight leaves it disabled.
                             onPressed: state.busy(item.candidateId)
                                 ? null
                                 : () async {
