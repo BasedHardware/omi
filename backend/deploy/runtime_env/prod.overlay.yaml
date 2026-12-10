@@ -2783,6 +2783,13 @@ overlay:
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           DAY3_REENGAGEMENT_EMAIL_ENABLED:
             value: 'true'
+          # EXP-001 killed by David 2026-12-10 without a confirmatory readout
+          # (backend/docs/experiments/EXP-001-day3-reengagement.md). The kill
+          # switch closes Day3Authority.may_send, so the job exits before
+          # candidate selection: no enrollment, no assignment, no send.
+          # Rollback: set 'false'.
+          DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
+            value: 'true'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           BASE_API_URL:
