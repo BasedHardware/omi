@@ -179,17 +179,22 @@ func DecodeUpdate(raw []byte) (Patch, []Violation) {
 	return patch, b.violations
 }
 
-// DecodeMove validates a single move request and returns the target folder id; "" (absent,
-// null or empty) means "no folder".
-func DecodeMove(raw []byte) (string, []Violation) {
+// DecodeMove validates a single move request and returns the target folder id. Nil (absent
+// or null) and "" both mean "no folder"; they are kept apart because each is stored as sent.
+func DecodeMove(raw []byte) (*string, []Violation) {
 	b := parseBody(raw)
 	if b.violations != nil {
-		return "", b.violations
+		return nil, b.violations
 	}
-	if target := b.text("folder_id", 0, 0); target != nil {
-		return *target, b.violations
+	return b.text("folder_id", 0, 0), b.violations
+}
+
+// TargetID is the folder a move names, or "" when it names none.
+func TargetID(target *string) string {
+	if target == nil {
+		return ""
 	}
-	return "", b.violations
+	return *target
 }
 
 // DecodeBulkMove validates a bulk move request: a list of conversation ids, at most

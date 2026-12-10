@@ -78,10 +78,13 @@ func TestDecodedRequestsCarryWhatWasSent(t *testing.T) {
 	if patch.DescriptionSent || *patch.Order != 2 {
 		t.Fatalf("unexpected patch %+v", patch)
 	}
-	if target, _ := DecodeMove([]byte(`{"folder_id":null}`)); target != "" {
+	if target, _ := DecodeMove([]byte(`{"folder_id":null}`)); target != nil || TargetID(target) != "" {
 		t.Fatal("a null folder id means no folder")
 	}
-	if target, _ := DecodeMove([]byte(`{"folder_id":"f1"}`)); target != "f1" {
+	if target, _ := DecodeMove([]byte(`{"folder_id":""}`)); target == nil || TargetID(target) != "" {
+		t.Fatal("an empty folder id means no folder and is kept as sent")
+	}
+	if target, _ := DecodeMove([]byte(`{"folder_id":"f1"}`)); TargetID(target) != "f1" {
 		t.Fatal("the folder id is carried")
 	}
 	ids, violations := DecodeBulkMove([]byte(`{"conversation_ids":["a","b","a"]}`))
