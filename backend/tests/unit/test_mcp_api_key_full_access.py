@@ -60,9 +60,13 @@ class _DocReference:
     def update(self, data):
         self._collection.update_count += 1
         doc = self._collection._docs.setdefault(self.id, {})
+        from google.cloud.firestore_v1 import _helpers
+        from google.cloud.firestore_v1.field_path import FieldPath
+
+        _helpers.DocumentExtractorForUpdate(data)
         for key, value in data.items():
-            if "." in key:
-                parts = key.split(".")
+            if "." in key or "`" in key:
+                parts = FieldPath.from_api_repr(key).parts
                 target = doc
                 for part in parts[:-1]:
                     target = target.setdefault(part, {})
@@ -553,3 +557,105 @@ def test_explicit_key_without_memory_scopes_does_not_seed_memory_grant(monkeypat
     assert auth_result.context is not None
     assert auth_result.context["scopes"] == ["conversations.read"]
     assert grant_collection.set_count == 0
+
+
+def test_delete_mcp_key_removes_uuid_grant_for_default_app_and_preserves_sibling(monkeypatch):
+    from google.cloud.firestore_v1 import _helpers
+
+    db = _DB()
+    uuid_key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    sibling_key_id = "1a2b3c4d-5e6f-4789-9abc-def012345678"
+    for kid in (uuid_key_id, sibling_key_id):
+        db.collection("mcp_api_keys").document(kid).set(
+            {
+                "id": kid,
+                "user_id": "user-1",
+                "hashed_key": ("a" if kid == uuid_key_id else "b") * 64,
+                "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            }
+        )
+        mcp_api_key_db._seed_mcp_memory_grant("user-1", kid, firestore_client=db)
+
+    recorded_updates = []
+    doc_cls = type(db.collection('users').document('user-1'))
+    orig_update = doc_cls.update
+
+    def spy_update(self, data):
+        if self.id == mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID:
+            recorded_updates.append(dict(data))
+            _helpers.DocumentExtractorForUpdate(data)
+        return orig_update(self, data)
+
+    monkeypatch.setattr(doc_cls, "update", spy_update)
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+
+    mcp_api_key_db.delete_mcp_key("user-1", uuid_key_id)
+
+    assert len(recorded_updates) == 1
+    assert db.collection("mcp_api_keys").document(uuid_key_id).get().exists is False
+    assert db.collection("mcp_api_keys").document(sibling_key_id).get().exists is True
+    grants_doc = (
+        db.collection("users")
+        .document("user-1")
+        .collection(mcp_api_key_db.MCP_MEMORY_CONTROL_COLLECTION)
+        .document(mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
+        .get()
+        .to_dict()
+    )
+    keys = grants_doc["grants"]["mcp"]["apps"][mcp_api_key_db.MCP_DEFAULT_APP_ID]["keys"]
+    assert uuid_key_id not in keys
+    assert sibling_key_id in keys
+
+
+def test_delete_mcp_key_handles_missing_grant_document(monkeypatch):
+    db = _DB()
+    uuid_key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    db.collection("mcp_api_keys").document(uuid_key_id).set(
+        {
+            "id": uuid_key_id,
+            "user_id": "user-1",
+            "hashed_key": "a" * 64,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+        }
+    )
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+
+    mcp_api_key_db.delete_mcp_key("user-1", uuid_key_id)
+
+    assert db.collection("mcp_api_keys").document(uuid_key_id).get().exists is False
+    grant_collection = db.collection(f"users/user-1/{mcp_api_key_db.MCP_MEMORY_CONTROL_COLLECTION}")
+    assert grant_collection.update_count == 0
+
+
+def test_delete_mcp_key_keeps_revocation_effective_when_grant_cleanup_fails(monkeypatch):
+    db = _DB()
+    uuid_key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    db.collection("mcp_api_keys").document(uuid_key_id).set(
+        {
+            "id": uuid_key_id,
+            "user_id": "user-1",
+            "hashed_key": "a" * 64,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+        }
+    )
+    mcp_api_key_db._seed_mcp_memory_grant("user-1", uuid_key_id, firestore_client=db)
+    doc_cls = type(db.collection('users').document('user-1'))
+    orig_update = doc_cls.update
+
+    def fail_update(self, data):
+        if self.id == mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID:
+            raise RuntimeError("transient firestore error")
+        return orig_update(self, data)
+
+    monkeypatch.setattr(doc_cls, "update", fail_update)
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+
+    mcp_api_key_db.delete_mcp_key("user-1", uuid_key_id)
+
+    assert db.collection("mcp_api_keys").document(uuid_key_id).get().exists is False

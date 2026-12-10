@@ -88,8 +88,12 @@ class _DocumentReference:
         if record is None:
             raise NotFound("update requires an existing document")
         target = record["data"]
+        from google.cloud.firestore_v1 import _helpers
+        from google.cloud.firestore_v1.field_path import FieldPath
+
+        _helpers.DocumentExtractorForUpdate(data)
         for path, value in data.items():
-            parts = path.split(".")
+            parts = FieldPath.from_api_repr(path).parts if ("." in path or "`" in path) else [path]
             parent = target
             for part in parts[:-1]:
                 parent = parent.setdefault(part, {})

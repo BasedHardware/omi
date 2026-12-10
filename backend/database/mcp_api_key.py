@@ -169,9 +169,14 @@ def _delete_mcp_memory_grant(
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
     try:
+        if not grant_ref.get().exists:
+            return
+        from google.cloud.firestore_v1.field_path import FieldPath
+
+        field_path = FieldPath("grants", "mcp", "apps", app_id, "keys", key_id).to_api_repr()
         grant_ref.update(
             {
-                f"grants.mcp.apps.{app_id}.keys.{key_id}": firestore.DELETE_FIELD,
+                field_path: firestore.DELETE_FIELD,
                 "updated_at": datetime.now(timezone.utc),
             }
         )
