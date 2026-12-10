@@ -173,12 +173,9 @@ def test_hold_kill_switch_and_delete_failure_keep_original_reference(cleanup, mo
     artifact = row(capture_at=None, duration_seconds=None)
     assert run([artifact])[0] == 1
     artifact.reference.reset_mock()
-    # A failed delete is that row's error (SCA-7909): the pass continues, the URI stays, and the
-    # receipt only moves its due time an hour on, conditionally.
+    # A failed delete is that row's error (SCA-7909): the pass continues and the receipt is unchanged.
     assert run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))[0] == 0
-    (changes,), kwargs = artifact.reference.update.call_args
-    assert set(changes) == {'cleanup_after', 'cleanup_retry_error', 'cleanup_retry_at'}
-    assert kwargs['option']._last_update_time == artifact.update_time
+    artifact.reference.update.assert_not_called()
 
 
 def test_deleted_metadata_is_never_recreated_by_hold(cleanup):
@@ -236,19 +233,5 @@ def test_a_raising_row_and_a_page_of_staying_rows_never_stop_cleanup(cleanup, mo
     delete.calls = 0
     assert retention.cleanup_completed_artifacts(store, now, delete_uri=delete) == 1
     assert behind.reference.update.call_args.args[0]['uri'] is retention.firestore.DELETE_FIELD
-    # The failed delete keeps its obligation but leaves the head of the scan for an hour.
-    deferred = poison.reference.update.call_args.args[0]
-    assert deferred['cleanup_after'] == now + retention.HOLD_RECHECK
-    assert deferred['cleanup_retry_error'] == 'RuntimeError'
-
-
-def test_cleaning_a_receipt_retires_its_upload_reservation(cleanup):
-    """A cleaned receipt with no URI must not stay in the staging reaper's scan (SCA-7909)."""
-    run, _, _, now = cleanup
-    pending = now - timedelta(days=30)
-    receipt = row('reserved', write_pending_until=pending)
-    assert run([receipt])[0] == 1
-    update = receipt.reference.update.call_args.args[0]
-    assert update['uri'] is retention.firestore.DELETE_FIELD
-    assert update['write_pending_until'] is retention.firestore.DELETE_FIELD
-    assert update['late_erasure_pending_until'] == pending
+    # The failed delete keeps its obligation unchanged; the receipt row is not written.
+    poison.reference.update.assert_not_called()

@@ -38,8 +38,10 @@ stops the pump; units then wait for the GPU.
 Read the per-loop metrics from the shared guarded-scan helper (SCA-7909):
 `omi_scan_loop_rows_total{loop,outcome=progressed|stayed|error}`,
 `omi_scan_loop_last_progress_timestamp_seconds{loop}` and
-`omi_scan_loop_last_pass_timestamp_seconds{loop}`. Until those ship the rules have no data and
-stay OK. They cannot be backtested, so they start at agent tier.
+`omi_scan_loop_last_pass_timestamp_seconds{loop}`. They ship with the helper; until a backend deploy
+exports them the rules have no data and stay OK. They cannot be backtested, so they start at agent tier.
+The helper also exports `omi_scan_loop_saturated_passes_total{loop}`: a paging pass that ended with due
+rows it did not read. No rule reads it yet; it is the signal a page-tier no-progress rule needs.
 
 A replay of the no-progress condition on the pump's own pass log lines (stayed = scanned minus
 moved minus settled) fires 39% of the week: rows of privacy-blocked owners stay in the scan

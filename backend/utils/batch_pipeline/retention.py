@@ -436,16 +436,6 @@ def _flag_invalid_cleanup_receipt(artifact: Any, now: datetime, reason: str) -> 
 CLEANUP_SCAN = GuardedScan('artifact_cleanup', page_size=100, max_pages=3, deadline_seconds=60)
 
 
-def _defer_failed_cleanup(artifact: Any, now: datetime, error: Exception) -> None:
-    try:
-        artifact.reference.update(
-            {'cleanup_after': now + HOLD_RECHECK, 'cleanup_retry_error': type(error).__name__, 'cleanup_retry_at': now},
-            option=firestore.LastUpdateOption(artifact.update_time),
-        )
-    except Exception:  # A lost race or a failed write leaves the row due; the scan still reads past it.
-        pass
-
-
 def cleanup_completed_artifacts(
     store: Any,
     now: datetime,
@@ -538,15 +528,8 @@ def _cleanup_one(
             logger.info('event=batch_cleanup outcome=held reason=%s', reason)
             tally['held'] += 1
             return True
-    try:
-        delete_uri(data['owner_id'], data['uri'])
-    except Exception as error:
-        # Keep the obligation but move it out of the head of the scan for an hour (the hold recheck),
-        # so a receipt whose object cannot be deleted never takes a page slot on every pass. A foreign
-        # reference (ValueError) is deferred too, not parked: a missing bucket setting raises the same
-        # error for every row, and parking would drop every deletion obligation at once.
-        _defer_failed_cleanup(artifact, now, error)
-        raise
+    # A failed delete raises to the guarded scan: the receipt stays due, unchanged, and the pass reads on.
+    delete_uri(data['owner_id'], data['uri'])
     touched.append(('artifacts', artifact.id))
     # Deletion races must never recreate a purged metadata document.
     try:
@@ -554,19 +537,14 @@ def _cleanup_one(
             artifact.reference.delete()
             tally['deleted'] += 1
             return True
-        cleaned = {
-            'uri': firestore.DELETE_FIELD,
-            'cleanup_after': firestore.DELETE_FIELD,
-            'cleanup_hold': firestore.DELETE_FIELD,
-            'expires_at': now + RECEIPT_RETENTION,
-        }
-        if 'write_pending_until' in data:
-            # The object is gone: retire a leftover upload reservation with it (as the reaper does,
-            # keeping its late-erasure window), so the receipt never sits in the reaper's scan with no URI.
-            cleaned['write_pending_until'] = firestore.DELETE_FIELD
-            if isinstance(data['write_pending_until'], datetime):
-                cleaned['late_erasure_pending_until'] = data['write_pending_until']
-        artifact.reference.update(cleaned)
+        artifact.reference.update(
+            {
+                'uri': firestore.DELETE_FIELD,
+                'cleanup_after': firestore.DELETE_FIELD,
+                'cleanup_hold': firestore.DELETE_FIELD,
+                'expires_at': now + RECEIPT_RETENTION,
+            }
+        )
     except NotFound:
         pass
     tally['deleted'] += 1

@@ -194,3 +194,17 @@ def test_run_rows_guards_a_hint_list():
 
     result = GuardedScan('test_rows', page_size=1, max_pages=1).run_rows(['bad', 'good'], handle)
     assert handled == ['good'] and (result.error, result.progressed, result.mode) == (1, 1, 'rows')
+
+
+def test_a_pass_that_leaves_due_rows_unread_counts_as_saturated():
+    def saturated(loop):
+        return guarded_scan.SATURATED.labels(loop=loop)._value.get()
+
+    full = GuardedScan('test_saturated', page_size=10, max_pages=2)
+    assert saturated('test_saturated') == 0  # Exported at zero before the first pass.
+    full.run(Rows([(n, f'stay-{n:03}') for n in range(30)]).fetch, lambda row: False, key)
+    assert saturated('test_saturated') == 1
+    short = GuardedScan('test_unsaturated', page_size=10, max_pages=2)
+    short.run(Rows([(n, f'stay-{n:03}') for n in range(15)]).fetch, lambda row: False, key)
+    short.run_rows(['a'], lambda row: False)
+    assert saturated('test_unsaturated') == 0

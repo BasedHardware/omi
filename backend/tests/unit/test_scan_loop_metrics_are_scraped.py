@@ -18,6 +18,7 @@ FAMILIES = (
     'omi_scan_loop_rows_total',
     'omi_scan_loop_last_pass_timestamp_seconds',
     'omi_scan_loop_last_progress_timestamp_seconds',
+    'omi_scan_loop_saturated_passes_total',
 )
 
 
@@ -46,6 +47,7 @@ def test_a_private_registry_can_carry_every_scan_loop_collector():
         'omi_scan_loop_rows',
         'omi_scan_loop_last_pass_timestamp_seconds',
         'omi_scan_loop_last_progress_timestamp_seconds',
+        'omi_scan_loop_saturated_passes',
     } <= names
 
 
