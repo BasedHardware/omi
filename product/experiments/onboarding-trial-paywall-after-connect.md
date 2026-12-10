@@ -35,8 +35,8 @@ Same page, prices and `onboarding` source in every arm. The first Home tap sheet
 (`backend/routers/paywall_tests.py`, `backend/utils/onboarding_paywall_tests.py`), asked while the
 reader is on the consent screen of their first onboarding run, off the path to the first step. An
 active rule enrolls a reader once if they are on a free plan, never billed by Stripe or Google
-Play, still trial-eligible, on a build that buys through Stripe, and not enrolled by
-`onboarding-superwall-paywall`. The arm is stored on `users/{uid}` (`paywall_tests.placement`), so
+Play, still trial-eligible, on a build that buys through Stripe, and not reserved by Superwall
+(`utils.omi_flags.in_superwall_paywall_layer`, either platform). The arm is stored on `users/{uid}` (`paywall_tests.placement`), so
 a second phone, a reinstall or a rule change never moves the account to another arm. The phone
 keeps the arm for the run and the window closes at Agree: an answer that arrives later leaves that
 run in the shipped order with no exposure (the account stays stored but unexposed, and is not in

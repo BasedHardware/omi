@@ -39,8 +39,8 @@ rule enrolls a reader once, if all of these hold, and the arm is stored on `user
 - the build buys through Stripe (Play-billed Android builds are excluded: Play trials are Play
   offers set per base plan, and the readout needs a Stripe-verifiable cohort; none today, prod
   keeps every Android build on Stripe);
-- not enrolled by `onboarding-superwall-paywall` (iOS Superwall arm, which replaces the native
-  paywall) and not enrolled by `paywall-decline-offer` (#27897, whose control arm is the monthly
+- not reserved by Superwall (`utils.omi_flags.in_superwall_paywall_layer`, either platform; Superwall
+  replaces the native paywall) and not enrolled by `paywall-decline-offer` (#27897, whose control arm is the monthly
   7-day trial this test removes). Checked at assignment, and again at checkout: if one of those
   rules enrolls a stored reader later, that rule's terms win and the reader is dropped from the
   readout.

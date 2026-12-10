@@ -24,6 +24,12 @@ from utils import onboarding_paywall_tests as tests  # noqa: E402
 NOW = datetime(2026, 12, 9, tzinfo=timezone.utc)
 FREE = new_owner_offer.Reader(plan_is_free=True, stripe_customer=False, play_history=False, trial_eligible=True)
 MONTHLY = 'price_pro_monthly_test'
+
+
+def NO_SUPERWALL(uid):
+    return False
+
+
 YEARLY = 'price_pro_yearly_test'
 
 
@@ -53,7 +59,7 @@ class _Store:
         self.record[field] = value
 
 
-def _assign(uid='uid_1', *, resolve, store=None, reader=FREE, play_client=False, create=True):
+def _assign(uid='uid_1', *, resolve, store=None, reader=FREE, play_client=False, create=True, superwall=NO_SUPERWALL):
     store = store or _Store()
     calls = []
 
@@ -70,6 +76,7 @@ def _assign(uid='uid_1', *, resolve, store=None, reader=FREE, play_client=False,
         store=store.write,
         create=create,
         now=NOW,
+        superwall=superwall,
     )
     return arms, store, calls
 
@@ -146,10 +153,23 @@ def test_google_play_builds_are_left_out():
 
 
 def test_superwall_readers_are_in_neither_test():
-    resolve = _rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY, 'onboarding-superwall-paywall')
-    arms, store, _ = _assign(resolve=resolve)
+    resolve = _rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY)
+    arms, store, _ = _assign(resolve=resolve, superwall=lambda uid: True)
     assert arms == tests.Arms()
     assert store.writes == []
+
+
+def test_superwall_reservation_is_asked_through_omi_flags(monkeypatch):
+    # One key, one place: the rule's key and its platform-blind read live in utils.omi_flags.
+    asked = []
+    monkeypatch.setattr(omi_flags, 'in_superwall_paywall_layer', lambda uid: asked.append(uid) or True)
+    resolve = _rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY)
+    arms, store, _ = _assign('uid_9', resolve=resolve, superwall=None)
+    assert arms == tests.Arms() and store.writes == []
+    assert asked == ['uid_9', 'uid_9']  # once per test
+    stored = {'trial_terms': {'arm': tests.YEARLY_ONLY}}
+    assert not tests.monthly_trial_refused('uid_9', MONTHLY, resolve=resolve, stored=lambda: stored)
+    assert asked == ['uid_9'] * 3
 
 
 def test_decline_offer_readers_skip_trial_terms_but_not_placement():
@@ -206,7 +226,9 @@ def prices(monkeypatch):
 def _refused(price_id, *, arm, enabled=True):
     resolve = _rules(tests.TRIAL_TERMS_KEY) if enabled else _rules(inactive=(tests.TRIAL_TERMS_KEY,))
     stored = {'trial_terms': {'arm': arm}} if arm else {}
-    return tests.monthly_trial_refused('uid_1', price_id, resolve=resolve, stored=lambda: stored)
+    return tests.monthly_trial_refused(
+        'uid_1', price_id, resolve=resolve, stored=lambda: stored, superwall=NO_SUPERWALL
+    )
 
 
 def test_yearly_price_is_recognised(prices):
@@ -228,7 +250,9 @@ def test_guard_refuses_monthly_free_days_only_for_a_stored_yearly_only_reader(pr
 def test_guard_steps_aside_for_a_decline_offer_reader_enrolled_later(prices):
     stored = {'trial_terms': {'arm': tests.YEARLY_ONLY}}
     resolve = _rules(tests.TRIAL_TERMS_KEY, 'paywall-decline-offer')
-    assert not tests.monthly_trial_refused('uid_1', MONTHLY, resolve=resolve, stored=lambda: stored)
+    assert not tests.monthly_trial_refused(
+        'uid_1', MONTHLY, resolve=resolve, stored=lambda: stored, superwall=NO_SUPERWALL
+    )
 
 
 def _checkout(price_id, trial_days, stored):

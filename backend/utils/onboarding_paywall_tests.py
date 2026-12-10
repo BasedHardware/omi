@@ -23,7 +23,7 @@ the shipped paywall. Builds that never ask are never assigned, so checkout never
 
 Eligibility, checked once before the first assignment: a free plan, never billed by Stripe or Google
 Play, still trial-eligible, a build that buys through Stripe (Google Play trials are Play offers),
-and not enrolled by a rule in ``EXCLUSIVE_WITH`` (either arm). Test 1 also steps aside for the
+and not reserved by Superwall (``omi_flags.in_superwall_paywall_layer``). Test 1 also steps aside for the
 decline-moment test (``paywall-decline-offer``), whose control is the monthly free trial this test
 removes: a reader that rule enrolls is never put in Test 1.
 
@@ -62,11 +62,11 @@ PLACEMENT_ARMS = (SIGNUP, AFTER_CONNECT, BOTH)
 TRIAL_TERMS_FIELD = 'trial_terms'
 PLACEMENT_FIELD = 'placement'
 
-# Paywall experiments that own the readers they enroll. The Superwall onboarding arm replaces the native
-# paywall altogether, so neither test can run on its readers.
-EXCLUSIVE_WITH = ('onboarding-superwall-paywall',)
+# Superwall replaces the native paywall for every account its rule reserves, so neither test runs on
+# them. Asked through ``omi_flags.in_superwall_paywall_layer`` (platform ignored) so the rule's key
+# lives in one place and the two populations stay disjoint on both platforms.
 # Test 1 only: the decline-moment test's control is the monthly 7-day trial.
-TRIAL_TERMS_EXCLUSIVE_WITH = EXCLUSIVE_WITH + ('paywall-decline-offer',)
+TRIAL_TERMS_EXCLUSIVE_WITH = ('paywall-decline-offer',)
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ class Test:
 TRIAL_TERMS = Test(
     TRIAL_TERMS_KEY, TRIAL_TERMS_ARM_SALT, TRIAL_TERMS_ARMS, TRIAL_TERMS_FIELD, TRIAL_TERMS_EXCLUSIVE_WITH
 )
-PLACEMENT = Test(PLACEMENT_KEY, PLACEMENT_ARM_SALT, PLACEMENT_ARMS, PLACEMENT_FIELD, EXCLUSIVE_WITH)
+PLACEMENT = Test(PLACEMENT_KEY, PLACEMENT_ARM_SALT, PLACEMENT_ARMS, PLACEMENT_FIELD, ())
 TESTS = (TRIAL_TERMS, PLACEMENT)
 
 
@@ -102,6 +102,18 @@ def arm_for(test: Test, uid: str) -> str:
 def _enrolled(resolve: Callable[[str, str], Optional[omi_flags.Resolved]], key: str, uid: str) -> bool:
     rule = resolve(key, uid)
     return rule is not None and rule.enabled
+
+
+def _owned_elsewhere(
+    test: Test,
+    uid: str,
+    resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
+    superwall: Optional[Callable[[str], bool]],
+) -> bool:
+    """Superwall reserves the account, or a rule this test steps aside for enrolls it."""
+    if (superwall or omi_flags.in_superwall_paywall_layer)(uid):
+        return True
+    return any(_enrolled(resolve, other, uid) for other in test.exclusive_with)
 
 
 def eligible(reader: new_owner_offer.Reader, play_client: bool) -> bool:
@@ -125,6 +137,7 @@ def assign(
     store: Callable[[str, dict], None],
     create: bool = True,
     now: Optional[datetime] = None,
+    superwall: Optional[Callable[[str], bool]] = None,
 ) -> Arms:
     """Each test's arm for this reader, assigning and storing one the first time an active rule
     enrolls an eligible reader. With ``create`` false only a stored arm is returned (a paywall outside
@@ -144,7 +157,7 @@ def assign(
             continue
         if not create:
             continue
-        if any(_enrolled(resolve, other, uid) for other in test.exclusive_with):
+        if _owned_elsewhere(test, uid, resolve, superwall):
             continue
         if facts is None:
             facts = reader()
@@ -180,13 +193,15 @@ def monthly_trial_refused(
     *,
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
     stored: Callable[[], dict],
+    superwall: Optional[Callable[[str], bool]] = None,
 ) -> bool:
     """Free days on a non-yearly price, at checkout or by switching a trial's interval, for a reader
-    stored in ``yearly_only`` while the rule still enrolls them and no rule in ``exclusive_with`` does.
+    stored in ``yearly_only`` while the rule still enrolls them and nothing else owns them (Superwall, or a
+    rule in ``exclusive_with``).
     Only stored readers: a build that never asked keeps today's terms."""
     if is_yearly_price(price_id) or not _enrolled(resolve, TRIAL_TERMS_KEY, uid):
         return False
     # A rule this test steps aside for, widened after the arm was stored, keeps its own terms.
-    if any(_enrolled(resolve, other, uid) for other in TRIAL_TERMS.exclusive_with):
+    if _owned_elsewhere(TRIAL_TERMS, uid, resolve, superwall):
         return False
     return _stored_arm(stored() or {}, TRIAL_TERMS) == YEARLY_ONLY
