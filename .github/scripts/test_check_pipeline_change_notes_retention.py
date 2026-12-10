@@ -60,6 +60,10 @@ class RetentionTests(unittest.TestCase):
                 ["2026-11-02-orphan.md", "2026-11-03-self.md"],
             )
 
+    def test_missing_changes_dir_in_sparse_checkout_lists_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(retention.list_notes(Path(tmp)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

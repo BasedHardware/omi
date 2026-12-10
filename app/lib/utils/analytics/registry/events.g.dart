@@ -3309,7 +3309,8 @@ enum PaywallVariantShownVariant {
   control("control"),
   outline("outline"),
   web("web"),
-  trial("trial");
+  trial("trial"),
+  superwall("superwall");
   const PaywallVariantShownVariant(this.wireName);
   final String wireName;
 }
@@ -3421,62 +3422,64 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   Map<String, Object> get properties => {"trial": trial};
 }
 
-enum PaywallTrialTermsCheckoutArm {
-  control("control"),
-  yearlyOnly("yearly_only");
-  const PaywallTrialTermsCheckoutArm(this.wireName);
+final class SuperwallPaywallShown extends RegisteredEvent {
+  const SuperwallPaywallShown({required this.experimentId, required this.variantId});
+  final int experimentId;
+  final int variantId;
+  @override
+  String get wireName => "Superwall Paywall Shown";
+  @override
+  Map<String, Object> get properties => {"experiment_id": experimentId, "variant_id": variantId};
+}
+
+enum SuperwallPaywallActionAction {
+  buyYearly("buy_yearly"),
+  buyMonthly("buy_monthly"),
+  restore("restore"),
+  close("close");
+  const SuperwallPaywallActionAction(this.wireName);
   final String wireName;
 }
 
-enum PaywallTrialTermsCheckoutInterval {
-  month("month"),
-  year("year");
-  const PaywallTrialTermsCheckoutInterval(this.wireName);
-  final String wireName;
-}
-
-enum PaywallTrialTermsCheckoutOutcome {
+enum SuperwallPaywallActionOutcome {
   purchased("purchased"),
   cancelled("cancelled"),
-  failed("failed");
-  const PaywallTrialTermsCheckoutOutcome(this.wireName);
+  failed("failed"),
+  pending("pending"),
+  alreadyPaid("already_paid"),
+  none("none");
+  const SuperwallPaywallActionOutcome(this.wireName);
   final String wireName;
 }
 
-final class PaywallTrialTermsCheckout extends RegisteredEvent {
-  const PaywallTrialTermsCheckout({required this.arm, required this.interval, required this.trial, required this.outcome});
-  final PaywallTrialTermsCheckoutArm arm;
-  final PaywallTrialTermsCheckoutInterval interval;
-  final bool trial;
-  final PaywallTrialTermsCheckoutOutcome outcome;
+final class SuperwallPaywallAction extends RegisteredEvent {
+  const SuperwallPaywallAction({required this.action, required this.outcome, required this.experimentId, required this.variantId});
+  final SuperwallPaywallActionAction action;
+  final SuperwallPaywallActionOutcome outcome;
+  final int experimentId;
+  final int variantId;
   @override
-  String get wireName => "Paywall Trial Terms Checkout";
+  String get wireName => "Superwall Paywall Action";
   @override
-  Map<String, Object> get properties => {"arm": arm.wireName, "interval": interval.wireName, "trial": trial, "outcome": outcome.wireName};
+  Map<String, Object> get properties => {"action": action.wireName, "outcome": outcome.wireName, "experiment_id": experimentId, "variant_id": variantId};
 }
 
-final class OnboardingSecondPaywallShown extends RegisteredEvent {
-  const OnboardingSecondPaywallShown();
-  @override
-  String get wireName => "Onboarding Second Paywall Shown";
-  @override
-  Map<String, Object> get properties => {};
-}
-
-enum OnboardingSecondPaywallAnsweredOutcome {
-  purchased("purchased"),
-  closed("closed");
-  const OnboardingSecondPaywallAnsweredOutcome(this.wireName);
+enum SuperwallPaywallFallbackReason {
+  notReady("not_ready"),
+  timeout("timeout"),
+  skipped("skipped"),
+  error("error");
+  const SuperwallPaywallFallbackReason(this.wireName);
   final String wireName;
 }
 
-final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
-  const OnboardingSecondPaywallAnswered({required this.outcome});
-  final OnboardingSecondPaywallAnsweredOutcome outcome;
+final class SuperwallPaywallFallback extends RegisteredEvent {
+  const SuperwallPaywallFallback({required this.reason});
+  final SuperwallPaywallFallbackReason reason;
   @override
-  String get wireName => "Onboarding Second Paywall Answered";
+  String get wireName => "Superwall Paywall Fallback";
   @override
-  Map<String, Object> get properties => {"outcome": outcome.wireName};
+  Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
 final class PaywallProofShown extends RegisteredEvent {
@@ -4820,6 +4823,64 @@ final class ConnectAccessoryListedDevice extends RegisteredEvent {
   final ConnectAccessoryListedDeviceOutcome outcome;
   @override
   String get wireName => "Connect Accessory Listed Device";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName};
+}
+
+enum PaywallTrialTermsCheckoutArm {
+  control("control"),
+  yearlyOnly("yearly_only");
+  const PaywallTrialTermsCheckoutArm(this.wireName);
+  final String wireName;
+}
+
+enum PaywallTrialTermsCheckoutInterval {
+  month("month"),
+  year("year");
+  const PaywallTrialTermsCheckoutInterval(this.wireName);
+  final String wireName;
+}
+
+enum PaywallTrialTermsCheckoutOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed");
+  const PaywallTrialTermsCheckoutOutcome(this.wireName);
+  final String wireName;
+}
+
+final class PaywallTrialTermsCheckout extends RegisteredEvent {
+  const PaywallTrialTermsCheckout({required this.arm, required this.interval, required this.trial, required this.outcome});
+  final PaywallTrialTermsCheckoutArm arm;
+  final PaywallTrialTermsCheckoutInterval interval;
+  final bool trial;
+  final PaywallTrialTermsCheckoutOutcome outcome;
+  @override
+  String get wireName => "Paywall Trial Terms Checkout";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "interval": interval.wireName, "trial": trial, "outcome": outcome.wireName};
+}
+
+final class OnboardingSecondPaywallShown extends RegisteredEvent {
+  const OnboardingSecondPaywallShown();
+  @override
+  String get wireName => "Onboarding Second Paywall Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum OnboardingSecondPaywallAnsweredOutcome {
+  purchased("purchased"),
+  closed("closed");
+  const OnboardingSecondPaywallAnsweredOutcome(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
+  const OnboardingSecondPaywallAnswered({required this.outcome});
+  final OnboardingSecondPaywallAnsweredOutcome outcome;
+  @override
+  String get wireName => "Onboarding Second Paywall Answered";
   @override
   Map<String, Object> get properties => {"outcome": outcome.wireName};
 }

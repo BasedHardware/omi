@@ -19,7 +19,7 @@ import hashlib
 import logging
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Mapping
 
@@ -213,6 +213,21 @@ def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
     """Use the server enrollment at write time, including platform limits and explicit exclusions."""
     rule = snapshot().rules.get('mobile-private-chunk-diagnostics')
     return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
+
+
+SUPERWALL_PAYWALL_FLAG_KEY = 'onboarding-superwall-paywall'
+
+
+def in_superwall_paywall_layer(uid: str) -> bool:
+    """True when the onboarding Superwall paywall experiment reserves ``uid`` (either arm).
+
+    The decline-moment paywall test refuses these accounts so nobody is in both experiments. The
+    rule's rollout percentage is the reserved share of all accounts; its platform limit is ignored
+    here on purpose (a server read carries no platform), so the reservation never depends on which
+    phone asked. No rule, an inactive rule or an unreadable store reserves nobody.
+    """
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
 
 
 def _build_number(value: str | None) -> int | None:
