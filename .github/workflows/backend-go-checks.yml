@@ -28,6 +28,8 @@ on:
       - ".github/scripts/go_port_tasks.py"
       - ".github/scripts/test_go_port_tasks.py"
       - ".github/workflows/backend-go-checks.yml"
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 
@@ -140,8 +142,7 @@ jobs:
   port-task-tests:
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-          (github.event_name == 'pull_request')
-      }}
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -151,7 +152,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      go_changed: ${{ steps.scope.outputs.go_changed }}
+      go_changed: ${{ steps.scope.outputs.go_changed || steps.merge-group-scope.outputs.go_changed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -164,6 +165,7 @@ jobs:
         run: python -m pip install PyYAML==6.0.3
       - name: Scope the PR to Go behavior
         id: scope
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -187,7 +189,31 @@ jobs:
               jq -r 'to_entries[] | .key as $family | .value[] | "- `\(.)` (\($family))"' <<< "$mapped"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Scope the merge group to Go behavior
+        id: merge-group-scope
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::merge-group base/head must be full commit SHAs"
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
+            echo "::error::checkout does not match the merge-group head SHA"
+            exit 1
+          fi
+          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          go_changed=$(
+            scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" |
+              jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' |
+              python .github/scripts/go_port_tasks.py --scope-only
+          )
+          echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
       - name: Test the port generator and mapped paths
+        if: github.event_name == 'pull_request' || steps.merge-group-scope.outputs.go_changed == 'true'
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
 
   check:
@@ -197,7 +223,9 @@ jobs:
           !cancelled() && (
             github.event_name == 'workflow_call' ||
             (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
-            (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
+            (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||
+            (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||
+            (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')
           ) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -217,6 +245,12 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      - name: Require a successful merge-group scope
+        if: github.event_name == 'merge_group' && needs.port-task-tests.result != 'success'
+        run: |
+          echo "::error::Backend Go merge-group scope did not succeed"
+          exit 1
+        working-directory: .
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
@@ -234,9 +268,9 @@ jobs:
       - name: Install firebase-tools
         run: npm install -g firebase-tools@15
       - name: Applied migrations are not edited
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: ./scripts/migrations-frozen.sh "$BASE_SHA"
       - name: make check
         env:

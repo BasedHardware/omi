@@ -106,10 +106,11 @@
     "backend-go-checks.yml/check": {
       "budget_p50_minutes": 5,
       "display_name": "check",
+      "expected_merge_group_runs_per_day": 15,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 7,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    !cancelled() && (\n      github.event_name == 'workflow_call' ||\n      (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||\n      (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')\n    ) }}",
+      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    !cancelled() && (\n      github.event_name == 'workflow_call' ||\n      (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||\n      (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||\n      (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||\n      (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')\n    ) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -117,7 +118,7 @@
         "port-task-tests"
       ],
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: retain the pinned nightly and run Go checks for Go sources and every port-map Python source. Main pushes inspect each first-parent merged PR; the separate port-task test job scopes PR paths before make check and replay. Forecast one additional daily check invocation for the widened Go and mapped Python PR paths at the existing 5-minute p50; frequency and timing remain provisional pending CI measurements.",
+      "rationale": "SCA-3180: retain the pinned nightly and run Go checks for Go sources and every port-map Python source. Main pushes inspect each first-parent merged PR; the separate port-task test job scopes PR paths before make check and replay. Forecast one additional daily check invocation for the widened Go and mapped Python PR paths at the existing 5-minute p50; frequency and timing remain provisional pending CI measurements. SCA-6325: provisionally budget 15 in-scope merge groups per day at the existing five-minute p50 for full Go and migration checks.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -128,14 +129,15 @@
     "backend-go-checks.yml/port-task-tests": {
       "budget_p50_minutes": 1,
       "display_name": "port-task-tests",
+      "expected_merge_group_runs_per_day": 185,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 4,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    (github.event_name == 'pull_request')\n}}",
+      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: a read-only, short PR job checks changed paths against port-map.yaml and runs the task generator's unit tests. It has no issue-write token and does not enter the nightly graph.",
+      "rationale": "SCA-3180: a read-only, short PR job checks changed paths against port-map.yaml and runs the task generator's unit tests. It has no issue-write token and does not enter the nightly graph. SCA-6325: provisionally budget one minute for each of 185 daily scope jobs, rounded from 160 merge groups observed over about 21 hours on December 10. Only Go-relevant groups run the generator tests.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -146,6 +148,7 @@
     "backend-go-checks.yml/port-tasks": {
       "budget_p50_minutes": 15,
       "display_name": "port-tasks",
+      "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 4,
       "if": "github.event_name == 'push' && inputs.nightly_main_sha == ''",
@@ -153,7 +156,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: main-push port tasks compare emulator replay at each mapped PR's merge and first parent, with SHA reuse within the run. The existing GitHub task route caps new port issues and adds corpus follow-ups to rolling issues. It stays outside the pinned nightly and uses the built-in workflow token with issues:write. P50 is provisional until action runs are measured.",
+      "rationale": "SCA-3180: main-push port tasks compare emulator replay at each mapped PR's merge and first parent, with SHA reuse within the run. The existing GitHub task route caps new port issues and adds corpus follow-ups to rolling issues. It stays outside the pinned nightly and uses the built-in workflow token with issues:write. P50 is provisional until action runs are measured. SCA-6325: merge groups never run this main-push-only job.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4610,8 +4613,13 @@
     "backend-go-checks.yml": {
       "name": "Backend Go Checks",
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: validate Go changes and port-map Python behavior with make check. The ordinary-sync Python replay harness and its CI oracle step are deleted, so this workflow no longer replays that harness or files oracle follow-ups. Nightly stays pinned to one immutable fresh-main SHA. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "SCA-3180: validate Go changes and port-map Python behavior with make check. The ordinary-sync Python replay harness and its CI oracle step are deleted, so this workflow no longer replays that harness or files oracle follow-ups. Nightly stays pinned to one immutable fresh-main SHA. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. SCA-6325: scope merge-group checks from the event base through the exact head so earlier queue entries are covered.",
       "triggers": {
+        "merge_group": {
+          "types": [
+            "checks_requested"
+          ]
+        },
         "pull_request": {
           "paths": [
             "backend-go/**",

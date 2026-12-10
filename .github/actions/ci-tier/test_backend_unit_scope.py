@@ -124,7 +124,7 @@ class Scope(unittest.TestCase):
             self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
 
-    def test_changed_files_null_mode_preserves_special_names(self):
+    def test_merge_group_diff_includes_earlier_queue_entries_and_preserves_special_names(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp) / "repo"
             repo.mkdir()
@@ -135,17 +135,22 @@ class Scope(unittest.TestCase):
             (repo / "README.md").write_text("base\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, env=env)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True, env=env)
+            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env, text=True).strip()
             special_name = "backend/tests/unit/caf\u00e9\ncontract.py"
             special_path = repo / special_name
             special_path.parent.mkdir(parents=True)
             special_path.write_text("test\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "add", "--", special_name], check=True, env=env)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "special path"], check=True, env=env)
+            (repo / "README.md").write_text("later queue entry\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "commit", "-qam", "later queue entry"], check=True, env=env)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env, text=True).strip()
             done = subprocess.run(
-                ["bash", str(WORKFLOW.parents[2] / "scripts" / "changed-files"), "--null", "HEAD^", "HEAD"],
+                ["bash", str(WORKFLOW.parents[2] / "scripts" / "changed-files"), "--null", base, head],
                 cwd=repo, env=env, capture_output=True, check=True,
             )
-            self.assertEqual(done.stdout.split(b"\0"), [special_name.encode(), b""])
+            self.assertEqual(done.stdout.split(b"\0"), [b"README.md", special_name.encode(), b""])
+            self.assertTrue(self.decide([], event="merge_group", group_files=done.stdout.decode().split("\0")[:-1])[0])
 
     def test_any_doubt_applies(self):
         self.assertTrue(self.decide(["README.md"], code=1)[0])                      # gh failed
@@ -196,6 +201,8 @@ class Workflow(unittest.TestCase):
         block = TEXT[TEXT.index("\n  merge_group:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertIn("types: [checks_requested]", block)
         self.assertIn("github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci", TEXT)
+        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", TEXT)
+        self.assertIn("MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}", TEXT)
         self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
         self.assertIn("UNIT_GROUP_BASE:", TEXT)
         self.assertIn("UNIT_GROUP_HEAD:", TEXT)
