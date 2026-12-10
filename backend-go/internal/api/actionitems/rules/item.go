@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -54,7 +55,7 @@ func Project(id string, f Fields) (Item, error) {
 		TaskID:             id,
 		Description:        p.text(FieldDescription),
 		Status:             p.status(),
-		Completed:          p.flag(FieldCompleted, false),
+		Completed:          p.flag(FieldCompleted),
 		GoalID:             p.stableID(FieldGoalID),
 		WorkstreamID:       p.stableID(FieldWorkstreamID),
 		Owner:              p.oneOf(FieldOwner, DefaultOwner, "user", "other", "unknown"),
@@ -71,8 +72,8 @@ func Project(id string, f Fields) (Item, error) {
 		CompletedAt:        p.instant(FieldCompletedAt),
 		SupersededBy:       p.stableID(FieldSupersededBy),
 		ConversationID:     p.optionalText(FieldConversationID),
-		IsLocked:           p.flag(FieldIsLocked, false),
-		Exported:           p.flag(FieldExported, false),
+		IsLocked:           p.flag(FieldIsLocked),
+		Exported:           p.flag(FieldExported),
 		ExportDate:         p.instant(FieldExportDate),
 		ExportPlatform:     p.optionalText(FieldExportPlatform),
 		AppleReminderID:    p.optionalText(FieldAppleReminderID),
@@ -155,19 +156,16 @@ func (p *projector) stableID(name string) *string {
 
 func (p *projector) status() string {
 	if _, present := p.f[FieldStatus]; !present {
-		return statusFor(p.flag(FieldCompleted, false))
+		return statusFor(p.flag(FieldCompleted))
 	}
 	return p.oneOfRequired(FieldStatus, StatusActive, StatusCompleted, StatusCancelled, StatusSuperseded)
 }
 
 func (p *projector) oneOfRequired(name string, allowed ...string) string {
 	s := p.text(name)
-	for _, candidate := range allowed {
-		if s == candidate {
-			return s
-		}
+	if !slices.Contains(allowed, s) {
+		p.bad = true
 	}
-	p.bad = true
 	return s
 }
 
@@ -187,10 +185,10 @@ func (p *projector) optionalOneOf(name string, allowed ...string) *string {
 }
 
 // flag reads a boolean. The response model also accepts the integers 0 and 1.
-func (p *projector) flag(name string, fallback bool) bool {
+func (p *projector) flag(name string) bool {
 	switch v := p.f[name].(type) {
 	case nil:
-		return fallback
+		return false
 	case bool:
 		return v
 	case int64:
@@ -203,7 +201,7 @@ func (p *projector) flag(name string, fallback bool) bool {
 		}
 	}
 	p.bad = true
-	return fallback
+	return false
 }
 
 // integer reads an integer. A float with no fractional part is accepted, as Python does.

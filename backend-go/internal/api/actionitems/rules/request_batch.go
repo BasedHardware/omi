@@ -144,12 +144,12 @@ func ParseSync(data []byte, loc ...string) ([]SyncEntry, []Violation) {
 	for _, row := range rows {
 		entry := SyncEntry{
 			ID:              row.requiredText("id"),
-			Description:     row.optionalText(FieldDescription, 0, 0),
+			Description:     row.optionalText(FieldDescription, 0),
 			Completed:       row.optionalFlag(FieldCompleted),
 			DueAtSet:        row.has(FieldDueAt),
 			Exported:        row.optionalFlag(FieldExported),
-			ExportPlatform:  row.optionalText(FieldExportPlatform, 0, 0),
-			AppleReminderID: row.optionalText(FieldAppleReminderID, 0, 0),
+			ExportPlatform:  row.optionalText(FieldExportPlatform, 0),
+			AppleReminderID: row.optionalText(FieldAppleReminderID, 0),
 		}
 		entry.DueAt = row.optionalInstant(FieldDueAt)
 		out = append(out, entry)

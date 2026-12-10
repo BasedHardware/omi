@@ -35,12 +35,12 @@ func draftFrom(b *body) (Draft, []Violation) {
 	if b.has(FieldSource) {
 		d.Source = b.text(FieldSource, 1, 64)
 	}
-	d.Provenance, _ = b.evidence(FieldProvenance)
+	d.Provenance = b.evidence(FieldProvenance)
 	d.Priority = b.optionalEnum(FieldPriority, "high", "medium", "low")
 	draftLayout(b, &d)
 	d.ExportDate = b.optionalAware(FieldExportDate)
-	d.ExportPlatform = b.optionalText(FieldExportPlatform, 0, 64)
-	d.AppleReminderID = b.optionalText(FieldAppleReminderID, 0, 512)
+	d.ExportPlatform = b.optionalText(FieldExportPlatform, 64)
+	d.AppleReminderID = b.optionalText(FieldAppleReminderID, 512)
 	if len(b.errs) > 0 {
 		return Draft{}, b.errs
 	}
@@ -55,7 +55,7 @@ func draftLayout(b *body, d *Draft) {
 	if b.has(FieldIndentLevel) {
 		d.IndentLevel = b.integer(FieldIndentLevel, 0, 3)
 	}
-	d.RecurrenceRule = b.optionalText(FieldRecurrenceRule, 0, 128)
+	d.RecurrenceRule = b.optionalText(FieldRecurrenceRule, 128)
 	d.RecurrenceParentID = b.optionalID(FieldRecurrenceParentID)
 	d.ConversationID = b.optionalID(FieldConversationID)
 	if b.has(FieldIsLocked) {
@@ -164,7 +164,7 @@ func ParseUpdate(data []byte, loc ...string) (Change, []Violation) {
 	}
 	patch := Fields{}
 	due, dueAt := readUpdate(b, patch)
-	clear := b.has(fieldClearDueAt) && b.flag(fieldClearDueAt)
+	clearDue := b.has(fieldClearDueAt) && b.flag(fieldClearDueAt)
 	if len(b.errs) > 0 {
 		return Change{}, b.errs
 	}
@@ -180,7 +180,7 @@ func ParseUpdate(data []byte, loc ...string) (Change, []Violation) {
 	if !finishUpdate(patch, due, dueAt) {
 		return Change{}, invalid
 	}
-	if clear {
+	if clearDue {
 		patch[FieldDueAt] = nil
 	}
 	_, hasCompleted := patch[FieldCompleted]
@@ -234,8 +234,7 @@ func readUpdateField(b *body, name string) any {
 	case FieldSource:
 		return b.text(name, 1, 64)
 	case FieldProvenance:
-		refs, _ := b.evidence(name)
-		return storedProvenance(refs)
+		return storedProvenance(b.evidence(name))
 	case FieldSortOrder:
 		return b.integer(name, minInt, maxInt)
 	case FieldIndentLevel:

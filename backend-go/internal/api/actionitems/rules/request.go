@@ -87,11 +87,11 @@ func (b *body) text(name string, minLen, maxLen int) string {
 	return s
 }
 
-func (b *body) optionalText(name string, minLen, maxLen int) *string {
+func (b *body) optionalText(name string, maxLen int) *string {
 	if b.null(name) {
 		return nil
 	}
-	s := b.text(name, minLen, maxLen)
+	s := b.text(name, 0, maxLen)
 	return &s
 }
 
@@ -261,14 +261,14 @@ func (b *body) optionalDue(name string) *Due {
 	return &due
 }
 
-func (b *body) evidence(name string) ([]Evidence, bool) {
+func (b *body) evidence(name string) []Evidence {
 	if !b.has(name) {
-		return nil, false
+		return nil
 	}
 	rows, ok := b.raw[name].([]any)
 	if !ok {
 		b.fail(name, TypeList)
-		return nil, true
+		return nil
 	}
 	out := make([]Evidence, 0, len(rows))
 	for _, row := range rows {
@@ -284,7 +284,7 @@ func (b *body) evidence(name string) ([]Evidence, bool) {
 		}
 		out = append(out, ref)
 	}
-	return out, true
+	return out
 }
 
 // plain converts decoded JSON numbers into the int64 and float64 the stored-value rules use.
