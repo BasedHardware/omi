@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.",
     "homeSampleConversationLine2": "Vrijdag zou kunnen. Ik kijk het na en bel u terug.",
     "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "API-sleutel controleren",
+    "captureCheckSttKeyDetail": "Je aangepaste spraak-naar-tekstdienst heeft de API-sleutel of het adres afgewezen. Omi bewaart je audio op deze telefoon en probeert het elke minuut opnieuw. Controleer de sleutel en het adres in Instellingen › Transcriptie.",
+    "captureSttAudioRefused": "Deel van de audio niet getranscribeerd",
+    "captureSttAudioRefusedDetail": "Je aangepaste spraak-naar-tekstdienst heeft een deel van deze opname geweigerd, dus dat deel heeft geen live transcript. Omi blijft opnemen en stuurt het volgende deel zoals gewoonlijk.",
+    "capturePhoneWarm": "Telefoon warm, gepauzeerd",
+    "capturePhoneWarmDetail": "Je telefoon is warm, daarom pauzeert Omi de transcriptie op het toestel een paar minuten zodat het kan afkoelen. Je audio wordt bewaard en getranscribeerd zodra het weer verder kan."
 }

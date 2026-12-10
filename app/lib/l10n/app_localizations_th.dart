@@ -17062,23 +17062,23 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'ตรวจสอบ API key';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'บริการถอดเสียงเป็นข้อความแบบกำหนดเองของคุณปฏิเสธ API key หรือที่อยู่ Omi จะเก็บเสียงของคุณไว้ในโทรศัพท์เครื่องนี้และลองใหม่ทุกนาที ตรวจสอบ key และที่อยู่ได้ที่ การตั้งค่า › การถอดความ';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'บริการถอดเสียงเป็นข้อความแบบกำหนดเองของคุณปฏิเสธเสียงบางส่วนของการบันทึกนี้ ทำให้ส่วนนั้นไม่มีบทถอดความแบบเรียลไทม์ Omi จะบันทึกต่อไปและส่งส่วนถัดไปตามปกติ';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'โทรศัพท์ของคุณร้อน Omi จึงหยุดการถอดความบนอุปกรณ์ชั่วคราวสองสามนาทีเพื่อให้เครื่องเย็นลง เสียงของคุณจะถูกเก็บไว้และถอดความเมื่อดำเนินการต่อได้';
 }

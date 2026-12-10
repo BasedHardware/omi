@@ -17183,23 +17183,23 @@ class AppLocalizationsLv extends AppLocalizations {
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja API atslēgu vai adresi. Omi saglabā jūsu audio šajā tālrunī un mēģina vēlreiz katru minūti. Pārbaudiet atslēgu un adresi sadaļā Iestatījumi › Transkripcija.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Daļa audio netranskribēta';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja daļu no šī ieraksta, tāpēc šai daļai nav transkripcijas reāllaikā. Omi turpina ierakstīt un nākamo daļu sūta kā parasti.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Jūsu tālrunis ir sakarsts, tāpēc Omi uz dažām minūtēm pauzē transkribēšanu ierīcē, lai tālrunis atdziest. Jūsu audio tiek saglabāts un tiks transkribēts, tiklīdz varēs turpināt.';
 }

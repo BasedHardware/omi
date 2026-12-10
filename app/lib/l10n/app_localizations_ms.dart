@@ -17191,23 +17191,23 @@ class AppLocalizationsMs extends AppLocalizations {
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Semak kunci API';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Perkhidmatan speech-to-text tersuai anda menolak kunci API atau alamatnya. Omi menyimpan audio anda pada telefon ini dan mencuba lagi setiap minit. Semak kunci dan alamat dalam Tetapan › Transkrip.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Sebahagian audio tidak ditranskrip';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Perkhidmatan speech-to-text tersuai anda menolak sebahagian rakaman ini, jadi bahagian itu tiada transkrip langsung. Omi terus merakam dan menghantar bahagian seterusnya seperti biasa.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Telefon panas, dijeda';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Telefon anda panas, jadi Omi menjeda transkripsi pada peranti selama beberapa minit untuk menyejukkan telefon. Audio anda disimpan dan akan ditranskrip sebaik sahaja ia boleh diteruskan.';
 }

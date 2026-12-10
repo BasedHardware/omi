@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.",
     "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
     "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Проверка на API ключа",
+    "captureCheckSttKeyDetail": "Вашата персонализирана услуга за преобразуване на реч в текст отхвърли собствения си API ключ или адрес. Omi запазва аудиото ви на този телефон и опитва отново всяка минута. Проверете ключа и адреса в Настройки › Транскрипция.",
+    "captureSttAudioRefused": "Част от аудиото не е транскрибирана",
+    "captureSttAudioRefusedDetail": "Вашата персонализирана услуга за преобразуване на реч в текст отхвърли част от този запис, така че тази част няма транскрипт в реално време. Omi продължава записа и изпраща следващата част както обикновено.",
+    "capturePhoneWarm": "Телефонът е топъл, пауза",
+    "capturePhoneWarmDetail": "Вашият телефон е топъл, затова Omi временно спира транскрипцията на устройството за няколко минути, за да се охлади. Аудиото се запазва и ще бъде транскрибирано, когато може да продължи."
 }

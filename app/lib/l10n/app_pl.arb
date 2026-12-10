@@ -5173,10 +5173,10 @@
     "homeSampleConversationLine1": "Dzień dobry, tu gabinet stomatologiczny. Musimy przełożyć pana czyszczenie zębów z czwartku.",
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
     "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Sprawdź klucz API",
+    "captureCheckSttKeyDetail": "Twoja niestandardowa usługa zamiany mowy na tekst odrzuciła klucz API lub adres. Omi przechowuje Twoje audio na tym telefonie i ponawia próbę co minutę. Sprawdź klucz i adres w sekcji Ustawienia › Transkrypcja.",
+    "captureSttAudioRefused": "Część audio bez transkrypcji",
+    "captureSttAudioRefusedDetail": "Twoja niestandardowa usługa zamiany mowy na tekst odrzuciła część tego nagrania, więc ta część nie ma transkrypcji na żywo. Omi nagrywa dalej i wysyła kolejną część jak zwykle.",
+    "capturePhoneWarm": "Telefon się grzeje, pauza",
+    "capturePhoneWarmDetail": "Twój telefon jest ciepły, więc Omi wstrzymuje na kilka minut transkrypcję na urządzeniu, aby telefon mógł ostygnąć. Twoje audio jest zachowywane i zostanie przetranskrybowane, gdy będzie można kontynuować."
 }

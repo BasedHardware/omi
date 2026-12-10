@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.",
     "homeSampleConversationLine2": "Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.",
     "homeSampleConversationLine3": "Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Έλεγχος κλειδιού API",
+    "captureCheckSttKeyDetail": "Η προσαρμοσμένη υπηρεσία ομιλίας σε κείμενο απέρριψε το κλειδί API ή τη διεύθυνσή της. Το Omi κρατά τον ήχο σας σε αυτό το τηλέφωνο και δοκιμάζει ξανά κάθε λεπτό. Ελέγξτε το κλειδί και τη διεύθυνση στις Ρυθμίσεις › Απομαγνητοφώνηση.",
+    "captureSttAudioRefused": "Μέρος του ήχου δεν απομαγνητοφωνήθηκε",
+    "captureSttAudioRefusedDetail": "Η προσαρμοσμένη υπηρεσία ομιλίας σε κείμενο απέρριψε μέρος αυτής της εγγραφής, οπότε αυτό το μέρος δεν έχει απομαγνητοφώνηση σε πραγματικό χρόνο. Το Omi συνεχίζει την εγγραφή και στέλνει το επόμενο μέρος όπως συνήθως.",
+    "capturePhoneWarm": "Τηλέφωνο ζεστό, παύση",
+    "capturePhoneWarmDetail": "Το τηλέφωνό σας είναι ζεστό, οπότε το Omi κάνει παύση στην απομαγνητοφώνηση στη συσκευή για λίγα λεπτά για να κρυώσει. Ο ήχος σας διατηρείται και θα απομαγνητοφωνηθεί μόλις μπορέσει να συνεχίσει."
 }

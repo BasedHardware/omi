@@ -17223,23 +17223,23 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Verifică cheia API';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Serviciul tău personalizat de conversie a vorbirii în text a respins cheia API sau adresa. Omi îți păstrează înregistrarea audio pe acest telefon și reîncearcă în fiecare minut. Verifică cheia și adresa în Setări › Transcriere.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Serviciul tău personalizat de conversie a vorbirii în text a respins o parte din această înregistrare, deci acea parte nu are transcriere în timp real. Omi continuă înregistrarea și trimite partea următoare ca de obicei.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Telefon cald, pauză';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Telefonul tău este cald, așa că Omi întrerupe pentru câteva minute transcrierea pe dispozitiv, pentru ca telefonul să se răcească. Înregistrarea audio este păstrată și va fi transcrisă când va putea continua.';
 }

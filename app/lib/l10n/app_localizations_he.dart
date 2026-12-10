@@ -17015,23 +17015,23 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'בדוק מפתח API';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'שירות התמלול המותאם אישית שלך דחה את מפתח ה-API או הכתובת שלו. Omi שומר את האודיו שלך בטלפון הזה ומנסה שוב כל דקה. בדוק את המפתח והכתובת בהגדרות › תמלול.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'חלק מהאודיו לא מתומלל';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'שירות התמלול המותאם אישית שלך דחה חלק מההקלטה הזו, ולכן לחלק זה אין תמלול חי. Omi ממשיך להקליט ושולח את החלק הבא כרגיל.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'הטלפון חם, מושהה';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'הטלפון שלך חם, ולכן Omi משהה את התמלול במכשיר לכמה דקות כדי שייתקרר. האודיו שלך נשמר ויועבר לתמלול ברגע שאפשר להמשיך.';
 }

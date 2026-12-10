@@ -5173,10 +5173,10 @@
     "homeSampleConversationLine1": "Halo, ini dari klinik gigi. Kami perlu memindahkan jadwal pembersihan gigi Anda hari Kamis.",
     "homeSampleConversationLine2": "Jumat mungkin bisa. Saya cek dulu dan telepon balik.",
     "homeSampleConversationLine3": "Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Periksa kunci API",
+    "captureCheckSttKeyDetail": "Layanan transkripsi kustom Anda menolak kunci API atau alamatnya. Omi menyimpan audio Anda di ponsel ini dan mencoba lagi setiap menit. Periksa kunci dan alamat di Pengaturan › Transkripsi.",
+    "captureSttAudioRefused": "Sebagian audio tidak ditranskripsi",
+    "captureSttAudioRefusedDetail": "Layanan transkripsi kustom Anda menolak sebagian dari rekaman ini, sehingga bagian itu tidak memiliki transkrip langsung. Omi terus merekam dan mengirim bagian berikutnya seperti biasa.",
+    "capturePhoneWarm": "Ponsel hangat, dijeda",
+    "capturePhoneWarmDetail": "Ponsel Anda hangat, jadi Omi menjeda transkripsi di perangkat selama beberapa menit agar mendingan. Audio Anda tetap disimpan dan akan ditranskripsi setelah bisa dilanjutkan."
 }

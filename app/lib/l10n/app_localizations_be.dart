@@ -17186,23 +17186,23 @@ class AppLocalizationsBe extends AppLocalizations {
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Праверка API-ключа';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Ваша ўласная служба пераўтварэння маўлення ў тэкст адхіліла свой API-ключ або адрас. Omi захоўвае ваш аўдыё на гэтым тэлефоне і спрабуе яшчэ раз кожную хвіліну. Праверце ключ і адрас у раздзеле Параметры › Транскрыпцыя.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Частка аўдыё без транскрыпцыі';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Ваша ўласная служба пераўтварэння маўлення ў тэкст адхіліла частку гэтага запісу, таму гэтая частка не мае транскрыпцыі ў рэальным часе. Omi працягвае запіс і дасылае наступную частку як звычайна.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Тэлефон нагрэўся, паўза';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Ваш тэлефон нагрэўся, таму Omi на некалькі хвілін прыпыняе транскрыпцыю на прыладзе, каб тэлефон астыў. Аўдыё захоўваецца, і транскрыпцыя будзе выканана, як толькі можна будзе працягнуць.';
 }

@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "Laba diena, skambiname iš odontologijos klinikos. Turime perkelti jūsų ketvirtadienio dantų valymą.",
     "homeSampleConversationLine2": "Penktadienis galėtų tikti. Pasitikrinsiu ir perskambinsiu.",
     "homeSampleConversationLine3": "Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Patikrinkite API raktą",
+    "captureCheckSttKeyDetail": "Jūsų pasirinktinė kalbos atpažinimo paslauga atmetė API raktą arba adresą. Omi saugo jūsų garso įrašą šiame telefone ir kas minutę bando dar kartą. Patikrinkite raktą ir adresą skiltyje Nustatymai › Transkripcija.",
+    "captureSttAudioRefused": "Dalis įrašo netranskribuota",
+    "captureSttAudioRefusedDetail": "Jūsų pasirinktinė kalbos atpažinimo paslauga atmetė šio įrašo dalį, todėl ta dalis neturi transkripcijos realiuoju laiku. Omi toliau įrašinėja ir kitą dalį siunčia kaip įprasta.",
+    "capturePhoneWarm": "Telefonas įkaitęs, pristabdoma",
+    "capturePhoneWarmDetail": "Jūsų telefonas įkaitęs, todėl Omi kelioms minutėms pristabdo transkribavimą įrenginyje, kad jis atvėstų. Jūsų garso įrašas išsaugomas ir transkribuojamas, tik kai vėl galima tęsti."
 }

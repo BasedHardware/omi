@@ -17209,23 +17209,23 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Az egyéni beszédfelismerő szolgáltatásod elutasította az API-kulcsát vagy a címét. Az Omi a hangodat ezen a telefonon tárolja, és percenként újra megpróbálja. A kulcsot és a címet a Beállítások › Átirat menüben ellenőrizheted.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Az egyéni beszédfelismerő szolgáltatásod elutasította a felvétel egy részét, így annak a résznek nincs élő átirata. Az Omi folytatja a felvételt, és a következő részt a szokásos módon küldi el.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'A telefonod meleg, ezért az Omi néhány percre szünetelteti az eszközön zajló átiratot, hogy kihűljön. A hangod megmarad, és amint folytatni lehet, átirat készül róla.';
 }

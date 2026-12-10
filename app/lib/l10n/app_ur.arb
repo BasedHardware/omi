@@ -12644,10 +12644,10 @@
     "homeSampleConversationLine1": "السلام علیکم، ڈینٹل کلینک سے بات کر رہے ہیں۔ ہمیں آپ کی جمعرات کی صفائی کا وقت بدلنا ہوگا۔",
     "homeSampleConversationLine2": "جمعہ ہو سکتا ہے۔ میں دیکھ کر آپ کو واپس کال کرتا ہوں۔",
     "homeSampleConversationLine3": "ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "API کی چیک کریں",
+    "captureCheckSttKeyDetail": "آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس نے اس کی API کی یا پتہ مسترد کر دیا ہے۔ Omi آپ کی آڈیو اسی فون پر محفوظ رکھتا ہے اور ہر منٹ دوبارہ کوشش کرتا ہے۔ ترتیبات › ٹرانسکرپشن میں کی اور پتہ چیک کریں۔",
+    "captureSttAudioRefused": "کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی",
+    "captureSttAudioRefusedDetail": "آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس نے اس ریکارڈنگ کا کچھ حصہ مسترد کر دیا، اس لیے اس حصے کا لائیو ٹرانسکرپٹ موجود نہیں۔ Omi ریکارڈنگ جاری رکھے ہوئے ہے اور اگلا حصہ ہمیشہ کی طرح بھیجتا ہے۔",
+    "capturePhoneWarm": "فون گرم ہے، عارضی وقفہ",
+    "capturePhoneWarmDetail": "آپ کا فون گرم ہے، اس لیے Omi چند منٹ کے لیے ڈیوائس پر ٹرانسکرپشن روک دیتا ہے تاکہ فون ٹھنڈا ہو جائے۔ آپ کی آڈیو محفوظ ہے اور جب ٹرانسکرپشن دوبارہ جاری ہو سکے گی تو وہ ٹرانسکرپٹ ہو جائے گی۔"
 }

@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.",
     "homeSampleConversationLine2": "قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.",
     "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "تحقّق من مفتاح API",
+    "captureCheckSttKeyDetail": "رفضت خدمة تحويل الكلام إلى نص المخصصة لديك مفتاح API أو العنوان. يحتفظ Omi بملفات الصوت على هذا الهاتف ويحاول مرة أخرى كل دقيقة. تحقّق من المفتاح والعنوان في الإعدادات › التفريغ النصي.",
+    "captureSttAudioRefused": "بعض الصوت بلا نص مكتوب",
+    "captureSttAudioRefusedDetail": "رفضت خدمة تحويل الكلام إلى نص المخصصة لديك جزءًا من هذا التسجيل، لذلك لا يتوفر نص مكتوب مباشر لذلك الجزء. يواصل Omi التسجيل ويرسل الجزء التالي كالمعتاد.",
+    "capturePhoneWarm": "الهاتف دافئ، إيقاف مؤقت",
+    "capturePhoneWarmDetail": "هاتفك دافئ، لذا يوقف Omi التفريغ النصي على الجهاز لبضع دقائق حتى يبرد. يتم الاحتفاظ بصوتك وسيُكتب نصه عند استئناف التفريغ."
 }

@@ -17276,23 +17276,23 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Η προσαρμοσμένη υπηρεσία ομιλίας σε κείμενο απέρριψε το κλειδί API ή τη διεύθυνσή της. Το Omi κρατά τον ήχο σας σε αυτό το τηλέφωνο και δοκιμάζει ξανά κάθε λεπτό. Ελέγξτε το κλειδί και τη διεύθυνση στις Ρυθμίσεις › Απομαγνητοφώνηση.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Η προσαρμοσμένη υπηρεσία ομιλίας σε κείμενο απέρριψε μέρος αυτής της εγγραφής, οπότε αυτό το μέρος δεν έχει απομαγνητοφώνηση σε πραγματικό χρόνο. Το Omi συνεχίζει την εγγραφή και στέλνει το επόμενο μέρος όπως συνήθως.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Το τηλέφωνό σας είναι ζεστό, οπότε το Omi κάνει παύση στην απομαγνητοφώνηση στη συσκευή για λίγα λεπτά για να κρυώσει. Ο ήχος σας διατηρείται και θα απομαγνητοφωνηθεί μόλις μπορέσει να συνεχίσει.';
 }

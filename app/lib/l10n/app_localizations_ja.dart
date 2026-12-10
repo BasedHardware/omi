@@ -16889,23 +16889,22 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'APIキーを確認してください';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'カスタム文字起こしサービスがAPIキーまたはアドレスを拒否しました。Omiは音声をこの端末に保存し、1分ごとに再試行します。設定 › 文字起こしでキーとアドレスを確認してください。';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'カスタム文字起こしサービスがこの録音の一部を拒否したため、その部分のリアルタイム文字起こしはありません。Omiは録音を続け、次の部分は通常どおり送信します。';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
 
   @override
-  String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+  String get capturePhoneWarmDetail => '端末が熱を持っているため、Omiは数分間端末内文字起こしを一時停止して端末を冷まします。音声は保存されており、再開できしだい文字起こしされます。';
 }

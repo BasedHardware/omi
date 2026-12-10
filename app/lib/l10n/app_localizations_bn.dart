@@ -17136,23 +17136,23 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'API কী পরীক্ষা করুন';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'আপনার কাস্টম স্পিচ-টু-টেক্সট পরিষেবা তার API কী বা ঠিকানা প্রত্যাখ্যান করেছে। Omi আপনার অডিও এই ফোনে রাখে এবং প্রতি মিনিটে আবার চেষ্টা করে। সেটিংস › প্রতিলিপি অংশে কী ও ঠিকানা পরীক্ষা করুন।';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'কিছু অডিও প্রতিলিপি হয়নি';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'আপনার কাস্টম স্পিচ-টু-টেক্সট পরিষেবা এই রেকর্ডিংয়ের কিছু অংশ প্রত্যাখ্যান করেছে, তাই সেই অংশের কোনো লাইভ প্রতিলিপি নেই। Omi রেকর্ডিং চালিয়ে যায় এবং পরের অংশ যথারীতি পাঠায়।';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'ফোন গরম, বিরতি';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'আপনার ফোন গরম হয়েছে, তাই Omi কয়েক মিনিটের জন্য ডিভাইসে প্রতিলিপি বন্ধ রাখে যাতে ফোন ঠান্ডা হয়। আপনার অডিও সংরক্ষিত থাকে এবং প্রতিলিপি আবার চালু হলে হয়ে যাবে।';
 }

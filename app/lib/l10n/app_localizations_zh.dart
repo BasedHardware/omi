@@ -16863,23 +16863,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => '请检查 API 密钥';
 
   @override
-  String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+  String get captureCheckSttKeyDetail => '您的自定义语音转文字服务拒绝了其 API 密钥或地址。Omi 会将您的音频保留在此手机上，并每分钟重试一次。请在“设置 › 转写”中检查密钥和地址。';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => '部分音频未转写';
 
   @override
-  String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+  String get captureSttAudioRefusedDetail => '您的自定义语音转文字服务拒绝了本次录音的一部分，因此该部分没有实时文字记录。Omi 会继续录音并照常发送下一部分。';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => '手机发热，已暂停';
 
   @override
-  String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+  String get capturePhoneWarmDetail => '您的手机发热，因此 Omi 会暂停设备上的转写几分钟，让手机降温。您的音频会保留，待可以继续时会进行转写。';
 }

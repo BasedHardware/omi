@@ -12644,10 +12644,10 @@
     "homeSampleConversationLine1": "ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.",
     "homeSampleConversationLine2": "ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
     "homeSampleConversationLine3": "ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "API ಕೀ ಪರಿಶೀಲಿಸಿ",
+    "captureCheckSttKeyDetail": "ನಿಮ್ಮ ಕಸ್ಟಮ್ ಪ್ರತಿಲಿಪಿ ಸೇವೆಯು API ಕೀ ಅಥವಾ ವಿಳಾಸವನ್ನು ನಿರಾಕರಿಸಿದೆ. Omi ನಿಮ್ಮ ಆಡಿಯೋ ಅನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ ಮತ್ತು ಪ್ರತಿ ನಿಮಿಷಕ್ಕೆ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು › ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಕೀ ಮತ್ತು ವಿಳಾಸವನ್ನು ಪರಿಶೀಲಿಸಿ.",
+    "captureSttAudioRefused": "ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ",
+    "captureSttAudioRefusedDetail": "ನಿಮ್ಮ ಕಸ್ಟಮ್ ಪ್ರತಿಲಿಪಿ ಸೇವೆಯು ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಒಂದು ಭಾಗವನ್ನು ನಿರಾಕರಿಸಿದೆ, ಆದ್ದರಿಂದ ಆ ಭಾಗದ ಲೈವ್ ಪ್ರತಿಲಿಪಿ ಇಲ್ಲ. Omi ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಮುಂದುವರಿಸುತ್ತದೆ ಮತ್ತು ಮುಂದಿನ ಭಾಗವನ್ನು ಸಾಮಾನ್ಯವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ.",
+    "capturePhoneWarm": "ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ",
+    "capturePhoneWarmDetail": "ನಿಮ್ಮ ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ಆದ್ದರಿಂದ Omi ಅದು ತಂಪಾಗಲು ಕೆಲವು ನಿಮಿಷಗಳವರೆಗೆ ಸಾಧನದಲ್ಲಿನ ಪ್ರತಿಲಿಪಿಗೆ ವಿರಾಮ ನೀಡುತ್ತದೆ. ನಿಮ್ಮ ಆಡಿಯೋ ಉಳಿದಿದೆ ಮತ್ತು ಮುಂದುವರಿಸಲು ಸಾಧ್ಯವಾದಾಗ ಪ್ರತಿಲಿಪಿಗೊಳಿಸಲಾಗುತ್ತದೆ."
 }

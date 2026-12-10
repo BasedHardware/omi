@@ -17143,23 +17143,23 @@ class AppLocalizationsEt extends AppLocalizations {
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Kontrolli API-võtit';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Teie kohandatud transkriptsiooniteenus lükkas tagasi selle API-võtme või aadressi. Omi salvestab teie audio sellesse telefonisse ja proovib iga minuti järel uuesti. Kontrollige võtit ja aadressi jaotises Seaded › Transkriptsioon.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Teie kohandatud transkriptsiooniteenus lükkas tagasi osa sellest salvestisest, mistõttu sellel osal puudub reaalajas transkriptsioon. Omi jätkab salvestamist ja saadab järgmise osa nagu tavaliselt.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Telefon on soe, paus';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Teie telefon on soe, mistõttu Omi peatab seadmesisese transkriptsiooni mõneks minutiks, et telefon jahtuks. Teie heli säilitatakse ja transkriptsioon tehakse, kui jätkamine on jälle võimalik.';
 }

@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।",
     "homeSampleConversationLine2": "शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।",
     "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "API कुंजी जांचें",
+    "captureCheckSttKeyDetail": "आपकी कस्टम स्पीच-टू-टेक्स्ट सेवा ने उसकी API कुंजी या पते को अस्वीकार कर दिया है। Omi आपका ऑडियो इसी फ़ोन पर सुरक्षित रखता है और हर मिनट फिर से कोशिश करता है। कुंजी और पता सेटिंग्स › प्रतिलेखन में जांचें।",
+    "captureSttAudioRefused": "कुछ ऑडियो का प्रतिलेख नहीं बना",
+    "captureSttAudioRefusedDetail": "आपकी कस्टम स्पीच-टू-टेक्स्ट सेवा ने इस रिकॉर्डिंग के कुछ हिस्से को अस्वीकार कर दिया, इसलिए उस हिस्से का लाइव प्रतिलेख नहीं है। Omi रिकॉर्डिंग जारी रखता है और अगला हिस्सा पहले की तरह भेजता है।",
+    "capturePhoneWarm": "फ़ोन गर्म, रुका हुआ",
+    "capturePhoneWarmDetail": "आपका फ़ोन गर्म है, इसलिए Omi कुछ मिनट के लिए डिवाइस पर प्रतिलेखन रोक देता है ताकि वह ठंडा हो जाए। आपका ऑडियो सुरक्षित है और जैसे ही जारी रखना संभव होगा, उसका प्रतिलेख बन जाएगा।"
 }

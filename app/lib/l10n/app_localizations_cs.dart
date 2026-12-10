@@ -17143,23 +17143,23 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Zkontrolovat klíč API';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Vaše vlastní služba převodu řeči na text odmítla svůj klíč API nebo adresu. Omi uchovává váš zvuk v tomto telefonu a každou minutu to zkouší znovu. Zkontrolujte klíč a adresu v Nastavení › Přepis.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Část zvuku bez přepisu';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Vaše vlastní služba převodu řeči na text odmítla část této nahrávky, takže tato část nemá přepis v reálném čase. Omi pokračuje v nahrávání a další část posílá jako obvykle.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Telefon se zahřál, pauza';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Váš telefon se zahřál, takže Omi na několik minut pozastaví přepis na zařízení, aby vychladl. Zvuk se uchovává a přepíše se, jakmile bude možné pokračovat.';
 }

@@ -17212,23 +17212,23 @@ class AppLocalizationsTe extends AppLocalizations {
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'మీ కస్టమ్ స్పీచ్-టు-టెక్స్ట్ సేవ దాని API కీ లేదా చిరునామాను తిరస్కరించింది. Omi మీ ఆడియోను ఈ ఫోన్‌లో భద్రపరుస్తుంది మరియు ప్రతి నిమిషానికి మళ్లీ ప్రయత్నిస్తుంది. సెట్టింగ్‌లు › ట్రాన్స్‌క్రిప్షన్‌లో కీ మరియు చిరునామాను తనిఖీ చేయండి.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'మీ కస్టమ్ స్పీచ్-టు-టెక్స్ట్ సేవ ఈ రికార్డింగ్‌లోని కొంత భాగాన్ని తిరస్కరించింది, దానివల్ల ఆ భాగానికి లైవ్ ట్రాన్‌స్క్రిప్ట్ లేదు. Omi రికార్డింగ్ కొనసాగిస్తూ తదుపరి భాగాన్ని మామూలుగా పంపుతుంది.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'ఫోన్ వేడెక్కింది, పాజ్ అవుతోంది';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'మీ ఫోన్ వేడెక్కింది, కాబట్టి అది చల్లారడానికి Omi కొన్ని నిమిషాలు డివైస్‌లోని ట్రాన్స్‌క్రిప్షన్‌ను పాజ్ చేస్తుంది. మీ ఆడియో భద్రపరచబడి ఉంటుంది, కొనసాగించగలిగిన తర్వాత ట్రాన్స్‌క్రైబ్ చేయబడుతుంది.';
 }

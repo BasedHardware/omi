@@ -12644,10 +12644,10 @@
     "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
     "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
     "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "בדוק מפתח API",
+    "captureCheckSttKeyDetail": "שירות התמלול המותאם אישית שלך דחה את מפתח ה-API או הכתובת שלו. Omi שומר את האודיו שלך בטלפון הזה ומנסה שוב כל דקה. בדוק את המפתח והכתובת בהגדרות › תמלול.",
+    "captureSttAudioRefused": "חלק מהאודיו לא מתומלל",
+    "captureSttAudioRefusedDetail": "שירות התמלול המותאם אישית שלך דחה חלק מההקלטה הזו, ולכן לחלק זה אין תמלול חי. Omi ממשיך להקליט ושולח את החלק הבא כרגיל.",
+    "capturePhoneWarm": "הטלפון חם, מושהה",
+    "capturePhoneWarmDetail": "הטלפון שלך חם, ולכן Omi משהה את התמלול במכשיר לכמה דקות כדי שייתקרר. האודיו שלך נשמר ויועבר לתמלול ברגע שאפשר להמשיך."
 }

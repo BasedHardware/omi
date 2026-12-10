@@ -17293,23 +17293,23 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Suriin ang API key';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Tinanggihan ng iyong custom speech-to-text service ang API key o address nito. Pinapanatili ng Omi ang iyong audio sa phone na ito at sinusubukang muli tuwing isang minuto. Suriin ang key at address sa Mga Setting › Transcription.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'May audio na hindi na-transcribe';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Tinanggihan ng iyong custom speech-to-text service ang isang bahagi ng pag-record na ito, kaya walang live transcript ang bahaging iyon. Magpapatuloy ang Omi sa pag-record at ipapadala ang susunod na bahagi gaya ng dati.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Mainit ang iyong phone, kaya pansamantalang ipinapahinga ng Omi ang transcription sa device nang ilang minuto para lumamig ito. Nakatago ang iyong audio at ito ay i-transcribe kapag maaari nang magpatuloy.';
 }

@@ -17203,23 +17203,23 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'ನಿಮ್ಮ ಕಸ್ಟಮ್ ಪ್ರತಿಲಿಪಿ ಸೇವೆಯು API ಕೀ ಅಥವಾ ವಿಳಾಸವನ್ನು ನಿರಾಕರಿಸಿದೆ. Omi ನಿಮ್ಮ ಆಡಿಯೋ ಅನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ ಮತ್ತು ಪ್ರತಿ ನಿಮಿಷಕ್ಕೆ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳು › ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಕೀ ಮತ್ತು ವಿಳಾಸವನ್ನು ಪರಿಶೀಲಿಸಿ.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'ನಿಮ್ಮ ಕಸ್ಟಮ್ ಪ್ರತಿಲಿಪಿ ಸೇವೆಯು ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಒಂದು ಭಾಗವನ್ನು ನಿರಾಕರಿಸಿದೆ, ಆದ್ದರಿಂದ ಆ ಭಾಗದ ಲೈವ್ ಪ್ರತಿಲಿಪಿ ಇಲ್ಲ. Omi ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಮುಂದುವರಿಸುತ್ತದೆ ಮತ್ತು ಮುಂದಿನ ಭಾಗವನ್ನು ಸಾಮಾನ್ಯವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'ನಿಮ್ಮ ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ಆದ್ದರಿಂದ Omi ಅದು ತಂಪಾಗಲು ಕೆಲವು ನಿಮಿಷಗಳವರೆಗೆ ಸಾಧನದಲ್ಲಿನ ಪ್ರತಿಲಿಪಿಗೆ ವಿರಾಮ ನೀಡುತ್ತದೆ. ನಿಮ್ಮ ಆಡಿಯೋ ಉಳಿದಿದೆ ಮತ್ತು ಮುಂದುವರಿಸಲು ಸಾಧ್ಯವಾದಾಗ ಪ್ರತಿಲಿಪಿಗೊಳಿಸಲಾಗುತ್ತದೆ.';
 }

@@ -5173,10 +5173,10 @@
     "homeSampleConversationLine1": "Merhaba, diş kliniğinden arıyoruz. Perşembe günkü diş temizliğinizi ertelememiz gerekiyor.",
     "homeSampleConversationLine2": "Cuma olabilir. Bakıp sizi geri ararım.",
     "homeSampleConversationLine3": "Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "API anahtarını kontrol edin",
+    "captureCheckSttKeyDetail": "Özel konuşmayı metne dönüştürme hizmetiniz API anahtarını veya adresini reddetti. Omi, sesinizi bu telefonda saklıyor ve her dakika yeniden deniyor. Anahtarı ve adresi Ayarlar › Transkripsiyon bölümünden kontrol edin.",
+    "captureSttAudioRefused": "Sesin bir kısmı metne dökülmedi",
+    "captureSttAudioRefusedDetail": "Özel konuşmayı metne dönüştürme hizmetiniz bu kaydın bir bölümünü reddettiği için o bölümün canlı transkripti yok. Omi kaydetmeye devam ediyor ve bir sonraki bölümü her zamanki gibi gönderiyor.",
+    "capturePhoneWarm": "Telefon ısındı, duraklatılıyor",
+    "capturePhoneWarmDetail": "Telefonunuz ısındığı için Omi, cihaz üzerindeki transkripsiyonu telefon soğusun diye birkaç dakika duraklatıyor. Sesiniz saklanıyor ve işlem devam edebildiğinde transkript ediliyor."
 }

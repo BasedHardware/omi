@@ -12644,10 +12644,10 @@
     "homeSampleConversationLine1": "Dobar dan, ovdje stomatološka ordinacija. Moramo pomaknuti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Provjeri API ključ",
+    "captureCheckSttKeyDetail": "Tvoja prilagođena usluga pretvorbe govora u tekst odbila je svoj API ključ ili adresu. Omi čuva tvoj audio na ovom telefonu i pokušava ponovno svake minute. Provjeri ključ i adresu u Postavkama › Transkripcija.",
+    "captureSttAudioRefused": "Dio audia nije transkribiran",
+    "captureSttAudioRefusedDetail": "Tvoja prilagođena usluga pretvorbe govora u tekst odbila je dio ovog snimanja, pa taj dio nema transkripciju u stvarnom vremenu. Omi nastavlja sa snimanjem i šalje sljedeći dio kao i obično.",
+    "capturePhoneWarm": "Telefon topao, pauza",
+    "capturePhoneWarmDetail": "Telefon ti je topao, pa Omi na nekoliko minuta pauzira transkripciju na uređaju da se ohladi. Tvoj audio čuva se i transkribira čim se može nastaviti."
 }

@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ",
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
     "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "ตรวจสอบ API key",
+    "captureCheckSttKeyDetail": "บริการถอดเสียงเป็นข้อความแบบกำหนดเองของคุณปฏิเสธ API key หรือที่อยู่ Omi จะเก็บเสียงของคุณไว้ในโทรศัพท์เครื่องนี้และลองใหม่ทุกนาที ตรวจสอบ key และที่อยู่ได้ที่ การตั้งค่า › การถอดความ",
+    "captureSttAudioRefused": "เสียงบางส่วนยังไม่ได้ถอดความ",
+    "captureSttAudioRefusedDetail": "บริการถอดเสียงเป็นข้อความแบบกำหนดเองของคุณปฏิเสธเสียงบางส่วนของการบันทึกนี้ ทำให้ส่วนนั้นไม่มีบทถอดความแบบเรียลไทม์ Omi จะบันทึกต่อไปและส่งส่วนถัดไปตามปกติ",
+    "capturePhoneWarm": "โทรศัพท์ร้อน พักชั่วคราว",
+    "capturePhoneWarmDetail": "โทรศัพท์ของคุณร้อน Omi จึงหยุดการถอดความบนอุปกรณ์ชั่วคราวสองสามนาทีเพื่อให้เครื่องเย็นลง เสียงของคุณจะถูกเก็บไว้และถอดความเมื่อดำเนินการต่อได้"
 }

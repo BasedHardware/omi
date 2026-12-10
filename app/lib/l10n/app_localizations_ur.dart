@@ -17162,23 +17162,23 @@ class AppLocalizationsUr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'API کی چیک کریں';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس نے اس کی API کی یا پتہ مسترد کر دیا ہے۔ Omi آپ کی آڈیو اسی فون پر محفوظ رکھتا ہے اور ہر منٹ دوبارہ کوشش کرتا ہے۔ ترتیبات › ٹرانسکرپشن میں کی اور پتہ چیک کریں۔';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس نے اس ریکارڈنگ کا کچھ حصہ مسترد کر دیا، اس لیے اس حصے کا لائیو ٹرانسکرپٹ موجود نہیں۔ Omi ریکارڈنگ جاری رکھے ہوئے ہے اور اگلا حصہ ہمیشہ کی طرح بھیجتا ہے۔';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'آپ کا فون گرم ہے، اس لیے Omi چند منٹ کے لیے ڈیوائس پر ٹرانسکرپشن روک دیتا ہے تاکہ فون ٹھنڈا ہو جائے۔ آپ کی آڈیو محفوظ ہے اور جب ٹرانسکرپشن دوبارہ جاری ہو سکے گی تو وہ ٹرانسکرپٹ ہو جائے گی۔';
 }

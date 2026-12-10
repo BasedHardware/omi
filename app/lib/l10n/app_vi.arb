@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "Xin chào, đây là phòng khám nha khoa. Chúng tôi cần dời lịch cạo vôi răng thứ Năm của bạn.",
     "homeSampleConversationLine2": "Thứ Sáu có thể được. Để tôi xem rồi gọi lại.",
     "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Kiểm tra khóa API",
+    "captureCheckSttKeyDetail": "Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối khóa API hoặc địa chỉ của nó. Omi giữ âm thanh của bạn trên điện thoại này và thử lại mỗi phút. Kiểm tra khóa và địa chỉ trong Cài đặt › Phiên âm.",
+    "captureSttAudioRefused": "Một phần âm thanh chưa được phiên âm",
+    "captureSttAudioRefusedDetail": "Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối một phần bản ghi âm này, nên phần đó chưa có bản chép lời trực tiếp. Omi vẫn tiếp tục ghi âm và gửi phần tiếp theo như bình thường.",
+    "capturePhoneWarm": "Điện thoại nóng, tạm dừng",
+    "capturePhoneWarmDetail": "Điện thoại của bạn đang nóng nên Omi tạm dừng phiên âm trên thiết bị vài phút để máy nguội bớt. Âm thanh của bạn vẫn được lưu và sẽ được phiên âm khi có thể tiếp tục."
 }

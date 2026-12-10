@@ -5138,10 +5138,10 @@
     "homeSampleConversationLine1": "Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.",
     "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
     "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
-    "captureCheckSttKey": "Check API key",
-    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
-    "captureSttAudioRefused": "Some audio not transcribed",
-    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
-    "capturePhoneWarm": "Phone warm, pausing",
-    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
+    "captureCheckSttKey": "Pārbaudiet API atslēgu",
+    "captureCheckSttKeyDetail": "Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja API atslēgu vai adresi. Omi saglabā jūsu audio šajā tālrunī un mēģina vēlreiz katru minūti. Pārbaudiet atslēgu un adresi sadaļā Iestatījumi › Transkripcija.",
+    "captureSttAudioRefused": "Daļa audio netranskribēta",
+    "captureSttAudioRefusedDetail": "Jūsu pielāgotā runas atpazīšanas pakalpojums noraidīja daļu no šī ieraksta, tāpēc šai daļai nav transkripcijas reāllaikā. Omi turpina ierakstīt un nākamo daļu sūta kā parasti.",
+    "capturePhoneWarm": "Tālrunis sakarsts, pauzē",
+    "capturePhoneWarmDetail": "Jūsu tālrunis ir sakarsts, tāpēc Omi uz dažām minūtēm pauzē transkribēšanu ierīcē, lai tālrunis atdziest. Jūsu audio tiek saglabāts un tiks transkribēts, tiklīdz varēs turpināt."
 }

@@ -17149,23 +17149,23 @@ class AppLocalizationsVi extends AppLocalizations {
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối khóa API hoặc địa chỉ của nó. Omi giữ âm thanh của bạn trên điện thoại này và thử lại mỗi phút. Kiểm tra khóa và địa chỉ trong Cài đặt › Phiên âm.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn đã từ chối một phần bản ghi âm này, nên phần đó chưa có bản chép lời trực tiếp. Omi vẫn tiếp tục ghi âm và gửi phần tiếp theo như bình thường.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Điện thoại của bạn đang nóng nên Omi tạm dừng phiên âm trên thiết bị vài phút để máy nguội bớt. Âm thanh của bạn vẫn được lưu và sẽ được phiên âm khi có thể tiếp tục.';
 }

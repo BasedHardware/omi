@@ -17161,23 +17161,23 @@ class AppLocalizationsFi extends AppLocalizations {
       'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
 
   @override
-  String get captureCheckSttKey => 'Check API key';
+  String get captureCheckSttKey => 'Tarkista API-avain';
 
   @override
   String get captureCheckSttKeyDetail =>
-      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+      'Puheentunnistuspalvelusi hylkäsi API-avaimensa tai osoitteensa. Omi säilyttää äänesi tällä puhelimella ja yrittää uudelleen minuutin välein. Tarkista avain ja osoite kohdasta Asetukset › Litterointi.';
 
   @override
-  String get captureSttAudioRefused => 'Some audio not transcribed';
+  String get captureSttAudioRefused => 'Osa äänestä litteroimatta';
 
   @override
   String get captureSttAudioRefusedDetail =>
-      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+      'Puheentunnistuspalvelusi hylkäsi osan tästä tallenteesta, joten tuo osa jäi ilman reaaliaikaista litterointia. Omi jatkaa tallentamista ja lähettää seuraavan osan tavalliseen tapaan.';
 
   @override
-  String get capturePhoneWarm => 'Phone warm, pausing';
+  String get capturePhoneWarm => 'Puhelin lämpimänä, tauko';
 
   @override
   String get capturePhoneWarmDetail =>
-      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
+      'Puhelimesi on lämpimänä, joten Omi pitää taukoa laitteella tapahtuvasta litteroinnista muutaman minuutin ajan, jotta puhelin viilenee. Äänesi säilytetään ja litteroidaan, kun jatkaminen on taas mahdollista.';
 }
