@@ -25,6 +25,7 @@ import os
 import wave
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from config.batch_pipeline import LONG_SPEECH_HANDOFF_SECONDS
 from config.refactor_switches import default_on as rollout_default_on
@@ -34,7 +35,7 @@ from utils.stt.outcomes import bounded_provider
 logger = logging.getLogger(__name__)
 
 
-def inspect_audio(item, audio, **kwargs):
+def inspect_audio(item: Any, audio: Any, **kwargs: Any) -> Any:
     from utils.batch_pipeline.recovery_disposition import inspect_audio as inspect
 
     return inspect(item, audio, **kwargs)

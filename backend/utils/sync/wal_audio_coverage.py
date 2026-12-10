@@ -26,7 +26,7 @@ from config.sync_audio_coverage import sync_wal_audio_coverage_active_for
 from utils.executors import submit_with_context
 from utils.observability.fallback import record_fallback
 from utils.capture.frame_maps import (
-    _remove_generated,
+    remove_generated as _remove_generated,
     apply_wal_audio_coverage,
     build_sync_source_frame_maps,
     frame_sample_offsets,

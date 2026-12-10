@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any, Optional, TypeGuard
 from utils.capture_evidence import decoded_frame_map
 from utils.request_validation import parse_sync_filename_timestamp
-from utils.sync.audio_coverage import MAX_DECODED_FRAMES, MAX_OUTPUT_INTERVALS, plan_unreceived_frames
+from utils.sync.audio_coverage import MAX_DECODED_FRAMES, MAX_OUTPUT_INTERVALS
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.capture_clock import is_early_capture_time
 
@@ -37,13 +37,16 @@ def _valid_capture_root(root: object) -> bool:
     return True
 
 
-def _remove_generated(paths: set) -> None:
+def remove_generated(paths: set) -> None:
     for path in paths:
         try:
             if os.path.exists(path):
                 os.remove(path)
         except OSError:
             logger.warning('wal audio coverage: failed to remove generated path after error')
+
+
+_remove_generated = remove_generated
 
 
 def _claim_valid(claim: Any) -> TypeGuard[dict]:
