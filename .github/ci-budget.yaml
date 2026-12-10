@@ -35,13 +35,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-checks.yml/static-contracts": {
       "budget_p50_minutes": 3,
@@ -320,13 +320,13 @@
         "sync-cloud-tasks-stack-gauntlet-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation.",
+      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-hermetic-e2e.yml/pipeline-lab-scenarios": {
       "budget_p50_minutes": 5,
@@ -406,13 +406,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-hermetic-e2e.yml/sync-cloud-tasks-stack-gauntlet": {
       "budget_p50_minutes": 5,
@@ -711,13 +711,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "desktop-swift-ci.yml/cancel-failed-desktop-swift-release-compile": {
       "budget_p50_minutes": 1,
@@ -813,13 +813,13 @@
         "desktop-swift-release-compile"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success. #27290 made the aggregate unconditional so selector failures are visible. Match the selector forecast of 212 total runs/day (one nightly) and all 60 merge groups/day at its existing one-minute budget.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 8.49 merge-group runs/day, estimated from this job's existing PR-day selection rate (30.00/212.00) across 60 main merges/day; uncovered groups skip it and the merge queue reads skipped as success. #27290 made the aggregate unconditional so selector failures are visible. Match the selector forecast of 212 total runs/day (one nightly) and all 60 merge groups/day at its existing one-minute budget. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "desktop-swift-ci.yml/desktop-swift-release-compile": {
       "budget_p50_minutes": 34,
@@ -4086,13 +4086,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "PR Metadata now owns body/label edits; Repo Checks runs on code PR actions and ready_for_review. SCA-7254 adds about 100 main push ranges/day based on 2,993 main merge commits in the prior 30 days; the 2-minute detector is budgeted for those additional push events.",
+      "rationale": "PR Metadata now owns body/label edits; Repo Checks runs on code PR actions and ready_for_review. SCA-7254 adds about 100 main push ranges/day based on 2,993 main merge commits in the prior 30 days; the 2-minute detector is budgeted for those additional push events. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "repo-checks.yml/formatting": {
       "budget_p50_minutes": 2,
@@ -4459,13 +4459,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "web-checks.yml/frontend-lint": {
       "budget_p50_minutes": 2,

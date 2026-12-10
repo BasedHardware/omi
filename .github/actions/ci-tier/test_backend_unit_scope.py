@@ -199,8 +199,8 @@ class Workflow(unittest.TestCase):
         self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
         self.assertIn("UNIT_GROUP_BASE:", TEXT)
         self.assertIn("UNIT_GROUP_HEAD:", TEXT)
-        self.assertIn("github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci", TEXT)
         planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        self.assertNotIn("FULL_CI", planner)
         self.assertIn('scripts/changed-files "$base" "$head"', planner)
         self.assertIn('git rev-parse HEAD', planner)
 

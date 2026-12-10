@@ -197,9 +197,8 @@ jobs:
         name: Resolve changed files and backend unit shard count
         env:
           APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
-          # The group planner selects all tests independently of the
-          # full_ci tier that controls guardrails.
-          FULL_CI: ${{ github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci }}
+          # The shard count follows the selection on every pull request and
+          # merge group; the full_ci tier only controls guardrails.
           BASE_REF: ${{ github.base_ref }}
           UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
           UNIT_MAIN_BASE: ${{ steps.unit-plan.outputs.main_base }}
@@ -230,10 +229,12 @@ jobs:
   # across files is blocked by dense sys.modules contamination (see the
   # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
   # shard uses weighted LPT dealing and per-file isolation; the union remains
-  # exactly the selection. Unlabeled fork PRs use the smallest 1..8 count
-  # whose estimated shard load is at most 60% of the 1200s wall gate (the
-  # same 720s planning wall the 0.8 x 900 pairing encoded). Main, nightly,
-  # ci:full, and full-CI tiers keep eight shards.
+  # exactly the selection. Pull requests and merge groups use the smallest
+  # 1..8 count whose estimated shard load is at most 60% of the 1200s wall
+  # gate (the same 720s planning wall the 0.8 x 900 pairing encoded). Main
+  # and nightly keep eight shards. Same-repository PRs kept eight until
+  # 2026-12-10, when ubuntu-latest jobs queued a median 21 minutes and four of
+  # six sampled backend PRs selected a one-shard load but started eight.
   # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the

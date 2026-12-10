@@ -59,7 +59,24 @@ ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
+# 2026-12-10 CI queue: sub-minute detectors and gates moved to the one-CPU
+# ubuntu-slim label, whose jobs started in 0.9 min (p50) while ubuntu-latest
+# jobs queued 21. ubuntu-slim ends a job at 15 minutes, so each has a timeout
+# inside that.
+SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-checks.yml", "changes", "timeout-minutes"): "10",
+    ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("desktop-checks.yml", "changes", "timeout-minutes"): "10",
+    ("repo-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("repo-checks.yml", "changes", "timeout-minutes"): "10",
+    ("web-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
