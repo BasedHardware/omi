@@ -277,11 +277,11 @@
       "expression": "f'{store.namespace}_artifacts'",
       "collection_pattern": "batch_pipeline_*_artifacts",
       "owner": "Goal: Pipeline (SCA-8085)",
-      "unit": "one result generation binding call",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 1900000,
+      "unit": "one result generation bind plus attachment, including Firestore transaction retries",
+      "reads_per_unit_budget": 6,
+      "reads_per_day_budget": 11400000,
       "basis": "planning-bound",
-      "source": "SCA-8085 design. One point read in one binding transaction attempt. The daily planning rate assumes one call per result at 1.9M results/day. Measure additional calls from recovery and redelivery. The flag ships off, and combined added bind and attach reads above 10M/day require Margin approval before activation.",
+      "source": "SCA-8085 design. One bind point read in retention.py plus one receipt point read per attempt in batch_pipeline_staging.retire_attached_result. At 1.9M results/day, first attempts use 3.8M reads/day. One bind plus five attach attempts per result gives 11.4M gross reads/day before application redeliveries and unattached uploads. Measure both stages including retries, redeliveries and unattached uploads. The flag ships off and the combined activation budget is at most 10M added reads/day without Margin approval.",
       "reviewed": "2026-12-10"
     },
     {

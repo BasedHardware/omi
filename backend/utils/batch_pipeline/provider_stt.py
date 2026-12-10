@@ -46,7 +46,6 @@ from config.batch_pipeline_vendor_failover import (
 )
 from database import batch_privacy_cert
 from database.batch_pipeline_staging import (
-    ORPHAN_GRACE,
     ResultReservationUnavailable,
     result_attach_retirement_enabled,
     retire_attached_result,
@@ -1432,7 +1431,6 @@ class ProviderSttStage:
 
     def _reconcile(self, segment_id: str, job: dict, item: WorkItem, route: SttRoute) -> UnitOutcome:
         intent = job['provider_intent']
-        reclaimed = False
         recovered = self.artifacts.recover_result(item, intent['token'])
         if recovered is not None:
             uri, payload = recovered
@@ -1449,7 +1447,7 @@ class ProviderSttStage:
                     audio_seconds=0.0 if silence else item.duration_seconds,
                 )
             except ResultReservationUnavailable:
-                reclaimed = True
+                pass  # Continue through missing-result reconciliation.
             else:
                 if settled:
                     vendor_metrics.late_result(intent['service'], 'reconciled')
@@ -1461,12 +1459,8 @@ class ProviderSttStage:
                         vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
                 return UnitOutcome('done', 'processed' if settled else 'superseded')
         age = self.clock() - intent['started_at']
-        if age > ABANDON_SECONDS and _vendor_skipped(intent) and not reclaimed:
-            if not result_attach_retirement_enabled() or age < ORPHAN_GRACE.total_seconds():
-                try:
-                    return self._settle_skipped_silence(segment_id, intent, item, route)
-                except ResultReservationUnavailable:
-                    pass  # The existing name is in cleanup. Settle as an abandoned attempt.
+        if age > ABANDON_SECONDS and _vendor_skipped(intent):
+            return self._settle_skipped_silence(segment_id, intent, item, route)
         if age > ABANDON_SECONDS:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
@@ -1520,7 +1514,7 @@ class ProviderSttStage:
                 attempt_outcome=VendorAttemptOutcome.SILENCE,
                 audio_seconds=0.0,
             )
-        except (BatchPrivacyBlocked, ResultReservationUnavailable):
+        except BatchPrivacyBlocked:
             raise
         except Exception as error:
             log_result_held('provider', stage, exception_type=type(error).__name__)
