@@ -287,6 +287,10 @@ HELD_TRANSCRIPTS = '_v3_held_transcripts'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
+# Set by the loader on an upload copy whose live batch capture still owes its transcript (``copy_hold.until``): the
+# copy's speech stays out of grouping, and the commit keeps it pending (``preview_wakes``) until the value: when the
+# next pass decides again (``copy_hold.look_again``).
+COPY_HOLD = '_v3_copy_hold_until'
 
 
 def capture_origin(row):
@@ -453,7 +457,10 @@ def stretches(
     while it settles (``_settle_older``). ``settle_now`` is the clock that decision reads: the instant the pass took
     before it read its sources, so a file landing during the pass cannot be released on a deadline it has just moved
     (default: ``now``).
+
+    An upload copy the loader holds for its live capture's transcript (COPY_HOLD) is left out entirely.
     """
+    members = [row for row in members if row.get(COPY_HOLD) is None]
     lines = []
     seen = []
     starts = []

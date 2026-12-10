@@ -42,7 +42,7 @@ WAKE_SOURCES = frozenset(
         'finalize',  # service.recording_short_path: a recording conversation completed through finalization
         # The builder's own continuations (service.py)
         'self_group',  # one wake per unfinished group after a committed pass
-        'self_hold',  # a held manual-end cut's wait ends
+        'self_hold',  # a held manual-end cut's or upload copy's wait ends
         'self_settle',  # a held older stretch's settlement deadline
         'self_race',  # a raced or moved pass retries at the next minute
         'self_tail',  # pending work left after the pass chain
