@@ -688,17 +688,13 @@ def test_interleaving_b_absent_within_the_submit_lease_holds(monkeypatch):
     assert go_native_record.go_owned(store.rows[FENCE])
 
 
-@pytest.mark.parametrize('settled', ['lease_expired', 'submitted'])
-def test_interleaving_b_absent_hands_back_after_the_lease_or_once_submitted(monkeypatch, settled):
+def test_interleaving_b_absent_hands_back_once_submitted(monkeypatch):
     lease = NOW + go_native_record.SUBMIT_LEASE_SECONDS
     store, _ = go_owned_store(state='submitting', lease=lease)
-    now = lease
-    if settled == 'submitted':
-        submitted = getattr(go_native_record, '_submitted')
-        assert submitted(store, OWNER, CONTENT, H1, T1, NOW + 10)
-        now = NOW + 20
+    submitted = getattr(go_native_record, '_submitted')
+    assert submitted(store, OWNER, CONTENT, H1, T1, NOW + 10)
     monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: None))
-    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=now)) is None
+    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW + 20)) is None
     assert store.rows[FENCE] == {}
     assert go_native_record.MARKER not in store.rows[JOB]
 
@@ -1011,3 +1007,122 @@ def test_race_b_reseal_never_reads_an_ambiguous_prior_absent_as_terminal(cohort,
     else:
         assert result == {'outcome': 'go_held'}
     assert store.rows[FENCE]['job_id'] == H1
+
+
+# Race B, crash window: the owning drain dies after sending, before it records any reply.
+
+
+class Crash(BaseException):
+    """The owning drain's process dies mid-request: nothing after this runs."""
+
+
+LEASE = NOW + go_native_record.SUBMIT_LEASE_SECONDS
+CRASH_POLLS = [
+    (NOW + 5, 'held_in_flight'),
+    (LEASE, 'held_unconfirmed'),
+    (LEASE + 1, 'held_unconfirmed'),
+    (NOW + go_native_record.STALL_SECONDS + 1, 'stalled'),
+]
+
+
+def crash_after_send(monkeypatch, posts, status):
+    store = store_with()
+
+    def admit(envelope):
+        raise Crash
+
+    monkeypatch.setattr(go_session, '_call', workerd(posts, admit=admit, status=status))
+    with pytest.raises(Crash):
+        asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    fence = dict(store.rows[FENCE])
+    assert fence['submit_state'] == 'submitting' and fence['submit_lease_until'] == LEASE
+    assert len(posts) == 1
+    return store, fence
+
+
+@pytest.mark.parametrize(('poll_at', 'outcome'), CRASH_POLLS)
+def test_race_b_crash_after_send_absent_never_hands_back(cohort, monkeypatch, poll_at, outcome):
+    posts = []
+    store, fence = crash_after_send(monkeypatch, posts, lambda handle: None)
+    before = routed(outcome)
+    result = asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), conversation(), now=poll_at))
+    assert result == {'outcome': 'go_held'}
+    assert store.rows[FENCE] == fence
+    assert store.rows[JOB][go_native_record.MARKER]['claim_token'] == fence['claim_token']
+    assert store.rows[JOB]['available_at'] == poll_at + go_native_record.POLL_SECONDS
+    assert routed(outcome) == before + 1
+    # Another drain's route() on the same revision never resubmits over the exact fence.
+    again = asyncio.run(
+        go_native_record.route(store, dict(store.rows[JOB]), conversation(), units(), reader(), now=poll_at)
+    )
+    assert again == {'outcome': 'go_held'}
+    assert len(posts) == 1
+    assert store.rows[FENCE] == fence
+
+
+@pytest.mark.parametrize(('poll_at', 'outcome'), CRASH_POLLS)
+def test_race_b_crash_after_send_absent_never_reseals(cohort, monkeypatch, poll_at, outcome):
+    posts = []
+    store, fence = crash_after_send(monkeypatch, posts, lambda handle: None)
+    current = conversation(record_upload_revision=4)
+    result = asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), current, now=poll_at))
+    assert result == {'outcome': 'go_held'}
+    assert store.rows[FENCE] == fence
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize('poll_at', [LEASE, LEASE + 1, NOW + go_native_record.STALL_SECONDS + 1])
+@pytest.mark.parametrize('status', ['completed', 'failed'])
+def test_race_b_crash_after_send_settles_on_workerds_own_terminal_status(cohort, monkeypatch, poll_at, status):
+    posts = []
+    store, fence = crash_after_send(
+        monkeypatch, posts, lambda handle: {'job_id': handle, 'status': status, 'failed_segments': 0}
+    )
+    result = asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), conversation(), now=poll_at))
+    if status == 'completed':
+        assert result == {'outcome': 'go_completed', 'job_id': fence['job_id']}
+        assert store.rows[JOB]['state'] == 'committed'
+    else:
+        assert result is None
+        assert store.rows[FENCE] == {}
+        assert go_native_record.MARKER not in store.rows[JOB]
+    # A reseal reads the same evidence as terminal and may replace exactly this fence.
+    if status == 'completed':
+        return
+    store2, fence2 = crash_after_send(
+        monkeypatch, [], lambda handle: {'job_id': handle, 'status': status, 'failed_segments': 0}
+    )
+    proven = asyncio.run(
+        go_native_record.resume(store2, dict(store2.rows[JOB]), conversation(record_upload_revision=4), now=poll_at)
+    )
+    assert proven is not None and proven['outcome'] == go_native_record.REROUTE
+    assert proven['verified_terminal_token'] == fence2['claim_token']
+
+
+def test_race_b_only_the_owners_submit_path_may_hand_back_a_submitting_fence(monkeypatch):
+    handback = getattr(go_native_record, '_handback')
+    store, _ = go_owned_store(state='submitting', lease=LEASE)
+    # A non-owner: absent never, failed only once nothing is in flight.
+    assert handback(store, OWNER, CONTENT, SEGMENT, H1, T1, LEASE + 10**6) == 'held'
+    assert handback(store, OWNER, CONTENT, SEGMENT, H1, T1, NOW + 5, observed='failed') == 'held'
+    assert go_native_record.go_owned(store.rows[FENCE])
+    # resume() never takes the owner branch, at any lease age.
+    seen = []
+    real = getattr(go_native_record, '_handback')
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get('owner', False))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(go_native_record, '_handback', spy)
+    monkeypatch.setattr(go_session, '_call', workerd([], status=lambda handle: None))
+    for poll_at in (NOW + 5, LEASE, LEASE + 1):
+        assert asyncio.run(go_native_record.resume(store, dict(store.rows[JOB]), conversation(), now=poll_at)) == {
+            'outcome': 'go_held'
+        }
+    assert True not in seen
+    assert go_native_record.go_owned(store.rows[FENCE])
+    # The owner, on its own refusal or no-byte evidence, still hands back by exact CAS.
+    assert real(store, OWNER, CONTENT, SEGMENT, H1, T2, NOW + 1, owner=True) == 'lost'
+    assert real(store, OWNER, CONTENT, SEGMENT, H1, T1, NOW + 1, owner=True) == 'handed_back'
+    assert store.rows[FENCE] == {}

@@ -11,18 +11,21 @@ sees the audio, so a crash after an accepted admission can never let Python
 admit the same recording too.
 
 Handback to Python happens only when workerd proves it holds nothing that can
-still publish: the session is absent (refused, never admitted, or erased) or
-every chunk failed. A session that stays unpublished, such as one parked for a
+still publish: every chunk failed, or the session is absent after workerd
+accepted it (erased). Absence alone proves nothing for a request whose reply
+was never recorded, at any age. A session that stays unpublished, such as one parked for a
 size rollover, stays Go-owned and is counted as stalled; Python never races a
 publication that may still land.
 
 Each fence carries a unique ``claim_token`` and a ``submit_state``:
 
-- ``submitting``: claimed, and the admission request may still be in flight
-  until ``submit_lease_until``. workerd answering "absent" proves nothing yet,
-  so every other drain holds (``go_held``) instead of handing back. The owning
-  drain sends no byte after ``submit_lease_until - SUBMIT_HANDOFF_MARGIN_SECONDS``,
-  a cutoff taken from the stored lease itself, never from a later clock.
+- ``submitting``: claimed, and the reply is not recorded. The owning drain
+  sends no byte after ``submit_lease_until - SUBMIT_HANDOFF_MARGIN_SECONDS``, a
+  cutoff taken from the stored lease itself, never from a later clock. Inside
+  the lease every other drain holds (``held_in_flight``). After it, the owner
+  may have died after sending, and workerd could still commit: "absent" is
+  not terminal (``held_unconfirmed``, ``stalled`` after 1 h); only workerd's
+  own ``completed`` (close) or ``failed`` (hand back) settles it.
 - ``submitted``: workerd accepted the request (2xx with a receipt). "absent" or
   "failed" is terminal and hands back.
 - ``ambiguous``: the request returned 5xx, timed out, failed mid-send or got no
@@ -30,16 +33,17 @@ Each fence carries a unique ``claim_token`` and a ``submit_state``:
   after the lease: only workerd's own ``completed`` (close) or ``failed``
   (hand back) settles it; otherwise it stays Go-owned and counts as stalled.
 
-The owning drain hands back at once only on a definitive refusal (403/422, or a
-request never sent), by CAS on its own token while still ``submitting``. A new
-claim never replaces a Go fence on its own reading: only the exact fence
-(handle and token) that ``resume()`` proved terminal, threaded into
-``route()``, may be replaced.
+The owning drain hands back at once only on its own evidence that workerd
+cannot hold the request (403/422, or no byte sent before the cutoff), by CAS
+on its own token while still ``submitting``; only ``route()``'s submit path
+takes that branch. A new claim never replaces a Go fence on its own reading:
+only the exact fence (handle and token) that ``resume()`` proved terminal,
+threaded into ``route()``, may be replaced.
 
-Residual: an owning drain that dies after an ambiguous reply but before it
-records ``ambiguous`` leaves ``submitting``; after the lease, "absent" there
-hands back. Its last byte left at least SUBMIT_HANDOFF_MARGIN_SECONDS before
-the lease ended.
+Consequence: a drain that dies between its claim and a recorded reply leaves
+the recording held by Go and counted as stalled until workerd reports a
+terminal status or an operator recovers it. Automatic recovery from absence
+needs a workerd-enforced admission deadline (follow-up).
 """
 
 from datetime import datetime
@@ -100,6 +104,7 @@ OUTCOMES = (
     'held_in_flight',
     'held_live_fence',
     'held_ambiguous',
+    'held_unconfirmed',
 )
 ROUTES = Counter(
     'omi_batch_pipeline_go_native_record_total',
@@ -138,6 +143,15 @@ def in_flight(fence, now) -> bool:
 def ambiguous(fence) -> bool:
     """The admission's reply was ambiguous: workerd may still commit it, so "absent" is never terminal."""
     return fence.get('submit_state') == 'ambiguous'
+
+
+def absence_terminal(fence) -> bool:
+    """Only a session workerd accepted proves, by its absence, that nothing can publish.
+
+    ``submitting`` (no reply recorded, at any lease age), ``ambiguous`` and any
+    malformed state need workerd's own ``completed`` or ``failed``.
+    """
+    return fence.get('submit_state') == 'submitted'
 
 
 def send_deadline(lease_until) -> float:
@@ -324,10 +338,11 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
     """Return custody to Python only for the exact Go fence that holds nothing publishable.
 
     ``handed_back``; ``held`` when the fence is still Go's to keep; ``lost`` when
-    another claim replaced it. Only the owning drain, on a definitive refusal
-    of its still-``submitting`` request, may hand back while that request could
-    be in flight. An ``ambiguous`` fence hands back only on workerd's own
-    ``failed`` (``observed``), never on "absent".
+    another claim replaced it. ``owner`` is only for ``route()``'s submit path:
+    the owning drain's own refusal or no-byte evidence for its still-
+    ``submitting`` request. Any other caller hands back on workerd's own
+    ``failed`` (``observed``) once nothing is in flight, or on absence only
+    for a ``submitted`` fence.
     """
 
     def body(tx):
@@ -337,7 +352,7 @@ def _handback(store, uid, content, segment, handle, token, now, *, owner=False, 
         if owner:
             if fence.get('submit_state') != 'submitting':
                 return 'held'
-        elif in_flight(fence, now) or (ambiguous(fence) and observed != 'failed'):
+        elif in_flight(fence, now) or (observed != 'failed' and not absence_terminal(fence)):
             return 'held'
         # Python's admit treats an empty ledger row like no row.
         tx.put('content', _fence_key(uid, content), {})
@@ -390,9 +405,9 @@ async def _settle(store, uid, content, segment, fence, now):
         _observe('stalled' if _stalled(fence, now) else outcome, content, reason)
         return {'outcome': 'go_held'}
 
-    if state is None and ambiguous(fence):
-        # workerd may still commit the ambiguous request: absent proves nothing, at any age.
-        return await held('held_ambiguous', 'absent')
+    if state is None and not absence_terminal(fence) and not in_flight(fence, now):
+        # No accepted reply is recorded: workerd may still commit it, so absent proves nothing, at any age.
+        return await held('held_ambiguous' if ambiguous(fence) else 'held_unconfirmed', 'absent')
     if state is None or state == 'failed':
         if in_flight(fence, now):
             # The claim's request may not have reached workerd yet: absent proves nothing.
@@ -406,8 +421,8 @@ async def _settle(store, uid, content, segment, fence, now):
             _observe('handback_absent' if state is None else 'handback_failed', content)
             return None
         if result == 'held':
-            # The owning drain recorded an ambiguous reply after this drain read the fence.
-            return await held('held_ambiguous', 'absent' if state is None else 'failed')
+            # The fence changed after this drain read it (for example, the owner recorded a reply).
+            return await held('held_unconfirmed', 'absent' if state is None else 'failed')
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
     if state == 'completed':
@@ -429,8 +444,8 @@ async def _terminal(uid, fence, now) -> bool:
     if in_flight(fence, now):
         return False
     state, _ = await _status(uid, fence.get('job_id'))
-    if ambiguous(fence):
-        # An ambiguous admission may still commit: only workerd's own terminal status counts.
+    if not absence_terminal(fence):
+        # No accepted reply is recorded: only workerd's own terminal status counts.
         return state in ('completed', 'failed')
     return state in (None, 'completed', 'failed')
 
