@@ -148,55 +148,64 @@ static void test_sd_power_fsm(void)
     assert(fsm.state == OMI_SD_SHUTDOWN);
 }
 
-/* #27239: WAKE high at every entry with no voice -> give up on AAD for the boot. */
+/* #27239: WAKE high at every entry with no voice -> AAD off for a while, then retried. */
 static void test_mic_aad_false_wake_limit(void)
 {
+    const uint32_t retry = 1800000; /* 30 min */
     struct omi_mic_aad_fsm fsm;
-    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 2, 0);
+    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 2, retry, 0);
     assert(omi_mic_aad_on_started(&fsm, 0));
 
     /* One false wake, then real voice: streak resets, AAD stays allowed. */
     assert(omi_mic_aad_begin_sleep(&fsm, false, 10000));
-    assert(omi_mic_aad_finish_sleep(&fsm, true));
+    assert(omi_mic_aad_finish_sleep(&fsm, true, 10000));
     assert(omi_mic_aad_begin_wake(&fsm));
     assert(omi_mic_aad_finish_wake(&fsm, true, 10100));
     assert(!omi_mic_aad_on_audio_window(&fsm, true, false, 11000));
-    assert(!fsm.aad_disabled);
+    assert(fsm.aad_off_until_ms == 0);
 
     /* Two false wakes in a row with only silence between them. */
     assert(omi_mic_aad_begin_sleep(&fsm, false, 21000));
-    assert(omi_mic_aad_finish_sleep(&fsm, true));
-    assert(!fsm.aad_disabled);
+    assert(omi_mic_aad_finish_sleep(&fsm, true, 21000));
+    assert(fsm.aad_off_until_ms == 0);
     assert(omi_mic_aad_begin_wake(&fsm));
     assert(omi_mic_aad_finish_wake(&fsm, true, 21100));
     assert(!omi_mic_aad_on_audio_window(&fsm, false, false, 30000));
     assert(omi_mic_aad_begin_sleep(&fsm, false, 41200));
-    assert(omi_mic_aad_finish_sleep(&fsm, true));
-    assert(fsm.aad_disabled);
+    assert(omi_mic_aad_finish_sleep(&fsm, true, 41200));
+    assert(fsm.aad_off_until_ms == 41200 + (int64_t) retry);
 
-    /* Wake once more, then never sleep again however long it stays quiet. */
+    /* No AAD sleep for the whole retry window, however quiet it is. */
     assert(omi_mic_aad_begin_wake(&fsm));
     assert(omi_mic_aad_finish_wake(&fsm, true, 41300));
-    assert(!omi_mic_aad_on_audio_window(&fsm, false, false, 1000000));
-    assert(!omi_mic_aad_begin_sleep(&fsm, false, 1000000));
+    int64_t last_off = 41200 + (int64_t) retry - 1;
+    assert(!omi_mic_aad_on_audio_window(&fsm, false, false, last_off));
+    assert(!omi_mic_aad_begin_sleep(&fsm, false, last_off));
 
-    /* A limit of 0 never disables, it only backs off. */
-    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 0, 0);
+    /* After the window AAD gets one more try; a false wake turns it off again. */
+    int64_t t = 41200 + (int64_t) retry;
+    assert(omi_mic_aad_on_audio_window(&fsm, false, false, t));
+    assert(omi_mic_aad_begin_sleep(&fsm, false, t));
+    assert(omi_mic_aad_finish_sleep(&fsm, true, t));
+    assert(fsm.aad_off_until_ms == t + (int64_t) retry);
+
+    /* A limit of 0 never turns AAD off, it only backs off. */
+    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 0, retry, 0);
     assert(omi_mic_aad_on_started(&fsm, 0));
     for (int i = 0; i < 10; i++) {
-        int64_t t = (int64_t) (i + 1) * 100000;
-        assert(omi_mic_aad_begin_sleep(&fsm, false, t));
-        assert(omi_mic_aad_finish_sleep(&fsm, true));
+        int64_t ti = (int64_t) (i + 1) * 100000;
+        assert(omi_mic_aad_begin_sleep(&fsm, false, ti));
+        assert(omi_mic_aad_finish_sleep(&fsm, true, ti));
         assert(omi_mic_aad_begin_wake(&fsm));
-        assert(omi_mic_aad_finish_wake(&fsm, true, t));
+        assert(omi_mic_aad_finish_wake(&fsm, true, ti));
     }
-    assert(!fsm.aad_disabled);
+    assert(fsm.aad_off_until_ms == 0);
 }
 
 static void test_mic_aad_fsm(void)
 {
     struct omi_mic_aad_fsm fsm;
-    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 0, 1000);
+    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 0, 0, 1000);
     assert(fsm.state == OMI_MIC_OFF);
     assert(omi_mic_aad_on_started(&fsm, 1000));
     assert(omi_mic_aad_is_active(&fsm));
@@ -214,7 +223,7 @@ static void test_mic_aad_fsm(void)
     /* Quiet again -> enter AAD -> immediate WAKE high doubles backoff (10s -> 20s). */
     assert(omi_mic_aad_begin_sleep(&fsm, false, 21100));
     assert(fsm.state == OMI_MIC_ENTERING_AAD);
-    assert(omi_mic_aad_finish_sleep(&fsm, true));
+    assert(omi_mic_aad_finish_sleep(&fsm, true, 21100));
     assert(omi_mic_aad_is_sleeping(&fsm));
     assert(fsm.current_hold_ms == 20000);
     assert(fsm.immediate_wake_streak == 1);
@@ -230,7 +239,7 @@ static void test_mic_aad_fsm(void)
     /* Backoff caps at max_hold_ms (60s) and resets on real voice. */
     assert(!omi_mic_aad_begin_sleep(&fsm, false, 35000)); /* 13s < 20s backed-off hold */
     assert(omi_mic_aad_begin_sleep(&fsm, false, 43000));  /* 21s >= 20s */
-    assert(omi_mic_aad_finish_sleep(&fsm, true));         /* 20s -> 40s */
+    assert(omi_mic_aad_finish_sleep(&fsm, true, 43000));  /* 20s -> 40s */
     assert(fsm.current_hold_ms == 40000);
     assert(omi_mic_aad_begin_wake(&fsm));
     assert(omi_mic_aad_finish_wake(&fsm, true, 43100));

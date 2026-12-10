@@ -111,9 +111,18 @@ config OMI_AAD_FALSE_WAKE_LIMIT
     depends on OMI_ENABLE_T5838_AAD
     help
         "If WAKE is already high this many AAD entries in a row, with no voice
-         in between, stop entering hardware AAD until reboot and keep
-         capturing. Avoids the ~1 s audio gap per entry on boards whose WAKE
-         line reads high at entry (#27239). 0 keeps retrying with backoff."
+         in between, stop entering hardware AAD for OMI_AAD_FALSE_WAKE_RETRY_MIN
+         and keep capturing. Avoids the ~1 s audio gap per entry on boards whose
+         WAKE line reads high at entry (#27239). 0 keeps retrying with backoff."
+
+config OMI_AAD_FALSE_WAKE_RETRY_MIN
+    int "Minutes hardware AAD stays off after too many false wakes"
+    range 1 1440
+    default 30
+    depends on OMI_ENABLE_T5838_AAD
+    help
+        "After this long, AAD gets one more try. Another false wake turns it
+         off again; a real wake brings it back for good."
 
 config OMI_WATCHDOG_TIMEOUT_MS
     int "Watchdog timeout (ms)"
