@@ -759,3 +759,35 @@ def test_epoch_unreadable_during_unheld_live_walk_refuses_before_sending(w, pool
     assert isinstance(err, privacy.BatchPrivacyBlocked), f'expected BatchPrivacyBlocked, got {err!r}'
     assert sent == [], 'must refuse rather than send uncounted when epoch cannot be acquired'
     assert settled_inflight() == 0
+
+
+def test_epoch_already_unreadable_before_unheld_live_walk_refuses_before_sending(w, pool, now):
+    """If the epoch is already unreadable before the live walk starts, refuse fail-closed with 0 sends."""
+    import httpx
+
+    sent: list[str] = []
+    permit = summary_permit(w)
+    started, release = threading.Event(), threading.Event()
+
+    @executor_marks.no_provider_call
+    def export_once():
+        started.set()
+        assert release.wait(WAIT)
+        with httpx.Client(
+            transport=httpx.MockTransport(lambda req: (sent.append(str(req.url)), httpx.Response(200))[1])
+        ) as client:
+            return client.post('https://example.test/export')
+
+    with permit:
+        future = executors.submit_with_context(pool, export_once)
+        assert started.wait(WAIT)
+    try:
+        # Epoch becomes unreadable before the unheld dispatch even begins its live walk.
+        w.epoch_error = True
+        now[0] += cert.EPOCH_CACHE_SECONDS + 1
+    finally:
+        release.set()
+    err = future.exception(timeout=WAIT)
+    assert isinstance(err, privacy.BatchPrivacyBlocked), f'expected BatchPrivacyBlocked, got {err!r}'
+    assert sent == [], 'already-unreadable epoch must refuse before sending'
+    assert settled_inflight() == 0

@@ -1278,12 +1278,12 @@ def _authorize(
     else:
         HITS.labels(site, current).inc()
     if not certificate and current == 'on':
-        # Queued unheld exports / post-close threads must never start an outbound
-        # request while the global epoch is frozen, and must hold an external count
-        # for the duration of the outbound request when an epoch is active.
+        # Enforcing unheld/post-close dispatches require an active global epoch before
+        # walking and must hold a per-request external count while sending; if the epoch
+        # is frozen, missing, malformed, regressed, or unreadable, refuse fail-closed.
         epoch = global_epoch(client)
-        if _epoch_frozen(client):
-            raise BatchPrivacyBlocked('privacy_epoch_frozen')
+        if epoch is None:
+            raise BatchPrivacyBlocked('privacy_epoch_frozen' if _epoch_frozen(client) else 'privacy_epoch_unavailable')
     live_sent = time.monotonic()
     try:
         assert_batch_write_allowed(
@@ -1315,7 +1315,7 @@ def _authorize(
                 request_hold = ExternalHold(current_epoch.seq) if acquired else None
             if request_hold is not None:
                 break
-        if request_hold is None and (_epoch_frozen(client) or epoch is not None):
+        if request_hold is None:
             raise BatchPrivacyBlocked('privacy_epoch_frozen' if _epoch_frozen(client) else 'privacy_epoch_unavailable')
     return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live', request_hold, site=site, check=check)
 
