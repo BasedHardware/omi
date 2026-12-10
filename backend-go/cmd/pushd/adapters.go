@@ -31,7 +31,6 @@ func unported() []string {
 		"finalization (process_conversation_task)",
 		"speaker learning (run_authorized_person_learning)",
 		"private-cloud custody (opcodes 203/204)",
-		"developer webhook notifications (send_notification)",
 	}
 }
 
@@ -39,6 +38,7 @@ func unported() []string {
 type adapterConfig struct {
 	settings    string
 	devWebhooks string
+	fcm         string
 	redis       redisx.Config
 	firestore   docstore.Config
 }
@@ -51,12 +51,15 @@ var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 const prodFirestoreProject = "based-hardware"
 
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
-	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow}
+	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow, fcm: adapterShadow}
 	if v, ok := lookup("PUSHD_SETTINGS"); ok && v != "" {
 		a.settings = v
 	}
 	if v, ok := lookup("PUSHD_DEV_WEBHOOKS"); ok && v != "" {
 		a.devWebhooks = v
+	}
+	if v, ok := lookup("PUSHD_FCM"); ok && v != "" {
+		a.fcm = v
 	}
 	switch a.settings {
 	case adapterFixed:
@@ -79,11 +82,21 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	default:
 		return adapterConfig{}, fmt.Errorf("PUSHD_DEV_WEBHOOKS must be %q or %q", adapterShadow, adapterLive)
 	}
+	switch a.fcm {
+	case adapterShadow:
+	case adapterLive:
+		// The developer webhooks are its only caller, and they are live only in serve mode.
+		if a.devWebhooks != adapterLive {
+			return adapterConfig{}, errors.New("PUSHD_FCM=live sends users push notifications; it needs PUSHD_DEV_WEBHOOKS=live")
+		}
+	default:
+		return adapterConfig{}, fmt.Errorf("PUSHD_FCM must be %q or %q", adapterShadow, adapterLive)
+	}
 	if mode != modeServe {
 		return a, nil
 	}
-	if a.settings != adapterLive || a.devWebhooks != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live and PUSHD_DEV_WEBHOOKS=live")
+	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.fcm != adapterLive {
+		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live and PUSHD_FCM=live")
 	}
 	if missing := unported(); len(missing) > 0 {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +

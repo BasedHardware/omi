@@ -40,6 +40,8 @@ type metrics struct {
 	portSeconds       *prometheus.HistogramVec
 	webhookDeliveries *prometheus.CounterVec
 	webhookAttempts   *prometheus.CounterVec
+	fcmNotifications  *prometheus.CounterVec
+	fcmDevices        *prometheus.CounterVec
 }
 
 func newMetrics() *metrics {
@@ -86,9 +88,15 @@ func newMetrics() *metrics {
 			Name: "omi_pushd_dev_webhook_attempts_total",
 			Help: "Developer webhook HTTP attempts by status class, transport or unsafe target, and Redis bookkeeping errors.",
 		}, []string{"webhook", "result"}),
+		fcmNotifications: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_fcm_notifications_total", Help: "send_notification calls by outcome (pushdfcm.Outcome).",
+		}, []string{"outcome"}),
+		fcmDevices: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_fcm_device_sends_total", Help: "FCM device sends by final firebase_admin platform code, or OK.",
+		}, []string{"code"}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.inflight,
-		m.settingsReads, m.firestoreReads, m.portSeconds, m.webhookDeliveries, m.webhookAttempts,
+		m.settingsReads, m.firestoreReads, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {

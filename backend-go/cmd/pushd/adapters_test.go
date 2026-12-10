@@ -1,9 +1,13 @@
 package main
 
 import (
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -28,6 +32,10 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 		}
 	}
 	_, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_FCM=live") {
+		t.Fatalf("serve without live FCM: %v", err)
+	}
+	_, err = readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"}))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}
@@ -59,6 +67,8 @@ func TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase(t *testing
 		"unknown selection":        {"PUSHD_SETTINGS": "cached"},
 		"webhooks in shadow mode":  {"PUSHD_DEV_WEBHOOKS": "live"},
 		"unknown webhook mode":     {"PUSHD_DEV_WEBHOOKS": "on"},
+		"fcm without webhooks":     {"PUSHD_FCM": "live"},
+		"unknown fcm mode":         {"PUSHD_FCM": "on"},
 	} {
 		if _, err := readConfig(liveEnv(extra)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -124,5 +134,56 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 		value(m.webhookAttempts.WithLabelValues("audio_bytes", "unsafe")) != 1 ||
 		value(m.webhookDeliveries.WithLabelValues("audio_bytes", "rejected")) != 1 {
 		t.Fatal("developer webhooks were not wired to their ports")
+	}
+}
+
+// Live FCM reads the owner's tokens from Firestore, posts Python's message to the project's
+// messages:send and counts the outcome and each device's code.
+func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	project := strings.SplitN(bench.Raw.Collection("users").Path, "/", 3)[1]
+	if _, err := bench.Raw.Doc("users/u1/fcm_tokens/a").Set(t.Context(), map[string]any{"token": "tok"}); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	var mu sync.Mutex
+	fcm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		if _, err := io.WriteString(w, `{"name": "m"}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(fcm.Close)
+	cfg, err := readConfig(liveEnv(map[string]string{
+		"FIRESTORE_PROJECT": project, "FIRESTORE_EMULATOR_HOST": os.Getenv(docstoretest.HostEnv),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMetrics()
+	sender, closeFCM, err := openFCM(t.Context(), cfg, m, fcm.Client(), fcm.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := closeFCM(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	if err := sender.Notify(t.Context(), "u1", "Webhook says", "**hi** there"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Notify(t.Context(), "nobody", "Webhook says", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 1 || paths[0] != "/v1/projects/"+project+"/messages:send" ||
+		value(m.fcmNotifications.WithLabelValues("sent")) != 1 || value(m.fcmNotifications.WithLabelValues("no_tokens")) != 1 ||
+		value(m.fcmDevices.WithLabelValues("OK")) != 1 {
+		t.Fatalf("paths %v; notifications and devices not counted", paths)
 	}
 }
