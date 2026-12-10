@@ -28,9 +28,17 @@ func authenticators(cfg config, c clock.Clock) (apix.Authenticators, error) {
 	if err != nil {
 		return nil, err
 	}
-	return apix.Authenticators{
-		apix.AuthFirebaseUser: firebaseUser{verify: verifier.Verify},
-	}, nil
+	auth := make(apix.Authenticators)
+	for _, class := range apix.AuthClasses() {
+		switch class {
+		case apix.AuthFirebaseUser:
+			auth[class] = firebaseUser{verify: verifier.Verify}
+		case apix.AuthNone, apix.AuthAdminKeyUID, apix.AuthDevAPIKey, apix.AuthMCPKey, apix.AuthMCPOAuth,
+			apix.AuthAdminKey, apix.AuthInternalOIDC, apix.AuthSupportCaller, apix.AuthSignedToken:
+			// Not wired: a route whose policy names only these classes does not mount.
+		}
+	}
+	return auth, nil
 }
 
 // wiredAuthClasses lists the classes authenticators fills in.

@@ -1,0 +1,41 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-d1-list-first-use-while-deleting",
+ "rules": [
+  "D1",
+  "folders.defaults"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "account_deletions/uid-test-1": {
+    "fields": {
+     "wipe_status": {
+      "stringValue": "wiping"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/folders",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
