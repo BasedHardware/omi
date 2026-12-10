@@ -4,7 +4,7 @@
 
 The v3 builder leaves an upload copy of a live batch capture out of grouping until that capture's transcript
 lands, bounded. Contract:
-[Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3),
+[Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3),
 `CONVERSATIONS_V3_UPLOAD_COPY_HOLD` (default `on`; `off` restores grouping the copy as soon as it lands).
 
 - **Which copy** (`utils/conversations/v3/copy_hold.py` `target_id`). An upload recording with no claims yet,
