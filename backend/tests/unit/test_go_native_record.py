@@ -235,6 +235,7 @@ def test_finish_evidence_binds_job_revision_and_seal():
         ({'record_wal_handoff_present': True}, {}, 'wal_present'),
         ({'record_upload_revision': 0}, {}, 'revision'),
         ({'record_lane_owner': 'batch_sync_v1'}, {}, 'not_native'),
+        ({'server_batch_only': True}, {}, 'untrusted_language'),
     ],
 )
 def test_ineligible_recordings_stay_on_python(overrides, pending, reason):
@@ -437,7 +438,9 @@ def test_reseal_of_a_go_owned_recording_is_held_without_the_route(monkeypatch):
 
 def test_reseal_of_a_go_owned_recording_routes_the_new_revision_to_go(cohort, monkeypatch):
     posts = []
-    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    monkeypatch.setattr(
+        go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
+    )
     store, _ = go_owned_store()
     current = conversation(record_upload_revision=4)
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW)) is None
@@ -482,3 +485,30 @@ def test_partial_reseal_of_a_go_owned_recording_is_held_before_partial_drain(coh
     store, _ = go_owned_store()
     current = conversation(record_upload_revision=4, record_audio_partial=True)
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW)) == {'outcome': 'go_held'}
+
+
+def test_untrusted_language_pin_stays_on_python():
+    assert (
+        go_native_record.ineligible(pending_row(), conversation(), units(), untrusted_pin=True) == 'untrusted_language'
+    )
+
+
+@pytest.mark.parametrize('prior', [{'status': 'processing'}, GoAdmissionUnavailable('down')])
+def test_reseal_is_held_while_the_prior_go_session_can_still_publish(cohort, monkeypatch, prior):
+    posts = []
+    reply = prior if isinstance(prior, Exception) else {'job_id': 'bp_go_' + 'a' * 64, **prior}
+    monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda handle: reply))
+    store, marker = go_owned_store()
+    current = conversation(record_upload_revision=4)
+    assert asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW)) == {'outcome': 'go_held'}
+    assert posts == []
+    assert store.rows[FENCE]['job_id'] == marker['handle']
+
+
+def test_claim_never_replaces_a_different_go_session(cohort):
+    claim = getattr(go_native_record, '_claim')
+    store, marker = go_owned_store()
+    new = {**marker, 'handle': 'bp_go_' + 'b' * 64, 'upload_revision': 4}
+    assert not claim(store, OWNER, CONTENT, SEGMENT, new, NOW, 'bp_go_' + 'c' * 64)
+    assert claim(store, OWNER, CONTENT, SEGMENT, new, NOW, marker['handle'])
+    assert store.rows[FENCE]['job_id'] == new['handle']

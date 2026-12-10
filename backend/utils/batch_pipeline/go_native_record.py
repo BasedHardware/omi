@@ -110,7 +110,7 @@ def finish_evidence(current, revision):
     }
 
 
-def ineligible(pending, current, units) -> str | None:
+def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
     from config.server_batch import UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
@@ -130,9 +130,12 @@ def ineligible(pending, current, units) -> str | None:
         return 'wal_present'
     if type(revision) is not int or revision < 1:
         return 'revision'
+    # Python proves these whole-unit (multi + language classification); Go does not yet.
+    if untrusted_pin or current.get('server_batch_only') is True:
+        return 'untrusted_language'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
-    if not units or len(units) > go_session.MAX_UPLOAD_CHUNKS:
+    if not units:
         return 'units'
     if sum(duration for _, duration, _ in units) > MAX_ROUTE_SECONDS:
         return 'too_long'
@@ -197,13 +200,16 @@ def _hold(store, segment, handle, now):
     store.run(body)
 
 
-def _claim(store, uid, content, segment, marker, now):
+def _claim(store, uid, content, segment, marker, now, prior):
     """Write the Go fence and marker before workerd sees audio. False: Python owns it."""
 
     def body(tx):
         latest = tx.get('jobs', segment)
         fence = tx.get('content', _fence_key(uid, content))
         if latest.get('state') != 'record_pending' or (fence and not go_owned(fence)):
+            return False
+        # Replace only the Go session proven terminal by resume(); never a live one.
+        if go_owned(fence) and fence.get('job_id') != prior:
             return False
         tx.put(
             'content',
@@ -291,6 +297,14 @@ async def _settle(store, uid, content, segment, handle, routed_at, now):
     return {'outcome': 'go_pending', 'job_id': handle}
 
 
+async def _terminal(uid, handle) -> bool:
+    try:
+        reply = await run_blocking(sync_executor, go_session.status, uid, handle)
+    except GoAdmissionUnavailable:
+        return False
+    return reply is None or reply.get('status') in ('completed', 'failed')
+
+
 async def resume(store, pending, current, *, now=None):
     """Settle a recording the Go lane already owns, before any Python listing or download.
 
@@ -308,15 +322,19 @@ async def resume(store, pending, current, *, now=None):
         # A reseal of a Go-owned recording stays on Go: route() sends the new
         # revision. Without the route, or for a partial capture that Python's
         # partial drain would split into its own units, hold it.
+        reason = 'route_off'
         if native_record_cohort_contains(uid) and not current.get('record_audio_partial'):
-            return None
+            # Only once the prior session can no longer publish may a new one replace it.
+            if await _terminal(uid, fence.get('job_id')):
+                return None
+            reason = 'prior_live'
         await run_blocking(db_executor, _hold, store, segment, (pending.get(MARKER) or {}).get('handle'), now)
-        _observe('held_reseal', content)
+        _observe('held_reseal', content, reason)
         return {'outcome': 'go_held'}
     return await _settle(store, uid, content, segment, fence.get('job_id'), fence.get('routed_at'), now)
 
 
-async def route(store, pending, current, units, read, *, now=None):
+async def route(store, pending, current, units, read, *, untrusted_pin=False, now=None):
     """Admit the whole sealed recording to workerd as one native_record request, or return None."""
     uid = pending['owner_id']
     if not native_record_cohort_contains(uid):
@@ -337,7 +355,7 @@ async def route(store, pending, current, units, read, *, now=None):
         _observe('held_reseal', content, reason if reason != '-' else outcome)
         return {'outcome': 'go_held'}
 
-    reason = ineligible(pending, current, units)
+    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
     if reason is not None:
         return await decline('ineligible', reason)
     if not session_log_configured():
@@ -380,7 +398,8 @@ async def route(store, pending, current, units, read, *, now=None):
         record = {'ranges': record_ranges(units, frames, revision), 'finish': finish_evidence(current, revision)}
         handle = upload.handle()
         marker = {'handle': handle, 'upload_revision': revision, 'engine_epoch': pin.epoch, 'routed_at': now}
-        if not await run_blocking(db_executor, _claim, store, uid, content, segment, marker, now):
+        prior = fence.get('job_id') if go_owned(fence) else None
+        if not await run_blocking(db_executor, _claim, store, uid, content, segment, marker, now, prior):
             _observe('python_owned', content)
             return None
         try:

@@ -710,6 +710,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             lambda ref: read_reference(
                 client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
             ),
+            # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
+            untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
             now=now,
         )
         if go_outcome is not None:
