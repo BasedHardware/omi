@@ -188,6 +188,8 @@ def test_goal_delete(authed_profile, respx_mock, cli_runner) -> None:
     ],
 )
 def test_goal_update_unit_patch(authed_profile, respx_mock, cli_runner, options, expected) -> None:
+    # --clear-unit reads the goal first; this one has a metric, so the unit is cleared.
+    respx_mock.get("/v1/dev/user/goals/g1").respond(json={"id": "g1", "metric": {"type": "scale"}})
     route = respx_mock.patch("/v1/dev/user/goals/g1").respond(json={"id": "g1", **expected})
     result = cli_runner.invoke(app, ["--json", "goal", "update", "g1", *options])
     assert result.exit_code == 0, result.output
