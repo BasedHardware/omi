@@ -7,13 +7,14 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // EnsureDefaults creates the three system folders when the owner has no folder document at
 // all, and otherwise returns the current listing. The check and the creates share one
 // transaction and the ids are derived from the owner, so two callers create one set.
-func (s *Store) EnsureDefaults(ctx context.Context, call folders.Call, now time.Time) (folders.Listing, error) {
+func (s *Store) EnsureDefaults(ctx context.Context, call apix.Call, now time.Time) (folders.Listing, error) {
 	owner := call.Tenant()
 	parent, err := ownerRef(owner)
 	if err != nil {
@@ -53,7 +54,7 @@ func (s *Store) EnsureDefaults(ctx context.Context, call folders.Call, now time.
 
 // Create stores a new custom folder after the listed ones, or returns ErrFolderLimit. The
 // limit check, the order and the write share one transaction.
-func (s *Store) Create(ctx context.Context, call folders.Call, draft folders.Draft, now time.Time) (folders.Folder, error) {
+func (s *Store) Create(ctx context.Context, call apix.Call, draft folders.Draft, now time.Time) (folders.Folder, error) {
 	owner := call.Tenant()
 	id, err := s.newID()
 	if err != nil {
@@ -82,7 +83,7 @@ func (s *Store) Create(ctx context.Context, call folders.Call, draft folders.Dra
 // Update changes a folder's metadata and returns the folder as stored afterwards. A patch
 // that changes nothing writes nothing. A missing folder is ErrFolderNotFound and is never
 // brought back; a result the wire model refuses is ErrMalformedFolder after the write.
-func (s *Store) Update(ctx context.Context, call folders.Call, id string, patch folders.Patch, now time.Time) (folders.Folder, error) {
+func (s *Store) Update(ctx context.Context, call apix.Call, id string, patch folders.Patch, now time.Time) (folders.Folder, error) {
 	owner := call.Tenant()
 	ref, err := folderRef(owner, id)
 	if err != nil {
@@ -115,7 +116,7 @@ func (s *Store) Update(ctx context.Context, call folders.Call, id string, patch 
 
 // Reorder gives each named folder its index as order. Every id must be a listed folder in
 // the transaction that writes, or nothing is written and UnknownFoldersError names them.
-func (s *Store) Reorder(ctx context.Context, call folders.Call, ids []string, now time.Time) error {
+func (s *Store) Reorder(ctx context.Context, call apix.Call, ids []string, now time.Time) error {
 	owner := call.Tenant()
 	return s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		listed, err := scanFolders(tx, owner)

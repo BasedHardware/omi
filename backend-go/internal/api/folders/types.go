@@ -9,17 +9,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
 )
 
-// Call is the capability of one authenticated request: who it acts for and whether it is
-// still live. An adapter passes it to docstore.Fenced, which refuses any other owner.
-//
-// CLEANUP-NOTE: this is the subset of apix.Call the unit uses, declared here because
-// internal/platform/apix is not on this branch yet. When it lands, delete this type and
-// use apix.Call in every port and adapter signature; nothing else changes.
-type Call interface {
-	Err() error
-	Tenant() string
-}
-
 // The unit's domain types are the rule package's, so a rule and its caller cannot disagree.
 type (
 	// Folder is one valid folder.

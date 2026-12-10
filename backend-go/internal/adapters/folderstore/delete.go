@@ -5,6 +5,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -16,7 +17,7 @@ const deletePages = 25
 // user's default folder, else no folder. Members are re-homed a page per transaction, each
 // with its counts; the folder is deleted only by a transaction that found no member left,
 // so no conversation is ever left pointing at a deleted folder.
-func (s *Store) Delete(ctx context.Context, call folders.Call, id, moveTo string) error {
+func (s *Store) Delete(ctx context.Context, call apix.Call, id, moveTo string) error {
 	for page := range deletePages {
 		done, err := s.deletePage(ctx, call, id, moveTo, page == 0)
 		if err != nil || done {
@@ -38,7 +39,7 @@ type deleteFacts struct {
 	sourceCount, inCount int64
 }
 
-func (s *Store) deletePage(ctx context.Context, call folders.Call, id, moveTo string, first bool) (bool, error) {
+func (s *Store) deletePage(ctx context.Context, call apix.Call, id, moveTo string, first bool) (bool, error) {
 	owner := call.Tenant()
 	done := false
 	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {

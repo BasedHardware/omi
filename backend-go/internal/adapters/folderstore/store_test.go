@@ -11,24 +11,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 const owner = "uid-test-1"
 
-// caller is a live request for one tenant.
-type caller string
-
-func (caller) Err() error       { return nil }
-func (c caller) Tenant() string { return string(c) }
-
 func at() time.Time { return time.Date(2026, 12, 10, 21, 38, 49, 123456789, time.UTC) }
 
 type bench struct {
 	docstoretest.Bench
 	store *folderstore.Store
-	call  folders.Call
+	call  apix.Call
 }
 
 func open(t *testing.T) bench {
@@ -42,7 +38,7 @@ func open(t *testing.T) bench {
 		next++
 		return fmt.Sprintf("folder-new-%d", next), nil
 	}
-	return bench{Bench: b, store: folderstore.New(b.Store, ids), call: caller(owner)}
+	return bench{Bench: b, store: folderstore.New(b.Store, ids), call: apitest.CallForTest(t, owner)}
 }
 
 func folderPath(id string) string       { return "users/" + owner + "/folders/" + id }

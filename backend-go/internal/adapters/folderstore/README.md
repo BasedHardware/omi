@@ -1,7 +1,7 @@
 # folderstore: the folders unit on Firestore
 
 Implements the ports of `internal/api/folders` on `internal/platform/docstore`. Reads run in
-`Store.FencedRead`, writes in `Store.Fenced`, always for `call.Tenant()`. Each mutation is
+`Store.FencedRead`, writes in `Store.Fenced`, always for the `apix.Call`'s tenant. Each mutation is
 one transaction that reads what it decides on; the decisions themselves are the pure
 functions in `internal/api/folders/rules`. The tests need the Firestore emulator
 (`scripts/with-firestore.sh`, which needs `firebase` and a JDK on `PATH`).

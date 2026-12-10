@@ -140,7 +140,7 @@ Shared: **D1** (contracts §11). Python gates these routes at authentication (`u
 
 Not a departure: `moved_count` (the number of ids in the request, as Python's non-transactional branch counts them), status codes, `detail` strings, the stored field names and the `revision` arithmetic.
 
-**Policy first stated in Go** (no manifest entry): all nine routes. Auth `AuthFirebaseUser`; surface `app`; timeout `Default`; `MaxBodyBytes` 65536; rate limit as the shell's app default (the Python routes declare none).
+**Policy first stated in Go** (no manifest entry): all nine routes. `Auth` `AuthFirebaseUser` and `AuthAdminKeyUID`; `Deletion` `GateEnforced`; `RateLimit` `NoRateLimit()` (the Python routes declare none); `Timeout` `TimeoutDefault`; `Surface` `SurfaceFirstPartyApp`; `DataDomain` `DomainConversations`; `MaxBodyBytes` 65536 on the five routes with a body, `BodyNone` on the four without.
 
 ## Decision
 
@@ -150,16 +150,17 @@ Two shapes were considered.
 
 **B. One fenced transaction per mutation (chosen)**, modelled on Python's own transactional branches (`_move_many`, `database/folders.py:456-480`; transactional `delete`, `:264-279`), which already exist but are not what the routes call. Parity holds for every sequential request; the differences are the five departures above, each a race Python loses.
 
-Layout as built (the shell did not exist on `go-port/integration`, so the shell-facing types are local stand-ins marked `CLEANUP-NOTE`; `requests/apix-and-registration.md` lists the switch):
+Layout as built:
 
 ```
 internal/api/folders/
-  types.go     Call, domain types, the refusals a port returns
-  ports.go     Folders (6 methods), Membership (3), Views (2), Ports
-  handlers.go  Service: decode-free handlers, one rule or port call per step
-  wire.go      wire structs, encoding, FastAPI-shaped 422 body
-  routes.go    nine routes with their decode and encode
-  reasons.go   closed Reason set; status and detail of each refusal
+  unit.go      Unit(p Ports) apix.Unit
+  types.go     domain types, the refusals a port returns
+  ports.go     Folders (6 methods), Membership (3), Views (2), Ports; each takes apix.Call
+  handlers.go  Service: one rule or port call per step
+  wire.go      wire structs, decode and encode, FastAPI-shaped 422
+  routes.go    nine apix.Route values (apix.Typed) with their Policy
+  reasons.go   closed reason set; status and detail of each refusal
   rules/       pure decisions and request validation, table-tested
 internal/adapters/folderstore/
   store.go     New(docs, ids); stored struct with firestore tags; List, Get
@@ -170,7 +171,7 @@ internal/adapters/folderstore/
   views.go     UnportedViews
 ```
 
-Not created: `unit.go`, `cmd/apid/mount_folders.go`, `cmd/parityd/unit_folders.go` (they cannot compile without `apix` and the binaries' builders).
+Not created: `cmd/apid/mount_folders.go`, `cmd/parityd/unit_folders.go` (those binaries were not on `go-port/integration`; `requests/apix-and-registration.md` has their content).
 
 Types: `Folder` (domain, defined in `rules` and aliased by the family so a rule and its caller cannot disagree). A stored document reaches a rule as the `map[string]any` Firestore returned, so "absent", "null" and "wrong type" stay distinct for old-shape documents. Decisions are closed types (`rules.MoveRefusal`, `rules.DeleteRefusal`).
 

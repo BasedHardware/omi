@@ -6,6 +6,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -117,7 +118,7 @@ func targetExists(tx *docstore.Tx, owner, id string) error {
 // Move files one conversation in target (nil or "" for no folder) and marks the choice as
 // the user's. The conversation, the folders and their counts are read and written in one
 // transaction.
-func (s *Store) Move(ctx context.Context, call folders.Call, conversationID string, target *string) error {
+func (s *Store) Move(ctx context.Context, call apix.Call, conversationID string, target *string) error {
 	owner := call.Tenant()
 	return s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		moved, err := readMember(tx, owner, conversationID, false)
@@ -139,7 +140,7 @@ func (s *Store) Move(ctx context.Context, call folders.Call, conversationID stri
 
 // BulkMove files every named conversation in target, or none of them: one refused
 // conversation refuses the request. It returns how many ids the request named.
-func (s *Store) BulkMove(ctx context.Context, call folders.Call, target string, ids []string) (int, error) {
+func (s *Store) BulkMove(ctx context.Context, call apix.Call, target string, ids []string) (int, error) {
 	owner := call.Tenant()
 	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		if err := targetExists(tx, owner, target); err != nil {

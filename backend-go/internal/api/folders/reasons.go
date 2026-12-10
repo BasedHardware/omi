@@ -1,6 +1,10 @@
 package folders
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
 
 // The statuses the unit answers with. A family may not import net/http.
 const (
@@ -13,53 +17,35 @@ const (
 	statusUnavailable   = 503
 )
 
-// Reason is the closed label of a response, for metrics and logs; it is never on the wire.
-//
-// CLEANUP-NOTE: becomes apix.Reason when internal/platform/apix lands.
-type Reason string
-
-// The reasons this unit emits. invalid_request is the shell's name for a refused request
-// shape and is used, not redeclared, once the shell exists.
+// The reasons this unit emits besides the shell's own. A reason is the closed label of a
+// response for metrics and logs; it is never on the wire.
 const (
-	ReasonFolderNotFound       Reason = "folder_not_found"
-	ReasonTargetNotFound       Reason = "target_folder_not_found"
-	ReasonConversationNotFound Reason = "conversation_not_found"
-	ReasonConversationLocked   Reason = "conversation_locked"
-	ReasonFolderLimit          Reason = "folder_limit"
-	ReasonSystemFolder         Reason = "system_folder"
-	ReasonDeleteIntoItself     Reason = "delete_into_itself"
-	ReasonUnknownFolders       Reason = "unknown_folders"
-	ReasonFolderMalformed      Reason = "folder_malformed"
-	ReasonFolderOverflow       Reason = "folder_overflow"
-	ReasonDeleteUnfinished     Reason = "delete_unfinished"
-	ReasonViewsUnported        Reason = "views_unported"
-	ReasonInvalidRequest       Reason = "invalid_request"
+	ReasonFolderNotFound       apix.Reason = "folder_not_found"
+	ReasonTargetNotFound       apix.Reason = "target_folder_not_found"
+	ReasonConversationNotFound apix.Reason = "conversation_not_found"
+	ReasonConversationLocked   apix.Reason = "conversation_locked"
+	ReasonFolderLimit          apix.Reason = "folder_limit"
+	ReasonSystemFolder         apix.Reason = "system_folder"
+	ReasonDeleteIntoItself     apix.Reason = "delete_into_itself"
+	ReasonUnknownFolders       apix.Reason = "unknown_folders"
+	ReasonFolderMalformed      apix.Reason = "folder_malformed"
+	ReasonFolderOverflow       apix.Reason = "folder_overflow"
+	ReasonDeleteUnfinished     apix.Reason = "delete_unfinished"
+	ReasonViewsUnported        apix.Reason = "views_unported"
 )
 
-// Reasons lists every reason the unit can emit, each once.
-func Reasons() []Reason {
-	return []Reason{ReasonFolderNotFound, ReasonTargetNotFound, ReasonConversationNotFound,
+// Reasons lists every reason the unit declares, each once.
+func Reasons() []apix.Reason {
+	return []apix.Reason{ReasonFolderNotFound, ReasonTargetNotFound, ReasonConversationNotFound,
 		ReasonConversationLocked, ReasonFolderLimit, ReasonSystemFolder, ReasonDeleteIntoItself,
 		ReasonUnknownFolders, ReasonFolderMalformed, ReasonFolderOverflow, ReasonDeleteUnfinished,
-		ReasonViewsUnported, ReasonInvalidRequest}
+		ReasonViewsUnported}
 }
-
-// ResponseError is a refusal the unit knows: the status and detail Python sends for the
-// case, and its reason. Detail is marshalled as {"detail": Detail}.
-//
-// CLEANUP-NOTE: becomes *apix.Error when internal/platform/apix lands.
-type ResponseError struct {
-	Status int
-	Reason Reason
-	Detail any
-}
-
-func (e *ResponseError) Error() string { return "folders: " + string(e.Reason) }
 
 const internalDetail = "Internal Server Error"
 
-func refusal(status int, reason Reason, detail any) *ResponseError {
-	return &ResponseError{Status: status, Reason: reason, Detail: detail}
+func refusal(status int, reason apix.Reason, detail any) *apix.Error {
+	return &apix.Error{Status: status, Reason: reason, Detail: detail}
 }
 
 // refused turns a port's refusal into the response Python sends for it. Any other error is
@@ -83,7 +69,7 @@ func refused(err error) error {
 	for _, known := range []struct {
 		err    error
 		status int
-		reason Reason
+		reason apix.Reason
 		detail string
 	}{
 		{ErrFolderNotFound, statusNotFound, ReasonFolderNotFound, "Folder not found"},

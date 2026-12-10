@@ -1,18 +1,20 @@
 # folders: oracle
 
 Status when this was written (2026-12-10, lane `gp-19-folders`): **the corpus is unrecorded.**
-`origin/go-port/integration` (at `24cf205c307`) held `parity/units.json` and the captain's archcheck changes; there was no harness
-(`make parity`, `parity-record`, `parity-selftest`, `parity-mutate` do not exist on that
-branch), no `backend/testing/port_goldens`, and no `apix`/`apitest`. No `PARITY` line exists
-for this unit. Nothing below claims a comparison with Python.
+This branch has merged `origin/go-port/integration` at `911abdbeb42`, which holds
+`parity/units.json`, the captain's archcheck changes and the `apix` type stubs. It holds no
+harness (`make parity`, `parity-record`, `parity-selftest`, `parity-mutate` and
+`docs/port-lane.md` do not exist there), no `backend/testing/port_goldens`, and no
+`cmd/apid` or `cmd/parityd`. No `PARITY` line exists for this unit. Nothing below claims a
+comparison with Python.
 
 ## What was verified, by layer
 
 | Layer | What | Result |
 | --- | --- | --- |
 | Compiled | `go build ./...`, `go vet` on both packages | clean |
-| Lint | `make lint` (whole module) | 0 issues before the merge of `origin/go-port/integration`. After it, 1 finding, not in this unit: `tools/archcheck/api.go:108` (`exhaustive`, a type switch), a file that merge brought in. Nothing in `internal/api/folders` or `internal/adapters/folderstore` |
-| Structure | `make arch`, after merging `origin/go-port/integration` at `24cf205c307` (the captain's API-unit role, `Reasons()` and DESIGN-note checks) | 12 findings, all in `internal/api/folders`, all "takes a context but no apix.Call" (11 port methods and the route handler field): the type cannot be named until `internal/platform/apix` exists (`requests/apix-and-registration.md`). The role, `Reasons()` and DESIGN-note checks pass |
+| Lint | `make lint` (whole module) | 0 issues before merging the integration branch. After it, 10 findings, none in this unit: `tools/mountgen/main.go`, `tools/mountgen/main_test.go`, `tools/archcheck/api.go`, `internal/platform/apix/policy.go`, `internal/platform/apix/apitest/apitest.go`, all files that merge brought in. Nothing in `internal/api/folders` or `internal/adapters/folderstore` |
+| Structure | `make arch` (the captain's API-unit role, `apix.Call` capability, `Reasons()` and DESIGN-note checks) | clean: 0 problems |
 | Unit | `internal/api/folders/rules` (19 tests), `internal/api/folders` (10 tests on scripted ports) | pass, `-race` |
 | Emulator | `internal/adapters/folderstore` (26 tests on the Firestore emulator, `-race`), including the routes driven over the real adapter | pass |
 | Oracle | none | not run: no harness |
@@ -57,6 +59,8 @@ Open points the first recording will settle:
 - `folders-f3-bulk-unrenderable`: the seed is a guess at an unrenderable protected row
   (`data_protection_level: enhanced` with a non-ciphertext transcript). If Python renders
   it, the case needs a different seed.
+- A body that is not JSON: Go answers the shell's `bad_json` 422 with offset 0; Python's
+  `loc` carries the real offset (`requests/apix-and-registration.md`).
 - Timestamps: Go serves `…Z` with six fractional digits only when non-zero, as pydantic
   does for a Firestore timestamp.
 

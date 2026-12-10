@@ -3,122 +3,75 @@ package folders
 import (
 	"context"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 // MaxBodyBytes bounds every request body of the unit. The largest valid body is a bulk
 // move of 200 ids.
 const MaxBodyBytes = 64 << 10
 
-// Route is one HTTP route: Python's method and pattern, byte for byte, and its handler.
-type Route struct {
-	Method  string
-	Pattern string
-	// MaxBodyBytes is 0 for a route that takes no body.
-	MaxBodyBytes int64
-	Handle       func(ctx context.Context, call Call, in Input) (Output, error)
+// policy is the policy of every folder route. None has an entry in Python's route policy
+// manifest, so it is first stated here, from the Python dependencies: any signed-in user
+// (backend/utils/other/endpoints.py get_current_user_uid, which also accepts the admin
+// impersonation form), the account-deletion gate, no rate limit, the default timeout.
+func policy(maxBody int64) apix.Policy {
+	return apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
+		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
+		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations}
 }
 
-// Routes are the unit's nine routes, one per Python route in backend/routers/folders.py.
-func (s *Service) Routes() []Route {
-	return []Route{
-		{Method: "GET", Pattern: "/v1/folders", Handle: s.list},
-		{Method: "POST", Pattern: "/v1/folders", MaxBodyBytes: MaxBodyBytes, Handle: s.create},
-		{Method: "GET", Pattern: "/v1/folders/{folder_id}", Handle: s.get},
-		{Method: "PATCH", Pattern: "/v1/folders/{folder_id}", MaxBodyBytes: MaxBodyBytes, Handle: s.update},
-		{Method: "DELETE", Pattern: "/v1/folders/{folder_id}", Handle: s.remove},
-		{Method: "POST", Pattern: "/v1/folders/reorder", MaxBodyBytes: MaxBodyBytes, Handle: s.reorder},
-		{Method: "GET", Pattern: "/v1/folders/{folder_id}/conversations", Handle: s.conversations},
-		{Method: "PATCH", Pattern: "/v1/conversations/{conversation_id}/folder", MaxBodyBytes: MaxBodyBytes, Handle: s.move},
-		{Method: "POST", Pattern: "/v1/folders/{folder_id}/conversations/bulk-move", MaxBodyBytes: MaxBodyBytes, Handle: s.bulkMove},
+// Routes are the unit's nine routes, one per Python route in backend/routers/folders.py,
+// with Python's method and pattern byte for byte.
+func (s *Service) Routes() []apix.Route {
+	none, body := policy(apix.BodyNone), policy(MaxBodyBytes)
+	return []apix.Route{
+		{Method: "GET", Pattern: "/v1/folders", Policy: none,
+			Handle: apix.Typed(decodeNothing, s.list, encodeFolders)},
+		{Method: "POST", Pattern: "/v1/folders", Policy: body,
+			Handle: apix.Typed(decodeCreate, s.Create, encodeFolder)},
+		{Method: "GET", Pattern: "/v1/folders/{folder_id}", Policy: none,
+			Handle: apix.Typed(decodeFolderID, s.Get, encodeFolder)},
+		{Method: "PATCH", Pattern: "/v1/folders/{folder_id}", Policy: body,
+			Handle: apix.Typed(decodeUpdate, s.update, encodeFolder)},
+		{Method: "DELETE", Pattern: "/v1/folders/{folder_id}", Policy: none,
+			Handle: apix.Typed(decodeDelete, s.remove, encodeDeleted)},
+		{Method: "POST", Pattern: "/v1/folders/reorder", Policy: body,
+			Handle: apix.Typed(decodeReorder, s.reorder, encodeOK)},
+		{Method: "GET", Pattern: "/v1/folders/{folder_id}/conversations", Policy: none,
+			Handle: apix.Typed(decodePage, s.conversations, encodeViews)},
+		{Method: "PATCH", Pattern: "/v1/conversations/{conversation_id}/folder", Policy: body,
+			Handle: apix.Typed(decodeMove, s.move, encodeMoved)},
+		{Method: "POST", Pattern: "/v1/folders/{folder_id}/conversations/bulk-move", Policy: body,
+			Handle: apix.Typed(decodeBulkMove, s.bulkMove, encodeBulkMoved)},
 	}
 }
 
-func (s *Service) list(ctx context.Context, call Call, _ Input) (Output, error) {
-	list, err := s.List(ctx, call)
-	if err != nil {
-		return Output{}, err
-	}
-	return Output{Body: encodeFolders(list)}, nil
+// The functions below give each handler the one-request shape apix.Typed takes.
+
+func (s *Service) list(ctx context.Context, call apix.Call, _ struct{}) ([]Folder, error) {
+	return s.List(ctx, call)
 }
 
-func (s *Service) create(ctx context.Context, call Call, in Input) (Output, error) {
-	draft, violations := rules.DecodeCreate(in.Body)
-	if err := invalid(violations); err != nil {
-		return Output{}, err
-	}
-	return folderOutput(s.Create(ctx, call, draft))
+func (s *Service) update(ctx context.Context, call apix.Call, request updateRequest) (Folder, error) {
+	return s.Update(ctx, call, request.id, request.patch)
 }
 
-func (s *Service) get(ctx context.Context, call Call, in Input) (Output, error) {
-	return folderOutput(s.Get(ctx, call, in.Path("folder_id")))
+func (s *Service) remove(ctx context.Context, call apix.Call, request deleteRequest) (struct{}, error) {
+	return struct{}{}, s.Delete(ctx, call, request.id, request.moveTo)
 }
 
-func (s *Service) update(ctx context.Context, call Call, in Input) (Output, error) {
-	patch, violations := rules.DecodeUpdate(in.Body)
-	if err := invalid(violations); err != nil {
-		return Output{}, err
-	}
-	return folderOutput(s.Update(ctx, call, in.Path("folder_id"), patch))
+func (s *Service) reorder(ctx context.Context, call apix.Call, ids []string) (struct{}, error) {
+	return struct{}{}, s.Reorder(ctx, call, ids)
 }
 
-func folderOutput(folder Folder, err error) (Output, error) {
-	if err != nil {
-		return Output{}, err
-	}
-	return Output{Body: encodeFolder(folder)}, nil
+func (s *Service) conversations(ctx context.Context, call apix.Call, request pageRequest) ([]View, error) {
+	return s.Conversations(ctx, call, request.folderID, request.page)
 }
 
-func (s *Service) remove(ctx context.Context, call Call, in Input) (Output, error) {
-	if err := s.Delete(ctx, call, in.Path("folder_id"), lastQuery(in, "move_to_folder_id")); err != nil {
-		return Output{}, err
-	}
-	return Output{Status: statusNoContent}, nil
+func (s *Service) move(ctx context.Context, call apix.Call, request moveRequest) (View, error) {
+	return s.Move(ctx, call, request.conversationID, request.target)
 }
 
-func (s *Service) reorder(ctx context.Context, call Call, in Input) (Output, error) {
-	ids, violations := rules.DecodeReorder(in.Body)
-	if err := invalid(violations); err != nil {
-		return Output{}, err
-	}
-	if err := s.Reorder(ctx, call, ids); err != nil {
-		return Output{}, err
-	}
-	return Output{Body: statusWire{Status: "ok"}}, nil
-}
-
-func (s *Service) conversations(ctx context.Context, call Call, in Input) (Output, error) {
-	page, violations := rules.DecodePage(in.Query("limit"), in.Query("offset"), in.Query("include_discarded"))
-	if err := invalid(violations); err != nil {
-		return Output{}, err
-	}
-	views, err := s.Conversations(ctx, call, in.Path("folder_id"), page)
-	if err != nil {
-		return Output{}, err
-	}
-	return Output{Body: encodeViews(views)}, nil
-}
-
-func (s *Service) move(ctx context.Context, call Call, in Input) (Output, error) {
-	target, violations := rules.DecodeMove(in.Body)
-	if err := invalid(violations); err != nil {
-		return Output{}, err
-	}
-	view, err := s.Move(ctx, call, in.Path("conversation_id"), target)
-	if err != nil {
-		return Output{}, err
-	}
-	return Output{Body: moveWire{Status: "ok", Conversation: view.Body}}, nil
-}
-
-func (s *Service) bulkMove(ctx context.Context, call Call, in Input) (Output, error) {
-	ids, violations := rules.DecodeBulkMove(in.Body)
-	if err := invalid(violations); err != nil {
-		return Output{}, err
-	}
-	moved, err := s.BulkMove(ctx, call, in.Path("folder_id"), ids)
-	if err != nil {
-		return Output{}, err
-	}
-	return Output{Body: bulkMoveWire{Status: "ok", MovedCount: moved}}, nil
+func (s *Service) bulkMove(ctx context.Context, call apix.Call, request bulkMoveRequest) (int, error) {
+	return s.BulkMove(ctx, call, request.folderID, request.ids)
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -15,16 +16,16 @@ import (
 // body as JSON text.
 func (b bench) request(t *testing.T, method, pattern string, path map[string]string, query, body string) (int, string, error) {
 	t.Helper()
-	unit := folders.New(folders.Ports{Folders: b.store, Membership: b.store, Views: folderstore.UnportedViews{},
+	unit := folders.Unit(folders.Ports{Folders: b.store, Membership: b.store, Views: folderstore.UnportedViews{},
 		Clock: clock.Fixed{T: at()}})
-	in := folders.Input{Body: []byte(body), Path: func(name string) string { return path[name] },
+	in := apix.Input{Body: []byte(body), Path: func(name string) string { return path[name] },
 		Query: func(name string) []string {
 			if value, ok := strings.CutPrefix(query, name+"="); ok {
 				return []string{value}
 			}
 			return nil
 		}}
-	for _, route := range unit.Routes() {
+	for _, route := range unit.Routes {
 		if route.Method != method || route.Pattern != pattern {
 			continue
 		}
@@ -75,7 +76,7 @@ func TestAFolderLivesThroughTheRoutes(t *testing.T) {
 		t.Fatalf("the update returns the folder as stored: %s, %v", got, getErr)
 	}
 	_, _, err = b.request(t, "POST", "/v1/folders/reorder", nil, "", `{"folder_ids":["folder-new-1","ghost"]}`)
-	var refusal *folders.ResponseError
+	var refusal *apix.Error
 	detail, marshalErr := json.Marshal(refusalDetail(err, &refusal))
 	if marshalErr != nil || refusal == nil || refusal.Status != 422 ||
 		string(detail) != `{"folder_ids":["ghost"],"message":"Unknown folder IDs"}` {
@@ -94,7 +95,7 @@ func TestAFolderLivesThroughTheRoutes(t *testing.T) {
 	}
 }
 
-func refusalDetail(err error, into **folders.ResponseError) any {
+func refusalDetail(err error, into **apix.Error) any {
 	*into = nil
 	if !errors.As(err, into) {
 		return nil
@@ -107,7 +108,7 @@ func TestTheConversationRoutesFailClosedUntilTheirViewIsPorted(t *testing.T) {
 	b := open(t)
 	b.folder(t, "a", 0, nil)
 	b.conversation(t, "c1", map[string]any{"folder_id": nil})
-	var refusal *folders.ResponseError
+	var refusal *apix.Error
 	_, _, err := b.request(t, "PATCH", "/v1/conversations/{conversation_id}/folder", map[string]string{"conversation_id": "c1"}, "", `{"folder_id":"a"}`)
 	if refusalDetail(err, &refusal); refusal == nil || refusal.Status != 500 || refusal.Reason != folders.ReasonViewsUnported {
 		t.Fatalf("want the declared views_unported refusal, got %v", err)

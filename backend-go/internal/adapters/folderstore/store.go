@@ -14,6 +14,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -148,11 +149,12 @@ func valid(listed []rules.Listed) folders.Listing {
 }
 
 // List returns the owner's folders in order, without the malformed ones.
-func (s *Store) List(ctx context.Context, call folders.Call) (folders.Listing, error) {
+func (s *Store) List(ctx context.Context, call apix.Call) (folders.Listing, error) {
+	owner := call.Tenant()
 	var listed []rules.Listed
-	err := s.docs.FencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+	err := s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
 		var scanErr error
-		listed, scanErr = scanFolders(tx, call.Tenant())
+		listed, scanErr = scanFolders(tx, owner)
 		return scanErr
 	})
 	if err != nil {
@@ -163,7 +165,7 @@ func (s *Store) List(ctx context.Context, call folders.Call) (folders.Listing, e
 
 // Get returns one folder: ErrFolderNotFound when absent, ErrMalformedFolder when the stored
 // document cannot be served.
-func (s *Store) Get(ctx context.Context, call folders.Call, id string) (folders.Folder, error) {
+func (s *Store) Get(ctx context.Context, call apix.Call, id string) (folders.Folder, error) {
 	ref, err := folderRef(call.Tenant(), id)
 	if err != nil {
 		return folders.Folder{}, folders.ErrFolderNotFound

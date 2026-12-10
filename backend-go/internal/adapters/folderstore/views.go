@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 // UnportedViews stands in for the rendered conversation of the two routes that return one.
@@ -14,11 +15,11 @@ import (
 type UnportedViews struct{}
 
 // One returns ErrViewsUnported.
-func (UnportedViews) One(context.Context, folders.Call, string) (folders.View, error) {
+func (UnportedViews) One(context.Context, apix.Call, string) (folders.View, error) {
 	return folders.View{}, folders.ErrViewsUnported
 }
 
 // InFolder returns ErrViewsUnported.
-func (UnportedViews) InFolder(context.Context, folders.Call, string, folders.Page) ([]folders.View, error) {
+func (UnportedViews) InFolder(context.Context, apix.Call, string, folders.Page) ([]folders.View, error) {
 	return nil, folders.ErrViewsUnported
 }
