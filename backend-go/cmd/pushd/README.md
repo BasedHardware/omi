@@ -48,8 +48,9 @@ uncompressed frames.
 Each item below is one adapter behind an existing port, plus its test. `integrationfanout`
 is not reused for realtime fanout. It delivers a *finalized* conversation revision under a
 queue guard with durable receipts. Realtime transcripts and audio have no revision and no
-receipt. Its SSRF-safe sender (`internal/adapters/integrations/network.go`) should move to
-`internal/platform` and be shared by the delivery adapters below.
+receipt. Its SSRF-safe dialer and Python query encoding now live in
+[`internal/platform/safehttp`](../../internal/platform/safehttp/dial.go), shared by the
+delivery adapters below.
 
 1. **Settings** (`settingsSource`): done, `pushdsettings`. Python caches none of these
    reads, so neither does pushd: per socket, 1–2 Redis `GET`s, one `SMEMBERS`, one

@@ -1,4 +1,11 @@
-package integrations
+// Package safehttp sends requests to user-configured webhook URLs without letting them
+// reach a private address (SSRF), and builds their query strings the way Python's webhook
+// code does.
+//
+// PublicDial resolves the host, refuses the connection unless every resolved address is
+// public, and dials only those validated addresses. TLS still verifies the URL's host name,
+// because the dial replaces only the TCP connection.
+package safehttp
 
 import (
 	"context"
@@ -7,19 +14,22 @@ import (
 	"net/netip"
 )
 
-var errUnsafeAddress = errors.New("integration: destination address is not public")
+// ErrUnsafeAddress means the destination resolved to no address, or to at least one address
+// that is not public.
+var ErrUnsafeAddress = errors.New("safehttp: destination address is not public")
 
-func publicDial(resolver *net.Resolver, dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+// PublicDial returns a DialContext that connects only to public addresses.
+func PublicDial(resolver *net.Resolver, dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
-			return nil, errUnsafeAddress
+			return nil, ErrUnsafeAddress
 		}
 		ips, err := resolver.LookupNetIP(ctx, "ip", host)
 		if err != nil {
 			return nil, err
 		}
-		if err := validateAddresses(ips); err != nil {
+		if err := ValidateAddresses(ips); err != nil {
 			return nil, err
 		}
 		var dialErr error
@@ -34,13 +44,15 @@ func publicDial(resolver *net.Resolver, dialer *net.Dialer) func(context.Context
 	}
 }
 
-func validateAddresses(ips []netip.Addr) error {
+// ValidateAddresses refuses an empty answer and any answer with a non-public address, so a
+// host that resolves to both a public and a private address is refused.
+func ValidateAddresses(ips []netip.Addr) error {
 	if len(ips) == 0 {
-		return errUnsafeAddress
+		return ErrUnsafeAddress
 	}
 	for _, ip := range ips {
 		if !publicAddress(ip.Unmap()) {
-			return errUnsafeAddress
+			return ErrUnsafeAddress
 		}
 	}
 	return nil
