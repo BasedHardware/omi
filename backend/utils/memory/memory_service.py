@@ -3676,7 +3676,10 @@ class MemoryService:
             candidates = []
             phrase = query.strip().lower()
             for raw in rows:
-                if any(raw.get(key) == MemoryTier.archive for key in ('memory_tier', 'tier', 'layer')):
+                # archive_requires_explicit_query: owner summaries may search all tiers.
+                if not owner_summary and any(
+                    raw.get(key) == MemoryTier.archive for key in ('memory_tier', 'tier', 'layer')
+                ):
                     continue
                 record = self.history.searchable_record(uid, raw, device_scope_request, check_deleted=True)
                 if record is None or record.memory.id in by_id or (result_filter and not result_filter(record.memory)):

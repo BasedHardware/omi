@@ -412,6 +412,19 @@ def test_full_page_reserves_only_one_whole_phrase_slot(service_mod, keyword_sear
     ]
 
 
+def test_historical_archive_word_match_requires_owner_summary(keyword_search):
+    repo, _, _, add, _ = keyword_search
+    add('archived', 'red orchid', tier='archive')
+    add('rejected', 'red orchid', tier='archive', user_review=False)
+
+    assert repo.search(UID, 'red orchid') == []
+    summary = repo.search(
+        UID, 'red orchid', vector_only=True, owner_summary=True, budget=ListReadBudget.for_request(None, route='test')
+    )
+    assert [match.memory.id for match in summary] == ['archived']
+    repo.history.search.assert_not_called()
+
+
 def test_historical_window_and_suppression_read_ceiling(keyword_search):
     repo, store, scan, add, counter = keyword_search
     assert repo.search(UID, 'needle') == []
