@@ -791,3 +791,30 @@ def test_epoch_already_unreadable_before_unheld_live_walk_refuses_before_sending
     assert isinstance(err, privacy.BatchPrivacyBlocked), f'expected BatchPrivacyBlocked, got {err!r}'
     assert sent == [], 'already-unreadable epoch must refuse before sending'
     assert settled_inflight() == 0
+
+
+def test_an_untracked_post_close_context_holds_external_count_on_every_send(w, now):
+    """Every send from an untracked post-close context takes the per-request hold path, even within 5 s."""
+    import httpx
+
+    permit = summary_permit(w)
+    seen_inflight: list[int] = []
+    with permit:
+        copied = contextvars.copy_context()
+    assert cert.inflight('external') == 0 and external_gauge() == 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_inflight.append(cert.inflight('external'))
+        return httpx.Response(200)
+
+    def send_twice():
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            assert client.post('https://example.test/first').status_code == 200
+            # Advance only 1 s (still inside the 5 s window after the first live transition).
+            now[0] += 1.0
+            assert client.post('https://example.test/second').status_code == 200
+
+    copied.run(send_twice)
+    assert seen_inflight == [1, 1], f'both untracked post-close sends must hold external count, got {seen_inflight}'
+    assert permit.rechecks == 2, 'second send must not skip recheck on fresh live source'
+    assert settled_inflight() == 0 and external_gauge() == 0

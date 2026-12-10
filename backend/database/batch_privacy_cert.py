@@ -955,20 +955,17 @@ class Permit:
     def _covered(self) -> bool:
         """A hold counts a request sent now from this thread under the current authority.
 
-        Authority that is not a certificate needs no hold for the scope's own
-        thread or tracked workers. An enforcing unheld task (``no_provider_call``)
-        is never covered by the scope's hold, so every outbound request it sends
-        checks the global epoch, walks live, and holds a per-request external
-        count only while the request is in flight. After a certificate scope
-        ends, only an open hold that tracks this still-running worker covers it.
+        An enforcing unheld task (``no_provider_call``) or any enforcing post-close
+        dispatch not backed by a tracked worker's open hold is never covered,
+        regardless of ``self.source`` or freshness, so every outbound request it
+        sends takes the per-request epoch + live walk + ExternalHold path.
         """
-        if self.enforce and self._unheld_worker():
-            return False
-        if self.source != 'certificate':
-            return True
-        if not self._closed:
-            return True
-        return self._tracked_worker() and any(hold.open for hold in self._holds)
+        if self.enforce:
+            if self._unheld_worker():
+                return False
+            if self._closed and not (self._tracked_worker() and any(hold.open for hold in self._holds)):
+                return False
+        return True
 
     def at_dispatch(self) -> ExternalHold | None:
         """Right before one outbound request. Raises (enforcing) when it must not be sent.
