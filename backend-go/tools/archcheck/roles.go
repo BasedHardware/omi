@@ -133,10 +133,11 @@ func checkRoles(t *tree) []string {
 	return problems
 }
 
-// checkReaderUse reserves direct access to the shadow reader for its adapter and binary.
+// checkReaderUse reserves direct access to the unfenced reader for the read-only
+// Python-parity adapters and their binaries.
 func checkReaderUse(s source, spec *ast.ImportSpec) []string {
 	switch s.dir {
-	case firestoreOwner, "internal/adapters/pythonbatch", "cmd/batchshadowd":
+	case firestoreOwner, "internal/adapters/pythonbatch", "cmd/batchshadowd", "internal/adapters/pushdsettings", "cmd/pushd":
 		return nil
 	}
 	alias := "docstore"
@@ -146,7 +147,7 @@ func checkReaderUse(s source, spec *ast.ImportSpec) []string {
 	if alias == "." {
 		return []string{s.at(spec.Pos(), "dot import of docstore hides use of the shadow reader")}
 	}
-	const reason = "only internal/adapters/pythonbatch and cmd/batchshadowd may use docstore.%s"
+	const reason = "only internal/adapters/pythonbatch, internal/adapters/pushdsettings and their binaries may use docstore.%s"
 	var problems []string
 	ast.Inspect(s.file, func(node ast.Node) bool {
 		sel, ok := node.(*ast.SelectorExpr)
