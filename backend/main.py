@@ -57,7 +57,6 @@ from routers.listen.registry import proactive_message_dispatcher
 from utils import mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
-from utils.subscription import validate_stripe_price_ids
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
 from utils.device_signal_metrics import register_device_signal_metrics
@@ -96,9 +95,6 @@ from utils.other.local_storage import local_storage_root_from_env
 
 # Log LangSmith tracing status at startup
 log_langsmith_status()
-
-# Validate Stripe price IDs so misconfigured plans fail loud
-validate_stripe_price_ids()
 
 _auth_emulator_host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
 _firebase_admin_options = firebase_admin_options()
@@ -189,7 +185,6 @@ paths_timeout = {
     "/v2/summary-auto-retry/sweep": 600,  # Two waves of 165 s reprocess budgets; Scheduler allows 600s.
     "/v2/dream-agent/canary": 90,
     "/v1/dream/runs": 90,
-    "/v2/sync-backfill-sequencer/sweep": 150,  # Below Scheduler's 180s deadline.
     "/v2/audio-merge-jobs/run": os.environ.get('HTTP_AUDIO_MERGE_RUN_TIMEOUT', 600),
     "/v1/users/account-deletion-wipes/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
     # Same queue and dispatch deadline; a heavy owner's batch scan runs for minutes.
@@ -422,9 +417,15 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 
 
 def _reconcile_batch_erasure():
+    from database.go_conversation_purge import reconcile
+
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()
+    try:
+        reconcile()
+    except Exception as error:
+        logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     return result
 
 

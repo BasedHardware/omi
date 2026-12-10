@@ -46,6 +46,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 
+from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
@@ -185,8 +186,8 @@ class SimTransaction:
     def first_pending(self, owner_key: str) -> dict | None:
         return self.store.first_pending(owner_key)
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return self.store.pending_page(owner_key, limit)
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return self.store.pending_page(owner_key, limit, after=after)
 
     def fresh_first_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=False)
@@ -276,13 +277,14 @@ class SimStore:
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         rows = sorted(
             (row['capture_at'], key)
             for (table, key), row in self.rows.items()
             if table == 'jobs'
             and row.get('state') == 'allowance_held'
             and (owner_key is None or row['owner_key'] == owner_key)
+            and (before is None or row['capture_at'] < before)
             and (after is None or (row['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
@@ -353,7 +355,7 @@ class SimStore:
                 return enqueued_at
         return None
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
         """Mirrors database.batch_pipeline_store.aged_ready."""
         rows = sorted(
             (row['overflow_due_at'], segment_id, row)
@@ -361,6 +363,7 @@ class SimStore:
             if isinstance((row := self.rows[('jobs', segment_id)]).get('overflow_due_at'), (int, float))
             and (row.get('compute_decision') or {}).get('outcome') == 'unattempted'
             and row['overflow_due_at'] <= now
+            and (after is None or (row['overflow_due_at'], segment_id) > tuple(after))
         )
         return [dict(row) for _, _, row in rows[: max(1, min(limit, AGED_READY_SCAN_LIMIT))]]
 
@@ -392,7 +395,7 @@ class SimStore:
     ) -> list[str]:
         from config.batch_pipeline import control_candidate_fanout
 
-        if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+        if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
             raise ValueError('bounded priority and pool required')
         prefix = f'p{priority}_'
         rows = [(self.rows['control', key], key) for key in self._controls]
@@ -463,6 +466,20 @@ class SimStore:
         self.apply(('jobs', segment_id), {**job, 'available_at': float(until)})
         return True
 
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Model of database/batch_pipeline_recovery.defer_privacy_blocked_overflow (overflow_due_at only)."""
+        job = self.rows.get(('jobs', segment_id))
+        if not job or not overflow_defer_due(job, now):
+            return False
+        if not self.customer.blocked(
+            job['owner_id'],
+            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job.get('privacy_generation'),
+        ):
+            return False
+        self.apply(('jobs', segment_id), {**job, **overflow_privacy_defer_update(until)})
+        return True
+
     # -- Query helpers --------------------------------------------------
     def packing_candidates(self, owner_key: str) -> list[dict]:
         rows = sorted(
@@ -475,11 +492,12 @@ class SimStore:
             result.append({field: deepcopy(row[field]) for field in batch_packing.JOB_FIELDS if field in row})
         return result
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        rows = sorted(
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        keys = (
             (self.rows[('jobs', segment_id)]['capture_at'], segment_id)
             for segment_id in self._pending_by_owner.get(owner_key, ())
         )
+        rows = sorted(key for key in keys if after is None or key > after)
         return [deepcopy(self.rows[('jobs', segment_id)]) for _, segment_id in rows[: max(1, min(limit, 160))]]
 
     def first_pending(self, owner_key: str, *, ready_only: bool = False) -> dict | None:
@@ -664,7 +682,7 @@ class SimStore:
         return owners
 
     def service_frontier(self, priority: int) -> float:
-        if priority not in (0, 1, 2):
+        if priority not in (0, 1, 2, 3):
             raise ValueError('bounded priority required')
         name = f'p{priority}_service'
         values = [self.rows[('control', key)][name] for key in self._controls if name in self.rows[('control', key)]]

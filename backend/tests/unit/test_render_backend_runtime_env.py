@@ -952,8 +952,15 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
     }
+    # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
+    plugin_transport = {
+        'OMI_PLUGIN_SIGNER_JSON',
+        'OMI_PLUGIN_VERIFY_KEYS',
+        'OMI_PLUGIN_TRANSPORT_JSON',
+    }
     service_baseline = {
         'backend': common
+        | plugin_transport
         | {
             'METRICS_SECRET',
             'LIFECYCLE_EMAIL_SIGNING_SECRET',
@@ -974,10 +981,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'PLAY_ACCOUNT_ID_HMAC_KEY',
         },
         'backend-sync': common
+        | plugin_transport
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
-        'backend-sync-backfill': common,
-        'backend-integration': common | {'POSTHOG_EVENTS_API_KEY'},
-        'backend-projection-pump': common | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-sync-backfill': common | plugin_transport,
+        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-projection-pump': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
     }
     job_baseline = {
         'notifications-job': {
@@ -1011,12 +1019,28 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
     # builder runner; the projection pump inherits it from integration.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
+    # David 2026-12-09 (#27655, SCA-2918): the locked-closure owner list mounts version 2 (the first measured owner)
+    # on every closure loader; the projection pump inherits it from integration.
+    locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '2')
+    recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
+    # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
+    batch_step0 = {
+        ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
+        ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
+    }
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older},
+        ('services', 'backend'): {
+            (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+        }
+        | batch_step0,
         **{
-            ('services', name): {settle_older}
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+            ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
+            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
         },
+        ('services', 'backend-projection-pump'): {settle_older, locked_owners},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
@@ -1619,6 +1643,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
             if name in {'cloud_run/backend', 'cloud_run/backend-integration', 'cloud_run/backend-projection-pump'}:
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
                 wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
+        if environment == 'prod' and (enabled or name == 'gke/backend-listen'):
+            # SCA-6348: the late-erasure owner share on every reconciler and purge-consumer host.
+            wanted['bpp_late_erasure_execute'] = 10
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
@@ -1640,7 +1667,10 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         values_path = _SCRIPT.parents[1] / 'charts' / chart / f'{environment}_omi_{chart.replace("-", "_")}_values.yaml'
         values = yaml.safe_load(values_path.read_text())
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
-        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
+        chart_wanted = {**expected}
+        if environment == 'prod' and chart == 'backend-listen':
+            chart_wanted['bpp_late_erasure_execute'] = 10  # SCA-6348 owner share
+        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == chart_wanted
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 

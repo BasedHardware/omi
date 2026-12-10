@@ -381,6 +381,25 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags([])
         self.assertEqual("", self.delta_errors())
 
+    def test_baseline_rows_for_retired_or_absent_keys_are_rejected_as_stale(self) -> None:
+        self.overdue_base()
+        retired = {
+            "key": "EXAMPLE_ENABLED",
+            "kind": "env",
+            "retired": "2026-11-20",
+            "reason": "Superseded",
+        }
+        self.write("config/feature-flags.yaml", self.yaml([], retired=[retired]))
+        self.write("backend/service.py", "import os\n")
+        self.assertIn(f"{BASELINE_PATH}: stale row for retired key EXAMPLE_ENABLED; delete it", self.delta_errors())
+        self.write("config/feature-flags.yaml", self.yaml([]))
+        self.assertIn(
+            f"{BASELINE_PATH}: stale row for EXAMPLE_ENABLED, which is absent from config/feature-flags.yaml; delete it",
+            self.delta_errors(),
+        )
+        self.write(BASELINE_PATH, "[]")
+        self.assertNotIn("stale row", self.delta_errors())
+
     def test_retained_baseline_key_cannot_move_its_live_reader_to_ignore(self) -> None:
         self.overdue_base()
         for reader in ("EXAMPLE_ENABLED", "OLD_ENABLED"):
@@ -700,6 +719,18 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("review_by must be an ISO date", errors)
         self.write("config/feature-flags.yaml", self.yaml([flag(kind="posthog")]))
         self.assertIn("posthog requires row expected|absent", "\n".join(self.errors()))
+
+    def test_readout_role_is_only_for_experiments_with_a_row(self) -> None:
+        readout = {"row": "expected", "role": "readout"}
+        cases = [
+            (flag(kind="posthog", posthog=readout), True),
+            (flag(kind="posthog", posthog={"row": "absent", "role": "readout"}, lifecycle="experiment"), True),
+            (flag(kind="posthog", posthog=readout, lifecycle="experiment", prereg="exp.md"), False),
+        ]
+        self.write("exp.md", "# prereg\n")
+        for entry, refused in cases:
+            errors = "\n".join(validate_registry({"flags": [entry]}, root=self.root))
+            self.assertEqual("role readout requires lifecycle experiment and row expected" in errors, refused, entry)
 
     def test_ship_decision_is_accepted_and_rendered(self) -> None:
         self.write("backend/docs/experiments/EXP-fixture.md", "# Closure\n")

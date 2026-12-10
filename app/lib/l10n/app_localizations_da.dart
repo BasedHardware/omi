@@ -8388,6 +8388,14 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Din gratis prøveperiode varer til $date. Du betaler ikke noget før da.';
+  }
+
+  @override
+  String get keepMyTrial => 'Behold min prøveperiode';
+
+  @override
   String get ifYouCancel => 'Hvis du annullerer:';
 
   @override
@@ -9047,6 +9055,17 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Venter på synkronisering';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatisk upload er slået fra';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatisk upload er slået fra, fordi du bruger din egen transskriptionsudbyder. “Synkroniser” sender disse optagelser til Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatisk upload er slået fra, fordi “Automatisk synkronisering” er slået fra. “Synkroniser” sender disse optagelser til Omi.';
 
   @override
   String get syncStatusRetrying => 'Kunne ikke behandles — prøver igen';
@@ -14592,6 +14611,16 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Årligt: $monthly/md. det første år';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Faktureres årligt: $price for det første år, derefter $yearly om året';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Samme abonnement, betalt én gang om året';
 
   @override
@@ -14603,10 +14632,23 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Første år';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/md., $price årligt';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Betales i dag';
 
   @override
   String get yearlySwitchRenews => 'Fornyes';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date til $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inkluderer kredit for resten af denne måned.';
@@ -15184,6 +15226,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'Opdater kortet, eller få $plan tilbage for $price om måneden';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Din Omi-plan startede ikke. Opdater dit kort for at slå den til.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15805,6 +15850,15 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingConnected => 'Forbundet';
 
   @override
+  String get pairingClosedCheckLight => 'Intet lys? Tryk én gang på knappen for at tænde den.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Stadig intet lys? Oplad den i et par minutter.';
+
+  @override
+  String get pairingClosedCheckNear => 'Hold enheden tæt på telefonen, og prøv igen.';
+
+  @override
   String get pairingPickerClosed => 'Parringsvinduet blev lukket.';
 
   @override
@@ -15987,7 +16041,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeLockedSubtitle => 'Gemt sikkert · lås op for at læse';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Gemt sikkert, indtil din grænse nulstilles';
+  String get homeLockedSubtitleNoPlans => 'Opbevaret sikkert · opgrader for at behandle';
 
   @override
   String get homeTakingLonger => 'Tager længere tid end sædvanligt';
@@ -16390,6 +16444,18 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Venter på behandling';
+
+  @override
+  String get heldAudioWaitingStatus => 'Venter på behandling';
+
+  @override
+  String get heldAudioKeptNotice => 'Gemt på din telefon. Vores servere opbevarer den i 60 dage.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Opgrader for at behandle nu';
+
+  @override
   String get cloudHeldAudioBody => 'Behandl nu bruger denne måneds minutter, med de nyeste optagelser først.';
 
   @override
@@ -16412,16 +16478,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Intet venter på at blive behandlet';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Venter på, at dine minutter fornyes';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Behandles gratis, når dine minutter fornyes den $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Behandles gratis efter $date';
   }
 
   @override
@@ -16672,6 +16730,267 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Bring den tæt på, eller tjek at den er opladet';
 
   @override
+  String get yourDaysTitle => 'Dine dage';
+
+  @override
+  String get yourDaysPreviousWeek => 'Forrige uge';
+
+  @override
+  String get yourDaysNextWeek => 'Næste uge';
+
+  @override
+  String get yourDaysPreviousMonth => 'Forrige måned';
+
+  @override
+  String get yourDaysNextMonth => 'Næste måned';
+
+  @override
+  String get yourDaysLoadFailed => 'Dine dage kunne ikke indlæses';
+
+  @override
+  String get yourDaysCountsPartial => 'Nogle samtaler kan mangle i disse tal';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Spørg om denne uge';
+
+  @override
+  String get yourDaysTodaySoFar => 'I dag indtil videre';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'resumé i aften kl. $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Endnu intet resumé';
+
+  @override
+  String get yourDaysWriteRecap => 'Skriv resumé';
+
+  @override
+  String get yourDaysWriting => 'Skriver…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Intet optaget';
+
+  @override
+  String get yourDaysLight => 'Lidt';
+
+  @override
+  String get yourDaysBusy => 'Meget';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dage',
+      one: '1 dag',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Opsummer disse dage';
+
+  @override
+  String get yourDaysAsk => 'Spørg om dem';
+
+  @override
+  String get yourDaysSeeConversations => 'Se samtaler';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Opsummer mine dage ($range): hvad der skete, hvilke beslutninger jeg traf, og hvad der stadig er uafklaret.';
+  }
+
+  @override
+  String get activityLogTitle => 'Aktivitetslog';
+
+  @override
+  String get activityLogChangesTitle => 'Ændringer fra Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Behandlingshistorik';
+
+  @override
+  String get activityLogHistoryEmpty => 'Intet at vise';
+
+  @override
+  String get activityLogAllChanges => 'Alle ændringer';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ryddede op i $count personer',
+      one: 'Ryddede op i 1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Opdaterede $count minder',
+      one: 'Opdaterede 1 minde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Opdaterede $count opgaver',
+      one: 'Opdaterede 1 opgave',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rettede $count stavninger',
+      one: 'Rettede 1 stavning',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Opdaterede $count samtaler',
+      one: 'Opdaterede 1 samtale',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Foretog $count ændringer',
+      one: 'Foretog 1 ændring',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Optagelse · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ryddede op i $count personer',
+      one: 'Dream ryddede op i 1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream foretog $count ændringer',
+      one: 'Dream foretog 1 ændring',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optagelser kun på denne telefon',
+      one: '1 optagelse kun på denne telefon',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Send inden $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tryk for at prøve igen';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Optagelse sat på pause';
+
+  @override
+  String get phoneOnlySheetTitle => 'Kun på denne telefon';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi kan transskribere lyd, der er op til 60 dage gammel.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dage tilbage',
+      one: '1 dag tilbage',
+      zero: 'Sidste dag',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transskribér alle';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transskribér begge';
+
+  @override
+  String get phoneOnlyRemindLater => 'Mind mig om det om 3 dage';
+
+  @override
+  String get phoneOnlySaveAudio => 'Gem lyd';
+
+  @override
+  String get phoneOnlySaveAll => 'Gem alle';
+
+  @override
+  String get phoneOnlySaveFailed => 'Kunne ikke gemme lyden.';
+
+  @override
+  String get phoneOnlyTooOld => 'For gammel til at transskribere';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Opsummér denne uge';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Opsummér disse dage';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count mere',
+      one: '+1 mere',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Forbind Omi med dine AI-agenter';
 
   @override
@@ -16824,4 +17143,39 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Du sagde, at basilikummen visner. Skal jeg minde dig om at vande den?';
+
+  @override
+  String get homeListeningHintMessage => 'Tal som du plejer. Et resumé vises et par minutter efter, du er færdig.';
+
+  @override
+  String get homeSampleConversationTitle => 'Din første dag med Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Eksempel';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Tandlægen skal flytte din tandrensning torsdag. De tilbød fredag kl. 10 og holder tiden, hvis du ringer tilbage inden onsdag.';
+
+  @override
+  String get homeSampleConversationTask => 'Ring til tandlægen inden onsdag og bekræft fredag kl. 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hej, det er fra tandlægen. Vi bliver nødt til at flytte din tandrensning torsdag.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Fredag kunne passe. Jeg tjekker og ringer tilbage.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.';
+
+  @override
+  String get captureCheckSttKey => 'Tjek API-nøgle';
+
+  @override
+  String get captureSttAudioRefused => 'Noget lyd er ikke transskriberet';
+
+  @override
+  String get capturePhoneWarm => 'Telefon varm, holder pause';
 }

@@ -48,6 +48,7 @@ from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -78,7 +79,7 @@ class Transaction(Protocol):
     def put(self, table: str, key: str, value: dict) -> None: ...
     def patch(self, table: str, key: str, fields: dict) -> None: ...
     def first_pending(self, owner_key: str) -> dict | None: ...
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]: ...
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]: ...
     def first_ready_pending(self, owner_key: str) -> dict | None: ...
     def fresh_first_pending(self, owner_key: str) -> dict | None: ...
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None: ...
@@ -109,8 +110,8 @@ class Store(Protocol):
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
-
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
     def longest_ready_pending(self, owner_key: str) -> dict | None: ...
     def packing_candidates(self, owner_key: str) -> list[dict]: ...
     def fresh_pending(self, owner_key: str, limit: int) -> list[dict]: ...
@@ -120,7 +121,7 @@ class Store(Protocol):
     ) -> list[tuple[str, str | None]]: ...
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]: ...
     def allowance_owners(self, now: float, limit: int) -> list[str]: ...
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]: ...
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]: ...
 
 
 def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
@@ -218,8 +219,8 @@ class FirestoreTransaction:
     def first_pending(self, owner_key: str) -> dict | None:
         return first_pending(self.client, self.namespace, owner_key, transaction=self.transaction)
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return pending_page(self.client, self.namespace, owner_key, limit, transaction=self.transaction)
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return pending_page(self.client, self.namespace, owner_key, limit, transaction=self.transaction, after=after)
 
     def first_ready_pending(self, owner_key: str) -> dict | None:
         return first_ready_pending(self.client, self.namespace, owner_key, transaction=self.transaction)
@@ -337,20 +338,16 @@ class FirestoreStore:
         return [doc.to_dict() for doc in docs]
 
     def allowance_owners(self, now: float, limit: int) -> list[str]:
-        return [
-            doc.id
-            for doc in self.client.collection(f'{self.namespace}_allowance_holds')
-            .where('active', '==', True)
-            .where('check_at', '<=', now)
-            .order_by('check_at')
-            .limit(max(1, min(limit, 100)))
-            .stream()
-        ]
+        owners = self.client.collection(f'{self.namespace}_allowance_holds')
+        due = owners.where('active', '==', True).where('check_at', '<=', now).order_by('check_at')
+        return [doc.id for doc in due.limit(max(1, min(limit, 100))).stream()]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         query = self.client.collection(f'{self.namespace}_jobs').where('state', '==', 'allowance_held')
         if owner_key is not None:
             query = query.where('owner_key', '==', owner_key)
+        if before is not None:
+            query = query.where('capture_at', '<', before)
         query = query.order_by('capture_at').order_by('segment_id')
         if after is not None:
             query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
@@ -463,8 +460,8 @@ class FirestoreStore:
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict[str, Any]]:
-        return aged_ready(self.client, self.namespace, now, limit)
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict[str, Any]]:
+        return aged_ready(self.client, self.namespace, now, limit, after=after)
 
     def control_candidate(self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()) -> str | None:
         return control_candidate(self.client, self.namespace, priority, pool, now, worker_id=worker_id, exclude=exclude)
@@ -539,6 +536,9 @@ class FirestoreStore:
 
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool:
         return defer_privacy_blocked_record(self.client, self.namespace, segment_id, until, now)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        return defer_privacy_blocked_overflow(self.client, self.namespace, segment_id, until, now)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; the bypass transaction re-verifies it.
@@ -734,13 +734,20 @@ def first_pending(client: Any, namespace: str, owner_key: str, *, transaction: A
     return docs[0] if docs else None
 
 
-def pending_page(client: Any, namespace: str, owner_key: str, limit: int, *, transaction: Any = None) -> list[dict]:
-    """The owner's earliest-captured pending rows, at most ``limit`` (capped at 160)."""
-    limit = max(1, min(limit, 160))
+def pending_page(
+    client: Any, namespace: str, owner_key: str, limit: int, *, transaction: Any = None, after=None
+) -> list[dict]:
+    """Capture-ordered pending rows strictly after the cursor, at most 160."""
     query = (
-        client.collection(f'{namespace}_jobs').where('owner_key', '==', owner_key).where('merge_pending', '==', True)
+        client.collection(f'{namespace}_jobs')
+        .where('owner_key', '==', owner_key)
+        .where('merge_pending', '==', True)
+        .order_by('capture_at')
+        .order_by('segment_id')
     )
-    docs = query.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction)
+    if after is not None:
+        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
+    docs = query.limit(max(1, min(limit, 160))).stream(transaction=transaction)
     return [doc.to_dict() for doc in docs]
 
 
@@ -1126,22 +1133,23 @@ def oldest_admissible_ready(client: Any, namespace: str, priority: int, now: flo
 AGED_READY_SCAN_LIMIT = 100
 
 
-def aged_ready(client: Any, namespace: str, now: float, limit: int) -> list[dict[str, Any]]:
+def aged_ready(client: Any, namespace: str, now: float, limit: int, *, after=None) -> list[dict[str, Any]]:
     """Overflow-stamped ready jobs never offered to GPU admission whose overflow is due, oldest first.
 
     Only stamped units carry ``overflow_due_at``, so units that may never move cannot fill the prefix. The pump
-    re-checks admissibility and the wait, and every move re-checks the row in its own transaction.
+    re-checks admissibility and the wait, and every move re-checks the row in its own transaction. ``after``
+    is the page before's last ``(overflow_due_at, segment_id)``; the segment id is the document id.
     """
-    docs = (
+    query = (
         client.collection(f'{namespace}_jobs')
         .where('state', '==', 'ready')
         .where('compute_decision.outcome', '==', 'unattempted')
         .where('overflow_due_at', '<=', now)
         .order_by('overflow_due_at')
-        .limit(max(1, min(limit, AGED_READY_SCAN_LIMIT)))
-        .stream()
     )
-    return [doc.to_dict() for doc in docs]
+    if after is not None:
+        query = query.order_by('__name__').start_after({'overflow_due_at': after[0], '__name__': after[1]})
+    return [doc.to_dict() for doc in query.limit(max(1, min(limit, AGED_READY_SCAN_LIMIT))).stream()]
 
 
 def oldest(client: Any, namespace: str, priority: int, *, ready_only: bool = False) -> float | None:
@@ -1187,7 +1195,7 @@ def control_candidate(
 def control_candidates(
     client: Any, namespace: str, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
 ) -> list[str]:
-    if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+    if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
         raise ValueError('bounded priority and pool required')
     prefix = f'p{priority}_'
     service, available = prefix + 'service', prefix + pool + '_available_at'
@@ -1584,7 +1592,7 @@ RESEED_RPC_TIMEOUT_SECONDS = 1.5
 def service_frontier(
     client: Any, namespace: str, priority: int, *, transaction: Any = None, timeout: float | None = None
 ) -> float:
-    if priority not in (0, 1, 2):
+    if priority not in (0, 1, 2, 3):
         raise ValueError('bounded priority required')
     name = f'p{priority}_service'
     bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}

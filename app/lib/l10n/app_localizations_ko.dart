@@ -8280,6 +8280,14 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '무료 체험은 $date까지입니다. 그 전에는 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String get keepMyTrial => '체험 유지';
+
+  @override
   String get ifYouCancel => '취소하면:';
 
   @override
@@ -8931,6 +8939,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => '동기화 대기 중';
+
+  @override
+  String get syncStatusAutoUploadOff => '자동 업로드 꺼짐';
+
+  @override
+  String get autoUploadOffCustomStt => '직접 설정한 전사 제공자를 사용 중이어서 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
+
+  @override
+  String get autoUploadOffAutoSync => '‘자동 동기화’가 꺼져 있어 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
 
   @override
   String get syncStatusRetrying => '처리하지 못함 — 다시 시도 중';
@@ -14399,6 +14416,16 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '연간: 첫해 월 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '연간 청구: 첫해 $price, 이후 연 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '같은 플랜, 1년에 한 번 결제';
 
   @override
@@ -14410,10 +14437,23 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '첫해';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '월 $monthly, 연 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '오늘 결제 금액';
 
   @override
   String get yearlySwitchRenews => '갱신일';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '이번 달 남은 기간의 크레딧이 포함됩니다.';
@@ -14978,6 +15018,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return '카드를 업데이트하거나 $plan을 월 $price에 다시 이용하세요';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15587,6 +15630,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingConnected => '연결됨';
 
   @override
+  String get pairingClosedCheckLight => '불이 꺼져 있나요? 버튼을 한 번 눌러 켜세요.';
+
+  @override
+  String get pairingClosedCheckCharge => '그래도 불이 없나요? 몇 분간 충전하세요.';
+
+  @override
+  String get pairingClosedCheckNear => '기기를 휴대전화 가까이에 두고 다시 시도하세요.';
+
+  @override
   String get pairingPickerClosed => '페어링 창이 닫혔습니다.';
 
   @override
@@ -15765,7 +15817,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '한도가 초기화될 때까지 안전하게 보관됩니다';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
@@ -16160,6 +16212,18 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '처리 대기 중';
+
+  @override
+  String get heldAudioWaitingStatus => '처리 대기 중';
+
+  @override
+  String get heldAudioKeptNotice => '휴대전화에 저장되어 있습니다. 저희 서버에는 60일간 보관됩니다.';
+
+  @override
+  String get heldAudioUpgradeToProcess => '지금 처리하려면 업그레이드';
+
+  @override
   String get cloudHeldAudioBody => '지금 처리하면 이번 달 분량을 사용하며, 최신 녹음부터 처리합니다.';
 
   @override
@@ -16182,16 +16246,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
 
   @override
-  String get onTheWayCloudHeldTitle => '분량 갱신 대기 중';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date에 분량이 갱신된 후 무료로 처리됩니다';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 이후 무료로 처리됩니다';
   }
 
   @override
@@ -16437,6 +16493,267 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceLinkNotNearbyHint => '가까이 가져오거나 충전 상태를 확인해 주세요';
 
   @override
+  String get yourDaysTitle => '나의 날들';
+
+  @override
+  String get yourDaysPreviousWeek => '지난주';
+
+  @override
+  String get yourDaysNextWeek => '다음 주';
+
+  @override
+  String get yourDaysPreviousMonth => '지난달';
+
+  @override
+  String get yourDaysNextMonth => '다음 달';
+
+  @override
+  String get yourDaysLoadFailed => '나의 날들을 불러올 수 없습니다';
+
+  @override
+  String get yourDaysCountsPartial => '이 집계에는 일부 대화가 누락되었을 수 있습니다';
+
+  @override
+  String get yourDaysAskAboutWeek => '이번 주에 대해 물어보기';
+
+  @override
+  String get yourDaysTodaySoFar => '오늘 지금까지';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return '오늘 밤 $time에 요약';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => '아직 요약 없음';
+
+  @override
+  String get yourDaysWriteRecap => '요약 작성';
+
+  @override
+  String get yourDaysWriting => '작성 중…';
+
+  @override
+  String get yourDaysNothingRecorded => '기록된 내용 없음';
+
+  @override
+  String get yourDaysLight => '적음';
+
+  @override
+  String get yourDaysBusy => '많음';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count일',
+      one: '1일',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => '이 날들 요약하기';
+
+  @override
+  String get yourDaysAsk => '이 날들에 대해 물어보기';
+
+  @override
+  String get yourDaysSeeConversations => '대화 보기';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return '나의 날들($range)을 요약해 줘: 무슨 일이 있었는지, 무엇을 결정했는지, 무엇이 아직 남아 있는지.';
+  }
+
+  @override
+  String get activityLogTitle => '활동 로그';
+
+  @override
+  String get activityLogChangesTitle => 'Omi가 변경한 사항';
+
+  @override
+  String get activityLogHistoryTitle => '처리 기록';
+
+  @override
+  String get activityLogHistoryEmpty => '표시할 내용 없음';
+
+  @override
+  String get activityLogAllChanges => '모든 변경 사항';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count명의 사람을 정리했습니다',
+      one: '1명의 사람을 정리했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '기억 $count개를 업데이트했습니다',
+      one: '기억 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '작업 $count개를 업데이트했습니다',
+      one: '작업 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '철자 $count개를 수정했습니다',
+      one: '철자 1개를 수정했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '대화 $count개를 업데이트했습니다',
+      one: '대화 1개를 업데이트했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '변경 $count개를 수행했습니다',
+      one: '변경 1개를 수행했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return '녹음 · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream이 $count명의 사람을 정리했습니다',
+      one: 'Dream이 1명의 사람을 정리했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream이 $count개의 변경을 수행했습니다',
+      one: 'Dream이 1개의 변경을 수행했습니다',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이 휴대전화에만 있는 녹음 $count개',
+      one: '이 휴대전화에만 있는 녹음 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date까지 전송';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => '탭하여 다시 시도';
+
+  @override
+  String get phoneOnlyRecordingPaused => '녹음 일시 중지됨';
+
+  @override
+  String get phoneOnlySheetTitle => '이 휴대전화에만 있음';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi는 60일 이내의 오디오를 텍스트로 변환할 수 있습니다.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count일 남음',
+      one: '1일 남음',
+      zero: '마지막 날',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => '모두 변환하기';
+
+  @override
+  String get phoneOnlyTranscribeBoth => '둘 다 변환하기';
+
+  @override
+  String get phoneOnlyRemindLater => '3일 후에 알림';
+
+  @override
+  String get phoneOnlySaveAudio => '오디오 저장';
+
+  @override
+  String get phoneOnlySaveAll => '모두 저장';
+
+  @override
+  String get phoneOnlySaveFailed => '오디오 저장에 실패했습니다.';
+
+  @override
+  String get phoneOnlyTooOld => '전사하기에 너무 오래되었습니다';
+
+  @override
+  String get yourDaysAskWeekDraft => '이번 주를 요약해 주세요';
+
+  @override
+  String get yourDaysAskDaysDraft => '이 날짜들을 요약해 주세요';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '외 $count건',
+      one: '외 1건',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Omi를 내 AI 에이전트에 연결하기';
 
   @override
@@ -16582,4 +16899,38 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => '바질이 시들고 있다고 했어요. 물 줄 때를 알려 드릴까요?';
+
+  @override
+  String get homeListeningHintMessage => '평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi와 함께하는 첫날';
+
+  @override
+  String get homeSampleConversationLabel => '샘플';
+
+  @override
+  String get homeSampleConversationSummary =>
+      '치과에서 목요일 스케일링 예약을 옮겨야 한다고 합니다. 금요일 10시를 제안했고, 수요일까지 다시 전화하면 잡아 두겠다고 했습니다.';
+
+  @override
+  String get homeSampleConversationTask => '수요일까지 치과에 전화해서 금요일 10시 확정하기';
+
+  @override
+  String get homeSampleConversationLine1 => '안녕하세요, 치과입니다. 목요일 스케일링 예약을 옮겨야 할 것 같아요.';
+
+  @override
+  String get homeSampleConversationLine2 => '금요일은 괜찮을 수도 있어요. 확인하고 다시 전화드릴게요.';
+
+  @override
+  String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
+
+  @override
+  String get captureCheckSttKey => 'API 키 확인';
+
+  @override
+  String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
+
+  @override
+  String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
 }

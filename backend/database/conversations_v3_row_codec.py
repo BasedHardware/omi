@@ -106,6 +106,8 @@ def encode_row(uid, row, prior=None, *, allow_offload=True):
 # Firestore's hard limits: a 1,048,487-byte property and a 1 MiB document.
 HARD_FIELD_LIMIT = 1_048_487
 HARD_DOCUMENT_LIMIT = 1024 * 1024
+# Only this module's refusal says it: Firestore's own size message names no field (the park log tells them apart).
+ESTIMATE_MARK = 'largest field'
 
 
 def report_written(rows, written):
@@ -137,6 +139,23 @@ def guard_staged(data, path):
     if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
         name = f'projects/-/databases/(default)/documents/{path}'  # Firestore's own message, which callers parse
         raise InvalidArgument(
-            f"Document '{name}' cannot be written because its size ({document} bytes, largest field {field} bytes) "
+            f"Document '{name}' cannot be written because its size ({document} bytes, {ESTIMATE_MARK} {field} bytes) "
             'exceeds the maximum allowed size'
         )
+
+
+def guard_patch(stored, patch, path):
+    """``guard_staged`` for a patch to a document Firestore already holds. True when the estimate stood aside.
+
+    The estimate follows Firestore's documented sizes, and Firestore stores recordings it puts up to 5% over
+    the limit (#27655). A stored copy that is itself over shows the estimate cannot judge a patch to it:
+    Firestore decides, and its own rejection parks the pass exactly as this one does.
+    """
+    merged = {**stored, **patch}
+    field, document = staged_sizes(merged, path)
+    if field <= HARD_FIELD_LIMIT and document <= HARD_DOCUMENT_LIMIT:
+        return False
+    field, document = staged_sizes(stored, path)
+    if field <= HARD_FIELD_LIMIT and document <= HARD_DOCUMENT_LIMIT:
+        guard_staged(merged, path)
+    return True

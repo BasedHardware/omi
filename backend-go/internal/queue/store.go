@@ -21,8 +21,7 @@ const (
 
 	tenantHashSQL = "(SELECT sha256(erasure_salt || convert_to($1,'UTF8')) FROM queue_settings)"
 
-	mainPoolSpare      = 12
-	heartbeatPoolLimit = 4
+	mainPoolSpare = 12
 )
 
 // Store is the queue's database handle. It is safe for concurrent use.
@@ -33,6 +32,10 @@ type Store struct {
 	kinds     registry
 	observer  Observer
 	clock     clock.Clock
+	// renewHook, when set, stands in for one heartbeat statement. A non-nil
+	// error is returned instead of executing. Production leaves it nil. Tests
+	// inject a transport failure without closing the pool.
+	renewHook func(context.Context, lease) error
 	// wake tells one idle dispatcher that work may be claimable now.
 	wake chan struct{}
 	// rescan tells the schedule watcher that a due time changed, so it must not sleep on.
@@ -68,7 +71,7 @@ func Open(
 		return nil, fmt.Errorf("open pool: %w", err)
 	}
 	beat := main.Copy()
-	beat.MaxConns = pg.Int32(min(heartbeatPoolLimit, cfg.Workers))
+	beat.MaxConns = heartbeatMaxConns(cfg.Workers)
 	// A beat starts one third of the way through the lease. Give it time to wait
 	// for a concurrent Save, with a separate margin for the rest of the statement.
 	// Keep the existing floors for short leases and bound waits on the shared pool
@@ -94,6 +97,13 @@ func Open(
 		return nil, fmt.Errorf("ping: %w", err)
 	}
 	return store, nil
+}
+
+// heartbeatMaxConns is one connection per running worker. A renew can wait on
+// lock_timeout (up to 12s). A pool of 4 cannot renew jobd's 8 workers, or
+// workerd's configured maximum of 64, inside one Lease/3 interval.
+func heartbeatMaxConns(workers int) int32 {
+	return pg.Int32(workers)
 }
 
 // Causes lists every cause this store accepts, for metrics that must report zeros.

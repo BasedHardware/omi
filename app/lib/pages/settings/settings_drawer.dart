@@ -8,11 +8,15 @@ import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/pages/settings/widgets/yearly_switch.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
+import 'package:omi/pages/settings/settings_attention.dart';
+import 'package:omi/pages/capture/widgets/widgets.dart' show isOmiGlassDevice, openFirmwareUpdate;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 
@@ -48,9 +52,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
   String _searchQuery = '';
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  late final _yearlySwitch = YearlySwitchSettingsOffer(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   @override
   void dispose() {
+    _yearlySwitch.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -81,6 +91,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
         supportLinks: PlatformService.isIntercomSupported,
         android: PlatformService.isAndroid,
         rememberedDevice: context.read<DeviceProvider>().hasRememberedDevice,
+        supportChat: IntercomManager.instance.isIntercomEnabled,
       );
 
   // ---------------------------------------------------------------------------------------------
@@ -129,6 +140,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
     final usage = context.watch<UsageProvider>();
     final planValue = _planValue(usage);
     final showUpgrade = _showUpgradeRow(usage);
+    final yearlySwitchRow = _yearlySwitch.row(context, usage);
     final prefs = SharedPreferencesUtil();
     final name = prefs.givenName;
     final email = prefs.email;
@@ -136,6 +148,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _UpdateRow(),
+        const _FirmwareRow(),
         OmiSettingsGroup(
           children: [
             _row(
@@ -159,6 +172,8 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                 title: l10n.upgrade,
                 subtitle: l10n.settingsUpgradeTrialSubtitle(7),
               ),
+            // A monthly payer's way to yearly sits where a free reader's Upgrade does.
+            if (yearlySwitchRow != null) yearlySwitchRow,
             _row(
               SettingsDestination.planAndUsage,
               key: 'settings_row_planAndUsage',
@@ -207,7 +222,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               key: 'settings_group_integrations',
               icon: FontAwesomeIcons.networkWired,
               title: l10n.integrations,
-              tag: SettingsTag(l10n.beta, OmiColors.warning),
+              tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
               SettingsDestination.connectAgent,
@@ -246,6 +261,19 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.users,
               title: l10n.people,
             ),
+            // The Activity page left Home (David, 2026-12-05): its log is one row here. Its orange dot is
+            // what lights Home's gear for a failed summary or a recording kept only on this phone.
+            SettingsAttentionBuilder(
+              builder: (context, _, activity) => _row(
+                SettingsDestination.activityLog,
+                key: 'settings_row_activityLog',
+                icon: FontAwesomeIcons.clockRotateLeft,
+                title: l10n.activityLogTitle,
+                tag: activity.failedUnseen || activity.onlyOnPhone
+                    ? HeaderDot(key: const ValueKey('activity_log_attention_dot'), color: OmiColors.warning)
+                    : null,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: OmiSpacing.xl),
@@ -257,6 +285,14 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.circleQuestion,
               title: l10n.helpAndAbout,
             ),
+            // Starts an Intercom support conversation as the signed-in user.
+            if (IntercomManager.instance.isIntercomEnabled)
+              _row(
+                SettingsDestination.contactSupport,
+                key: 'settings_row_contact_support',
+                icon: FontAwesomeIcons.solidComments,
+                title: l10n.contactSupportAction,
+              ),
             if (PlatformService.isIntercomSupported)
               _row(
                 SettingsDestination.feedback,
@@ -366,6 +402,35 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The paired device's firmware update, beside Update Omi while one is out. It left Home's prompt slot
+/// (David, 2026-12-06); the gear's accent dot points here. Nothing at all when there is no update.
+class _FirmwareRow extends StatelessWidget {
+  const _FirmwareRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = context.select<DeviceProvider?, bool>((d) => d?.havingNewFirmware == true);
+    if (!ready) return const SizedBox.shrink();
+    final device = context.read<DeviceProvider>();
+    final l10n = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.xl),
+      child: OmiSettingsGroup(
+        children: [
+          OmiSettingsRow(
+            key: const ValueKey('settings_row_firmware'),
+            leading: const Icon(Icons.system_update_alt_rounded),
+            title: isOmiGlassDevice(device.pairedDevice) ? l10n.updateOmiGlassFirmware : l10n.updateOmiFirmware,
+            trailing: const HeaderDot(),
+            showChevron: true,
+            onTap: () => openFirmwareUpdate(context, device),
+          ),
+        ],
+      ),
     );
   }
 }

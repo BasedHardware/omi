@@ -8412,6 +8412,14 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ücretsiz deneme süren $date tarihine kadar sürüyor. O tarihe kadar hiçbir şey ödemezsin.';
+  }
+
+  @override
+  String get keepMyTrial => 'Denememi koru';
+
+  @override
   String get ifYouCancel => 'İptal ederseniz:';
 
   @override
@@ -9069,6 +9077,17 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Eşitleme bekleniyor';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Otomatik yükleme kapalı';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Kendi transkripsiyon sağlayıcınızı kullandığınız için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“Otomatik eşitleme” kapalı olduğu için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
 
   @override
   String get syncStatusRetrying => 'İşlenemedi — yeniden deneniyor';
@@ -14615,6 +14634,16 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yıllık: ilk yıl aylık $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Yıllık faturalanır: ilk yıl $price, sonra yılda $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Aynı plan, yılda bir kez ödenir';
 
   @override
@@ -14626,10 +14655,23 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'İlk yıl';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'aylık $monthly, yıllık $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Bugün ödenecek';
 
   @override
   String get yearlySwitchRenews => 'Yenilenme';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Bu ayın kalan kısmı için kredi içerir.';
@@ -15207,6 +15249,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'Kartınızı güncelleyin veya $plan planını aylık $price ile geri alın';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Omi planınız başlamadı. Açmak için kartınızı güncelleyin.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15826,6 +15871,15 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingConnected => 'Bağlandı';
 
   @override
+  String get pairingClosedCheckLight => 'Işık yok mu? Açmak için düğmeye bir kez basın.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Hâlâ ışık yok mu? Birkaç dakika şarj edin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Cihazınızı telefonunuzun yanında tutup tekrar deneyin.';
+
+  @override
   String get pairingPickerClosed => 'Eşleştirme penceresi kapatıldı.';
 
   @override
@@ -16007,7 +16061,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitle => 'Güvenle saklandı · okumak için kilidini açın';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kotanız yenilenene kadar güvenle saklandı';
+  String get homeLockedSubtitleNoPlans => 'Güvenle saklandı · İşlemek için yükseltin';
 
   @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';
@@ -16410,6 +16464,18 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioWaitingStatus => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioKeptNotice => 'Telefonunuza kaydedildi. Sunucularımız bunu 60 gün saklar.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Şimdi işlemek için yükseltin';
+
+  @override
   String get cloudHeldAudioBody => 'Şimdi İşle, bu ayın dakikalarını kullanır; önce en yeniler işlenir.';
 
   @override
@@ -16432,16 +16498,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Dakikalarınızın yenilenmesi bekleniyor';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date sonrasında ücretsiz işlenir';
   }
 
   @override
@@ -16692,6 +16750,267 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Yakınına getirin veya şarjlı olduğunu kontrol edin';
 
   @override
+  String get yourDaysTitle => 'Günleriniz';
+
+  @override
+  String get yourDaysPreviousWeek => 'Önceki hafta';
+
+  @override
+  String get yourDaysNextWeek => 'Sonraki hafta';
+
+  @override
+  String get yourDaysPreviousMonth => 'Önceki ay';
+
+  @override
+  String get yourDaysNextMonth => 'Sonraki ay';
+
+  @override
+  String get yourDaysLoadFailed => 'Günleriniz yüklenemedi';
+
+  @override
+  String get yourDaysCountsPartial => 'Bu sayılarda bazı konuşmalar eksik olabilir';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Bu Hafta Hakkında Sor';
+
+  @override
+  String get yourDaysTodaySoFar => 'Bugün şu ana kadar';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'özet bu akşam saat $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Henüz özet yok';
+
+  @override
+  String get yourDaysWriteRecap => 'Özet Yaz';
+
+  @override
+  String get yourDaysWriting => 'Yazılıyor…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Hiçbir şey kaydedilmedi';
+
+  @override
+  String get yourDaysLight => 'Az';
+
+  @override
+  String get yourDaysBusy => 'Yoğun';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gün',
+      one: '1 gün',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Bu Günleri Özetle';
+
+  @override
+  String get yourDaysAsk => 'Bunlar Hakkında Sor';
+
+  @override
+  String get yourDaysSeeConversations => 'Konuşmaları Gör';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Günlerimi özetle ($range): ne oldu, neye karar verdim ve ne hâlâ açık.';
+  }
+
+  @override
+  String get activityLogTitle => 'Etkinlik günlüğü';
+
+  @override
+  String get activityLogChangesTitle => 'Omi\'nin yaptığı değişiklikler';
+
+  @override
+  String get activityLogHistoryTitle => 'İşleme geçmişi';
+
+  @override
+  String get activityLogHistoryEmpty => 'Gösterilecek bir şey yok';
+
+  @override
+  String get activityLogAllChanges => 'Tüm değişiklikler';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kişiyi düzenledi',
+      one: '1 kişiyi düzenledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count anıyı güncelledi',
+      one: '1 anıyı güncelledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count görevi güncelledi',
+      one: '1 görevi güncelledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count yazımı düzeltti',
+      one: '1 yazımı düzeltti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count konuşmayı güncelledi',
+      one: '1 konuşmayı güncelledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count değişiklik yaptı',
+      one: '1 değişiklik yaptı',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Kayıt · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count kişiyi düzenledi',
+      one: 'Dream 1 kişiyi düzenledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count değişiklik yaptı',
+      one: 'Dream 1 değişiklik yaptı',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Yalnızca bu telefonda $count kayıt',
+      one: 'Yalnızca bu telefonda 1 kayıt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date tarihinden önce gönder';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tekrar denemek için dokunun';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Kayıt duraklatıldı';
+
+  @override
+  String get phoneOnlySheetTitle => 'Yalnızca bu telefonda';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi, 60 güne kadar eski sesleri yazıya dökebilir.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gün kaldı',
+      one: '1 gün kaldı',
+      zero: 'Son gün',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Tümünü Yazıya Dök';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'İkisini de Yazıya Dök';
+
+  @override
+  String get phoneOnlyRemindLater => '3 Gün Sonra Hatırlat';
+
+  @override
+  String get phoneOnlySaveAudio => 'Sesi kaydet';
+
+  @override
+  String get phoneOnlySaveAll => 'Tümünü Kaydet';
+
+  @override
+  String get phoneOnlySaveFailed => 'Ses kaydedilemedi.';
+
+  @override
+  String get phoneOnlyTooOld => 'Transkripsiyon için çok eski';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Bu haftayı özetle';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Bu günleri özetle';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count daha',
+      one: '+1 daha',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Omi’yi yapay zekâ ajanlarına bağla';
 
   @override
@@ -16843,4 +17162,39 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Fesleğenin solduğunu söylediniz. Sulamayı hatırlatayım mı?';
+
+  @override
+  String get homeListeningHintMessage => 'Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi ile ilk gününüz';
+
+  @override
+  String get homeSampleConversationLabel => 'Örnek';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Diş kliniği perşembe günkü diş temizliğinizi ertelemek zorunda. Cuma saat 10\'u önerdiler ve çarşambaya kadar geri ararsanız saati tutacaklar.';
+
+  @override
+  String get homeSampleConversationTask => 'Cuma saat 10\'u onaylamak için çarşambaya kadar diş kliniğini arayın';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Merhaba, diş kliniğinden arıyoruz. Perşembe günkü diş temizliğinizi ertelememiz gerekiyor.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Cuma olabilir. Bakıp sizi geri ararım.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
+
+  @override
+  String get captureCheckSttKey => 'API anahtarını kontrol edin';
+
+  @override
+  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
+
+  @override
+  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
 }

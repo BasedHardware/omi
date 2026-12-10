@@ -66,11 +66,12 @@ class BatchPlane:
 
     def __init__(self, monkeypatch, client, *, on_page=None, row_cost=0.0, sleep=time.sleep):
         self.client, self.on_page, self.row_cost, self.sleep = client, on_page, row_cost, sleep
-        self.reads, self.objects, self.erased = [], [], []
+        self.reads, self.objects, self.erased, self.parked_reads = [], [], [], []
         monkeypatch.setattr(purge, 'get_data_plane_firestore_client', lambda: client)
         monkeypatch.setattr(purge, 'purge_cursor', lambda _client, _ns, _table, after: after)
         monkeypatch.setattr(purge.queries, 'owner_documents', self.owner_documents)
         monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', self.parked)
+        monkeypatch.setattr(purge.queries, 'owner_artifacts', self.owner_artifacts)
         monkeypatch.setattr(purge, '_erase_artifact', self.erase_artifact)
         monkeypatch.setattr(purge, '_erase_result', self.erase_result)
         monkeypatch.setattr(purge, '_delete_job', self.delete_job)
@@ -112,7 +113,17 @@ class BatchPlane:
         return self._rows(namespace, table, lambda row: row.get('owner_key') == key, after)
 
     def parked(self, _client, namespace, uid, *, after=None):
+        self.parked_reads.append((namespace, after))
         return self._rows(namespace, 'artifacts', lambda row: row.get('owner_id') == uid, after)
+
+    def owner_artifacts(self, _client, namespace, key, uid, *, after=None):
+        # The union page: one read per document matching either owner field (Firestore OR semantics).
+        self.reads.append((namespace, 'artifacts', after))
+        if self.on_page:
+            self.on_page(namespace, 'artifacts', after)
+        return self._rows(
+            namespace, 'artifacts', lambda row: row.get('owner_key') == key or row.get('owner_id') == uid, after
+        )
 
     def _cost(self):
         if self.row_cost:
@@ -469,48 +480,60 @@ def test_units_stop_at_the_row_cap_and_the_time_budget():
     assert units.sizes == [3, 3, 1]  # 0.0, 0.6, 1.2 start; 1.8 >= 1.5 stops the unit
 
 
-def test_foreground_delete_gets_204_while_a_full_page_purge_runs(
-    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch
-):
-    """Real threads and real waiting: a 100-row matching page at 0.3 s per row (30 s of work)."""
-    plane = owner.plane(row_cost=0.3)
+def test_foreground_delete_gets_204_while_a_full_page_purge_runs(monkeypatch, owner, tombstone_db, armed, dispatch):
+    """The foreground delete waits for the first active unit, then acquires the released gate."""
+    erasing = threading.Event()
+    foreground_waiting = threading.Event()
+    unit_released = threading.Event()
+    foreground_done = threading.Event()
+    now = 0.0
+
+    def erase_time(seconds):
+        nonlocal now
+        if not erasing.is_set():
+            erasing.set()
+            assert foreground_waiting.wait(timeout=5)
+        now += seconds
+
+    def wait_for_purge_unit(_seconds):
+        foreground_waiting.set()
+        assert unit_released.wait(timeout=5)
+
+    def yield_after_unit(_seconds):
+        if erasing.is_set():
+            unit_released.set()
+            assert foreground_done.wait(timeout=5)
+
+    monkeypatch.setattr(legal_holds, '_gate_wait_sleep', wait_for_purge_unit)
+    monkeypatch.setattr(legal_holds, '_gate_wait_jitter', lambda: 0.0)
+    row_cost = 0.375
+    plane = owner.plane(row_cost=row_cost, sleep=erase_time)
     _matching_artifacts(plane, 100)
-    holds = []
-    real_unit = purge_jobs.RunProgress.unit
-
-    def timed_unit(self):
-        context = real_unit(self)
-
-        class Timed:
-            def __enter__(self):
-                authority = context.__enter__()
-                self.started = time.monotonic()
-                return authority
-
-            def __exit__(self, *exc):
-                holds.append(time.monotonic() - self.started)
-                return context.__exit__(*exc)
-
-        return Timed()
-
-    monkeypatch.setattr(purge_jobs.RunProgress, 'unit', timed_unit)
     deletion_batch_purge.reconcile_conversation_batch_purges()
-    background = {}
-    worker = threading.Thread(target=lambda: background.setdefault('outcome', purge_jobs.run_job(armed, 1)))
-    worker.start()
-    time.sleep(1.0)  # the purge is mid-unit
     app = _route_app(monkeypatch, MagicMock())
-    with TestClient(app) as client:
-        started = time.monotonic()
-        response = client.delete('/v1/conversations/c-foreground?cascade=true')
-        waited = time.monotonic() - started
+    background = {}
+    worker = threading.Thread(
+        target=lambda: background.setdefault(
+            'outcome', purge_jobs.run_job(armed, 1, clock=lambda: now, sleep=yield_after_unit)
+        )
+    )
+    worker.start()
+    try:
+        assert erasing.wait(timeout=5)
+        with TestClient(app) as client:
+            response = client.delete('/v1/conversations/c-foreground?cascade=true')
+        assert foreground_waiting.is_set()
+        assert unit_released.is_set()
+        assert purge.UNIT_BUDGET_SECONDS <= now < purge.UNIT_BUDGET_SECONDS + row_cost
+    finally:
+        # Supersede the worker before it starts its next unit.
+        tombstone_db.docs[f'{purge_jobs.COLLECTION}/{armed}']['run_token'] = 'taken-over'
+        foreground_waiting.set()
+        foreground_done.set()
+        worker.join(timeout=10)
     assert response.status_code == 204
-    assert waited < 3.0
-    # Stop the background run: supersede it, and it must stop at its next unit.
-    tombstone_db.docs[f'{purge_jobs.COLLECTION}/{armed}']['run_token'] = 'taken-over'
-    worker.join(timeout=10)
+    assert not worker.is_alive()
     assert background['outcome'] == 'superseded'
-    assert holds and max(holds) < purge.UNIT_BUDGET_SECONDS + plane.row_cost + 0.2
 
 
 # --- 4. unknown readiness is a recorded fail-open ---
@@ -590,11 +613,21 @@ def test_unit_losing_its_gate_wait_to_a_same_account_peer_hands_off_busy_and_res
     assert _obligation(tombstone_db, 'c1') is None
 
 
-@pytest.mark.parametrize('kind', ['account_deletion', 'retention_cleanup', 'audio_conversation_deletion'])
+@pytest.mark.parametrize(
+    ('kind', 'switch'),
+    [
+        ('account_deletion', 'true'),
+        ('account_deletion', 'false'),
+        ('retention_cleanup', 'false'),
+        ('audio_conversation_deletion', 'false'),
+    ],
+)
 def test_unit_blocked_by_another_destructive_kind_still_fails_the_run(
-    owner, tombstone_db, gate_client, armed, dispatch, fast_clock, kind
+    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch, fast_clock, kind, switch
 ):
-    """An account wipe (or any other kind) is never a peer: the purge yields to it and the task retries."""
+    """An account wipe is never a peer: the purge yields to it and the task retries. With
+    CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED off, neither is any other kind (the pre-SCA-7987 behaviour)."""
+    monkeypatch.setenv('CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED', switch)
     plane = owner.plane()
     _matching_artifacts(plane, 1)
     gate_client.docs[GATE_PATH] = _gate_doc(kind=kind)

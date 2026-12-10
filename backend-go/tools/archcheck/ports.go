@@ -27,15 +27,25 @@ func checkPorts(t *tree) []string {
 			continue
 		}
 		alias := queueAlias(t.module, s)
-		if roleOf(s.dir) == roleFamily {
-			problems = append(problems, portMethods(s, alias)...)
+		switch roleOf(s.dir) {
+		case roleFamily:
+			problems = append(problems, portMethods(s, queueNeed, func(params *ast.FieldList) bool {
+				return mentionsCapability(params, alias)
+			})...)
+		case roleStream:
+			problems = append(problems, streamPorts(t.module, s)...)
+		case roleNone, roleRoot, roleTool, rolePlatform, roleQueue, roleRules, roleAdapter, roleConformance:
 		}
 		if roleOf(s.dir) != roleQueue && alias != "" {
 			problems = append(problems, capabilityMisuse(s, alias)...)
 		}
+		problems = append(problems, sessionMisuse(t.module, s)...)
 	}
 	return problems
 }
+
+const queueNeed = "takes a context but no queue.Guarded or queue.Admitting: a call that can leave " +
+	"the process must be handed the proof that it runs inside Run.Guard or Store.Tenant"
 
 // queueAlias returns the name the file uses for the queue package, or "".
 func queueAlias(module string, s source) string {
@@ -66,10 +76,13 @@ func contextAlias(s source) string {
 }
 
 // portMethods reports every way a family can declare "a call someone else implements" that
-// takes a context and no capability: an interface method, a named function type, and a
+// takes a context and no proof: an interface method, a named function type, and a
 // function-typed struct field or parameter. Function declarations and literals are the
 // family's own code, which cannot do I/O, so they are not ports.
-func portMethods(s source, alias string) []string {
+//
+// guarded says whether a port's parameters carry the proof its role requires, and need is
+// the reason printed when they do not.
+func portMethods(s source, need string, guarded func(*ast.FieldList) bool) []string {
 	ctx := contextAlias(s)
 	if ctx == "" {
 		return nil
@@ -77,12 +90,10 @@ func portMethods(s source, alias string) []string {
 	if ctx == "." || ctx == "_" {
 		return []string{s.at(s.file.Pos(), "import context under its own name, so its uses can be checked")}
 	}
-	const need = "takes a context but no queue.Guarded or queue.Admitting: a call that can leave " +
-		"the process must be handed the proof that it runs inside Run.Guard or Store.Tenant"
 	var problems []string
 	unguarded := func(t ast.Expr) bool {
 		fn, ok := t.(*ast.FuncType)
-		return ok && takesContext(fn, ctx) && !mentionsCapability(fn.Params, alias)
+		return ok && takesContext(fn, ctx) && !guarded(fn.Params)
 	}
 	ast.Inspect(s.file, func(n ast.Node) bool {
 		if spec, ok := n.(*ast.TypeSpec); ok {

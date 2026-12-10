@@ -8335,6 +8335,14 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'תקופת הניסיון החינמית שלך נמשכת עד $date. עד אז לא תשלם כלום.';
+  }
+
+  @override
+  String get keepMyTrial => 'השאר את הניסיון';
+
+  @override
   String get ifYouCancel => 'אם אתה מבטל:';
 
   @override
@@ -8987,6 +8995,17 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'ממתין לסנכרון';
+
+  @override
+  String get syncStatusAutoUploadOff => 'ההעלאה האוטומטית כבויה';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'ההעלאה האוטומטית כבויה כי אתה משתמש בספק תמלול משלך. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'ההעלאה האוטומטית כבויה כי ״סנכרון אוטומטי״ כבוי. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
 
   @override
   String get syncStatusRetrying => 'העיבוד נכשל — מנסה שוב';
@@ -14493,6 +14512,16 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'שנתי: $monthly לחודש בשנה הראשונה';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'חיוב שנתי: $price לשנה הראשונה, ואז $yearly לשנה';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'אותה תוכנית, תשלום פעם בשנה';
 
   @override
@@ -14504,10 +14533,23 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'שנה ראשונה';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly לחודש, $price בשנה';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'לתשלום היום';
 
   @override
   String get yearlySwitchRenews => 'מתחדש';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date ב-$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'כולל זיכוי על יתרת החודש.';
@@ -15082,6 +15124,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'עדכנו את הכרטיס או קבלו שוב את $plan ב-$price לחודש';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15696,6 +15741,15 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingConnected => 'מחובר';
 
   @override
+  String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
+
+  @override
+  String get pairingClosedCheckCharge => 'עדיין אין אור? טענו אותו לכמה דקות.';
+
+  @override
+  String get pairingClosedCheckNear => 'החזיקו את המכשיר ליד הטלפון ונסו שוב.';
+
+  @override
   String get pairingPickerClosed => 'חלון הצימוד נסגר.';
 
   @override
@@ -15875,7 +15929,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeLockedSubtitle => 'נשמרה בבטחה · בטל נעילה כדי לקרוא';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'נשמרה בבטחה עד שהמגבלה שלך מתאפסת';
+  String get homeLockedSubtitleNoPlans => 'נשמרות בבטחה · שדרג לעיבוד';
 
   @override
   String get homeTakingLonger => 'לוקח יותר זמן מהרגיל';
@@ -16273,6 +16327,18 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'בהמתנה לעיבוד';
+
+  @override
+  String get heldAudioWaitingStatus => 'בהמתנה לעיבוד';
+
+  @override
+  String get heldAudioKeptNotice => 'ההקלטה נשמרת בטלפון שלך. השרתים שלנו שומרים אותה 60 ימים.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'שדרג לעיבוד מיידי';
+
+  @override
   String get cloudHeldAudioBody => 'עיבוד עכשיו מנצל את דקות החודש, מההקלטות החדשות ביותר.';
 
   @override
@@ -16295,16 +16361,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'אין דבר שממתין לעיבוד';
 
   @override
-  String get onTheWayCloudHeldTitle => 'ממתין לחידוש הדקות שלך';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'יעובד בחינם אחרי $date';
   }
 
   @override
@@ -16551,6 +16609,267 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'קרב אותו או בדוק שהוא טעון';
 
   @override
+  String get yourDaysTitle => 'הימים שלך';
+
+  @override
+  String get yourDaysPreviousWeek => 'השבוע הקודם';
+
+  @override
+  String get yourDaysNextWeek => 'השבוע הבא';
+
+  @override
+  String get yourDaysPreviousMonth => 'החודש הקודם';
+
+  @override
+  String get yourDaysNextMonth => 'החודש הבא';
+
+  @override
+  String get yourDaysLoadFailed => 'לא ניתן היה לטעון את הימים שלך';
+
+  @override
+  String get yourDaysCountsPartial => 'ייתכן ששיחות מסוימות חסרות בספירות האלה';
+
+  @override
+  String get yourDaysAskAboutWeek => 'שאל על השבוע הזה';
+
+  @override
+  String get yourDaysTodaySoFar => 'היום עד כה';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'סיכום הערב בשעה $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'עדיין אין סיכום';
+
+  @override
+  String get yourDaysWriteRecap => 'כתוב סיכום';
+
+  @override
+  String get yourDaysWriting => 'כותב…';
+
+  @override
+  String get yourDaysNothingRecorded => 'לא הוקלט דבר';
+
+  @override
+  String get yourDaysLight => 'מעט';
+
+  @override
+  String get yourDaysBusy => 'הרבה';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ימים',
+      one: 'יום אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'סכם את הימים האלה';
+
+  @override
+  String get yourDaysAsk => 'שאל עליהם';
+
+  @override
+  String get yourDaysSeeConversations => 'הצג שיחות';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'סכם את הימים שלי ($range): מה קרה, מה החלטתי ומה עדיין נשאר פתוח.';
+  }
+
+  @override
+  String get activityLogTitle => 'יומן פעילות';
+
+  @override
+  String get activityLogChangesTitle => 'השינויים שביצע Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'היסטוריית עיבוד';
+
+  @override
+  String get activityLogHistoryEmpty => 'אין מה להציג';
+
+  @override
+  String get activityLogAllChanges => 'כל השינויים';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'סידר $count אנשים',
+      one: 'סידר אדם אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'עדכן $count זיכרונות',
+      one: 'עדכן זיכרון אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'עדכן $count משימות',
+      one: 'עדכן משימה אחת',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'תיקן $count איותים',
+      one: 'תיקן איות אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'עדכן $count שיחות',
+      one: 'עדכן שיחה אחת',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ביצע $count שינויים',
+      one: 'ביצע שינוי אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'הקלטה · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream סידר $count אנשים',
+      one: 'Dream סידר אדם אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ביצע $count שינויים',
+      one: 'Dream ביצע שינוי אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count הקלטות בלבד בטלפון הזה',
+      one: 'הקלטה אחת בלבד בטלפון הזה',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'יש לשלוח לפני $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'הקש כדי לנסות שוב';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'ההקלטה מושהית';
+
+  @override
+  String get phoneOnlySheetTitle => 'רק בטלפון הזה';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi יכול לתמלל אודיו בן 60 יום לכל היותר.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'נותרו $count ימים',
+      one: 'נותר יום אחד',
+      zero: 'היום האחרון',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'תמלל הכול';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'תמלל את שתיהן';
+
+  @override
+  String get phoneOnlyRemindLater => 'הזכר לי בעוד 3 ימים';
+
+  @override
+  String get phoneOnlySaveAudio => 'שמור אודיו';
+
+  @override
+  String get phoneOnlySaveAll => 'שמור הכל';
+
+  @override
+  String get phoneOnlySaveFailed => 'שמירת האודיו נכשלה.';
+
+  @override
+  String get phoneOnlyTooOld => 'ישן מדי לתמלול';
+
+  @override
+  String get yourDaysAskWeekDraft => 'סכם את השבוע הזה';
+
+  @override
+  String get yourDaysAskDaysDraft => 'סכם את הימים האלה';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+עוד $count',
+      one: '+עוד 1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'חיבור Omi לסוכני ה-AI שלך';
 
   @override
@@ -16696,4 +17015,38 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'אמרת שהבזיליקום נובל. להזכיר לך להשקות?';
+
+  @override
+  String get homeListeningHintMessage => 'דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו.';
+
+  @override
+  String get homeSampleConversationTitle => 'היום הראשון שלך עם Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'דוגמה';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'מרפאת השיניים צריכה להזיז את הניקוי שלך מיום חמישי. הציעו יום שישי ב-10 וישמרו אותו אם תחזור אליהם עד יום רביעי.';
+
+  @override
+  String get homeSampleConversationTask => 'להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10';
+
+  @override
+  String get homeSampleConversationLine1 => 'שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.';
+
+  @override
+  String get homeSampleConversationLine2 => 'שישי יכול להתאים. אבדוק ואחזור אליכם.';
+
+  @override
+  String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
+
+  @override
+  String get captureCheckSttKey => 'בדוק מפתח API';
+
+  @override
+  String get captureSttAudioRefused => 'חלק מהאודיו לא מתומלל';
+
+  @override
+  String get capturePhoneWarm => 'הטלפון חם, מושהה';
 }

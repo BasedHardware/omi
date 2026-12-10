@@ -176,7 +176,11 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         # Long-window warnings may read the 120s scrape: each window holds at least 30 samples.
         # omi_fallback_total has ~69k live series (2026-12-03), so a 15s scrape would cost
         # tens of dollars a day; the GMP shadow matched in-cluster decisions at 120s.
-        bulk_resolution_ok = {'omi-stt-fallback-leg-dead', 'omi-owner-identified-share-drop'}
+        bulk_resolution_ok = {
+            'omi-stt-fallback-leg-dead',
+            'omi-owner-identified-share-drop',
+            'omi-capture-retry-cap-shadow-7d',
+        }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()
         for rule in rules:

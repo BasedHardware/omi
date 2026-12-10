@@ -361,3 +361,23 @@ def test_recovery_header_cannot_bypass_conversation_memo(poll_client, monkeypatc
     )
     assert response.status_code == 503
     early_lookup.assert_awaited_once_with('owner', 'target')
+
+
+def test_coverage_tickets_are_invalidated_when_packet_enforcement_changes(monkeypatch):
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
+    monkeypatch.setattr(capture_manifest, 'packet_diff_mode', lambda _: 'shadow')
+    uid = 'owner'
+    content = capture_manifest.sync_content_id_from_claims(uid, ((c['name'], c['sha256']) for c in CLAIMS))
+    expires = int(time.time()) + 900
+    fields = (uid, DEVICE, 'target', content, 'a' * 64, 'b' * 64, 437000, expires)
+    shadow = capture_manifest.issue_coverage_ticket(*fields)
+    monkeypatch.setattr(capture_manifest, 'packet_diff_mode', lambda _: 'enforce')
+    assert capture_manifest.verify_coverage_ticket(shadow, uid, DEVICE, 'target', CLAIMS) is None
+    enforce = capture_manifest.issue_coverage_ticket(*fields)
+    assert capture_manifest.verify_coverage_ticket(enforce, uid, DEVICE, 'target', CLAIMS) == (
+        'b' * 64,
+        437000,
+        expires,
+    )
+    monkeypatch.setattr(capture_manifest, 'packet_diff_mode', lambda _: 'off')
+    assert capture_manifest.verify_coverage_ticket(enforce, uid, DEVICE, 'target', CLAIMS) is None

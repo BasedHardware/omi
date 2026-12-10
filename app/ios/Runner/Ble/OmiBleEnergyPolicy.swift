@@ -1,8 +1,13 @@
+import CoreBluetooth
 import Foundation
 
 /// Pure resource-use policy shared by the native BLE manager and its tests.
 enum OmiBleEnergyPolicy {
     static let batteryHistoryMinimumIntervalMs: Int64 = 60 * 60 * 1_000
+
+    static func audioBackgroundWindowEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: "bleAudioBackgroundWindowEnabled") as? Bool ?? true
+    }
 
     /// UserDefaults accepts property-list values only. Unknown charging state
     /// is omitted until the device reports it.
@@ -265,6 +270,7 @@ final class OmiBleAudioBatches<Link: AnyObject> {
     }
 
     private var connections: [String: Connection] = [:]
+    private var isBackground = false
     private let schedule: (TimeInterval, @escaping () -> Void) -> () -> Void
     private let send: (String, Stream, [Data]) -> Void
 
@@ -272,6 +278,11 @@ final class OmiBleAudioBatches<Link: AnyObject> {
          send: @escaping (String, Stream, [Data]) -> Void) {
         self.schedule = schedule
         self.send = send
+    }
+
+    func setBackground(_ enabled: Bool) {
+        isBackground = enabled
+        flushAll()
     }
 
     func begin(_ uuid: String, link: Link) {
@@ -283,14 +294,14 @@ final class OmiBleAudioBatches<Link: AnyObject> {
         guard connections[uuid]?.link === link else { return }
         if connections[uuid]?.batches[stream] == nil {
             let token = UUID()
-            let cancel = schedule(0.2) { [weak self] in
+            let cancel = schedule(isBackground ? 1.0 : 0.2) { [weak self] in
                 guard let self, self.connections[uuid]?.batches[stream]?.token == token else { return }
                 self.flush(uuid, stream: stream)
             }
             connections[uuid]?.batches[stream] = Batch(token: token, cancel: cancel, values: [])
         }
         connections[uuid]?.batches[stream]?.values.append(value)
-        if connections[uuid]?.batches[stream]?.values.count == 12 {
+        if connections[uuid]?.batches[stream]?.values.count == (isBackground ? 64 : 12) {
             flush(uuid, stream: stream)
         }
     }
@@ -320,7 +331,82 @@ final class OmiBleAudioBatches<Link: AnyObject> {
     }
 }
 
+/// Normalize CoreBluetooth's short UUIDs to the full strings used by Dart.
+func fullUuidString(_ uuid: CBUUID) -> String {
+    switch uuid.data.count {
+    case 2: return "0000\(uuid.uuidString)-0000-1000-8000-00805F9B34FB".lowercased()
+    case 4: return "\(uuid.uuidString)-0000-1000-8000-00805F9B34FB".lowercased()
+    default: return uuid.uuidString.lowercased()
+    }
+}
+
+func findBleCharacteristic(in services: [CBService]?, service: CBUUID, characteristic: CBUUID) -> CBCharacteristic? {
+    services?.first(where: { $0.uuid == service })?.characteristics?.first(where: { $0.uuid == characteristic })
+}
+
+/// Main-queue cache. Retaining the characteristic keeps its identity unique
+/// until rediscovery or cleanup invalidates the route.
+final class OmiBleNotificationRoutes {
+    struct Route {
+        fileprivate let link: CBPeripheral
+        fileprivate let characteristic: CBCharacteristic
+        let uuid: String
+        let stream: OmiBleAudioBatches<CBPeripheral>.Stream
+        let key: String
+        let isAudio: Bool
+        let isCurrentOmiAudio: Bool
+    }
+
+    private var routes: [ObjectIdentifier: Route] = [:]
+
+    func route(
+        for characteristic: CBCharacteristic, link: CBPeripheral, liveAudio: Set<CBUUID>, omiAudio: CBUUID,
+        peripherals: [String: CBPeripheral], discoveredServices: [String: [CBService]]
+    ) -> Route? {
+        let id = ObjectIdentifier(characteristic)
+        if let route = routes[id], route.link === link {
+            return peripherals[route.uuid] === link ? route : nil
+        }
+        let uuid = link.identifier.uuidString
+        guard peripherals[uuid] === link, let service = characteristic.service else { return nil }
+        let serviceUuid = fullUuidString(service.uuid)
+        let charUuid = fullUuidString(characteristic.uuid)
+        let route = Route(
+            link: link, characteristic: characteristic, uuid: uuid,
+            stream: .init(service: serviceUuid, characteristic: charUuid),
+            key: "\(uuid):\(serviceUuid):\(charUuid)".lowercased(),
+            isAudio: liveAudio.contains(characteristic.uuid),
+            isCurrentOmiAudio: characteristic.uuid == omiAudio &&
+                findBleCharacteristic(in: discoveredServices[uuid], service: service.uuid, characteristic: characteristic.uuid) === characteristic
+        )
+        routes[id] = route
+        return route
+    }
+
+    func invalidate(_ uuid: String) {
+        routes = routes.filter { $0.value.uuid != uuid }
+    }
+}
+
 extension OmiBleEnergyPolicy {
+    static func recordPacketDay(
+        _ days: inout [[String: Any]], day: Int64, expected: Int64, now: Int64,
+        metadata: () -> [String: Any]
+    ) {
+        if days.last?["ts"] as? Int64 != day {
+            var point = metadata()
+            point["ts"] = day
+            point["received"] = Int64(0)
+            point["expected"] = Int64(0)
+            days.append(point)
+            if days.count > 8 { days.removeFirst(days.count - 8) }
+        }
+        let i = days.count - 1
+        days[i]["received"] = (days[i]["received"] as? Int64 ?? 0) + 1
+        days[i]["expected"] = (days[i]["expected"] as? Int64 ?? 0) + expected
+        days[i]["last_at"] = now
+    }
+
     /// Capture health is a watchdog, not a sample clock. A one-second leeway
     /// lets the kernel coalesce this tick with other main-run-loop timers.
     /// Repair and reconnect deadlines are 10s and 45s, so the delay cannot

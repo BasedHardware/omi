@@ -34,6 +34,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
@@ -942,9 +943,9 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     try {
       OmiHaptics.medium();
       if (capture.isPaused) {
-        await capture.resumeCapture();
+        await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
       } else {
-        await capture.pauseCapture();
+        await capture.pauseCapture(source: CaptureMuteSource.deviceSettings);
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
@@ -952,7 +953,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
   }
 }
 
-/// How much recording is waiting on the device to be synced ("4m 10s"), in the warning colour.
+/// How much recording is waiting on the device to be synced ("4m 10s"). Neutral: the audio is safe on the device.
 class _PendingSyncChip extends StatelessWidget {
   const _PendingSyncChip({required this.seconds});
 
@@ -962,10 +963,10 @@ class _PendingSyncChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-      decoration: BoxDecoration(color: OmiColors.warning.withValues(alpha: 0.15), borderRadius: OmiRadius.pillAll),
+      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
       child: Text(
         OmiDuration.compact(seconds, context.l10n),
-        style: OmiType.footnote.copyWith(color: OmiColors.warning, fontWeight: FontWeight.w500),
+        style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
       ),
     );
   }

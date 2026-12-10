@@ -1,119 +1,141 @@
-# Authenticated standalone-plugin transport
+# Plugin Transport v2
 
-Owner: `utils/plugin_transport.py`. First consumer: the pCloud completion of
-#20498; delivery problem and acceptance are tracked in #20213.
+Plugin Transport authenticates Omi calls to operator-registered HTTPS services.
+An app absent from the registry keeps its existing routing. An invalid
+registration or signer configuration refuses signed operations for that app.
+Authenticated app detail and OAuth responses put short-lived launch grants in
+private copies of the setup, home and completion URLs. Owner edits strip those
+grants before storing metadata.
 
-## Authority and composition
+## Configuration
 
-Authenticated `GET /v1/apps/{app_id}` decorates a deep copy of the app's setup,
-home and completion URLs with per-account capabilities. Cached/public marketplace
-records never receive them; owner edits strip launch credentials before storage.
-The existing Flutter/macOS setup flows already use these fields and append the
-same UID hint, so no new client-specific auth channel or mobile-only state store
-is introduced. The plugin consumes setup nonces atomically and uses an HttpOnly
-session plus CSRF-protected POST forms for mutations. A query UID never authorizes.
-A launch grant is one-use and short-lived, so every client fetches fresh details
-immediately before each home-page or authentication-step open instead of reusing a catalog or earlier
-response: the Flutter app detail page (auto-open, the settings button and
-post-install), the macOS and Windows app sheets, the Windows Apps page's first-time
-Install, and the web app detail page.
-Refresh failure never falls back to an earlier capability. Query-aware UID
-helpers preserve signed query bytes, and late reads for a departed account or
-page cannot launch the browser. Setup retries use the existing client owners,
-not another authorization endpoint or parallel token cache.
-
-Finalized conversation fanout preserves SSRF target pinning, privacy redaction,
-the existing durable idempotency key and legacy apps. Only a registered app gets
-a signed delivery header and conversation-scoped saved-audio capability. Its
-existing webhook URL must match the trusted registration origin; metadata edits
-cannot redirect a capability to a different host. Re-enabling an auto-disabled
-registered app checks that origin and sends a non-mutating `GET` to the app's
-health path. The path is `/health` for pCloud and `/zapier/health` for Zapier.
-Unregistered webhooks receive an empty `POST` probe.
-
-The plugin durably admits a job before acknowledging delivery. Its persistent
-store owns idempotency, per-file receipts, retry state, consent and connection
-generation. It is not a new Omi conversation or audio source of truth. It reads
-canonical saved audio through the existing playback path instead of attempting
-to join uncorrelated live raw-audio callbacks. Missing audio is explicit.
-
-`HEAD /v1/apps/{app_id}/backup-audio/{conversation_id}` rechecks current account
-deletion, enabled-app availability and retained/unlocked/non-discarded conversation
-ownership before a pending provider write. It does not inspect or enqueue audio.
-`GET` applies the same checks and delegates the saved-audio manifest to
-`utils/sync/playback.py`; it never accepts a caller-provided UID or download URL.
-These are internal plugin-protocol endpoints, excluded from released-client SDKs.
-
-## Wire protocol
-
-Per-app HS256 JWTs use issuer `omi-plugin-transport/v1`, audience = app ID,
-`sub` = authenticated UID, `iat`, `exp`, random `jti` and an exact `scope`:
-
-| Scope | Lifetime | Binding |
+| Variable | Where it belongs | Format |
 | --- | --- | --- |
-| `setup` | 10 minutes, consumed once | Registered HTTPS service and account |
-| `status` | 10 minutes, repeatable read | Connected-state boolean for that account |
-| `delivery` | 10 minutes | Account, POST path, canonical JSON SHA-256 |
-| `audio` | 7 days maximum | Account and one conversation; fresh access checked on HEAD/GET |
-| `zapier-connection` | Until disconnect or replacement | Account and current Zapier connection ID in Redis |
+| `OMI_PLUGIN_TRANSPORT_JSON` | Backend issuers | JSON object keyed by app ID. Each value has an HTTPS `base_url`, optional `health_path` (default `/health`) and optional `capabilities` (default `[]`). |
+| `OMI_PLUGIN_SIGNER_JSON` | Backend issuers only | `{"kid":"k2","seed":"<base64url Ed25519 seed>"}`. The seed decodes to 32 raw bytes. |
+| `OMI_PLUGIN_VERIFY_KEYS` | Backend issuers and every verifier | JSON object mapping `kid` to base64url-encoded 32-byte raw Ed25519 public keys for that environment. Manage the integrity of this configuration as part of the deployment. |
+| `OMI_PLUGIN_APP_ID` | Standalone verifiers and pCloud | Registered app ID. The shared Zapier service can use `OMI_ZAPIER_APP_ID` and refuses conflicting values when both are set. |
+| `OMI_PLUGIN_COOKIE_SECRET` | The nine standalone OAuth plugins | Base64url-encoded 32 random bytes. Use a distinct stable secret per service and share it across that service's replicas. |
+| `OMI_PLUGIN_REPLAY_REDIS_URL` or `OMI_PLUGIN_REPLAY_DB_PATH` | The nine standalone OAuth plugins | Set one. Use shared Redis for replicas or an absolute SQLite path on a persistent volume for a single instance. |
 
-Setup/status URL parameter: `omi_token`. Delivery header:
-`X-Omi-Plugin-Authorization` (raw JWT). Canonical JSON is UTF-8 encoding of
-`json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True,
-allow_nan=False)`. The signed payload includes `_omi_backup_audio_token`.
-Audio/access reads use `Authorization: Bearer <audio-scoped JWT>`.
+The registry accepts only `backup_audio` and `zapier_connection` as privileged
+capabilities. For example:
 
-At connect time, Zapier exchanges the `setup` grant with the backend via
-`POST /v1/apps/{app_id}/zapier-connection`. The backend returns a credential
-for the grant subject. Zapier records its `jti` with the user's connection
-state and uses the returned token as `authData.token` in the API Bearer header.
-The status, setup and delivery credentials retain their original lifetimes.
+```json
+{
+  "<pcloud-id>": {"base_url":"https://pcloud.example","capabilities":["backup_audio"]},
+  "<zapier-id>": {"base_url":"https://plugins.example","health_path":"/zapier/health","capabilities":["zapier_connection"]},
+  "<ordinary-id>": {"base_url":"https://tools.example","capabilities":[]}
+}
+```
 
-The Zapier plugin defaults to `OMI_ZAPIER_AUTH_MODE=transition`. This serves
-legacy requests and logs one `zapier_unsigned_request_count=1` event per
-unsigned fallback. A verified connection credential must match the current
-connection ID in either mode. Supplied delivery signatures are always checked.
-Release/David provision the matching transport registration on the backend and
-`OMI_PLUGIN_SIGNING_KEY` plus `OMI_ZAPIER_APP_ID` on the plugin. Set the mode
-to `enforce` after existing Zapier connections have updated their credentials
-and backend deliveries are signed. Enforce mode requires credentials and
-returns HTTP 503 when the plugin transport is unconfigured.
+The signer validates that the active seed derives the registered public key for
+its `kid` when loading configuration. The registry rejects legacy `key` fields,
+duplicate JSON keys, unknown or repeated capabilities, and malformed origins or
+paths. A registered endpoint must match its trusted HTTPS origin and path
+prefix. Server HTTP requests resolve public addresses once, retain the
+original Host and TLS SNI, and disable redirects. Registered webhook recovery
+probes the configured health endpoint with GET.
 
-The pCloud verifier is independently deployed and uses the same explicit wire
-contract, tested against the actual backend signer. The models-only plugin SDK
-is not expanded into an auth/worker framework. No unsigned fallback is accepted
-by this new service. Old unregistered apps retain their existing behavior; this
-does not retroactively secure all other plugins.
+## Signed requests
 
-## Configuration and rollout boundary
+JWTs use `alg=EdDSA`, `typ=JWT`, and a configured `kid`. Claims include issuer
+`omi-plugin-transport/v2`, an exact scalar `aud` app ID, nonempty `sub`, exact
+`scope`, integer `iat` and `exp`, and a random `jti`. Verifiers allow up to
+15 seconds of clock skew.
 
-`OMI_PLUGIN_TRANSPORT_JSON` is a **server-only secret**, mapping registered app IDs
-to `base_url` and a distinct random `key` of at least 32 bytes. The optional
-`health_path` is appended to `base_url` and defaults to `/health`. Set it to
-`/zapier/health` for the Zapier registration. No value is
-provisioned here. The pCloud service gets only its own app ID and key. Existing
-backend runtime releases do not acquire a new required secret from this PR.
-Before enabling a registration, its optional runtime binding must be reviewed
-and provisioned across every host that executes finalized conversation fanout.
-That deployment/configuration work is intentionally not performed by this
-source-only task. The completion PR remains draft until the release checklist
-is satisfied; do not merge an unsigned foundation first as a workaround.
+| Scope | Maximum lifetime | Binding |
+| --- | --- | --- |
+| `setup` | 10 minutes | Account and intended launch URL. Consumed when a session starts or a Zapier setup mutation commits. |
+| `status` | 10 minutes | Account and intended status URL. Reusable for polling. |
+| `delivery` | 60 seconds | Account, method, encoded path, ordered query, body digest and `X-Omi-Idempotency-Key` value or its absence. |
+| `audio` | 7 days | Account, app ID and exact `conversation_id`. |
 
-Do not log capability-bearing URLs, header values, provider error bodies,
-credentials or private payloads. The standalone app/proxy disable query access
-logs. Signing-key rotation requires coordinated admission pause and handling of
-outstanding jobs; encryption-key rotation is separate and tested in the plugin.
+The backend constructs the logical URL before DNS pinning. The `path` claim
+contains the encoded HTTP path. `query_sha256` hashes canonical JSON of ordered,
+decoded `[name, value]` pairs. It keeps blank values and repeated-value order.
+For launch and status only, the hash excludes `uid` and `omi_token`. The
+verifier requires one of each, and `uid` must equal the JWT subject.
+Delivery covers the entire query. Duplicate reserved parameters, delivery
+signature headers, and idempotency headers are rejected.
 
-Architecture/implementation checklist and durable-storage topology:
-[`plugins/omi-pcloud-app/README.md`](../../plugins/omi-pcloud-app/README.md).
+Deliveries carry the JWT in `X-Omi-Plugin-Authorization`. The signer issues it
+just before sending, after semaphore and DNS waits. Canonical JSON uses sorted
+keys, compact separators, ASCII escaping and finite numbers. Raw-audio calls
+hash the exact bytes. Signed GET tools merge endpoint parameters and tool
+arguments before pinning, hash an empty body and send the completed URL.
 
-## Verification ownership
+A verifier checks the signature, request and account before atomically
+consuming a setup or delivery nonce. The nonce identity covers issuer, app,
+scope and `jti` through expiry plus skew. Redis uses `SET NX EX`. Standalone
+single-instance deployments can use a unique SQLite insert. pCloud uses its
+existing transactional store and Zapier uses its existing Redis. An
+unavailable store rejects new side effects. Status polling and reloads with a
+valid same-account session do not consume nonces. Fresh backend attempts
+receive fresh `jti` values. Business handlers still own deduplication across
+attempts, including pCloud's durable per-conversation acknowledgment.
 
-The manifest-backed pCloud suite exercises real HTTP routing, cookie/CSRF/expiry,
-body/account binding, durable partial success, consent, revocation and key rotation.
-Run `bash scripts/run-plugin-zapier-tests.sh` from the repository root to verify
-the shared plugins app's health routes, the Zapier setup page and its integration clients.
-Backend tests exercise metadata copying, registered-origin restrictions, actual
-fanout composition, legacy behavior and current access checks. These are
-hermetic; live pCloud grant/callback and volume recovery verification belong to
-the deploying operator. No live verification is implied by mocked provider IO.
+## Privileged routes
+
+Finalized fanout mints `_omi_backup_audio_token` only in the private payload
+for each app with `backup_audio`, then signs the payload. Both `HEAD` and
+`GET /v1/apps/{app_id}/backup-audio/{conversation_id}` recheck the current
+capability, account-deletion state, app availability, enabled state, ownership
+and conversation eligibility. HEAD is metadata-only. GET uses the canonical
+saved-audio playback manifest. pCloud uses HEAD to recheck access before
+provider writes, including transcript-only jobs. It only fetches the audio
+manifest when the account enabled audio backup.
+
+The Zapier setup page validates its launch URL and binds its forms to the
+grant with a secure, host-only CSRF cookie. Connect and disconnect exchange
+the grant with the fixed backend origin at
+`POST /v1/apps/{app_id}/zapier-connection`. The backend requires current app
+availability and `zapier_connection`, checks the grant against the app's setup
+URL, and consumes the nonce in Redis before returning a
+`Cache-Control: no-store` JSON response with a `token` field. This preserves
+setup before the user enables the app in Omi.
+
+Zapier checks the returned `oz2.<base64url-uid>.<base64url-32-random-bytes>` UID
+against the launch subject and atomically records the SHA-256 token digest and
+enabled state. The application uses `authData.token` as the bearer. Each call
+checks the enabled slot and digest in constant time, including any supplied
+UID hint. Replacement or disconnect revokes the previous token. A failed
+exchange preserves the prior slot. The backend accepts only signed grants on
+its plugin endpoints.
+
+`OMI_ZAPIER_AUTH_MODE=transition` preserves the legacy Zapier API path for enabled
+accounts without a v2 connection record and counts each fallback with
+`zapier_unsigned_request_count=1`. A supplied malformed, mismatched or revoked
+`oz2` credential always fails. After migrating existing connections, set the
+mode to `enforce`. Setup, status and backend delivery require v2 grants in
+both modes.
+
+## Deployment and rotation
+
+| Service | Release boundary |
+| --- | --- |
+| Backend issuers | Configure each runtime that serves app detail, enable or OAuth, chat tools, realtime delivery or finalized conversation fanout. Use the same registry, active signing key and public keyring in the environment. |
+| Shared Zapier service | The Cloud Run `plugins` workflow builds `plugins/Dockerfile` and serves the root `main:app`, which includes Zapier. Configure the public keyring, app ID and existing Redis on that shared service. Set `OMI_BASE_API_URL` to the intended HTTPS backend origin. |
+| Zapier JS integration | Authentication, actions and triggers currently point to `based-hardware--plugins-api.modal.run`. Release must confirm the v2 verifier serves that hostname or coordinate updating and publishing the Zapier integration. A Cloud Run revision alone does not switch JS traffic. |
+| Nine standalone OAuth apps | Deploy each from its own root under `plugins/`: Twitter Chat Tools, Slack, Google Calendar, Notion, Dropbox, Linear, Whoop, Hive and ClickUp. Each carries byte-identical verifier and wire modules. Verify its health probe, persistent replay store and stable cookie secret. Slack and ClickUp retain their post-OAuth session ownership. |
+| pCloud | Deploy from `plugins/omi-pcloud-app` with the public keyring, existing volume and existing session and encryption configuration. Preserve job state and verify the worker at startup. |
+
+Coordinate a clean v1-to-v2 cutover for already registered apps. Stage the
+revisions and configuration in the environment, confirm the issuer/verifier
+pairs, and switch affected traffic together. Drain pCloud jobs authorized by
+v1 before switching and preserve persisted jobs and their encryption keys.
+Users may need to reopen standalone settings once when the service switches
+to its new cookie secret. Reopening uses a fresh app detail response.
+Keep Zapier in transition during migration of legacy connections and use
+its fallback counter to track the remaining traffic. Keep credentials,
+query strings containing grants, and private payloads out of access logs.
+
+For subsequent v2 rotation, publish the new public key alongside the old one
+on every verifier first. Switch all issuers to the new seed and `kid` and
+confirm when the last old-key issuer stopped. Retain the old public key for
+at least seven days plus 15 seconds from that point so queued audio grants
+can finish. Rotate verifier keyrings independently of plugin-local browser
+secrets and pCloud encryption keys. Zapier's opaque connections continue to
+work after the previous transport key is retired.
+
+See [pCloud deployment and persistence](../../plugins/omi-pcloud-app/README.md).

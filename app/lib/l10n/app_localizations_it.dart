@@ -8448,6 +8448,14 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'La tua prova gratuita dura fino al $date. Fino ad allora non paghi nulla.';
+  }
+
+  @override
+  String get keepMyTrial => 'Mantieni la prova';
+
+  @override
   String get ifYouCancel => 'Se annulli:';
 
   @override
@@ -9108,6 +9116,17 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'In attesa di sincronizzazione';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Caricamento automatico disattivato';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Il caricamento automatico è disattivato perché usi un tuo fornitore di trascrizione. «Sincronizza» invia queste registrazioni a Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Il caricamento automatico è disattivato perché «Sincronizzazione automatica» è disattivata. «Sincronizza» invia queste registrazioni a Omi.';
 
   @override
   String get syncStatusRetrying => 'Elaborazione non riuscita — nuovo tentativo';
@@ -14672,6 +14691,16 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Annuale: $monthly/mese il primo anno';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Fatturato annualmente: $price il primo anno, poi $yearly all\'anno';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Stesso piano, pagato una volta all\'anno';
 
   @override
@@ -14683,10 +14712,23 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primo anno';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mese, $price all\'anno';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Da pagare oggi';
 
   @override
   String get yearlySwitchRenews => 'Rinnovo';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date a $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Include un credito per il resto di questo mese.';
@@ -15267,6 +15309,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'Aggiornala o riavi $plan a $price al mese';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Il tuo piano Omi non è partito. Aggiorna la carta per attivarlo.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15890,6 +15935,15 @@ class AppLocalizationsIt extends AppLocalizations {
   String get pairingConnected => 'Connesso';
 
   @override
+  String get pairingClosedCheckLight => 'Nessuna luce? Premi il pulsante una volta per accenderlo.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ancora nessuna luce? Ricaricalo per qualche minuto.';
+
+  @override
+  String get pairingClosedCheckNear => 'Tieni il dispositivo vicino al telefono, poi riprova.';
+
+  @override
   String get pairingPickerClosed => 'La finestra di abbinamento è stata chiusa.';
 
   @override
@@ -16076,7 +16130,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservate al sicuro · sblocca per leggere';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Conservate al sicuro finché il tuo limite non si azzera';
+  String get homeLockedSubtitleNoPlans => 'Al sicuro · passa a un piano superiore per elaborarle';
 
   @override
   String get homeTakingLonger => 'Richiede più tempo del solito';
@@ -16481,6 +16535,18 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'In attesa di elaborazione';
+
+  @override
+  String get heldAudioWaitingStatus => 'In attesa di elaborazione';
+
+  @override
+  String get heldAudioKeptNotice => 'Salvata sul tuo telefono. I nostri server la conservano per 60 giorni.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Esegui l\'upgrade per elaborare ora';
+
+  @override
   String get cloudHeldAudioBody =>
       'Elabora ora usando i minuti di questo mese, a partire dalle registrazioni più recenti.';
 
@@ -16504,16 +16570,8 @@ class AppLocalizationsIt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Non c’è nulla in attesa di elaborazione';
 
   @override
-  String get onTheWayCloudHeldTitle => 'In attesa del rinnovo dei minuti';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Elaborazione gratuita dopo il rinnovo dei minuti il $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Elaborazione gratuita dopo il $date';
   }
 
   @override
@@ -16764,6 +16822,267 @@ class AppLocalizationsIt extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Avvicinalo, oppure controlla che sia carico';
 
   @override
+  String get yourDaysTitle => 'I tuoi giorni';
+
+  @override
+  String get yourDaysPreviousWeek => 'Settimana precedente';
+
+  @override
+  String get yourDaysNextWeek => 'Settimana successiva';
+
+  @override
+  String get yourDaysPreviousMonth => 'Mese precedente';
+
+  @override
+  String get yourDaysNextMonth => 'Mese successivo';
+
+  @override
+  String get yourDaysLoadFailed => 'Impossibile caricare i tuoi giorni';
+
+  @override
+  String get yourDaysCountsPartial => 'Alcune conversazioni potrebbero mancare in questi conteggi';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Chiedi di questa settimana';
+
+  @override
+  String get yourDaysTodaySoFar => 'Oggi finora';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'riassunto stasera alle $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Ancora nessun riassunto';
+
+  @override
+  String get yourDaysWriteRecap => 'Scrivi riassunto';
+
+  @override
+  String get yourDaysWriting => 'Scrittura in corso…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nessuna registrazione';
+
+  @override
+  String get yourDaysLight => 'Leggero';
+
+  @override
+  String get yourDaysBusy => 'Intenso';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count giorni',
+      one: '1 giorno',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Riassumi questi giorni';
+
+  @override
+  String get yourDaysAsk => 'Chiedi di questi giorni';
+
+  @override
+  String get yourDaysSeeConversations => 'Vedi conversazioni';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Riassumi le mie giornate ($range): cosa è successo, cosa ho deciso e cosa resta in sospeso.';
+  }
+
+  @override
+  String get activityLogTitle => 'Registro attività';
+
+  @override
+  String get activityLogChangesTitle => 'Modifiche fatte da Omi';
+
+  @override
+  String get activityLogHistoryTitle => 'Cronologia di elaborazione';
+
+  @override
+  String get activityLogHistoryEmpty => 'Niente da mostrare';
+
+  @override
+  String get activityLogAllChanges => 'Tutte le modifiche';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ordinate $count persone',
+      one: 'Ordinata 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aggiornati $count ricordi',
+      one: 'Aggiornato 1 ricordo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aggiornate $count attività',
+      one: 'Aggiornata 1 attività',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Corrette $count ortografie',
+      one: 'Corretta 1 ortografia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aggiornate $count conversazioni',
+      one: 'Aggiornata 1 conversazione',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Eseguite $count modifiche',
+      one: 'Eseguita 1 modifica',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Registrazione · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ha ordinato $count persone',
+      one: 'Dream ha ordinato 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream ha fatto $count modifiche',
+      one: 'Dream ha fatto 1 modifica',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registrazioni solo su questo telefono',
+      one: '1 registrazione solo su questo telefono',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Invia entro $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tocca per riprovare';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Registrazione in pausa';
+
+  @override
+  String get phoneOnlySheetTitle => 'Solo su questo telefono';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi può trascrivere audio risalente fino a 60 giorni fa.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count giorni rimasti',
+      one: '1 giorno rimasto',
+      zero: 'Ultimo giorno',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Trascrivi tutto';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Trascrivi entrambe';
+
+  @override
+  String get phoneOnlyRemindLater => 'Ricordamelo tra 3 giorni';
+
+  @override
+  String get phoneOnlySaveAudio => 'Salva audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Salva tutto';
+
+  @override
+  String get phoneOnlySaveFailed => 'Impossibile salvare l\'audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Troppo datato per la trascrizione';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Riepiloga questa settimana';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Riepiloga questi giorni';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count altri',
+      one: '+1 altro',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Collega Omi ai tuoi agenti IA';
 
   @override
@@ -16919,4 +17238,41 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Hai detto che il basilico appassisce. Ti ricordo di annaffiarlo?';
+
+  @override
+  String get homeListeningHintMessage => 'Parla come sempre. Un riepilogo appare qualche minuto dopo che hai finito.';
+
+  @override
+  String get homeSampleConversationTitle => 'Il tuo primo giorno con Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Esempio';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Lo studio dentistico deve spostare la tua pulizia di giovedì. Ti hanno proposto venerdì alle 10 e te lo tengono se richiami entro mercoledì.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Chiamare lo studio dentistico entro mercoledì per confermare venerdì alle 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Venerdì potrebbe andare. Controllo e vi richiamo.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
+
+  @override
+  String get captureCheckSttKey => 'Verifica chiave API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte dell\'audio non trascritta';
+
+  @override
+  String get capturePhoneWarm => 'Telefono caldo, pausa';
 }

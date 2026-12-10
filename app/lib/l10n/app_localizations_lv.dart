@@ -8421,6 +8421,14 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsu bezmaksas izmēģinājums ilgst līdz $date. Līdz tam jūs neko nemaksājat.';
+  }
+
+  @override
+  String get keepMyTrial => 'Paturēt izmēģinājumu';
+
+  @override
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override
@@ -9080,6 +9088,17 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Gaida sinhronizāciju';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automātiskā augšupielāde izslēgta';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automātiskā augšupielāde ir izslēgta, jo izmantojat savu transkripcijas pakalpojumu. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automātiskā augšupielāde ir izslēgta, jo “Automātiska sinhronizācija” ir izslēgta. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
 
   @override
   String get syncStatusRetrying => 'Neizdevās apstrādāt — mēģina vēlreiz';
@@ -14634,6 +14653,16 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Gada: $monthly/mēn. pirmajā gadā';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Rēķins reizi gadā: pirmais gads $price, pēc tam $yearly gadā';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Tas pats plāns, maksa reizi gadā';
 
   @override
@@ -14645,10 +14674,23 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Pirmais gads';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mēn., $price gadā';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Maksājams šodien';
 
   @override
   String get yearlySwitchRenews => 'Atjaunojas';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date par $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Ietver kredītu par atlikušo šī mēneša daļu.';
@@ -15226,6 +15268,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'Atjauniniet karti vai atgūstiet $plan par $price mēnesī';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15845,6 +15890,15 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingConnected => 'Savienots';
 
   @override
+  String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Joprojām nav gaismas? Uzlādējiet to dažas minūtes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Turiet ierīci blakus tālrunim un mēģiniet vēlreiz.';
+
+  @override
   String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';
 
   @override
@@ -16028,7 +16082,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get homeLockedSubtitle => 'Uzglabātas drošībā · atbloķēt lasīšanai';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Uzglabātas drošībā, līdz tiek atjaunots jūsu limits';
+  String get homeLockedSubtitleNoPlans => 'Droši saglabāti · jauniniet, lai apstrādātu';
 
   @override
   String get homeTakingLonger => 'Aizņem vairāk laika nekā parasti';
@@ -16432,6 +16486,18 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Gaida apstrādi';
+
+  @override
+  String get heldAudioWaitingStatus => 'Gaida apstrādi';
+
+  @override
+  String get heldAudioKeptNotice => 'Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Jauniniet, lai apstrādātu tūlīt';
+
+  @override
   String get cloudHeldAudioBody =>
       'Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.';
 
@@ -16455,16 +16521,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nav ierakstu, kas gaidītu apstrādi';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Gaida minūšu atjaunošanu';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bezmaksas apstrāde pēc $date';
   }
 
   @override
@@ -16715,6 +16773,267 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Paturiet to tuvāk vai pārbaudiet, vai tas ir uzlādēts';
 
   @override
+  String get yourDaysTitle => 'Jūsu dienas';
+
+  @override
+  String get yourDaysPreviousWeek => 'Iepriekšējā nedēļa';
+
+  @override
+  String get yourDaysNextWeek => 'Nākamā nedēļa';
+
+  @override
+  String get yourDaysPreviousMonth => 'Iepriekšējais mēnesis';
+
+  @override
+  String get yourDaysNextMonth => 'Nākamais mēnesis';
+
+  @override
+  String get yourDaysLoadFailed => 'Nevarēja ielādēt jūsu dienas';
+
+  @override
+  String get yourDaysCountsPartial => 'Šajos skaitļos varētu trūkt dažas sarunas';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Jautāt par šo nedēļu';
+
+  @override
+  String get yourDaysTodaySoFar => 'Šodien līdz šim';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'kopsavilkums šovakar plkst. $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Vēl nav kopsavilkuma';
+
+  @override
+  String get yourDaysWriteRecap => 'Rakstīt kopsavilkumu';
+
+  @override
+  String get yourDaysWriting => 'Raksta…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nekas nav ierakstīts';
+
+  @override
+  String get yourDaysLight => 'Maz';
+
+  @override
+  String get yourDaysBusy => 'Daudz';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count dienas',
+      one: '1 diena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Apkopot šīs dienas';
+
+  @override
+  String get yourDaysAsk => 'Jautāt par tām';
+
+  @override
+  String get yourDaysSeeConversations => 'Skatīt sarunas';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Apkopo manas dienas ($range): kas notika, ko es izlēmu un kas vēl nav pabeigts.';
+  }
+
+  @override
+  String get activityLogTitle => 'Aktivitātes žurnāls';
+
+  @override
+  String get activityLogChangesTitle => 'Omi veiktās izmaiņas';
+
+  @override
+  String get activityLogHistoryTitle => 'Apstrādes vēsture';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nav ko rādīt';
+
+  @override
+  String get activityLogAllChanges => 'Visas izmaiņas';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sakārtotas $count personas',
+      one: 'Sakārtota 1 persona',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjauninātas $count atmiņas',
+      one: 'Atjaunināta 1 atmiņa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjaunināti $count uzdevumi',
+      one: 'Atjaunināts 1 uzdevums',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Izlabotas $count rakstības kļūdas',
+      one: 'Izlabota 1 rakstības kļūda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atjauninātas $count sarunas',
+      one: 'Atjaunināta 1 saruna',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Veiktas $count izmaiņas',
+      one: 'Veikta 1 izmaiņa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Ieraksts · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream sakārtoja $count personas',
+      one: 'Dream sakārtoja 1 personu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream veica $count izmaiņas',
+      one: 'Dream veica 1 izmaiņu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ieraksti tikai šajā tālrunī',
+      one: '1 ieraksts tikai šajā tālrunī',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Nosūtīt līdz $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Pieskarieties, lai mēģinātu vēlreiz';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Ierakstīšana pauzēta';
+
+  @override
+  String get phoneOnlySheetTitle => 'Tikai šajā tālrunī';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi var transkribēt līdz 60 dienas vecu audio.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Atlikušas $count dienas',
+      one: 'Atlikusi 1 diena',
+      zero: 'Pēdējā diena',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transkribēt visus';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transkribēt abus';
+
+  @override
+  String get phoneOnlyRemindLater => 'Atgādināt pēc 3 dienām';
+
+  @override
+  String get phoneOnlySaveAudio => 'Saglabāt audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Saglabāt visu';
+
+  @override
+  String get phoneOnlySaveFailed => 'Neizdevās saglabāt audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Pārāk vecs transkribēšanai';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Apkopojiet šo nedēļu';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Apkopojiet šīs dienas';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'vēl +$count',
+      one: 'vēl +1',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Savienojiet Omi ar saviem MI aģentiem';
 
   @override
@@ -16860,4 +17179,42 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Jūsu pirmā diena ar Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Paraugs';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zobārstniecībai jāpārceļ jūsu ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsiet līdz trešdienai.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Līdz trešdienai piezvanīt uz zobārstniecību un apstiprināt piektdienu plkst. 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
+
+  @override
+  String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
+
+  @override
+  String get captureSttAudioRefused => 'Daļa audio netranskribēta';
+
+  @override
+  String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
 }

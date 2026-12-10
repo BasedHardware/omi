@@ -1066,6 +1066,8 @@ def _anthropic_request(request: Mapping[str, Any], provider_ref: ProviderRef) ->
     }
     if system_blocks:
         payload['system'] = '\n\n'.join(str(block) for block in system_blocks if block is not None)
+    if request.get('thinking') == {'type': 'disabled'}:
+        payload['thinking'] = {'type': 'disabled'}
     if 'temperature' in request:
         payload['temperature'] = request['temperature']
     if 'tools' in request:

@@ -37,20 +37,6 @@
     },
     {
       "path": "routers/sync.py",
-      "function": "_run_sync_job_attempt",
-      "kind": "start_background_task",
-      "count": 1,
-      "why": "reviewed safe (#22184): best-effort owner prefetch into a local cache; holds no task slot, job lock, ledger claim or conversation authority, so losing it only costs a cache miss"
-    },
-    {
-      "path": "routers/sync.py",
-      "function": "run_sync_job",
-      "kind": "start_background_task",
-      "count": 1,
-      "why": "reviewed safe: UID-sequencer lease heartbeat; stop.set() and awaited in finally before the response, so it never outlives the request"
-    },
-    {
-      "path": "routers/sync.py",
       "function": "sync_local_files_v2",
       "kind": "start_background_task",
       "count": 1,
@@ -447,6 +433,13 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "Telemetry-only bounded local scan on the maintenance leader; the sample has no custody or rollout authority. SIGKILL may make the gauges absent or stale until another maintenance leader starts and its first bounded scan completes; scan_complete and sample_age keep that evidence unusable. No durable job, user write, billing, or production activation depends on this task."
+    },
+    {
+      "path": "utils/batch_pipeline/realtime_webhooks.py",
+      "function": "_Dispatcher._ensure_loop",
+      "kind": "threading.Thread",
+      "count": 1,
+      "why": "Single lazily started daemon event loop for best-effort external realtime webhook/app delivery after a batch part has already committed to Firestore (SCA-3363). Capped at MAX_IN_FLIGHT=64 with atexit shutdown and per-part Redis SET NX dedupe. Losing an in-flight external webhook at SIGKILL never affects Firestore transcript durability, conversation state, billing, or projection watermarks."
     }
   ]
 }

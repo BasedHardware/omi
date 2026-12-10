@@ -24,6 +24,7 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from database.operator_firestore import operator_firestore_database
 from config import enrichment as enrichment_config
 from utils.enrichment import age_gate
 from utils.enrichment.unpark import OPERATION, apply_unpark, discover, plan_unpark, summary
@@ -120,7 +121,7 @@ def main(argv=None):
     os.environ['OMI_ENV_STAGE'] = 'prod'
     os.environ['ENRICHMENT_MAX_AGE_HOURS'] = str(args.serving_max_age_hours)
     after = json.loads(Path(args.after_file).read_text())['after'] if args.after_file else None
-    client = firestore.Client(project=PROJECT)
+    client = firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT))
     document_ids, next_after = discover(client, limit=args.limit, after=after)
     plan = plan_unpark(client, document_ids, now=time.time(), max_age_seconds=age_gate.max_age_seconds())
     report = {

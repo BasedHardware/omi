@@ -49,6 +49,9 @@ import '../../helpers/sfpro_font_fixtures.dart';
 /// The header pill's device states: [paired] null for no pendant at all; [connectedDevice] set when
 /// a test brings the pendant back.
 class _FakeDevice extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   _FakeDevice({this.paired});
   final BtDevice? paired;
   @override

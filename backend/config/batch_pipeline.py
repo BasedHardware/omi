@@ -27,6 +27,7 @@ class Priority(IntEnum):
     FRESH = 0
     RECENT = 1
     DEEP = 2
+    BACKLOG = 3
 
 
 # David's fresh bar (2026-10-20): capture lag at most 10 min at upload.
@@ -683,6 +684,17 @@ def provider_backlog_release_enabled() -> bool:
     return default_off('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED')
 
 
+def provider_backlog_held() -> bool:
+    """A provider-route row not stamped fresh waits for the metered lane or the legacy hold.
+
+    One rule for the ordered merge, which holds such a row, and the GPU overflow pump, which
+    must not move a unit into that hold.
+    """
+    return (
+        kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False) or not provider_backlog_release_enabled()
+    )
+
+
 def provider_fresh_capture_lag_seconds() -> int:
     """Longest capture-to-admission lag at which a provider-route upload is still fresh (2026-11-13).
 
@@ -1033,6 +1045,18 @@ def projection_followup_backoff_seconds() -> float:
     if not math.isfinite(value) or not 0 <= value <= PROJECTION_FOLLOWUP_BACKOFF_MAX:
         return PROJECTION_FOLLOWUP_BACKOFF_DEFAULT
     return value
+
+
+def scan_parking_enabled() -> bool:
+    """Ship-on fixed-scan cut (SCA-7495 PR-3); only ``off`` restores today's scans.
+
+    On: unchanged blocked/incomplete finish and follow-up rows park on their discovery clocks
+    (``database.batch_pipeline_scan_parking``), the serving projection sweep runs on the
+    maintenance leader only, and the upload-coalescing drain polls every 60 s while it finds nothing
+    due. ``off`` (after trimming and lowercasing) restores every page and cadence; rows already
+    parked return within one parking bound (3600 s). Any other value keeps it on.
+    """
+    return os.getenv('BATCH_SCAN_PARKING', 'on').strip().lower() != 'off'
 
 
 WORKER_PIPELINE_DEPTH_DEFAULT = 2

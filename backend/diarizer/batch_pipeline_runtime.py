@@ -34,6 +34,7 @@ from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
+from config.go_batch import compute_endpoint
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
 from config.batch_pipeline_providers import provider_config
 from config.batch_pipeline_leader import leader_lease_enabled
@@ -356,7 +357,13 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # checks and the per-pod heartbeat still run every 15s.
             oldest_min_refresh_seconds=3 * METRICS_SAMPLE_SECONDS,
         )
-        pump = Pump(
+        pump_factory = Pump
+        go_endpoint = compute_endpoint()
+        if go_endpoint is not None:
+            from utils.batch_pipeline.remote_scheduler import mixed_pump_factory
+
+            pump_factory = mixed_pump_factory(artifacts, *go_endpoint)
+        pump = pump_factory(
             Scheduler(store, metrics=metrics),
             SynchronizedWorker(
                 worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings, asr_spend=AsrSpend(registry)

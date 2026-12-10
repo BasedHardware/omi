@@ -421,3 +421,20 @@ def test_shared_read_never_inherits_request_context():
     seen = []
     rp._submit_read(lambda: seen.append(request_uid.get())).result(timeout=5)
     assert seen == [None]
+
+
+def test_external_batch_keeps_other_last_known_good_but_refuses_stale_grants(monkeypatch):
+    from dataclasses import replace
+
+    snapshot = rp.RampSnapshot(
+        revision=2,
+        percents={store.GO_BATCH_BUCKET_PERCENT: 10, 'batch-pipeline': 100},
+        legacy_sync='dark',
+        locked_by=None,
+        source='firestore',
+    )
+    monkeypatch.setattr(rp, 'ramp_snapshot', lambda: snapshot)
+    assert rp.runtime_percent(store.GO_BATCH_BUCKET_PERCENT, env_default=-1) == 10
+    snapshot = replace(snapshot, source='lkg')
+    assert rp.runtime_percent(store.GO_BATCH_BUCKET_PERCENT, env_default=-1) == -1
+    assert rp.runtime_percent('batch-pipeline', env_default=0) == 100

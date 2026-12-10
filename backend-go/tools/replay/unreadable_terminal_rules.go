@@ -1,10 +1,30 @@
 package main
 
-import (
-	"strings"
-)
+import "strings"
 
 const unreadableReplayCase = "unreadable-ciphertext-dead-letters"
+
+// Validate the nested terminal binding against both the admission and the
+// managed queue outcome. A present top-level binding must still match.
+func unreadableFoldedStatusBinds(run *observation) bool {
+	admitted := run.Admitted
+	if admitted == nil || admitted.Engine != "go" || run.Status != "failure" ||
+		hasDocumentField(run.Document, "finalization_job_id") ||
+		documentField(run, "status") != "completed" || documentField(run, "finalization_status") != "dead_letter" ||
+		documentField(run, "is_deleted") == true {
+		return false
+	}
+	custody := documentField(run, "go_finalization_custody")
+	queueJob := run.GoEvidence["job"]
+	epoch, _ := integerValue(documentField(run, "finalization_owner_epoch"))
+	revision, _ := integerValue(documentField(run, "finalization_revision"))
+	const cause = "conversation_unreadable"
+	return admitted.OwnerEpoch == epoch && admitted.Revision == revision &&
+		foldedStatusBinds(run, admitted.Job, "dead_letter") &&
+		objectField(custody, "terminal_outcome") == "failure" && objectField(custody, "last_failure_code") == cause &&
+		objectField(queueJob, "state") == "dead_letter" && objectField(queueJob, "outcome") == "failure" &&
+		objectField(queueJob, "cause") == cause
+}
 
 func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observation) {
 	if entry.Name != unreadableReplayCase || python.Status != "parked" || goRun.Status != "failure" ||
@@ -39,7 +59,11 @@ func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observ
 		}
 	}
 	attention := "users/" + goRun.OwnerID + "/processing_attention_items/conv-summary:" + goRun.ConversationID + ":"
+	hasAttention := false
 	for path, value := range goRun.Derived {
+		if strings.HasPrefix(path, attention) && value != nil {
+			hasAttention = true
+		}
 		row, ok := value.(map[string]any)
 		if !ok {
 			continue
@@ -55,12 +79,65 @@ func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observ
 		privacyPath := "/python/derived_documents/" + escapePointer(batchPrivacyDocumentPath(python.OwnerID))
 		terminalPaths["/python/batch_pipeline_privacy/final"] = "missing_document"
 		terminalPaths["/python/batch_pipeline_privacy/final_snapshot"] = "invalid_binding"
-		terminalPaths["/python/firestore_operations/batch_pipeline_privacy_document"] = "invalid_operations"
 		terminalPaths[privacyPath+"/memo_schema"] = "missing_evidence"
 		terminalPaths[privacyPath+"/memo_token"] = "invalid_binding"
 	}
 	for i := range entry.Differences {
 		diff := &entry.Differences[i]
+		if diff.Kind == "missing_in_python" && diff.Reason == "" {
+			switch {
+			case diff.Path == "/conversation/finalization_status" && !hasAttention &&
+				unreadableStatusHasRollbackShape(python, goRun):
+				diff.Reason = "01a23a40-d890-769d-a794-08cb8d511a84: unreadable sync terminal status with a rollback-safe parked outbox"
+			case unreadableParkedSummaryMarker(diff.Path, python, goRun):
+				diff.Reason = "01a23a40-d890-769d-a794-08cb8d511a84: unreadable terminal parking clears the inactive summary lease marker"
+			}
+		}
 		diff.UnreadableTerminalConsequence = terminalPaths[diff.Path] == diff.Kind
 	}
+}
+
+// S157 applies to the terminal conversation and parked outbox shape exercised by the Python handback witness.
+func unreadableStatusHasRollbackShape(python, goRun *observation) bool {
+	if documentField(goRun, "status") != "completed" || python.QueueFanout != "" || goRun.QueueFanout != "" {
+		return false
+	}
+	for path, value := range goRun.Derived {
+		goRow, goOK := value.(map[string]any)
+		pyRow, pyOK := python.Derived[path].(map[string]any)
+		if strings.HasPrefix(path, "sync_reprocess_outbox/") && goOK && pyOK &&
+			boundParkedOutboxRow(goRow, goRun) && boundParkedOutboxRow(pyRow, python) &&
+			goRow["finalization_owner_parked"] == true && pyRow["age_gate_parked"] == true {
+			return true
+		}
+	}
+	return false
+}
+
+func unreadableParkedSummaryMarker(path string, python, goRun *observation) bool {
+	id, ok := strings.CutPrefix(path, settledOutboxPathPrefix)
+	if !ok {
+		return false
+	}
+	id, ok = strings.CutSuffix(id, "/summary_seen_by")
+	if !ok || id == "" || python.QueueFanout != "" || goRun.QueueFanout != "" {
+		return false
+	}
+	key := "sync_reprocess_outbox/" + id
+	pyRow, pyOK := python.Derived[key].(map[string]any)
+	goRow, goOK := goRun.Derived[key].(map[string]any)
+	if !pyOK || !goOK || !boundParkedOutboxRow(pyRow, python) || !boundParkedOutboxRow(goRow, goRun) {
+		return false
+	}
+	_, pyMarker := pyRow["summary_seen_by"]
+	goValue, goMarker := goRow["summary_seen_by"]
+	return pyRow["age_gate_parked"] == true && goRow["finalization_owner_parked"] == true &&
+		!pyMarker && goMarker && goValue == nil
+}
+
+func boundParkedOutboxRow(row map[string]any, run *observation) bool {
+	owner, ownerPresent := row["owner"]
+	return run.OwnerID != "" && run.ConversationID != "" &&
+		row["uid"] == run.OwnerID && row["conversation_id"] == run.ConversationID &&
+		row["dormant"] == true && ownerPresent && owner == nil && inactiveOutboxLease(row["lease_until"])
 }

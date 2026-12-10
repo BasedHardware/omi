@@ -6,8 +6,8 @@
   "method": "HogQL per event: sum(100 / coalesce(omi_sample_pct, 100)) / 7; where a later looser stage overwrote the tag (Recording Upload Started/Completed: tagged 2, kept 0.5%), stored/day x 100 / effective pct. identified = person_mode full on at least half the rows. identified = person_mode other than propertyless (force_upgrade bills as identified), re-read 2026-11-23 ~12:00Z."
  },
  "feature_flags": {
-  "measured_requests_per_day": 157105,
-  "source": "/api/billing/usage feature_flag_requests: 7-day mean of the residual billed requests, which come from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
+  "measured_requests_per_day": 14201,
+  "source": "/api/billing/usage billable_feature_flag_requests_count_in_period, read 2026-12-07T09:00Z: mean of 2026-12-04..06 (30,266, 7,496, 4,841). Was 124k-201k/day through 2026-12-03 (157,105 mean of 2026-11-16..22); it fell once Android 1.0.603 reached 100% of Play production on 2026-12-04. The residual comes from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
@@ -139,6 +139,14 @@
   },
   {
    "id": "01a147fe-0748-0000-6dd2-c23e39cf9a3a",
+   "hog_file": "contracts/analytics/posthog/keep-list.hog",
+   "hog_sha256": "f69d47652a039a42569308ef1fb750fa099e281004b001fee49ef9ef84a91723",
+   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. This capture changes no live keep-list, default sampling rate or canary exemption.",
+   "hog_canary_exempt": true,
+   "hog_canary_events": [
+    "Device Session Ended",
+    "Recording Started"
+   ],
    "name": "Keep-list sampling: listed events pass, rest 2% (contracts/analytics/posthog.json)",
    "execution_order": 5,
    "enabled": true,
@@ -170,6 +178,7 @@
     "Changelog Shown",
     "Chat Message Sent",
     "Chat Message Shared",
+    "Connect Accessory Picker",
     "Connect Device Page Opened",
     "Connect Friend Clicked",
     "Connection Guide Opened",
@@ -302,7 +311,10 @@
     "Home Agent Card Tapped",
     "Home Agent Card Dismissed",
     "MCP Key Created",
-    "MCP Key First Used"
+    "MCP Key First Used",
+    "Mobile Device Health Daily",
+    "Retention Offer Shown",
+    "Retention Offer Accepted"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -386,6 +398,9 @@
   },
   {
    "id": "01a14997-d076-0000-366b-5533e678e2c9",
+   "hog_file": "contracts/analytics/posthog/wal-custody-audit.hog",
+   "hog_sha256": "ceb38a443995487e48f046628897eaef039ce172ffc353f08a1cdd1e354f29ff",
+   "hog_cost_basis": "2026-12-06 SCA-6956: removed unintended canaryBuilds bypass so WAL Custody Audit stays strictly at David's 2026-12-05 0.1% rate (mobile release gate does not read WAL Custody Audit; saves ~27k wasted events/day on canary builds).",
    "name": "Sample WAL Custody Audit at 0.1% (SCA-3665, David 2026-12-05)",
    "execution_order": 8,
    "enabled": true,
@@ -398,6 +413,10 @@
   },
   {
    "id": "01a1727c-015e-0000-4cf8-a02a1c045fba",
+   "hog_file": "contracts/analytics/posthog/mobile-health.hog",
+   "hog_sha256": "80bece401b6bcb4b679b61b9b50aaafbc823d5c861249db0b041c3e7558ebded",
+   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. The live 2% setting and canary exemption for the listed mobile capture events predate this capture.",
+   "hog_canary_exempt": true,
    "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed at 2% (SCA-3665)",
    "execution_order": 9,
    "enabled": true,
@@ -525,6 +544,13 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Accessory Setup Migration": {
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Account Created": {
@@ -1023,6 +1049,28 @@
   "Chat Voice Input Used": {
    "est_events_per_day": 2821,
    "identified": true
+  },
+  "Connect Accessory Listed Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Picker": {
+   "est_events_per_day": 708,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Saved Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
   },
   "Connect Device Page Opened": {
    "est_events_per_day": 766,
@@ -1983,7 +2031,18 @@
   },
   "Mobile Device Health Daily": {
    "est_events_per_day": 3721,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/device-link-build-health.hogql",
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-05",
+    "expires": "2027-03-31",
+    "reason": "One event per pendant user per day; the only fleet-wide, per-build measure of pendant link health (disconnects by reason, reconnect latency, connected time without audio). At 2% (since 2026-11-28) the 2026-12-04 reports of pendants disconnecting and returning as a different device, and a possible Android 1.0.603 gatt_error rise, could not be measured. Kept at 100% until the client telemetry collector carries it with a build label. About +$11/month. Approved by David in a T3 session, 2026-12-05."
+   }
   },
   "Mobile Telemetry Health": {
    "est_events_per_day": 21164,
@@ -2552,9 +2611,23 @@
    "est_events_per_day": 2771,
    "identified": true
   },
+  "Retention Offer Accepted": {
+   "est_events_per_day": 2,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/README.md"
+   ],
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: Subscription Cancel Kept Plan runs about 1/day."
+  },
   "Retention Offer Shown": {
    "est_events_per_day": 14,
-   "identified": true
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/README.md"
+   ],
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: previous row value; at most the ~31/day Subscription Cancel Flow Started."
   },
   "Rewind Screenshot Viewed": {
    "est_events_per_day": 4147,
@@ -2891,7 +2964,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Shown": {
@@ -2899,7 +2973,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Update Tapped": {
@@ -2907,7 +2982,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Plan Changed": {
@@ -3676,6 +3752,36 @@
    ],
    "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
+  "Home Sample Conversation Shown": {
+   "est_events_per_day": 160,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home drew the app-only sample conversation for an account with an empty, loaded list; at most once per account per app session. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Opened": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation row tapped; opens the read-only sample page. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Dismissed": {
+   "est_events_per_day": 30,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation swiped away; gone for good for that account on that device. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
   "MCP Key Created": {
    "est_events_per_day": 60,
    "identified": true,
@@ -3693,6 +3799,54 @@
     "backend/docs/mcp-analytics.md"
    ],
    "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Superwall Paywall Shown": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Action": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Fallback": {
+   "est_events_per_day": 5,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Paywall Decline Offer Accepted": {
+   "est_events_per_day": 6,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Dismissed": {
+   "est_events_per_day": 12,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Shown": {
+   "est_events_per_day": 17,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
   }
  }
 }

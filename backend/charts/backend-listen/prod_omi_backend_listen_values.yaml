@@ -114,6 +114,9 @@ env:
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
+  # SCA-6184: preserve the live cutover epoch while A4 is open.
+  - name: FIRESTORE_MIGRATION_EPOCH
+    value: "2026-12-05T23:37:00Z"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -270,6 +273,15 @@ env:
   # one-key step with a scoped go, guard and readback.
   - name: BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED
     value: "false"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
+    value: "off"
+  # SCA-7557 keeps the legacy allowance period disabled on production Listen. Rollback: set to "on".
+  - name: BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED
@@ -360,7 +372,7 @@ env:
   - name: FIRESTORE_READ_LEDGER
     value: "1"
   - name: FIRESTORE_READ_LEVERS
-    value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}'
+    value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}'
   - name: FSR_QUEUE_AGE_PUBLISHER
     value: "1"
   - name: FSR_QUEUE_AGE_LEASE_SECONDS
@@ -730,6 +742,8 @@ env:
     value: "true"
   - name: STT_LIVE_DEMAND_PERCENT
     value: "0"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
+    value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS
@@ -915,6 +929,21 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MCP_OAUTH_CLIENTS_JSON
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: LISTEN_QUIET_FINALIZATION_ENABLED
     value: 'true'
   # Quiet-check empty exit; evaluated on backend-sync (Cloud Tasks handler), pinned here for consistency (lead2 9b4ffd).

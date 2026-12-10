@@ -577,3 +577,19 @@ def test_sync_keeps_donor_when_custody_cannot_be_transferred(strict, condition):
     assert strict.rows[path('finished')]['v3_recording_ids'] == ['late']
     assert claim_keys('early', strict) == []
     assert claim_keys('late', strict) == [(card['id'], card['started_at'], card['finished_at'])]
+
+
+def test_park_cause_reads_firestore_byte_counts_with_thousands_separators():
+    """Prod park lines read bytes=630,576 for a 1,049,630-byte document against the 1,048,576 limit."""
+    from google.api_core.exceptions import InvalidArgument
+
+    text = (
+        "400 Document 'projects/p/databases/d/documents/users/secret-owner/conversations/secret-row' cannot be "
+        'written because its size (1,049,630 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
+    )
+    assert service.store.DOCUMENT_TOO_LARGE in text
+    parked = service.Conflict('document_too_large')
+    parked.__cause__ = InvalidArgument(text)
+    logged = service.redacted_cause(parked)
+    assert logged == 'InvalidArgument limit=document bytes=1049630,1048576'
+    assert 'secret' not in logged

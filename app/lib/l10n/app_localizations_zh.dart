@@ -8268,6 +8268,14 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '你的免费试用期持续到 $date。在此之前不会收取任何费用。';
+  }
+
+  @override
+  String get keepMyTrial => '保留试用';
+
+  @override
   String get ifYouCancel => '如果您取消：';
 
   @override
@@ -8918,6 +8926,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => '等待同步';
+
+  @override
+  String get syncStatusAutoUploadOff => '自动上传已关闭';
+
+  @override
+  String get autoUploadOffCustomStt => '由于您使用的是自己的转录服务，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
+
+  @override
+  String get autoUploadOffAutoSync => '由于“自动同步”已关闭，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
 
   @override
   String get syncStatusRetrying => '无法处理 — 正在重试';
@@ -14373,6 +14390,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '按年付费：首年每月 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '按年计费：首年 $price，之后每年 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同一计划，每年付费一次';
 
   @override
@@ -14384,10 +14411,23 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '首年';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '每月 $monthly，按年 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '今日应付';
 
   @override
   String get yearlySwitchRenews => '续订日期';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date，$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '已包含本月剩余天数的抵扣。';
@@ -14947,6 +14987,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return '更新银行卡，或恢复使用 $plan，每月 $price';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15555,6 +15598,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingConnected => '已连接';
 
   @override
+  String get pairingClosedCheckLight => '没有灯？按一下按钮开机。';
+
+  @override
+  String get pairingClosedCheckCharge => '还是没有灯？充电几分钟。';
+
+  @override
+  String get pairingClosedCheckNear => '将设备放在手机旁边，然后重试。';
+
+  @override
   String get pairingPickerClosed => '配对窗口已关闭。';
 
   @override
@@ -15732,7 +15784,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitle => '已妥善保存 · 解锁后可阅读';
 
   @override
-  String get homeLockedSubtitleNoPlans => '已妥善保存，直到您的额度重置';
+  String get homeLockedSubtitleNoPlans => '已妥善保存 · 升级后处理';
 
   @override
   String get homeTakingLonger => '耗时比平时更长';
@@ -16126,6 +16178,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '等待处理';
+
+  @override
+  String get heldAudioWaitingStatus => '等待处理';
+
+  @override
+  String get heldAudioKeptNotice => '已保存在您的手机上。我们的服务器会保留 60 天。';
+
+  @override
+  String get heldAudioUpgradeToProcess => '升级以立即处理';
+
+  @override
   String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';
 
   @override
@@ -16148,16 +16212,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get heldProcessNothingWaiting => '没有待处理内容';
 
   @override
-  String get onTheWayCloudHeldTitle => '等待分钟数续订';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '您的分钟数将于 $date 续订，之后录音会免费处理';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 后免费处理';
   }
 
   @override
@@ -16402,6 +16458,267 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceLinkNotNearbyHint => '请将设备靠近，或检查其是否已充电';
 
   @override
+  String get yourDaysTitle => '你的日子';
+
+  @override
+  String get yourDaysPreviousWeek => '上一周';
+
+  @override
+  String get yourDaysNextWeek => '下一周';
+
+  @override
+  String get yourDaysPreviousMonth => '上个月';
+
+  @override
+  String get yourDaysNextMonth => '下个月';
+
+  @override
+  String get yourDaysLoadFailed => '无法加载你的日子';
+
+  @override
+  String get yourDaysCountsPartial => '部分对话可能未计入这些统计';
+
+  @override
+  String get yourDaysAskAboutWeek => '询问本周情况';
+
+  @override
+  String get yourDaysTodaySoFar => '今日至今';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return '今晚$time总结';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => '尚无总结';
+
+  @override
+  String get yourDaysWriteRecap => '写总结';
+
+  @override
+  String get yourDaysWriting => '正在写…';
+
+  @override
+  String get yourDaysNothingRecorded => '无任何记录';
+
+  @override
+  String get yourDaysLight => '少';
+
+  @override
+  String get yourDaysBusy => '多';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 天',
+      one: '1 天',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => '总结这些天';
+
+  @override
+  String get yourDaysAsk => '询问这些天';
+
+  @override
+  String get yourDaysSeeConversations => '查看对话';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return '总结我的日子（$range）：发生了什么、我做了哪些决定，还有哪些悬而未决。';
+  }
+
+  @override
+  String get activityLogTitle => '活动日志';
+
+  @override
+  String get activityLogChangesTitle => 'Omi 做的更改';
+
+  @override
+  String get activityLogHistoryTitle => '处理历史';
+
+  @override
+  String get activityLogHistoryEmpty => '暂无内容';
+
+  @override
+  String get activityLogAllChanges => '所有更改';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '整理了 $count 位人物',
+      one: '整理了 1 位人物',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '更新了 $count 条记忆',
+      one: '更新了 1 条记忆',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '更新了 $count 个任务',
+      one: '更新了 1 个任务',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '修正了 $count 处拼写',
+      one: '修正了 1 处拼写',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '更新了 $count 个对话',
+      one: '更新了 1 个对话',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '做出了 $count 项更改',
+      one: '做出了 1 项更改',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return '录音 · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream 整理了 $count 位人物',
+      one: 'Dream 整理了 1 位人物',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream 做出了 $count 项更改',
+      one: 'Dream 做出了 1 项更改',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音仅保存在此手机上',
+      one: '1 条录音仅保存在此手机上',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '在 $date 前发送';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => '点按重试';
+
+  @override
+  String get phoneOnlyRecordingPaused => '录音已暂停';
+
+  @override
+  String get phoneOnlySheetTitle => '仅在此手机上';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi 可以转录最长 60 天前的音频。';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '剩 $count 天',
+      one: '剩 1 天',
+      zero: '最后一天',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => '全部转录';
+
+  @override
+  String get phoneOnlyTranscribeBoth => '两条都转录';
+
+  @override
+  String get phoneOnlyRemindLater => '3 天后提醒我';
+
+  @override
+  String get phoneOnlySaveAudio => '保存音频';
+
+  @override
+  String get phoneOnlySaveAll => '保存全部';
+
+  @override
+  String get phoneOnlySaveFailed => '无法保存音频。';
+
+  @override
+  String get phoneOnlyTooOld => '录音过旧，无法转写';
+
+  @override
+  String get yourDaysAskWeekDraft => '总结本周';
+
+  @override
+  String get yourDaysAskDaysDraft => '总结这几天';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count 项',
+      one: '+1 项',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => '将 Omi 连接到你的 AI 智能体';
 
   @override
@@ -16547,4 +16864,37 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
+
+  @override
+  String get homeListeningHintMessage => '照常交谈即可。你结束后几分钟会出现摘要。';
+
+  @override
+  String get homeSampleConversationTitle => '你和 Omi 的第一天';
+
+  @override
+  String get homeSampleConversationLabel => '示例';
+
+  @override
+  String get homeSampleConversationSummary => '牙科诊所需要改你周四的洗牙预约。他们提供周五上午 10 点，周三前回电就会帮你保留。';
+
+  @override
+  String get homeSampleConversationTask => '周三前给牙科诊所回电，确认周五上午 10 点';
+
+  @override
+  String get homeSampleConversationLine1 => '你好，这里是牙科诊所。我们需要改一下你周四的洗牙预约。';
+
+  @override
+  String get homeSampleConversationLine2 => '周五可能可以。我确认一下再给你回电。';
+
+  @override
+  String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
+
+  @override
+  String get captureCheckSttKey => '请检查 API 密钥';
+
+  @override
+  String get captureSttAudioRefused => '部分音频未转写';
+
+  @override
+  String get capturePhoneWarm => '手机发热，已暂停';
 }

@@ -16,6 +16,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 
 UID = 'synthetic-plan-owner'
 TOKEN = ('batch_pipeline_privacy', privacy.privacy_owner_key(UID))
+MARKER = ('account_deletions', UID)
 
 
 @pytest.fixture(autouse=True)
@@ -177,11 +178,13 @@ def test_memo_hit_uses_only_matching_request_plan(world, monkeypatch, request_pl
     with batch_privacy_attempt():
         assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
         reads.clear()
-        before = read_value('batch', 'live', 'hit', group)
+        hits = read_value('batch', 'live', 'hit', group)
+        misses = read_value('batch', 'live', 'miss', group)
         with tier_owner(request_plan):
             assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
-        assert reads == [TOKEN]
-        assert read_value('batch', 'live', 'hit', group) == before + 1
+        assert reads == [TOKEN, MARKER]
+        assert read_value('batch', 'live', 'hit', group) == hits + 1
+        assert read_value('batch', 'live', 'miss', group) == misses + 1
 
 
 def test_process_memo_does_not_reuse_prior_plan_observation(world, monkeypatch):
@@ -192,10 +195,12 @@ def test_process_memo_does_not_reuse_prior_plan_observation(world, monkeypatch):
     try:
         assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
         reads.clear()
-        before = read_value('batch', 'live', 'hit', 'unattributed')
+        hits = read_value('batch', 'live', 'hit', 'unattributed')
+        misses = read_value('batch', 'live', 'miss', 'unattributed')
         assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
-        assert reads == [TOKEN]
-        assert read_value('batch', 'live', 'hit', 'unattributed') == before + 1
+        assert reads == [TOKEN, MARKER]
+        assert read_value('batch', 'live', 'hit', 'unattributed') == hits + 1
+        assert read_value('batch', 'live', 'miss', 'unattributed') == misses + 1
     finally:
         privacy.PROCESS_DECISIONS.clear()
 

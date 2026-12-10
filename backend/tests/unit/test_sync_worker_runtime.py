@@ -1,18 +1,13 @@
 """Idle worker imports, authenticated pulls and bounded chart contracts."""
 
 import json
-from pathlib import Path
-import subprocess
 import sys
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-import yaml
 
 from utils.sync import worker_client, worker_runtime
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.mark.parametrize(
@@ -93,77 +88,3 @@ async def test_empty_claims_back_off_and_work_resets_poll_interval():
     client.call.return_value = {'lease': {'payload': {}}}
     await runtime.tick()
     assert runtime.poll_seconds == worker_runtime.POLL_SECONDS
-
-
-def render(*extra):
-    result = subprocess.run(
-        [
-            'helm',
-            'template',
-            'sync-backfill-worker',
-            str(ROOT / 'backend/charts/sync-backfill-worker'),
-            '--set',
-            'image.repository=synthetic/worker',
-            '--set',
-            'image.digest=sha256:' + 'a' * 64,
-            '--set',
-            'runtimeSecret=synthetic-runtime',
-            '--set',
-            'serviceAccount.gcpEmail=worker@synthetic.invalid',
-            '--set',
-            'worker.apiUrl=https://synthetic.run.app',
-            '--set',
-            'worker.audience=https://synthetic.run.app',
-            *extra,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    return result
-
-
-def test_chart_pins_identity_resources_and_dedicated_entrypoint():
-    result = render()
-    assert result.returncode == 0, result.stderr
-    docs = {doc['kind']: doc for doc in yaml.safe_load_all(result.stdout) if doc}
-    deployment = docs['Deployment']['spec']
-    pod = deployment['template']['spec']
-    container = pod['containers'][0]
-    assert deployment['strategy'] == {'type': 'Recreate'}
-    assert deployment['replicas'] == 1
-    assert pod['terminationGracePeriodSeconds'] == 1500
-    assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'sync-backfill-pool'
-    assert container['command'] == ['python', '-m', 'utils.sync.worker_runtime']
-    assert container['image'].endswith('@sha256:' + 'a' * 64)
-    assert container['envFrom'] == [{'secretRef': {'name': 'synthetic-runtime'}}]
-    assert next(e for e in container['env'] if e['name'] == 'BATCH_FINAL_PASS_ENABLED') == {
-        'name': 'BATCH_FINAL_PASS_ENABLED',
-        'valueFrom': {'configMapKeyRef': {'name': 'prod-omi-backend-config', 'key': 'BATCH_FINAL_PASS_ENABLED'}},
-    }
-    assert set(docs) == {'ServiceAccount', 'Deployment', 'PodMonitoring'}
-    monitoring = docs['PodMonitoring']['spec']
-    assert monitoring['selector']['matchLabels'] == deployment['selector']['matchLabels']
-    assert deployment['template']['metadata']['labels'] == {
-        **monitoring['selector']['matchLabels'],
-        'service_name': 'sync-backfill-worker',
-    }
-    assert monitoring['targetLabels']['fromPod'] == [{'from': 'service_name', 'to': 'service_name'}]
-    assert monitoring['endpoints'] == [{'port': 'http', 'path': '/metrics', 'interval': '15s'}]
-    desired = yaml.safe_load((ROOT / 'backend/deploy/sync-backfill-worker.yaml').read_text())
-    assert desired['admissionPercent'] == 0
-    assert desired['nodePool']['config']['spot'] is False
-    assert desired['nodePool']['config']['preemptible'] is False
-    assert desired['nodePool']['autoscaling']['totalMaxNodeCount'] == 2
-
-
-@pytest.mark.parametrize(
-    'extra',
-    [
-        ['--set', 'image.digest=latest'],
-        ['--set', 'replicaCount=3'],
-        ['--set', 'worker.audience=https://different.run.app'],
-    ],
-)
-def test_chart_refuses_unqualified_pilot(extra):
-    assert render(*extra).returncode != 0

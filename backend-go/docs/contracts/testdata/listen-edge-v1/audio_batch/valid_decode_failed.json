@@ -1,0 +1,19 @@
+{
+  "description": "A frame the decoder rejected travels alone with decode_failed and pcm_len 0. Its pending claim, if any, is consumed by it, as in Python.",
+  "batch": {
+    "kind": "decode_failed",
+    "flush_reason_gap": false,
+    "seq": 4,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "deadbeef00",
+        "claim": "{\"type\":\"capture_evidence_frame\",\"version\":1,\"byte_length\":3,\"capture_root\":\"6f1c0b0e-1b7e-4a52-9d33-0d6b8f0e4a11\",\"clock_epoch\":0,\"source_frame\":7}",
+        "pcm_hex": ""
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310102040000000100803e0000000030718db17f180500000000009400deadbeef007b2274797065223a22636170747572655f65766964656e63655f6672616d65222c2276657273696f6e223a312c22627974655f6c656e677468223a332c22636170747572655f726f6f74223a2236663163306230652d316237652d346135322d396433332d306436623866306534613131222c22636c6f636b5f65706f6368223a302c22736f757263655f6672616d65223a377d"
+}

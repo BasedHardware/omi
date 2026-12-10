@@ -8394,6 +8394,14 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Your free trial runs until $date. You pay nothing before then.';
+  }
+
+  @override
+  String get keepMyTrial => 'Keep My Trial';
+
+  @override
   String get ifYouCancel => 'If you cancel:';
 
   @override
@@ -9051,6 +9059,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Waiting to sync';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatic upload off';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.';
 
   @override
   String get syncStatusRetrying => 'Couldn’t process — retrying';
@@ -14584,6 +14603,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yearly: $monthly/mo for the first year';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Billed yearly: $price for the first year, then $yearly a year';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Same plan, billed once a year';
 
   @override
@@ -14595,10 +14624,23 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'First year';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mo, $price billed yearly';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Due today';
 
   @override
   String get yearlySwitchRenews => 'Renews';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date at $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Includes credit for the rest of this month.';
@@ -15176,6 +15218,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'Update it, or get $plan back for $price a month';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Your Omi plan did not start. Update your card to turn it on.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15795,6 +15840,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingConnected => 'Connected';
 
   @override
+  String get pairingClosedCheckLight => 'No light? Press the button once to turn it on.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Still no light? Charge it for a few minutes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Hold your device next to your phone, then try again.';
+
+  @override
   String get pairingPickerClosed => 'The pairing window was closed.';
 
   @override
@@ -15976,7 +16030,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeLockedSubtitle => 'Kept safe · unlock to read';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kept safe until your allowance resets';
+  String get homeLockedSubtitleNoPlans => 'Kept safe · upgrade to process';
 
   @override
   String get homeTakingLonger => 'Taking longer than usual';
@@ -16378,6 +16432,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Waiting to process';
+
+  @override
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+
+  @override
   String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
 
   @override
@@ -16400,16 +16466,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nothing is waiting to process';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Processes free after your minutes renew on $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
   }
 
   @override
@@ -16657,6 +16715,267 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Bring it close, or check that it\'s charged';
 
   @override
+  String get yourDaysTitle => 'Your days';
+
+  @override
+  String get yourDaysPreviousWeek => 'Previous week';
+
+  @override
+  String get yourDaysNextWeek => 'Next week';
+
+  @override
+  String get yourDaysPreviousMonth => 'Previous month';
+
+  @override
+  String get yourDaysNextMonth => 'Next month';
+
+  @override
+  String get yourDaysLoadFailed => 'Couldn\'t load your days';
+
+  @override
+  String get yourDaysCountsPartial => 'Some conversations may be missing from these counts';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Ask About This Week';
+
+  @override
+  String get yourDaysTodaySoFar => 'Today so far';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'recap tonight at $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'No recap yet';
+
+  @override
+  String get yourDaysWriteRecap => 'Write Recap';
+
+  @override
+  String get yourDaysWriting => 'Writing…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Nothing recorded';
+
+  @override
+  String get yourDaysLight => 'Light';
+
+  @override
+  String get yourDaysBusy => 'Busy';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days',
+      one: '1 day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Summarize These Days';
+
+  @override
+  String get yourDaysAsk => 'Ask About Them';
+
+  @override
+  String get yourDaysSeeConversations => 'See Conversations';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Summarize my days ($range): what happened, what I decided, and what\'s still open.';
+  }
+
+  @override
+  String get activityLogTitle => 'Activity log';
+
+  @override
+  String get activityLogChangesTitle => 'Changes Omi made';
+
+  @override
+  String get activityLogHistoryTitle => 'Processing history';
+
+  @override
+  String get activityLogHistoryEmpty => 'Nothing to show';
+
+  @override
+  String get activityLogAllChanges => 'All changes';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tidied up $count people',
+      one: 'Tidied up 1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Updated $count memories',
+      one: 'Updated 1 memory',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Updated $count tasks',
+      one: 'Updated 1 task',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Fixed $count spellings',
+      one: 'Fixed 1 spelling',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Updated $count conversations',
+      one: 'Updated 1 conversation',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Made $count changes',
+      one: 'Made 1 change',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Recording · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream tidied up $count people',
+      one: 'Dream tidied up 1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream made $count changes',
+      one: 'Dream made 1 change',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings only on this phone',
+      one: '1 recording only on this phone',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Send before $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tap to try again';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Recording paused';
+
+  @override
+  String get phoneOnlySheetTitle => 'Only on this phone';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi can transcribe audio up to 60 days old.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days left',
+      one: '1 day left',
+      zero: 'Last day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Transcribe All';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Transcribe Both';
+
+  @override
+  String get phoneOnlyRemindLater => 'Remind Me in 3 Days';
+
+  @override
+  String get phoneOnlySaveAudio => 'Save audio';
+
+  @override
+  String get phoneOnlySaveAll => 'Save All';
+
+  @override
+  String get phoneOnlySaveFailed => 'Couldn\'t save the audio.';
+
+  @override
+  String get phoneOnlyTooOld => 'Too old to transcribe';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Summarize this week';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Summarize these days';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count more',
+      one: '+1 more',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Connect Omi to your AI agents';
 
   @override
@@ -16802,4 +17121,38 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
+
+  @override
+  String get homeListeningHintMessage => 'Talk as usual. A summary appears a few minutes after you finish.';
+
+  @override
+  String get homeSampleConversationTitle => 'Your first day with Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Sample';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'The dental office needs to move your Thursday cleaning. They offered Friday at 10 and will hold it if you call back by Wednesday.';
+
+  @override
+  String get homeSampleConversationTask => 'Call the dental office by Wednesday to confirm Friday at 10';
+
+  @override
+  String get homeSampleConversationLine1 => 'Hi, it\'s the dental office. We need to move your Thursday cleaning.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Friday could work. Let me check and call you back.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.';
+
+  @override
+  String get captureCheckSttKey => 'Check API key';
+
+  @override
+  String get captureSttAudioRefused => 'Some audio not transcribed';
+
+  @override
+  String get capturePhoneWarm => 'Phone warm, pausing';
 }

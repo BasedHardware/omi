@@ -21,6 +21,15 @@ DIARIZER_BATCH_RULE: dict[str, Any] = {
     'name': {'as': 'omi_diarization_v2_queue_depth'},
     'metricsQuery': 'max(omi_diarization_v2_queue_depth{<<.LabelMatchers>>,job="diarizer-batch-metrics"}) by (<<.GroupBy>>)',
 }
+DIARIZER_BATCH_MAX_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_diarization_v2_queue_depth{namespace="prod-omi-backend",pod!="",job="diarizer-batch-metrics"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {'as': 'omi_diarization_v2_queue_depth_max'},
+    'metricsQuery': (
+        'max by (namespace) (omi_diarization_v2_queue_depth{<<.LabelMatchers>>,job="diarizer-batch-metrics"} '
+        'and on (namespace, pod) (kube_pod_status_ready{namespace="prod-omi-backend",condition="true"} == 1))'
+    ),
+}
 BATCH_PIPELINE_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_ready_age_seconds{namespace!="",worker_release!="",priority!=""}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -160,6 +169,13 @@ def expected_config(live):
         raise ValueError('Unexpected live batch pipeline chain rule: reconcile and review first')
     if not chain:
         expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE))
+    diarizer_max = [
+        rule for rule in expected['externalRules'] if rule['name']['as'] == DIARIZER_BATCH_MAX_RULE['name']['as']
+    ]
+    if diarizer_max and diarizer_max != [DIARIZER_BATCH_MAX_RULE]:
+        raise ValueError('Unexpected live diarizer batch max-queue rule: reconcile and review first')
+    if not diarizer_max:
+        expected['externalRules'].append(copy.deepcopy(DIARIZER_BATCH_MAX_RULE))
     batch = [rule for rule in expected['rules'] if rule['name']['as'] == DIARIZER_BATCH_RULE['name']['as']]
     if batch and batch != [DIARIZER_BATCH_RULE]:
         raise ValueError('Unexpected live batch queue rule: reconcile and review first')

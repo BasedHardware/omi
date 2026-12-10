@@ -43,6 +43,7 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
         'utils/llm/conversation_processing.py',
+        'utils/conversations/followups_section.py',
         'utils/prompts.py',
         'models/structured.py',
         'models/structured_extraction.py',
@@ -92,10 +93,22 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
         # SCA-4852 notes-12, re-pinned on the merge with main (main's ACTION_ITEMS_V2 removal touches the sources).
         'notes-12': '59b0ae12d0921fffe2bd9582a382519a96acc4baab7f860b2f3988354a1adcc1',
+        # notes-13 includes the main L1 prompt addition and the lane's serving prompt sources.
+        'notes-13': '11abd3db2138577df401c16faf8dc5a3555e08c46905c9290793358974ca9e74',
+        # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
+        'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
+        # notes-15 adds the voice-work task rule and the "Follow-ups mentioned" section (followups_section.py).
+        'notes-15': '91c5330abb9f170896c8b053906807dd473ae246b615da52142c0389dff21aa1',
+        # notes-16 adds the single-subject title rule to OUTPUT_RULES in utils/llm/notes_output_contract.py.
+        'notes-16': 'd42b69d21d2e63d8db971264ab3e80cb9e83685270a51dd3892b41027af6c265',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
-    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
+    # Refreshed in place (CONVERSATIONS_V3_QUALITY_GUARDS): the guarded prompt is read only by
+    # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
+    # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
+    # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
+    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
 }
 
 

@@ -12,7 +12,7 @@ class RecordingWaitDeferrals {
 
   static const defaultWaitSeconds = 30;
   static const _maxLocalWaitSeconds = 300;
-  static const _maxServerWaitSeconds = 1800;
+  static const maxServerWaitSeconds = 1800;
   static const _maxBaseSeconds = 240; // Leave room for jitter even at the cap.
   static const _streakRetention = Duration(minutes: 30);
   static const _prefKey = 'recordingCustodyWaitsV2';
@@ -42,6 +42,11 @@ class RecordingWaitDeferrals {
     return _storageKeys[key] = sha256.convert(utf8.encode(key)).toString();
   }
 
+  bool get hasActiveWaits {
+    _loadOwner();
+    return _waits.isNotEmpty && _now().millisecondsSinceEpoch < _maxDeadlineMs;
+  }
+
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();
@@ -58,7 +63,7 @@ class RecordingWaitDeferrals {
     final now = _now().millisecondsSinceEpoch;
     _waits.removeWhere((_, wait) => !_validDeadline(wait.deadlineMs, wait.baseSeconds, now));
     final seconds = recordingWaitSeconds ?? retryAfterSeconds;
-    final hintLimit = recordingWaitSeconds != null ? _maxServerWaitSeconds : _maxLocalWaitSeconds;
+    final hintLimit = recordingWaitSeconds != null ? maxServerWaitSeconds : _maxLocalWaitSeconds;
     final hint = (seconds == null || seconds <= 0) ? defaultWaitSeconds : min(seconds, hintLimit);
     final storageKeys = keys.map(_storageKey).toList();
     final previousBase = storageKeys.fold(0, (base, key) => max(base, _waits[key]?.baseSeconds ?? 0));
@@ -120,7 +125,7 @@ class RecordingWaitDeferrals {
         if (value is List && value.length == 2 && value[0] is int && value[1] is int) {
           final deadline = value[0] as int;
           final base = value[1] as int;
-          if (base > 0 && base <= _maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
+          if (base > 0 && base <= maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
             _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base);
             if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;
           }

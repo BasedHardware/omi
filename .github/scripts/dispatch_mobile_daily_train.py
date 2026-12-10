@@ -10,17 +10,115 @@ store candidate no longer matches.
 from __future__ import annotations
 
 import argparse
+import http.client
 import os
 import re
 import sys
+import time
+import urllib.error
+import urllib.request
 from typing import Any
 
-from dispatch_mobile_internal_builds import BUILDS_API, DispatchError, _api_post
+from dispatch_mobile_internal_builds import BUILDS_API, DispatchError, _api_get, _api_post
 
 WORKFLOW_ID = "mobile-daily-train"
 PIN_RE = re.compile(r"^\s*((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\s*/\s*([1-9][0-9]*)\s*$")
 PLATFORMS = ("ios", "android")
 SKIP_PIN = "skip"
+
+
+TRAIN_STEP = "Release the newest internal builds through the stores"
+TERMINAL_STATUSES = frozenset({"finished", "failed", "canceled", "timeout", "skipped"})
+POLL_SECONDS = 15
+MAX_LOG_BYTES = 4 * 1024 * 1024
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+LOG_CREDENTIAL_RE = re.compile(
+    r"((?i:\bauthorization\s*[:=]\s*(?:bearer\s+)?|\bbearer\s+|"
+    r"\b(?:[\w-]*(?:token|key|secret|password|signature|credential))\s*[:=]\s*)"
+    r"""|\b[A-Z][A-Z0-9_]+\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s&#]+)"""
+)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _script_log_url(build: dict[str, Any], build_url: str, step_name: str) -> str | None:
+    # Accept log metadata only for this build, on the authenticated API origin.
+    allowed = re.compile(re.escape(build_url) + r"/(?:step/[0-9a-f]{24}|logs/[0-9]+)")
+    actions = build.get("buildActions")
+    for action in reversed(actions if isinstance(actions, list) else []):
+        if not isinstance(action, dict):
+            continue
+        children = action.get("subactions")
+        steps = children if isinstance(children, list) else []
+        for step in [*reversed(steps), action]:
+            if not isinstance(step, dict) or step.get("name", action.get("name")) != step_name:
+                continue
+            url = step.get("logUrl")
+            if isinstance(url, str) and allowed.fullmatch(url):
+                return url
+    return None
+
+
+def _print_script_log(build: dict[str, Any], build_url: str, token: str, step_name: str) -> None:
+    url = _script_log_url(build, build_url, step_name)
+    if url is None:
+        print("Codemagic script log unavailable")
+        return
+    request = urllib.request.Request(url, headers={"x-auth-token": token})
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=15) as response:
+            raw = response.read(MAX_LOG_BYTES + 1)
+    except (OSError, http.client.HTTPException):
+        print("Codemagic script log unavailable")
+        return
+    if len(raw) > MAX_LOG_BYTES:
+        print("Codemagic script log exceeds the display limit")
+        return
+
+    lines = [ANSI_RE.sub("", line) for line in raw.decode("utf-8", errors="replace").splitlines()]
+    if any("PRIVATE KEY-----" in line for line in lines):
+        print("Codemagic script log withheld because it contains key material")
+        return
+    print("Codemagic script log (train summaries and last 25 lines)")
+    for index, line in enumerate(lines):
+        if index >= len(lines) - 25 or line.lstrip().startswith("TRAIN SUMMARY:"):
+            # GitHub Actions also recognizes legacy commands anywhere in a line.
+            cleaned = LOG_CREDENTIAL_RE.sub(r"\1<redacted>", line.replace(token, "<redacted>"))
+            print(f"| {cleaned.replace('##[', '## [')[:2000]}")
+
+
+def wait_for_build(build_id: str, token: str, *, step_name: str, timeout_minutes: int) -> int:
+    """Wait on the dispatched build and make its terminal status the job result."""
+    if not re.fullmatch(r"[0-9a-f]{24}", build_id):
+        raise DispatchError("Codemagic returned an invalid buildId")
+    build_url = f"{BUILDS_API}/{build_id}"
+    deadline = time.monotonic() + timeout_minutes * 60
+    last_status = "unavailable"
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            payload = _api_get(build_url, token, timeout=min(15, remaining))
+        except DispatchError as error:
+            cause = error.__cause__
+            if isinstance(cause, urllib.error.HTTPError) and cause.code not in {404, 429} and cause.code < 500:
+                raise
+            print("Codemagic build status temporarily unavailable; retrying", flush=True)
+        else:
+            build = payload.get("build", payload)
+            status = build.get("status") if isinstance(build, dict) else None
+            if isinstance(status, str):
+                last_status = status
+                if status in TERMINAL_STATUSES:
+                    print(f"Codemagic build {build_id} status={status}", flush=True)
+                    _print_script_log(build, build_url, token, step_name)
+                    return 0 if status == "finished" else 1
+        time.sleep(max(0, min(POLL_SECONDS, deadline - time.monotonic())))
+    raise DispatchError(
+        f"timed out after {timeout_minutes} minutes waiting for Codemagic build {build_id} "
+        f"(last status: {last_status})"
+    )
 
 
 def _validate_pin(name: str, value: str) -> str:
@@ -116,7 +214,7 @@ def dispatch(
     response = _api_post(BUILDS_API, token, payload)
     build_id = response.get("buildId")
     if not isinstance(build_id, str) or not build_id:
-        raise DispatchError(f"Codemagic did not return a buildId: {response}")
+        raise DispatchError("Codemagic did not return a buildId")
     return build_id
 
 
@@ -159,12 +257,12 @@ def main(argv: list[str] | None = None) -> int:
             capture_health_override=args.capture_health_override,
             ios_replacement_reason=args.ios_replacement_reason,
         )
+        print(f"mobile-daily-train mode={args.mode} dry_run={args.dry_run} build={build_id}")
+        print(f"https://codemagic.io/app/{args.app_id}/build/{build_id}", flush=True)
+        return wait_for_build(build_id, token, step_name=TRAIN_STEP, timeout_minutes=35)
     except DispatchError as error:
-        print(f"dispatch failed: {error}", file=sys.stderr)
+        print(f"mobile-daily-train failed: {error}", file=sys.stderr)
         return 1
-    print(f"mobile-daily-train mode={args.mode} dry_run={args.dry_run} build={build_id}")
-    print(f"https://codemagic.io/app/{args.app_id}/build/{build_id}")
-    return 0
 
 
 if __name__ == "__main__":

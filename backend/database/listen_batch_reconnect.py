@@ -4,6 +4,7 @@ The parent conversation is the transaction conflict boundary shared with normal
 finalization and deletion. No job, generation, transcript or billing is changed.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -137,8 +138,15 @@ def renew(uid, conversation_id, recording_session_id, token, *, now, firestore_c
         if not _open(row) or not config.write_owned(row, token) or session.get('listen_producer_token') != token:
             return False
         lease = now + timedelta(seconds=config.LEASE_SECONDS)
-        tx.update(row_ref, {f'{config.FIELD}.lease_expires_at': lease})
-        tx.update(session_ref, {'lease_expires_at': lease, 'updated_at': now})
+        lease_utc = config.utc(lease)
+        producer = row.get(config.FIELD)
+        row_lease = producer.get('lease_expires_at') if isinstance(producer, Mapping) else None
+        if config.utc(row_lease) != lease_utc:
+            tx.update(row_ref, {f'{config.FIELD}.lease_expires_at': lease})
+        if config.utc(session.get('lease_expires_at')) != lease_utc or config.utc(
+            session.get('updated_at')
+        ) != config.utc(now):
+            tx.update(session_ref, {'lease_expires_at': lease, 'updated_at': now})
         return True
 
     return run_transactional(client, commit)

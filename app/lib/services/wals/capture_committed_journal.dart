@@ -31,6 +31,8 @@ const _maxWalBytes = 32 * 1024 * 1024;
 final _rootPattern = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 final _digestPattern = RegExp(r'^[0-9a-f]{64}$');
 
+const _unknownDecision = (covered: false, audited: null);
+
 /// Durable, owner-scoped audio manifest evidence. Range-only receipts cannot
 /// advance custody. The legacy JSON journal is left intact for inventory.
 class CaptureCommittedJournal {
@@ -115,32 +117,103 @@ class CaptureCommittedJournal {
   /// [covered] is the compact interval check. [audited] walks local frame
   /// payloads against the manifest hashes. Null indicates unavailable evidence.
   Future<({bool covered, bool? audited})> evaluate(String owner, Wal wal, {bool shadow = false}) async {
-    const unknown = (covered: false, audited: null);
     final identity = _identity(owner, wal);
-    if (identity == null) return unknown;
+    if (identity == null) return _unknownDecision;
     try {
       return await _lock.withResource(() async {
         final ownerHash = _ownerHash(owner);
         final file = await _file(ownerHash);
-        if (_failedWrites.contains(file.path)) return unknown;
+        if (_failedWrites.contains(file.path)) return _unknownDecision;
         final proof = await _read(file, ownerHash);
         final stream = proof.streams[identity.key];
         if (stream == null || identity.start <= proof.floor(stream.bucket) || identity != _identity(owner, wal)) {
-          return unknown;
+          return _unknownDecision;
         }
-        final covered = stream.covers(identity.start, identity.start + identity.count, identity.session);
-        bool? audited;
-        try {
-          audited = await _audit(file.parent, wal, identity, stream, shadow: shadow);
-        } on FileSystemException {
-          // The compact predicate remains meaningful when local audio is unavailable.
-        }
-        if (identity != _identity(owner, wal)) return unknown;
-        return (covered: covered, audited: audited);
+        return _evaluateStream(owner, wal, identity, file.parent, stream, shadow: shadow);
       });
     } catch (_) {
-      return unknown;
+      return _unknownDecision;
     }
+  }
+
+  /// Batch-scoped variant of [evaluate]. Resolves the owner's journal and
+  /// checks on-disk integrity once under [_lock] for the entire pass, then
+  /// evaluates each candidate against that proof without per-WAL stat/read
+  /// syscalls.
+  ///
+  /// If [shouldContinue] returns false before or during the pass, evaluation
+  /// stops early and returns only the decisions computed so far.
+  Future<List<({bool covered, bool? audited})>> evaluateBatch(
+    String owner,
+    Iterable<Wal> wals, {
+    bool shadow = false,
+    bool Function()? shouldContinue,
+  }) async {
+    final list = wals is List<Wal> ? wals : wals.toList(growable: false);
+    if (list.isEmpty || (shouldContinue != null && !shouldContinue())) return const [];
+    final identities = List<_WalIdentity?>.generate(
+      list.length,
+      (i) => _identity(owner, list[i]),
+      growable: false,
+    );
+    if (identities.every((id) => id == null)) {
+      return List.filled(list.length, _unknownDecision, growable: false);
+    }
+    try {
+      return await _lock.withResource(() async {
+        if (shouldContinue != null && !shouldContinue()) return const [];
+        final ownerHash = _ownerHash(owner);
+        final file = await _file(ownerHash);
+        if (_failedWrites.contains(file.path)) {
+          return List.filled(list.length, _unknownDecision, growable: false);
+        }
+        final proof = await _read(file, ownerHash);
+        if (shouldContinue != null && !shouldContinue()) return const [];
+        if (proof.streams.isEmpty) {
+          return List.filled(list.length, _unknownDecision, growable: false);
+        }
+        final results = <({bool covered, bool? audited})>[];
+        for (var i = 0; i < list.length; i++) {
+          if (shouldContinue != null && !shouldContinue()) break;
+          final identity = identities[i];
+          if (identity == null) {
+            results.add(_unknownDecision);
+            continue;
+          }
+          final wal = list[i];
+          final stream = proof.streams[identity.key];
+          if (stream == null || identity.start <= proof.floor(stream.bucket) || identity != _identity(owner, wal)) {
+            results.add(_unknownDecision);
+            continue;
+          }
+          results.add(await _evaluateStream(owner, wal, identity, file.parent, stream, shadow: shadow));
+        }
+        return results;
+      });
+    } catch (_) {
+      return List.filled(list.length, _unknownDecision, growable: false);
+    }
+  }
+
+  Future<({bool covered, bool? audited})> _evaluateStream(
+    String owner,
+    Wal wal,
+    _WalIdentity identity,
+    Directory parent,
+    _ManifestIndex stream, {
+    required bool shadow,
+  }) async {
+    final covered = stream.covers(identity.start, identity.start + identity.count, identity.session);
+    bool? audited;
+    try {
+      audited = await _audit(parent, wal, identity, stream, shadow: shadow);
+    } on FileSystemException {
+      // The compact predicate remains meaningful when local audio is unavailable.
+    } catch (_) {
+      return _unknownDecision;
+    }
+    if (identity != _identity(owner, wal)) return _unknownDecision;
+    return (covered: covered, audited: audited);
   }
 
   Future<File> _file(String ownerHash) async => File('${(await _directory()).path}/capture_committed_$ownerHash.jsonl');

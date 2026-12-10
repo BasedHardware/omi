@@ -7,7 +7,7 @@
     "title": "Batch transcripts - one language delivered well below its own baseline",
     "condition": "C",
     "data": [
-            {
+      {
         "refId": "A",
         "queryType": "",
         "relativeTimeRange": {

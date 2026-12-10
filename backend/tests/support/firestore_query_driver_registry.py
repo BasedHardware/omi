@@ -173,17 +173,19 @@ BODY_DIGEST = {
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
+    'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '8d233527d2c4f8f67b22ec23ed1436b07240cec555c2b53b98714bab994f8caf',
+    'database.conversations_v3.commit_projection': 'ed90d930da0af91723c70f0e641568735e99c26a46ffda32f6915f8fb905131e',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    # Re-reviewed (SCA-6348): execution budget and reason filter reuse due_jobs; census in late_sweep_backlog.
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e9717726b19f23fbafa41d4a86b0e3248ac5978a142ce00030ef0aa9566b8b03',
+    # Re-reviewed (SCA-6348 ramp): the execution pass skips rows outside the reason restriction or the
+    # owner share within its one bounded due_jobs scan; census in late_sweep_backlog.
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '318fada57938c402ccc9e7e8b78c52f57150e6014404293fee244bd012381dd2',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
@@ -197,7 +199,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '014d04b13eb68e59af11c061be1f0b926b3509dfe1964d717cb9fc14677dc94e',
+    'database.conversation_batch_purge_jobs.run_job': '9dacbd7acb165dee4c34f88b06979add2ec784a458aa75a75a81b979e8b71f81',
     'database.batch_pipeline_store.promote_record_recoveries': 'ce853ebe262f00a49241f670f28e23dfa0951d37cda42e1da34a966899c1ecd1',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -217,7 +219,7 @@ BODY_DIGEST = {
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
     'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
-    'database.batch_pipeline_store.FirestoreStore.aged_ready': '62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
+    'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
     'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
@@ -248,7 +250,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
     'database.batch_pipeline_store.FirestoreTransaction.first_pending': '48a4a9544add4433487df790e5884203eec835b9f8b16ed977c4743b88b596ea',
-    'database.batch_pipeline_store.FirestoreTransaction.pending_page': 'b7bcced82f592d8f14f8cdae8f7bde59e27b63c90e165ec175b762e30876cb5c',
+    'database.batch_pipeline_store.FirestoreTransaction.pending_page': '3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending': '3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending': 'bd2a5ddf5a4c4b1d0bbc6145621622530adb9b1a158c13f8f1691fa2786725ec',
     'database.batch_pipeline_store.FirestoreTransaction.first_ready_pending': '9999bc14a1c88206f5d98e34284f7895c179c73ab563bf813b179faa417076ba',
@@ -271,12 +273,10 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
+    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
-    # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.
-    'database.sync_backfill_sequencer._pending_for_uid': 'fc7bb91a5b03e84f63950c00ca896eaadcd97f055c571fac6a761e4d6bb4fa1d',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
     'database.workstreams.FirestoreWorkstreams.import_links_documents': 'b8617ff18f7f89e8f9d0419e7fb30d4e3f6a3df98f49ba7aa138d318807482ea',
     # Re-reviewed: public size guard rename and correction-parent rejection add
@@ -457,6 +457,16 @@ _add(
             'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs'],
             'post_window': [False, True],
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.go_conversation_purge.reconcile',
+        neutrals={'limit': _LIMIT},
+        patchers=(
+            _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
+            lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
+        ),
     )
 )
 # Post-window artifact sweep intent has the same bounded due-at query.
@@ -649,6 +659,14 @@ _add(
 
 _add(
     DriverEntry(
+        'database.user_data_deletion._purge_outbox_matches',
+        base={'collection': ref_collection('sync_reprocess_outbox'), 'value': UID},
+        domains={'field': ['uid', 'receipt_owner_key']},
+    )
+)
+
+_add(
+    DriverEntry(
         'database.user_data_deletion.purge_keyed_notes_attempts',
         base={'uid': UID},
     )
@@ -659,9 +677,10 @@ _add(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
             'database.user_data_deletion.purge_finalization_jobs',
+            'database.user_data_deletion._purge_outbox_matches',
             'database.user_data_deletion.purge_keyed_notes_attempts',
         ),
-        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
+        reason='delegates the finalization jobs, enrichment outbox, and keyed notes queries to the account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -2363,7 +2382,15 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
+        'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
+        base={'uid': UID, 'ingested_since': T0, 'query_started': T1},
+        domains={'after': [None, (T0, 'doc-1')]},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET, 'pin': (None, 'watermark state; no filter effect')},
     )
 )
 _add(DriverEntry('database.mcp_oauth.list_user_grants', base={'uid': UID}))
@@ -2833,9 +2860,16 @@ _add(
         domains={'user_document_loaded': [False, True], 'legacy_token': [None, 'legacy-1']},
     )
 )
-_add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
+_add(DriverEntry('database.notifications.get_newest_conversation', base={'uid': UID}))
 _add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
-_add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
+_add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
+_add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
+_add(
+    DriverEntry(
+        'database.summary_ready_push.get_recent_signups',
+        base={'since': datetime(2026, 11, 10, tzinfo=timezone.utc), 'limit': 20000},
+    )
+)
 _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',
@@ -3047,197 +3081,28 @@ _add(
     )
 )
 
-_add(
-    CoveredByEntry(
-        'database.sync_backfill_sequencer._first_pending',
-        covered_by=(
-            'database.sync_backfill_sequencer.claim_next',
-            'database.sync_backfill_sequencer.has_pending',
-            'database.sync_backfill_sequencer.pending_head',
-        ),
-        reason='configured pending probe observed inside the listed claim, inspection and presence consumers',
+
+def _seed_go_status(client, combo, trial):
+    # A cancelled receipt exits after the bounded lookup and needs no privacy reads.
+    client.queue_results(
+        [
+            client.snapshot(f'users/{UID}/sync_content_ledger/receipt', {'engine': 'go', 'status': 'owner_cancelled'}),
+        ]
     )
-)
-_add(
-    CoveredByEntry(
-        'database.sync_backfill_sequencer._pending_for_uid',
-        covered_by=(
-            'database.sync_backfill_sequencer.claim_next',
-            'database.sync_backfill_sequencer.waiting_sample',
-        ),
-        reason='returns a base query object; the terminal streams execute inside '
-        'claim_next/waiting_sample, so it never appears as a caller',
-        expect_observed=False,
-        body_digest=BODY_DIGEST['database.sync_backfill_sequencer._pending_for_uid'],
-    )
-)
-
-
-def _seed_sync_retirement(client, combo, trial):
-    client.documents['sync_backfill_pending/shape-job'] = {'uid': UID, 'job_id': 'shape-job', 'payload': {}}
-    if combo['epoch'] is not None:
-        client.documents[f'sync_backfill_sequencer/{UID}'] = {
-            'active_job_id': 'shape-job',
-            'active_epoch': 1,
-            'active_state': 'dispatching',
-            'active_payload': {},
-        }
-
-
-_SYNC_PROD = (
-    _stub('database.sync_backfill_sequencer.production_stage', True),
-    _stub('database.sync_redrive.enabled', False),
-)
-
-
-def _sync_order_trial(client, combo, trial):
-    client.backfill_newest_first = bool(trial % 2)
-
-
-def _sync_order_patch(client):
-    return unittest.mock.patch(
-        'database.sync_backfill_sequencer.newest_first', side_effect=lambda uid: client.backfill_newest_first
-    )
-
-
-def _seed_sync_preparation(client, combo, trial):
-    _sync_order_trial(client, combo, trial)
-    client.documents[f'sync_backfill_sequencer/{UID}'] = {
-        'active_job_id': 'shape-job',
-        'active_epoch': 1,
-        'active_state': 'running',
-    }
 
 
 _add(
     DriverEntry(
-        'database.sync_backfill_sequencer.preparation_candidates',
-        base={'uid': UID, 'job_id': 'shape-job', 'epoch': 1},
-        trials=2,
-        setup=_seed_sync_preparation,
+        'utils.sync.go_batch_status._go_status_ledger_row',
+        base={'uid': UID, 'job_id': 'bp_go_shape'},
+        setup=_seed_go_status,
         patchers=(
-            *_SYNC_PROD,
-            _sync_order_patch,
-            _stub('database.sync_backfill_sequencer.preparation_width', 4),
-            _stub('database.sync_backfill_sequencer.backlog_threshold', 8),
+            _stub('utils.sync.stage.current_stage', 'prod'),
+            lambda client: unittest.mock.patch('database._client.get_data_plane_firestore_client', return_value=client),
         ),
     )
 )
 
-
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.claim_next',
-        base={'uid': UID},
-        domains={'now': [None, T0], 'expected_job_id': [None, 'expected-job']},
-        trials=2,
-        setup=_sync_order_trial,
-        patchers=(*_SYNC_PROD, _sync_order_patch),
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.due_owners',
-        domains={'now': [None, T0]},
-        neutrals={'limit': _LIMIT},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.worker_candidates',
-        domains={'after_uid': [None, UID]},
-        neutrals={'limit': _LIMIT},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.due_pending',
-        domains={'now': [None, T0]},
-        neutrals={'limit': _LIMIT},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.repair_owner',
-        base={'uid': UID},
-        domains={'now': [None, T0], 'dry_run': [False, True]},
-        neutrals={'repair_window': (1800, 'staggering controls scheduling, not query filters')},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    CoveredByEntry(
-        'database.sync_backfill_sequencer._has_pending',
-        covered_by=(
-            'database.sync_backfill_sequencer.repair_owner',
-            'database.sync_backfill_sequencer.finish_job',
-            'database.sync_backfill_sequencer.retire_expired',
-            'database.sync_backfill_sequencer.defer_owner',
-        ),
-        reason='bounded presence/successor probes run within the fenced owning transactions',
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.finish_job',
-        base={'uid': UID, 'job_id': 'shape-job', 'epoch': 1, 'outcome': 'completed'},
-        domains={'now': [None, T0]},
-        neutrals={'worker_token': (None, 'execution fencing does not change the pending-presence query')},
-        setup=_seed(f'sync_backfill_sequencer/{UID}', {'active_job_id': 'shape-job', 'active_epoch': 1}),
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.finish_expired_job',
-        base={'uid': UID, 'job_id': 'shape-job', 'epoch': 1, 'outcome': 'budget_chain_exhausted'},
-        domains={'now': [None, T0]},
-        setup=_seed(
-            f'sync_backfill_sequencer/{UID}',
-            {'active_job_id': 'shape-job', 'active_epoch': 1, 'lease_expires_at': T0},
-        ),
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.retire_expired',
-        base={'uid': UID, 'job_id': 'shape-job'},
-        domains={'now': [None, T0], 'epoch': [None, 1], 'allow_active_owner': [False, True]},
-        setup=_seed_sync_retirement,
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.defer_owner',
-        base={'uid': UID, 'seconds': 120},
-        domains={'now': [None, T0]},
-        setup=_seed(f'sync_backfill_sequencer/{UID}', {'epoch': 1}),
-        patchers=_SYNC_PROD,
-    )
-)
-for _sync_probe in ('pending_head', 'has_pending'):
-    _add(
-        DriverEntry(
-            f'database.sync_backfill_sequencer.{_sync_probe}',
-            base={'uid': UID},
-            trials=2,
-            setup=_sync_order_trial,
-            patchers=(*_SYNC_PROD, _sync_order_patch),
-        )
-    )
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.waiting_sample',
-        base={'uid': UID},
-        domains={'now': [None, T0]},
-        patchers=_SYNC_PROD,
-    )
-)
 
 _add(
     CoveredByEntry(
@@ -3885,7 +3750,11 @@ for entry in (
         'SCA-6675 short neighbours come from the loaded derived rows. The final transaction checks their existing '
         'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes. '
         'Re-reviewed 2026-12-05 (SCA-6950): after a committed failure transition the automatic summary retry arm '
-        'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query.',
+        'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query. '
+        'Re-reviewed 2026-12-09 (#27655): a source claim update is size-guarded against the source snapshot the '
+        'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
+        'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
+        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4393,6 +4262,7 @@ _add(
             'discard': (None, 'privacy callback runs per row after the query'),
             'client': (None, 'defaults to the shared Firestore client'),
             'wake': (None, 'task creator runs per row after the query'),
+            'settle_parked': (None, 'settlement callback runs per row after the query'),
         },
         patchers=(
             _stub('utils.enrichment.outbox._mutate', None),
@@ -4760,6 +4630,12 @@ for _key, _reason in (
         'Support operator CLI `hold status/release` only: one account\'s deleted_conversations tombstones, '
         'paged by document id (built-in __name__ order, start_after, limit) up to a fixed cap; held_deferred '
         'filtered in Python.',
+    ),
+    (
+        'utils.support.held_uploads._held_ledger_rows',
+        'Internal support API `held-uploads` only (audited, ticket-scoped, approver-gated): one account\'s '
+        'sync_content_ledger rows with a single equality filter on status (automatic single-field index, no '
+        'order_by, no composite index), field-masked, explicit limit; legacy protocol filtered in Python.',
     ),
     (
         'utils.support.retention._select_conversations',

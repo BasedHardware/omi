@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "name": "c-b03-missing-swapped-siblings",
+  "tier": "C",
+  "rules": [
+    "B03"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b03-missing-swapped-siblings-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 105,
+      "seed": 0,
+      "sha256": "1bb47081d027873a8680fd3a49d1aa8251d802b40e1617465cf3e5bf489c2b81"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b03-missing-swapped-siblings-c-u1",
+      "device": "d1"
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "pause",
+      "who": "intake_a",
+      "at": "before_admission_commit"
+    },
+    {
+      "do": "upload",
+      "upload": "u1",
+      "who": "intake_a"
+    },
+    {
+      "do": "object",
+      "upload": "u1",
+      "op": "remove_last_sibling"
+    },
+    {
+      "do": "upload",
+      "upload": "u1",
+      "who": "intake_b",
+      "sibling_order": "reverse"
+    },
+    {
+      "do": "resume",
+      "who": "intake_a"
+    },
+    {
+      "do": "checkpoint"
+    },
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "crash_hooks",
+    "object_mutation",
+    "wire_overrides"
+  ]
+}

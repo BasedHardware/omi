@@ -10,8 +10,7 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: main
-  push:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: main
   schedule:
     - cron: '53 4 * * *'
@@ -24,15 +23,9 @@ permissions:
   issues: read
 
 concurrency:
-  # PRs cancel their own older runs. Main pushes share one ref-keyed group
-  # with cancel-in-progress false: the running gauntlet finishes and only the
-  # newest pending main SHA runs next, so a burst of merges no longer queues
-  # a full superseded suite for every intermediate SHA. The daily cron,
-  # manual dispatches and merge-queue attempts keep per-run groups: sharing
-  # the push group would let a cron evict the newest pending push run (or a
-  # push evict the day's gauntlet), and a cancelled push check fails
-  # scripts/pre_push_ci_verified.py for that SHA.
-  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # PRs cancel their own older runs. Scheduled, manual, merge-queue and
+  # nightly runs keep per-run groups.
+  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -92,6 +85,18 @@ jobs:
           backend_hermetic: 'true'
           nightly_main_sha: ${{ inputs.nightly_main_sha }}
 
+      # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
+      # stops here, before the hermetic and gauntlet runners start; the merge
+      # gate fails closed on a failed scope. The helper widens this sparse tree
+      # to the diff plus the fast checks' inputs only (blobless: those blobs
+      # alone). Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          DIFF_BASE: ${{ steps.scope.outputs.diff_base }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
+
   hermetic-e2e:
     name: Hermetic Backend E2E
     runs-on: ubuntu-latest
@@ -99,7 +104,10 @@ jobs:
     # so a slow-but-recovering checkout no longer eats the test budget.
     timeout-minutes: 20
     needs: scope
-    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'))
+      }}
 
     steps: &merge_group_hermetic_e2e_steps
       - name: Checkout code
@@ -172,7 +180,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'))
+      }}
 
     steps: &merge_group_listen_pusher_stack_gauntlet_steps
       - name: Checkout code
@@ -256,17 +267,40 @@ jobs:
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
         #
-        # apt against the default Azure-mirror apt source on hosted runners
-        # can silently stall (connects but never completes the transfer)
-        # instead of failing, which previously let this step hang until the
-        # job's 20-minute timeout killed it with an opaque "operation was
-        # canceled". Bound each apt network attempt and retry a few times so
-        # a stalled mirror fails over quickly, and cap the step itself as a
-        # backstop.
+        # Do not install through the runner's own apt sources. Hosted
+        # ubuntu-26.04 runners have come up with an empty
+        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
+        # which left apt reading only packages.microsoft.com and failed every
+        # distro install with "Package 'redis-server' has no installation
+        # candidate". Their regional EC2 mirror has also stalled mid-transfer
+        # (backend-emulator-proofs.yml, run 44575827290). A generated source
+        # list over the signed Ubuntu HTTPS archives avoids both and leaves
+        # the runner's own sources untouched. Bound every network call and cap
+        # the step itself as a backstop.
         timeout-minutes: 5
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          . /etc/os-release
+          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
+          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          APT::Install-Recommends "false";
+          EOF
+          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          redis-server --version
 
       - name: Run listen to pusher stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
@@ -287,7 +321,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'))
+      }}
 
     steps: &merge_group_sync_cloud_tasks_stack_gauntlet_steps
       - name: Checkout code
@@ -371,17 +408,40 @@ jobs:
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
         #
-        # apt against the default Azure-mirror apt source on hosted runners
-        # can silently stall (connects but never completes the transfer)
-        # instead of failing, which previously let this step hang until the
-        # job's 20-minute timeout killed it with an opaque "operation was
-        # canceled". Bound each apt network attempt and retry a few times so
-        # a stalled mirror fails over quickly, and cap the step itself as a
-        # backstop.
+        # Do not install through the runner's own apt sources. Hosted
+        # ubuntu-26.04 runners have come up with an empty
+        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
+        # which left apt reading only packages.microsoft.com and failed every
+        # distro install with "Package 'redis-server' has no installation
+        # candidate". Their regional EC2 mirror has also stalled mid-transfer
+        # (backend-emulator-proofs.yml, run 44575827290). A generated source
+        # list over the signed Ubuntu HTTPS archives avoids both and leaves
+        # the runner's own sources untouched. Bound every network call and cap
+        # the step itself as a backstop.
         timeout-minutes: 5
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          . /etc/os-release
+          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
+          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          APT::Install-Recommends "false";
+          EOF
+          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          redis-server --version
 
       - name: Run Sync Cloud Tasks stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
@@ -391,8 +451,10 @@ jobs:
   # capture -> Finish -> Home scenarios on a local Firestore emulator and Redis, STT from committed
   # cassettes (--stt replay), LLM answers from the lab's fake gateway; no secrets, no network peers
   # beyond loopback.
-  # Runs on every pull request and merge-queue run and always reports, failing closed:
-  # - on PRs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
+  # This remains available on merge-queue, nightly, scheduled and manual runs, but skips pull requests and
+  # main pushes: it is advisory and is not part of the merge gate, branch protection or any ruleset. When it
+  # runs, it always reports, failing closed:
+  # - when it runs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
   #   (no change under backend/, package.json, package-lock.json or this workflow); the summary and a
   #   notice say so ("not run", never "passed"). A failed, cancelled or skipped scope job, or an empty
   #   or unexpected output, runs the full suite and warns. Merge groups resolve the same scope locally
@@ -407,7 +469,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' }}
     # The lab starts its own Firestore emulator (multi-project, one project per run) and uses this Redis
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
     services:
@@ -598,7 +660,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'push' || github.event_name == 'schedule')
+    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'schedule')
 
     steps:
       - name: Checkout code
@@ -654,17 +716,40 @@ jobs:
         # ephemeral port (see backend/testing/*/run.py), so this needs the
         # actual package installed, not a `services:` container.
         #
-        # apt against the default Azure-mirror apt source on hosted runners
-        # can silently stall (connects but never completes the transfer)
-        # instead of failing, which previously let this step hang until the
-        # job's 20-minute timeout killed it with an opaque "operation was
-        # canceled". Bound each apt network attempt and retry a few times so
-        # a stalled mirror fails over quickly, and cap the step itself as a
-        # backstop.
+        # Do not install through the runner's own apt sources. Hosted
+        # ubuntu-26.04 runners have come up with an empty
+        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
+        # which left apt reading only packages.microsoft.com and failed every
+        # distro install with "Package 'redis-server' has no installation
+        # candidate". Their regional EC2 mirror has also stalled mid-transfer
+        # (backend-emulator-proofs.yml, run 44575827290). A generated source
+        # list over the signed Ubuntu HTTPS archives avoids both and leaves
+        # the runner's own sources untouched. Bound every network call and cap
+        # the step itself as a backstop.
         timeout-minutes: 5
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          . /etc/os-release
+          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
+          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          APT::Install-Recommends "false";
+          EOF
+          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          redis-server --version
 
       - name: Run Phase 0A replay harness feasibility experiment
         env:
@@ -713,20 +798,60 @@ jobs:
       selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && steps.merge_group_scope.outputs.run_sync == 'false' && 'false' || 'true' }}
     steps: *merge_group_sync_cloud_tasks_stack_gauntlet_steps
 
+
+  cancel-failed-hermetic-e2e-merge-group:
+    name: "Cancel merge-group run (Hermetic Backend E2E failure)"
+    runs-on: ubuntu-latest
+    needs: hermetic-e2e-merge-group
+    if: ${{ github.event_name == 'merge_group' && failure() }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  cancel-failed-listen-pusher-stack-gauntlet-merge-group:
+    name: "Cancel merge-group run (Listen Pusher Stack Gauntlet failure)"
+    runs-on: ubuntu-latest
+    needs: listen-pusher-stack-gauntlet-merge-group
+    if: ${{ github.event_name == 'merge_group' && failure() }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group:
+    name: "Cancel merge-group run (Sync Cloud Tasks Stack Gauntlet failure)"
+    runs-on: ubuntu-latest
+    needs: sync-cloud-tasks-stack-gauntlet-merge-group
+    if: ${{ github.event_name == 'merge_group' && failure() }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   merge-gate:
     name: Backend Hermetic Merge Gate
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    # `!cancelled()` rather than `always()`: with cancel-in-progress above, a
-    # superseding push cancels this run mid-flight, and under `always()` the
-    # gate still executed against `cancelled` upstream results and reported a
-    # hard red with no code cause (3 of the last 4 re-run-to-green cycles on
-    # this workflow were exactly that). A cancelled run's verdict belongs to
-    # the superseding run, so the gate must go neutral, not red.
-    if: ${{ !cancelled() }}
+    # Still reject failed/cancelled merge-group work after the run is cancelled.
+    # Draft PRs defer this gate; superseded PR runs leave it neutral.
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, hermetic-e2e-merge-group, listen-pusher-stack-gauntlet-merge-group, sync-cloud-tasks-stack-gauntlet-merge-group]
     steps:
       - name: Fail closed on selected hermetic checks
+        if: ${{ always() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           SCOPE_RESULT: ${{ needs.scope.result }}
@@ -831,7 +956,7 @@ jobs:
   post-merge-failure-issues:
     name: Post-merge hermetic failure issues
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, replay-harness-phase0a-gauntlet]
-    if: ${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+    if: ${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

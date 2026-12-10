@@ -679,11 +679,19 @@ class TranscriptProcessor:
                         conversation.id,
                         {'source': conversation.source},
                     )
-        # refactor: superseded by the segment transaction when LIFECYCLE_V2_MODE=serve
         if update_finished_at and not (segments and serving_for('LIFECYCLE_V2_MODE', self.host.request.uid)):
-            await self.host.persistence.call(
-                conversations_db.update_conversation_finished_at, self.host.request.uid, conversation.id, finished_at
-            )
+            if segments:
+                # The segment transaction already wrote the clocks and invalidated people stats.
+                await self.host.persistence.call(
+                    conversations_db.sync_conversation_search_index_public, self.host.request.uid, conversation.id
+                )
+            else:
+                await self.host.persistence.call(
+                    conversations_db.update_conversation_finished_at,
+                    self.host.request.uid,
+                    conversation.id,
+                    finished_at,
+                )
         return conversation, updated, removed
 
     async def flush_speaker_assignments(self, conversation_id: Optional[str], *, _retry: int = 0) -> None:

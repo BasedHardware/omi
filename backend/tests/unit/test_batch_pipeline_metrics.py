@@ -648,19 +648,23 @@ def test_elected_queue_sampler_follower_reads_nothing_and_hands_over(monkeypatch
     labels = {'priority': 'deep', 'worker_release': 'unscoped', 'namespace': 'unscoped'}
     samplers[0].refresh(store, clock[0])
     samplers[1].refresh(store, clock[0])
-    assert store.oldest.call_count == 6
-    assert store.oldest_retry.call_count == 3
+    assert store.oldest.call_count == 2 * len(Priority)
+    assert store.oldest_retry.call_count == len(Priority)
     assert store.ready_for_capacity.call_count == 3
     assert _deep_oldest_age(registries[0]) == 0
     assert _deep_oldest_age(registries[1]) is None
     assert registries[1].get_sample_value('omi_batch_pipeline_admissible_ready_units', labels) is None
+    backlog_labels = {**labels, 'priority': 'backlog'}
+    for family in ('oldest_age_seconds', 'ready_age_seconds', 'retry_age_seconds'):
+        assert registries[0].get_sample_value(f'omi_batch_pipeline_{family}', backlog_labels) == 0
+    assert registries[0].get_sample_value('omi_batch_pipeline_admissible_ready_units', backlog_labels) is None
     # Lease expires before the next default serving sample (40s). A follower
     # can take over in that interval; the former leader drops only its gauges.
     clock[0] += 40
     samplers[1].refresh(store, clock[0])
     samplers[0].refresh(store, clock[0])
-    assert store.oldest.call_count == 12
-    assert store.oldest_retry.call_count == 6
+    assert store.oldest.call_count == 4 * len(Priority)
+    assert store.oldest_retry.call_count == 2 * len(Priority)
     assert store.ready_for_capacity.call_count == 6
     assert _deep_oldest_age(registries[0]) is None
     assert _deep_oldest_age(registries[1]) == 0
@@ -739,8 +743,11 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
             sampler.refresh(store, now)
             assert registries[index].get_sample_value('omi_batch_pipeline_sampler_observed_at_seconds', scope) == now
     assert_holder(0, 100)
-    assert store.oldest.call_count == 6
-    assert store.oldest_retry.call_count == store.ready_for_capacity.call_count == 3
+    assert store.oldest.call_count == 2 * len(Priority)
+    assert store.oldest_retry.call_count == len(Priority)
+    assert {call.args[0] for call in store.oldest_retry.call_args_list} == {int(priority) for priority in Priority}
+    assert store.ready_for_capacity.call_count == 3
+    assert all(call.args[0] != int(Priority.BACKLOG) for call in store.ready_for_capacity.call_args_list)
     lifecycle_metrics_queries.provider_stage.assert_called_once()
     module.sample_live_ready.assert_called_once()
     assert all(sampler.refresh_timeliness.call_count == 3 for sampler in samplers)
@@ -750,8 +757,9 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
     assert_holder(None, None)
     samplers[1].refresh(store, clock[0])
     assert_holder(1, 160)
-    assert store.oldest.call_count == 12
-    assert store.oldest_retry.call_count == store.ready_for_capacity.call_count == 6
+    assert store.oldest.call_count == 4 * len(Priority)
+    assert store.oldest_retry.call_count == 2 * len(Priority)
+    assert store.ready_for_capacity.call_count == 6
     assert lifecycle_metrics_queries.provider_stage.call_count == 2
     assert lifecycle_metrics_queries.nojob.call_count == lifecycle_metrics_queries.record_pending.call_count == 2
     assert module.sample_live_ready.call_count == 2
@@ -764,7 +772,7 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
         assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units_uncapped', ready_labels) == 7
         assert registry.get_sample_value('omi_record_seal_nojob_observed_at_seconds') == 230
         assert registry.get_sample_value('omi_batch_record_pending_observed_at_seconds') == 230
-    assert store.oldest.call_count == 24
+    assert store.oldest.call_count == 8 * len(Priority)
     assert module.sample_live_ready.call_count == 4
 
     clock[0] = 245.0
@@ -772,7 +780,7 @@ def test_worker_sampler_elects_queue_and_lifecycle_but_keeps_each_pod_heartbeat(
     for sampler in samplers:
         sampler.refresh(store, clock[0])
     assert_holder(0, 230)
-    assert store.oldest.call_count == 24
+    assert store.oldest.call_count == 8 * len(Priority)
 
 
 def test_lever_zero_restores_queries_on_every_instance_and_old_freshness(monkeypatch):
@@ -793,7 +801,7 @@ def test_lever_zero_restores_queries_on_every_instance_and_old_freshness(monkeyp
         sampler.refresh(store, 115)
         clock[0] += 61
         assert _deep_oldest_age(registry) == 0  # old adapter freshness contract
-    assert store.oldest.call_count == 24
+    assert store.oldest.call_count == 8 * len(Priority)
     leader.acquire.assert_not_called()
 
 
@@ -852,8 +860,8 @@ def test_gpu_fallback_bounds_only_queue_queries_and_failed_samples_expire(monkey
     for instant in (100, 115, 130, 145, 160):
         clock[0] = instant
         sampler.refresh(store, instant)
-    assert store.oldest.call_count == 12
-    assert store.oldest_retry.call_count == 6
+    assert store.oldest.call_count == 4 * len(Priority)
+    assert store.oldest_retry.call_count == 2 * len(Priority)
     assert store.ready_for_capacity.call_count == 6
     assert sampler.refresh_timeliness.call_count == 5
     assert sampler.refresh_projection.call_count == 5

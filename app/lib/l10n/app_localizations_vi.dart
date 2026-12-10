@@ -8403,6 +8403,14 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Bản dùng thử miễn phí của bạn kéo dài đến $date. Bạn không phải trả gì trước ngày đó.';
+  }
+
+  @override
+  String get keepMyTrial => 'Giữ bản dùng thử';
+
+  @override
   String get ifYouCancel => 'Nếu bạn hủy:';
 
   @override
@@ -9062,6 +9070,17 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Đang chờ đồng bộ';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Tự động tải lên đang tắt';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Tự động tải lên đang tắt vì bạn đang dùng nhà cung cấp phiên âm riêng. “Đồng bộ” gửi các bản ghi này đến Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Tự động tải lên đang tắt vì “Tự động đồng bộ” đang tắt. “Đồng bộ” gửi các bản ghi này đến Omi.';
 
   @override
   String get syncStatusRetrying => 'Không xử lý được — đang thử lại';
@@ -14599,6 +14618,16 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Theo năm: $monthly/tháng năm đầu';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Thanh toán theo năm: năm đầu $price, sau đó $yearly mỗi năm';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Cùng gói, thanh toán mỗi năm một lần';
 
   @override
@@ -14610,10 +14639,23 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Năm đầu';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/tháng, $price mỗi năm';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Thanh toán hôm nay';
 
   @override
   String get yearlySwitchRenews => 'Gia hạn';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date với giá $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Đã gồm khoản tín dụng cho phần còn lại của tháng này.';
@@ -15192,6 +15234,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String paymentDeclinedMonthlyMessage(String plan, String price) {
     return 'Cập nhật thẻ, hoặc dùng lại $plan với $price mỗi tháng';
   }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
 
   @override
   String paymentDeclinedMessage(Object plan) {
@@ -15815,6 +15860,15 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingConnected => 'Đã kết nối';
 
   @override
+  String get pairingClosedCheckLight => 'Không có đèn? Nhấn nút một lần để bật.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Vẫn không có đèn? Sạc trong vài phút.';
+
+  @override
+  String get pairingClosedCheckNear => 'Đặt thiết bị cạnh điện thoại, rồi thử lại.';
+
+  @override
   String get pairingPickerClosed => 'Đã đóng cửa sổ ghép nối.';
 
   @override
@@ -15997,7 +16051,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại';
+  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';
@@ -16400,6 +16454,18 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Đang chờ xử lý';
+
+  @override
+  String get heldAudioWaitingStatus => 'Đang chờ xử lý';
+
+  @override
+  String get heldAudioKeptNotice => 'Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nâng cấp để xử lý ngay';
+
+  @override
   String get cloudHeldAudioBody => 'Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.';
 
   @override
@@ -16422,16 +16488,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Đang chờ gia hạn số phút';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Được xử lý miễn phí sau $date';
   }
 
   @override
@@ -16682,6 +16740,267 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceLinkNotNearbyHint => 'Đưa thiết bị lại gần hoặc kiểm tra xem đã sạc chưa';
 
   @override
+  String get yourDaysTitle => 'Các ngày của bạn';
+
+  @override
+  String get yourDaysPreviousWeek => 'Tuần trước';
+
+  @override
+  String get yourDaysNextWeek => 'Tuần sau';
+
+  @override
+  String get yourDaysPreviousMonth => 'Tháng trước';
+
+  @override
+  String get yourDaysNextMonth => 'Tháng sau';
+
+  @override
+  String get yourDaysLoadFailed => 'Không thể tải các ngày của bạn';
+
+  @override
+  String get yourDaysCountsPartial => 'Một số cuộc trò chuyện có thể bị thiếu trong các số liệu này';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Hỏi về tuần này';
+
+  @override
+  String get yourDaysTodaySoFar => 'Hôm nay từ đầu đến giờ';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'tóm tắt tối nay lúc $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Chưa có tóm tắt';
+
+  @override
+  String get yourDaysWriteRecap => 'Viết tóm tắt';
+
+  @override
+  String get yourDaysWriting => 'Đang viết…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Không có bản ghi âm nào';
+
+  @override
+  String get yourDaysLight => 'Ít';
+
+  @override
+  String get yourDaysBusy => 'Nhiều';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ngày',
+      one: '1 ngày',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Tóm tắt những ngày này';
+
+  @override
+  String get yourDaysAsk => 'Hỏi về chúng';
+
+  @override
+  String get yourDaysSeeConversations => 'Xem các cuộc trò chuyện';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Tóm tắt các ngày của tôi ($range): điều gì đã xảy ra, tôi đã quyết định gì và điều gì còn bỏ ngỏ.';
+  }
+
+  @override
+  String get activityLogTitle => 'Nhật ký hoạt động';
+
+  @override
+  String get activityLogChangesTitle => 'Các thay đổi Omi đã thực hiện';
+
+  @override
+  String get activityLogHistoryTitle => 'Lịch sử xử lý';
+
+  @override
+  String get activityLogHistoryEmpty => 'Không có gì để hiển thị';
+
+  @override
+  String get activityLogAllChanges => 'Tất cả thay đổi';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã dọn dẹp $count người',
+      one: 'Đã dọn dẹp 1 người',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã cập nhật $count kỷ niệm',
+      one: 'Đã cập nhật 1 kỷ niệm',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã cập nhật $count nhiệm vụ',
+      one: 'Đã cập nhật 1 nhiệm vụ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã sửa $count lỗi chính tả',
+      one: 'Đã sửa 1 lỗi chính tả',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã cập nhật $count cuộc trò chuyện',
+      one: 'Đã cập nhật 1 cuộc trò chuyện',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Đã thực hiện $count thay đổi',
+      one: 'Đã thực hiện 1 thay đổi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Bản ghi âm · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream đã dọn dẹp $count người',
+      one: 'Dream đã dọn dẹp 1 người',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream đã thực hiện $count thay đổi',
+      one: 'Dream đã thực hiện 1 thay đổi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm chỉ còn trên điện thoại này',
+      one: '1 bản ghi âm chỉ còn trên điện thoại này',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return 'Gửi trước $date';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Chạm để thử lại';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Đã tạm dừng ghi âm';
+
+  @override
+  String get phoneOnlySheetTitle => 'Chỉ có trên điện thoại này';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi có thể phiên âm âm thanh cũ đến 60 ngày.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Còn $count ngày',
+      one: 'Còn 1 ngày',
+      zero: 'Ngày cuối',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Phiên âm tất cả';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'Phiên âm cả hai';
+
+  @override
+  String get phoneOnlyRemindLater => 'Nhắc tôi sau 3 ngày';
+
+  @override
+  String get phoneOnlySaveAudio => 'Lưu âm thanh';
+
+  @override
+  String get phoneOnlySaveAll => 'Lưu tất cả';
+
+  @override
+  String get phoneOnlySaveFailed => 'Không thể lưu âm thanh.';
+
+  @override
+  String get phoneOnlyTooOld => 'Quá cũ để phiên âm';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Tóm tắt tuần này';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Tóm tắt những ngày này';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count nữa',
+      one: '+1 nữa',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
 
   @override
@@ -16827,4 +17146,41 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Bạn nói cây húng quế đang héo. Đặt lời nhắc tưới cây nhé?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Cứ nói chuyện như bình thường. Bản tóm tắt sẽ hiện vài phút sau khi bạn nói xong.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ngày đầu tiên của bạn với Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Mẫu';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Phòng khám nha khoa cần dời lịch cạo vôi răng thứ Năm của bạn. Họ đề xuất thứ Sáu lúc 10 giờ và sẽ giữ chỗ nếu bạn gọi lại trước thứ Tư.';
+
+  @override
+  String get homeSampleConversationTask => 'Gọi phòng khám nha khoa trước thứ Tư để xác nhận thứ Sáu lúc 10 giờ';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Xin chào, đây là phòng khám nha khoa. Chúng tôi cần dời lịch cạo vôi răng thứ Năm của bạn.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Thứ Sáu có thể được. Để tôi xem rồi gọi lại.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }

@@ -1,0 +1,7 @@
+{
+  "path": "scripts/dev-harness/tests/spine/test_client_compat.py",
+  "owner": "C10",
+  "before": "c8b602c1bb882d2ae8c0e7a70ba4f8f0ea706659891ac1d2bb2da14e44b74c50",
+  "after": "ebae531da7733df3bd637c58b0bca4379990e56af22fd5be741d551527d2ed28",
+  "reason": "SCA-7202 F1: workflow wiring and scope-shell shape errors must raise outside the strict pending xfail so oracle fixture regressions stay red."
+}

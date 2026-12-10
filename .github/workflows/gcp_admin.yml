@@ -2,7 +2,7 @@ name: Deploy Admin Dashboard to Cloud Run
 
 on:
   push:
-    branches: ["main", "development"]
+    branches: ["development"]
     paths:
       - 'web/admin/**'
       - 'config/public-build-*.json'

@@ -37,6 +37,7 @@ if 'tiktoken' not in sys.modules:
     _Encoding = type('Encoding', (), {'encode': lambda self, text: list(text)})
     _Encoding.encode_ordinary = _Encoding.encode  # Match tiktoken's token-counting API without downloads.
     _tiktoken_stub.encoding_for_model = lambda model: _Encoding()
+    _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
 from testing.hermetic_network import block_local_redis, block_outbound_network
@@ -187,6 +188,39 @@ class _ImportTimingFinder:
 
 
 _import_timing_finder = _ImportTimingFinder()
+
+
+_clock_canary = None
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        '--shift-clock',
+        default=os.environ.get('BACKEND_TEST_CLOCK_SHIFT') or None,
+        help='Clock canary: run with the wall clock at +Nd or an ISO instant (needs time-machine); '
+        'see scripts/clock_canary.py. Also BACKEND_TEST_CLOCK_SHIFT.',
+    )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # Opt-in only: an unset option never imports time-machine, so normal runs are unaffected.
+    global _clock_canary
+    spec = config.getoption('--shift-clock')
+    if spec and _clock_canary is None:
+        from scripts.clock_canary import start_clock_shift
+
+        try:
+            _clock_canary = start_clock_shift(spec)
+        except RuntimeError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+
+
+def pytest_unconfigure(config):
+    global _clock_canary
+    if _clock_canary is not None:
+        _clock_canary.stop()
+        _clock_canary = None
 
 
 def pytest_sessionstart(session):

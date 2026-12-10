@@ -368,8 +368,13 @@ def test_owner_scheduler_checks_are_scoped_and_central_reconcile_supports_planne
     assert "owner: .github/workflows/gcp_scheduler_reconcile.yml" in admin_job
 
     central = (root / ".github/workflows/gcp_scheduler_reconcile.yml").read_text(encoding="utf-8")
-    assert "Optional space-separated declared job names" in central
+    assert "Declared job names, space-separated. A pinned run requires exactly one." in central
+    assert "Full commit SHA on main. Required for production reconcile." in central
     assert 'JOBS: ${{ github.event.inputs.jobs }}' in central
+    assert "Production reconcile requires APPLY_PROD_SCHEDULER and a full source SHA." in central
+    assert "Dispatch pinned runs from main with a full lowercase commit SHA." in central
+    assert "A pinned run requires exactly one job name." in central
+    assert "The source SHA must be on main at the dispatch commit." in central
     assert "SELECTED_JOBS=()" in central
     assert "JOB_ARGS=()" in central
     assert 'read -r -a SELECTED_JOBS <<< "$JOBS"' in central

@@ -1,7 +1,17 @@
 from copy import deepcopy
 import unittest
 
-from scripts.listen_canary_routes import HOST, INCUMBENT, PATHS, SECOND_SLOT, URL_MAP, plan
+from scripts.listen_canary_routes import (
+    DISPLAY_PATHS,
+    HOST,
+    INCUMBENT,
+    PATHS,
+    RULE_PATHS,
+    SECOND_SLOT,
+    URL_MAP,
+    active_backend,
+    plan,
+)
 
 
 def snapshot() -> dict:
@@ -13,7 +23,7 @@ def snapshot() -> dict:
             {
                 'name': 'api',
                 'pathRules': [
-                    {'paths': sorted(PATHS), 'service': INCUMBENT},
+                    {'paths': sorted(RULE_PATHS), 'service': INCUMBENT},
                     {'paths': ['/other'], 'service': 'other'},
                 ],
             },
@@ -23,6 +33,17 @@ def snapshot() -> dict:
 
 
 class TestListenCanaryRoutes(unittest.TestCase):
+    def test_live_rule_carries_the_declared_display_path_with_capture(self):
+        # Production's map routes display-only live words to the same backend
+        # in the capture rule (2026-12-04 patch); the stage plan moves both.
+        self.assertEqual(DISPLAY_PATHS, frozenset(('/v4/live-words',)))
+        self.assertEqual(RULE_PATHS, PATHS | DISPLAY_PATHS)
+        live = snapshot()
+        self.assertEqual(active_backend(live), INCUMBENT)
+        patch = plan(live, INCUMBENT, 0, 10)
+        paths = patch['pathMatchers'][0]['pathRules'][0]['paths']
+        self.assertEqual(frozenset(paths), RULE_PATHS)
+
     def test_plan_preserves_unrelated_paths_and_fences_write_with_fingerprint(self):
         before = snapshot()
         original = deepcopy(before)
@@ -49,6 +70,20 @@ class TestListenCanaryRoutes(unittest.TestCase):
         live.update(plan(live, SECOND_SLOT, 10, 0))
         self.assertEqual(live['pathMatchers'][0]['pathRules'][0]['service'], SECOND_SLOT)
 
+    def test_plan_leaves_a_separate_display_rule_on_the_incumbent(self):
+        live = snapshot()
+        capture = {'paths': sorted(PATHS), 'service': INCUMBENT}
+        live['pathMatchers'][0]['pathRules'] = [
+            capture,
+            {'paths': sorted(DISPLAY_PATHS), 'service': INCUMBENT},
+            {'paths': ['/other'], 'service': 'other'},
+        ]
+        self.assertEqual(active_backend(live), INCUMBENT)
+        patch = plan(live, INCUMBENT, 0, 10)
+        self.assertEqual(patch['pathMatchers'][0]['pathRules'][1], live['pathMatchers'][0]['pathRules'][1])
+        list_rule = patch['pathMatchers'][0]['pathRules'][0]
+        self.assertEqual(frozenset(list_rule['paths']), PATHS)
+
     def test_plan_refuses_drift_and_skipped_stages(self):
         live = snapshot()
         with self.assertRaisesRegex(ValueError, 'one stage'):
@@ -56,5 +91,5 @@ class TestListenCanaryRoutes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'differs'):
             plan(live, INCUMBENT, 10, 25)
         live['pathMatchers'][0]['pathRules'][0]['paths'].append('/other')
-        with self.assertRaisesRegex(ValueError, 'three Listen paths'):
+        with self.assertRaisesRegex(ValueError, 'declared Listen paths'):
             plan(live, INCUMBENT, 0, 10)
