@@ -354,7 +354,7 @@ def foreground():
 
 def short_tasks(uid, conversation):
     """Keep the existing task extraction rules without buying a short summary."""
-    from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES
+    from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES, VOICE_WORK_ACTION_ITEM_RULE
     from utils.llm.notes_observability import mark_notes_stage
     from models.structured_extraction import ExtractedActionItem
 
@@ -377,6 +377,7 @@ def short_tasks(uid, conversation):
         (
             'system',
             ACTION_ITEM_EXTRACTION_RULES
+            + ('\n- ' + VOICE_WORK_ACTION_ITEM_RULE if getattr(conversation, 'kind', None) == 'voice_work' else '')
             + '\nReturn JSON {"action_items": [...]} with items conforming to: '
             + json.dumps(ExtractedActionItem.model_json_schema()),
         ),

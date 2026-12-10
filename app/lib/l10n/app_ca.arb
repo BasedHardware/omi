@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Còpies de seguretat de les converses desades",
     "homeLockedTitle": "{count, plural, =1{1 enregistrament en espera} other{{count} enregistraments en espera}}",
     "homeLockedSubtitle": "Desada amb seguretat · desbloquegeu per llegir",
-    "homeLockedSubtitleNoPlans": "Desada amb seguretat fins que es restableixi el vostre límit",
+    "homeLockedSubtitleNoPlans": "Desades amb seguretat · milloreu el pla per processar-les",
     "homeTakingLonger": "Està trigant més del normal",
     "homeFinishingOpensWhenReady": "S'obrirà tan bon punt estigui a punt",
     "activityOnThisPhone": "En aquest telèfon",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "S'està processant {processed}. Els minuts d'aquest mes no han arribat per a {left}.",
     "heldProcessNoMinutes": "No queden minuts aquest mes",
     "heldProcessNothingWaiting": "No hi ha res pendent de processar",
-    "onTheWayCloudHeldTitle": "Esperant que es renovin els teus minuts",
     "cloudHeldAudioStatus": "Es processarà gratis després que es renovin els teus minuts el {date}",
-    "heldProcessesFreeAfter": "Es processarà gratis després del {date}",
     "heldConversationBody": "Es processarà gratis després que es renovin els teus minuts el {date}. Processa-ho ara amb els minuts d'aquest mes o actualitza el pla.",
     "onTheWayCloudHeldSubtitle": "Es processarà gratis després del {date}, o actualitza el pla per processar-ho ara",
     "onDeviceChargingOnly": "Baixa només mentre es carrega",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Truca a la clínica dental abans de dimecres per confirmar divendres a les 10",
     "homeSampleConversationLine1": "Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.",
     "homeSampleConversationLine2": "Divendres em podria anar bé. Ho miro i us torno a trucar.",
-    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem."
+    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem.",
+    "heldAudioWaitingTitle": "Pendent de processar",
+    "heldAudioWaitingStatus": "Pendent de processar",
+    "heldAudioKeptNotice": "Desat al vostre telèfon. Els nostres servidors el conserven durant 60 dies.",
+    "heldAudioUpgradeToProcess": "Actualitzeu per processar-ho ara"
 }

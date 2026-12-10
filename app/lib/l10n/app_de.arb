@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Sicherungskopien gespeicherter Unterhaltungen",
     "homeLockedTitle": "{count, plural, =1{1 Aufnahme wartet} other{{count} Aufnahmen warten}}",
     "homeLockedSubtitle": "Sicher aufbewahrt · zum Lesen freischalten",
-    "homeLockedSubtitleNoPlans": "Sicher aufbewahrt, bis sich Ihr Limit zurücksetzt",
+    "homeLockedSubtitleNoPlans": "Sicher aufbewahrt · Upgrade zur Verarbeitung",
     "homeTakingLonger": "Dauert länger als gewöhnlich",
     "homeFinishingOpensWhenReady": "Öffnet sich, sobald sie bereit ist",
     "activityOnThisPhone": "Auf diesem Telefon",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "{processed} wird verarbeitet. Die Minuten dieses Monats reichen nicht für {left}.",
     "heldProcessNoMinutes": "Keine Minuten mehr für diesen Monat",
     "heldProcessNothingWaiting": "Nichts wartet auf die Verarbeitung",
-    "onTheWayCloudHeldTitle": "Wartet auf die Erneuerung deiner Minuten",
     "cloudHeldAudioStatus": "Wird kostenlos verarbeitet, sobald deine Minuten am {date} erneuert werden",
-    "heldProcessesFreeAfter": "Wird nach dem {date} kostenlos verarbeitet",
     "heldConversationBody": "Wird kostenlos verarbeitet, sobald deine Minuten am {date} erneuert werden. Verarbeite sie jetzt mit den Minuten dieses Monats oder upgrade.",
     "onTheWayCloudHeldSubtitle": "Wird nach dem {date} kostenlos verarbeitet oder upgrade, um sie jetzt zu verarbeiten",
     "onDeviceChargingOnly": "Nur während des Ladens herunterladen",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Bis Mittwoch die Zahnarztpraxis anrufen und Freitag um 10 bestätigen",
     "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
     "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
-    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei."
+    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.",
+    "heldAudioWaitingTitle": "Wartet auf Verarbeitung",
+    "heldAudioWaitingStatus": "Wartet auf Verarbeitung",
+    "heldAudioKeptNotice": "Auf Ihrem Telefon gespeichert. Unsere Server behalten sie 60 Tage.",
+    "heldAudioUpgradeToProcess": "Zum sofortigen Verarbeiten upgraden"
 }

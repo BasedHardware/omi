@@ -832,6 +832,7 @@ class LocalPreviewOutcome(StrEnum):
     CUSTOM_STT = 'custom_stt'
     MULTI_CHANNEL = 'multi_channel'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
