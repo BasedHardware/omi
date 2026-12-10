@@ -24,9 +24,11 @@ def _stored(plan: PlanType, period_end: int | None) -> Subscription:
     )
 
 
-def _heal(monkeypatch, stored: Subscription, stripe_active: Subscription | None):
+def _heal(monkeypatch, stored: Subscription, stripe_active: Subscription | None, elsewhere=None):
     writes = []
     lookups = []
+    monkeypatch.setattr(subscription_utils, '_find_active_paid_subscription_by_uid', lambda uid: elsewhere)
+    monkeypatch.setattr(subscription_utils.users_db, 'set_stripe_customer_id', lambda uid, cus: writes.append(cus))
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(
         subscription_utils,
@@ -160,3 +162,101 @@ def test_lapsed_paid_canceled_in_stripe_falls_back_to_customer_search(monkeypatc
     assert result is stored
     assert lookups == ['uid-canceled']
     assert writes == []
+
+
+class _StripeSub:
+    def __init__(self, **fields):
+        self.fields = fields
+
+    def to_dict(self):
+        return self.fields
+
+
+def _live(sub_id='sub_elsewhere', customer='cus_second', uid='uid-1'):
+    return _StripeSub(
+        id=sub_id,
+        status='active',
+        customer=customer,
+        metadata={'uid': uid},
+        current_period_end=NOW + 300 * 86400,
+        current_period_start=NOW - 65 * 86400,
+        items={'data': [{'price': {'id': 'price_1RrxXL1F8wnoWYvwIddzR902'}}]},
+    )
+
+
+def test_owner_paying_on_a_second_customer_heals_and_adopts_that_customer(monkeypatch):
+    """#27876: the stored customer has nothing active, the owner pays on another one."""
+    stored = Subscription(plan=PlanType.basic, stripe_subscription_id='sub_old_canceled')
+    elsewhere = (_stored(PlanType.unlimited, NOW + 300 * 86400), 'cus_second')
+    result, writes, lookups = _heal(monkeypatch, stored, None, elsewhere)
+
+    assert result is elsewhere[0]
+    assert writes == ['cus_second', ('uid-1', elsewhere[0].model_dump())]
+    assert lookups == ['uid-1']
+
+
+def test_uid_search_projects_the_paid_subscription_and_its_customer(monkeypatch):
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: True)
+    monkeypatch.setattr(
+        subscription_utils.stripe_uid_heal,
+        'search_active',
+        lambda uid: [_live('sub_other_owner', uid='someone-else'), _live()],
+    )
+    subscription, customer = subscription_utils._find_active_paid_subscription_by_uid('uid-1')
+    assert (subscription.stripe_subscription_id, customer) == ('sub_elsewhere', 'cus_second')
+    assert subscription.plan != PlanType.basic and subscription.status == SubscriptionStatus.active
+
+
+def test_uid_search_runs_only_when_claimed_and_fails_closed(monkeypatch):
+    searches = []
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'search_active', lambda uid: searches.append(uid) or [])
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: False)
+    assert subscription_utils._find_active_paid_subscription_by_uid('uid-1') is None
+    assert searches == []
+
+    def down(uid):
+        raise subscription_utils.stripe.error.APIConnectionError('down')
+
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: True)
+    monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'search_active', down)
+    assert subscription_utils._find_active_paid_subscription_by_uid('uid-1') is None
+
+
+class _Redis:
+    def __init__(self, error=None):
+        self.keys = {}
+        self.error = error
+
+    def set(self, key, value, nx=False, ex=None):
+        if self.error:
+            raise self.error
+        if nx and key in self.keys:
+            return None
+        self.keys[key] = (value, ex)
+        return True
+
+
+def test_claim_allows_one_search_per_owner_per_day_and_honours_the_kill_switch(monkeypatch):
+    heal = subscription_utils.stripe_uid_heal
+    redis = _Redis()
+    monkeypatch.setattr(heal.redis_db, 'r', redis)
+    monkeypatch.delenv(heal.GUARD, raising=False)
+    assert heal.claim('uid-1') is True
+    assert heal.claim('uid-1') is False
+    assert redis.keys['billing:uid_heal:uid-1'][1] == heal.INTERVAL_SECONDS
+    monkeypatch.setenv(heal.GUARD, 'false')
+    assert heal.claim('uid-2') is False and 'billing:uid_heal:uid-2' not in redis.keys
+
+
+def test_claim_skips_the_search_when_redis_is_down(monkeypatch):
+    heal = subscription_utils.stripe_uid_heal
+    fallbacks = []
+    monkeypatch.delenv(heal.GUARD, raising=False)
+    monkeypatch.setattr(heal.redis_db, 'r', _Redis(error=ConnectionError('down')))
+    monkeypatch.setattr(heal, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs['to_mode']))
+    assert heal.claim('uid-1') is False
+    assert fallbacks == ['skip_search']
+
+
+def test_search_query_escapes_the_uid():
+    assert subscription_utils.stripe_uid_heal.query("a'b") == "metadata['uid']:'a\\'b' AND status:'active'"
