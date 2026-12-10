@@ -20,7 +20,7 @@ from config.conversations_v3 import (
 )
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
-from utils.cloud_tasks import enqueue_named_task, named_task_dispatched
+from utils.cloud_tasks import enqueue_named_task, named_task_schedule
 from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
 
@@ -35,13 +35,17 @@ FOLLOW_UP_SLOT_SECONDS = 15
 # every minute of writes added another before. A new epoch (a pass cleared or re-armed the marker) and every new
 # slot get a fresh name, so a wake that was lost, refused by a finished same-minute name, or answered busy is
 # replaced within one slot of the next write; the */5 sweep re-wakes anything owed for ten minutes without one.
+# A refused owed name keeps the instant_live_text follow-up (C4 decides it like a refused minute name): the
+# owed task may already have run, and the next slot is only reached by another write.
 OWED_AFTER = timedelta(seconds=90)
 OWED_SLOT_SECONDS = 300
 # Producers whose wake is coalesced while the work is owed. An End, a native ready, a held Finish's landing
 # and every builder continuation are never coalesced.
 OWED_COALESCE_SOURCES = frozenset({'speech_write', 'batch_commit', 'sync_assign'})
-# A paged pass's continuation (C3) is named by owner and minute with its own suffix: an earlier plain-minute
-# task cannot swallow it, and the passes of one minute share it instead of one task per lease token.
+# A paged pass's continuation (C3) has its own name shape, so an earlier plain-minute task cannot swallow it, and
+# passes asking for the same wake share it instead of one task per lease token: ``-<minute>-unvisited`` (always a
+# minute ahead of the pass that asks), ``-backoff-<second>`` (the backoff's expiry plus 5 s; a later expiry is a
+# later second, so a backoff extended under a waiting or running wake always gets a fresh wake after it ends).
 COALESCED_CONTINUATIONS = frozenset({'unvisited', 'backoff'})
 # C4 probes the refused name before a follow-up. A process whose service account may not read tasks stops
 # probing after the first refusal (the follow-up is then created as before), so it does not pay the round trip
@@ -151,7 +155,7 @@ def enqueue(
     create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
 
     ``owed_since`` (C1): the owed epoch of a write to already-owed work, named ``-owed-<epoch>-<slot>``.
-    ``continuation`` (C3): ``'unvisited'`` or ``'backoff'``, named ``-<minute>-<continuation>``."""
+    ``continuation`` (C3): ``'unvisited'`` (``-<minute>-unvisited``) or ``'backoff'`` (``-backoff-<second>``)."""
     if settlement and not settle_older_enabled(uid):
         return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
@@ -188,7 +192,7 @@ def enqueue(
     elif continuation is not None:
         if continuation not in COALESCED_CONTINUATIONS:
             raise ValueError('unknown_continuation')
-        task_id = f'{prefix}-{minute}-{continuation}'
+        task_id = f'{prefix}-{minute}-unvisited' if continuation == 'unvisited' else f'{prefix}-backoff-{scheduled}'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
@@ -217,7 +221,9 @@ def enqueue(
         # One logical create: a user-lane refusal that fell back to the builder queue is counted once.
         wake_attribution.wake(source, 'error')
         raise
-    wake_attribution.wake(source, 'created' if created else 'deduped')
+    # A refused owed name (C1) is the write joining its epoch's task for this slot: ``coalesced``, not ``deduped``.
+    wake_attribution.wake(source, 'created' if created else 'coalesced' if owed_since is not None else 'deduped')
+    slot_end = (scheduled // FOLLOW_UP_SLOT_SECONDS + 1) * FOLLOW_UP_SLOT_SECONDS
     if (
         created is False
         and at is None
@@ -226,17 +232,16 @@ def enqueue(
         and not settlement
         and not wake_key
         and finish_wake is None
-        and owed_since is None
         and continuation is None
         and reliability_experiments.enabled('instant_live_text', uid)
-        and not _refused_task_still_waits(builder_queue, task_id)
+        and not _refused_task_still_waits(builder_queue, task_id, by=slot_end)
     ):
         # Experiment instant_live_text: this minute's name is taken. Its task may have read the owner's
         # speech before this write (it ran or is running) or may be scheduled for later in the minute,
         # so the write would wait for the owner's next scheduled wake. One task at the end of the
         # current slot starts after every write of that slot; further writes of the slot share its name.
-        # Only write-driven wakes do this: the builder's own scheduled wakes (at=) never chain.
-        slot_end = (scheduled // FOLLOW_UP_SLOT_SECONDS + 1) * FOLLOW_UP_SLOT_SECONDS
+        # Only write-driven wakes do this, an owed write's (C1) included: the builder's own scheduled wakes (at=)
+        # never chain.
         try:
             late = enqueue_named_task(
                 builder_queue,
@@ -256,15 +261,17 @@ def enqueue(
     return created
 
 
-def _refused_task_still_waits(queue_name, task_id):
-    """C4: True when the task holding a refused write-driven name has not been delivered yet. It will read
-    this write when it runs, so no ``-late-`` follow-up is owed. Its delivery starting, the name being free
-    (the task finished) or any unknown answer keep the follow-up, as before Phase 1."""
+def _refused_task_still_waits(queue_name, task_id, *, by):
+    """C4: True when the task holding a refused write-driven name will deliver this write no later than the
+    follow-up would (epoch second ``by``): Cloud Tasks has not dispatched it yet (``dispatch_count == 0``) and it
+    is due by then. A delivery already started (running, or retrying after a busy answer), a free name (the task
+    finished), a due time after ``by``, a missing due time or any other answer keep the follow-up, as before
+    Phase 1. A denied read (403) turns probing off for the process."""
     global _late_probe_denied
     if _late_probe_denied or not wake_coalesce_enabled():
         return False
     try:
-        dispatched = named_task_dispatched(queue_name, task_id)
+        state = named_task_schedule(queue_name, task_id)
     except Exception as error:
         if getattr(error, 'code', None) != 403:  # PermissionDenied; any other error keeps the follow-up this time
             logger.info('event=v3_wake action=late_probe outcome=unknown exception_type=%s', type(error).__name__)
@@ -279,10 +286,20 @@ def _refused_task_still_waits(queue_name, task_id):
             outcome='recovered',
         )
         return False
-    if dispatched is False:
-        wake_attribution.wake('late_follow_up', 'skipped')
-        return True
-    return False
+    if not _waits_until(state, by):
+        return False
+    wake_attribution.wake('late_follow_up', 'skipped')
+    return True
+
+
+def _waits_until(state, by):
+    """``named_task_schedule``'s answer is an undispatched task due at a real time no later than ``by``."""
+    if not isinstance(state, tuple) or len(state) != 2:
+        return False
+    dispatches, due = state
+    if type(dispatches) is not int or dispatches != 0 or not isinstance(due, datetime) or due.tzinfo is None:
+        return False
+    return 0 < due.timestamp() <= by  # an epoch-zero time is an unset field read back, not a due time
 
 
 def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECONDS):

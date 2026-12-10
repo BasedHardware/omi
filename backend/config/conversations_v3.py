@@ -76,11 +76,11 @@ WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
 
 
 def wake_coalesce_enabled() -> bool:
-    """Default on (SCA-6050 Phase 1): fewer builder wakes for the same owed work. Off restores every wake as
-    before: a wake per write on an already-owed recording, one per unfinished group, hold and settlement deadline,
-    a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text`` follow-up. Read per
-    call, so a change applies at the next wake without a restart."""
-    return default_on(WAKE_COALESCE_ENV)
+    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
+    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
+    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
+    follow-up. Read per call, so a change applies at the next wake without a restart."""
+    return default_off(WAKE_COALESCE_ENV)
 
 
 def commit_lease_renewal_enabled() -> bool:

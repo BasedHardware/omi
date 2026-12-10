@@ -20,6 +20,7 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime
 from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
@@ -496,9 +497,10 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return False
 
 
-def named_task_dispatched(queue: str, task_id: str, *, timeout: float = 1.0) -> Optional[bool]:
-    """Whether a named task has been handed to its target yet: False while it waits undelivered, True once a
-    delivery started (running or retrying), None when no task holds the name (it finished, or never existed).
+def named_task_schedule(queue: str, task_id: str, *, timeout: float = 1.0) -> Optional[tuple[int, Optional[datetime]]]:
+    """``(dispatch_count, schedule_time)`` of the task holding a name, None when no task holds it (it finished,
+    or never existed). ``dispatch_count`` counts deliveries started, answered or not; ``schedule_time`` is when
+    the task is next due, None when the answer carries none.
 
     BASIC view only (no payload). Any error other than NotFound raises: the caller decides what an unknown
     answer means.
@@ -518,7 +520,8 @@ def named_task_dispatched(queue: str, task_id: str, *, timeout: float = 1.0) -> 
         )
     except NotFound:
         return None
-    return bool(task.dispatch_count)
+    due = getattr(task, 'schedule_time', None)  # proto-plus reads a Timestamp back as a datetime, None when unset
+    return task.dispatch_count, due if isinstance(due, datetime) else None
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:

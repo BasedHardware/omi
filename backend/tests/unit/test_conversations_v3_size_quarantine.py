@@ -441,8 +441,7 @@ async def test_a_shared_closure_stays_blocked_with_its_claims_while_an_independe
     assert owner.passes == [(['a', 'b'], ['da'])]
     assert rows[LEASE][store.SIZE_QUARANTINE_FIELD] == ['a', 'b']
     assert rows[LEASE]['v3_blocked_reason'] == 'document_too_large'
-    # The next seed runs on the post-park wake (named by owner and minute, SCA-6050 Phase 1 C3).
-    assert owner.wakes and owner.wakes[-1].get('continuation') == 'backoff'
+    assert owner.wakes and owner.wakes[-1].get('wake_key') == 'token'  # The next seed runs on the post-park wake.
 
     # Pass 2 seeds the independent recording and commits; nothing pulls the set-aside closure back in.
     assert await service.reconcile('u') == 'committed'

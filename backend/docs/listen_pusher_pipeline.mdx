@@ -325,13 +325,15 @@ measures skipped and written rows by caller. `omi_conversations_v3_reconcile_bil
 measures confirmed builder writes, including leases and Home feed writes. Downstream notes
 processing has separate write attribution.
 
-`CONVERSATIONS_V3_WAKE_COALESCE` defaults to on (SCA-6050 Phase 1). A speech, batch-commit or sync-assignment
-write to a recording whose `v3_pending_since` is at least 90 s old is woken by a task named
-`-owed-<epoch>-<300 s slot>` instead of the minute name; ends, native ready, held Finish landings and keyed wakes
-keep their names. A committed builder pass creates only its earliest ordinary wake (race retry, unfinished group,
-held End); every settlement deadline keeps its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited` or
-`-<minute>-backoff` instead of by lease token. The `instant_live_text` follow-up is skipped while the refused
-task is still undelivered (Cloud Tasks `GetTask`, BASIC view). Set it to `off` to restore every wake.
+`CONVERSATIONS_V3_WAKE_COALESCE` is off unless set to `on` (SCA-6050 Phase 1). On, a speech, batch-commit or
+sync-assignment write to a recording whose `v3_pending_since` is at least 90 s old is woken by a task named
+`-owed-<epoch>-<300 s slot>` instead of the minute name; a refused owed name keeps the `instant_live_text`
+follow-up. Ends, native ready, held Finish landings and keyed wakes keep their names. A committed builder pass
+creates only its earliest ordinary wake (race retry, unfinished group, held End); every settlement deadline keeps
+its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
+or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up is skipped only while
+the refused task is undispatched and due no later than the follow-up (Cloud Tasks `GetTask`, BASIC view). Unset
+or `off` restores every wake.
 
 Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
 landing stamps and content revisions against the transaction's reads. A changed source stays pending

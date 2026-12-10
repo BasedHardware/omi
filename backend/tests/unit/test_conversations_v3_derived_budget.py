@@ -741,12 +741,14 @@ async def test_an_empty_seed_lane_does_not_clear_the_other_lanes_overflow(monkey
 
 
 @pytest.mark.asyncio
-async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypatch):
+@pytest.mark.parametrize('coalesce, name', [('off', {'wake_key': 'pass-token'}), ('on', {'continuation': 'unvisited'})])
+async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypatch, coalesce, name):
     calls = []
+    # SCA-6050 Phase 1 (C3): CONVERSATIONS_V3_WAKE_COALESCE=on names it by owner and minute, unset/off by token.
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', coalesce)
 
-    async def run_fixture(_, fn, uid, *, source, at, **name):
-        # SCA-6050 Phase 1 (C3): named by owner and minute; CONVERSATIONS_V3_WAKE_COALESCE=off names it by token.
-        assert fn is service.enqueue and name == {'continuation': 'unvisited'} and source == 'self_unvisited'
+    async def run_fixture(_, fn, uid, *, source, at, **named):
+        assert fn is service.enqueue and named == name and source == 'self_unvisited'
         calls.append((uid, at))
 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
@@ -758,8 +760,10 @@ async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('coalesce', ['off', 'on'])
 @pytest.mark.parametrize('outlasts_wake', [False, True])
-async def test_reconcile_wakes_unvisited_unlocked_windows_once_per_pass(builder, monkeypatch, outlasts_wake):
+async def test_reconcile_wakes_unvisited_unlocked_windows_once_per_pass(builder, monkeypatch, outlasts_wake, coalesce):
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', coalesce)
     _window, existing, recordings = _locked_pair(datetime.now(timezone.utc) - timedelta(hours=2))
     monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', '3600')
     recordings['r'].update(recording=True, status='completed', v3_pending=True)
