@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -398,5 +399,31 @@ func TestATruncatedResponseBodyIsRetriedAsAFailure(t *testing.T) {
 	mu.Unlock()
 	if _, outcomes, _ := b.rec.snapshot(); n != 4 || !slices.Equal(outcomes, []Outcome{Failed}) || len(b.deadLetters(t)) != 1 {
 		t.Fatalf("%d calls, outcomes %v", n, outcomes)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A host that does not resolve is Python's UnsafeWebhookURLError (socket.gaierror): a
+// synthetic 400 with no retry, not a transport failure that waits out the retry schedule.
+func TestAnUnresolvableHostIsASynthetic400WithoutRetry(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	rt := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "nx.invalid", IsNotFound: true}}
+	})
+	b := open(t, rt, Config{})
+	b.configure(t, RealtimeTranscript, "true", "https://nx.invalid/hook")
+	if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	letters := b.deadLetters(t)
+	_, outcomes, attempts := b.rec.snapshot()
+	if calls.Load() != 1 || len(b.clock.asked()) != 0 || len(letters) != 1 || letters[0]["status_code"] != float64(400) ||
+		!slices.Equal(attempts, []string{"unsafe"}) || !slices.Equal(outcomes, []Outcome{Rejected}) {
+		t.Fatalf("calls %d waits %v letters %v attempts %v outcomes %v", calls.Load(), b.clock.asked(), letters, attempts, outcomes)
 	}
 }

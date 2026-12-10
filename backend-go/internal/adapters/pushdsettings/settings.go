@@ -49,24 +49,29 @@ func (e *ReadError) Error() string { return "pushd settings: " + string(e.Source
 // Unwrap returns the store's typed error (redisx.CallError, docstore.CallError).
 func (e *ReadError) Unwrap() error { return e.err }
 
-// Reader is the Firestore read surface this adapter uses.
+// Reader is the Firestore document read surface this adapter uses.
 type Reader interface {
 	Lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.Snapshot, error)
+}
+
+// Counter is the Firestore aggregation count this adapter uses (docstore.Counter).
+type Counter interface {
 	Count(ctx context.Context, collection string, filters ...docstore.Filter) (int64, error)
 }
 
 // Settings reads the switches. It caches nothing: Python reads every switch once per socket.
 type Settings struct {
-	redis *redisx.Client
-	docs  Reader
+	redis  *redisx.Client
+	docs   Reader
+	counts Counter
 }
 
 // New returns a settings source over Python's Redis and Firestore.
-func New(redis *redisx.Client, docs Reader) (*Settings, error) {
-	if redis == nil || docs == nil {
+func New(redis *redisx.Client, docs Reader, counts Counter) (*Settings, error) {
+	if redis == nil || docs == nil || counts == nil {
 		return nil, errors.New("pushd settings: redis and firestore are required")
 	}
-	return &Settings{redis: redis, docs: docs}, nil
+	return &Settings{redis: redis, docs: docs, counts: counts}, nil
 }
 
 // Settings reads, in Python's order: the developer audio-bytes webhook interval
@@ -139,7 +144,7 @@ func (s *Settings) audioApps(ctx context.Context, uid string) (bool, error) {
 	// changes neither the answer nor the worst-case number of queries.
 	slices.Sort(ids)
 	for chunk := range slices.Chunk(ids, inLimit) {
-		n, err := s.docs.Count(ctx, appsCollection,
+		n, err := s.counts.Count(ctx, appsCollection,
 			docstore.Filter{Field: "id", Operator: "in", Value: chunk},
 			docstore.Filter{Field: "external_integration.triggers_on", Operator: "==", Value: "audio_bytes"})
 		if err != nil {

@@ -39,7 +39,7 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
 	closers = append(closers, reader.Close)
-	live, err := pushdsettings.New(redis, reader)
+	live, err := pushdsettings.New(redis, reader, docstore.NewCounter(reader))
 	if err != nil {
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}

@@ -110,7 +110,10 @@ func (w *Webhooks) attempt(ctx context.Context, d delivery, key string) (respons
 	}
 	defer func() { <-w.slots }()
 	resp, err := w.client.Do(req)
-	if errors.Is(err, safehttp.ErrUnsafeAddress) {
+	// Python resolves the host in safe_request_targets and turns any socket.gaierror into
+	// UnsafeWebhookURLError (utils/http_client.py), which is a synthetic 400 with no retry.
+	var dnsErr *net.DNSError
+	if errors.Is(err, safehttp.ErrUnsafeAddress) || errors.As(err, &dnsErr) {
 		return response{}, errUnsafeTarget
 	}
 	if err != nil {

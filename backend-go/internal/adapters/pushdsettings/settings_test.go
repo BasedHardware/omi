@@ -58,7 +58,7 @@ func open(t *testing.T) bench {
 			t.Error(closeErr)
 		}
 	})
-	s, err := New(redis, reader)
+	s, err := New(redis, reader, docstore.NewCounter(reader))
 	if err != nil {
 		t.Fatal(err)
 	}

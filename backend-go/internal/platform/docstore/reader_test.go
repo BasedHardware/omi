@@ -221,16 +221,17 @@ func TestReaderCountMatchesEveryFilterIncludingNestedFieldsAndIn(t *testing.T) {
 			"id": id, "external_integration": map[string]any{"triggers_on": trigger},
 		})
 	}
-	got, err := reader.Count(t.Context(), "plugins_data",
+	counter := docstore.NewCounter(reader)
+	got, err := counter.Count(t.Context(), "plugins_data",
 		docstore.Filter{Field: "id", Operator: "in", Value: []string{"a", "c", "d", "missing"}},
 		docstore.Filter{Field: "external_integration.triggers_on", Operator: "==", Value: "audio_bytes"})
 	if err != nil || got != 2 {
 		t.Fatalf("count: %d, %v", got, err)
 	}
-	if none, err := reader.Count(t.Context(), "plugins_data", docstore.Filter{Field: "id", Operator: "==", Value: "zz"}); err != nil || none != 0 {
+	if none, err := counter.Count(t.Context(), "plugins_data", docstore.Filter{Field: "id", Operator: "==", Value: "zz"}); err != nil || none != 0 {
 		t.Fatalf("empty count: %d, %v", none, err)
 	}
-	if _, err := reader.Count(t.Context(), "users/u/x"); !errors.Is(err, docstore.ErrPath) {
+	if _, err := counter.Count(t.Context(), "users/u/x"); !errors.Is(err, docstore.ErrPath) {
 		t.Fatalf("nested collection: %v", err)
 	}
 	if !slices.Equal(ops, []string{"count", "count", "count"}) {
