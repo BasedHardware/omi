@@ -753,6 +753,7 @@ def _mark_remote_erasure_transaction(
     inflight: bool,
     now: datetime,
     target: str | None = None,
+    unit: str | None = None,
 ) -> None:
     hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
@@ -765,6 +766,16 @@ def _mark_remote_erasure_transaction(
         raise DestructiveGateTakeover("remote erasure no longer owns the account gate")
     if inflight and gate.get("expires_at") is not None and now >= gate["expires_at"]:
         raise DestructiveGateTakeover("unit gate expired before its remote erasure was sent")
+    if not inflight and unit is not None and gate.get("remote_unit") not in (None, unit):
+        raise DestructiveGateTakeover("remote erasure mark belongs to another unit")
+    identity = {}
+    if unit is not None or "remote_unit" in gate:
+        # Identified units (journal erasure) let recovery claim and settle one exact unit.
+        identity = {
+            "remote_unit": unit if inflight else None,
+            "remote_recovery_claim": None,
+            "remote_recovery_claimed_at": None,
+        }
     transaction.set(
         gate_ref,
         {
@@ -772,26 +783,38 @@ def _mark_remote_erasure_transaction(
             "remote_inflight": inflight,
             "remote_inflight_at": now if inflight else None,
             "remote_target": target if inflight else None,
+            **identity,
         },
     )
 
 
 def mark_remote_erasure(
-    uid: str, *, kind: str, token: str, inflight: bool, firestore_client: Any, target: str | None = None
+    uid: str,
+    *,
+    kind: str,
+    token: str,
+    inflight: bool,
+    firestore_client: Any,
+    target: str | None = None,
+    unit: str | None = None,
 ) -> None:
     """Record (or clear) that this unit has an irreversible remote erasure whose outcome is unknown."""
+    extra = {} if unit is None else {"unit": unit}
     _mark_remote_erasure_transaction(
-        firestore_client.transaction(), firestore_client, uid, kind, token, inflight, datetime.now(timezone.utc), target
+        firestore_client.transaction(),
+        firestore_client,
+        uid,
+        kind,
+        token,
+        inflight,
+        datetime.now(timezone.utc),
+        target,
+        **extra,
     )
 
 
-def stuck_remote_erasure(
-    uid: str, *, kind: str, firestore_client: Any, stuck_after: float = UNIT_REMOTE_STUCK_SECONDS
-) -> tuple[str, str] | None:
-    """(token, target) of a unit gate left held by a remote erasure whose outcome stayed unknown.
-
-    ``stuck_after`` must exceed the longest a live unit can keep its mark set (body plus resolve).
-    """
+def stuck_remote_erasure(uid: str, *, kind: str, firestore_client: Any) -> tuple[str, str] | None:
+    """(token, target) of a unit gate left held by a remote erasure whose outcome stayed unknown."""
     gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
     if gate is None or gate["state"] != "running" or gate["kind"] != kind or not gate.get("remote_inflight"):
         return None
@@ -799,7 +822,7 @@ def stuck_remote_erasure(
     target = gate.get("remote_target")
     if not isinstance(since, datetime) or not isinstance(target, str) or not target:
         return None
-    if (datetime.now(timezone.utc) - since).total_seconds() < stuck_after:
+    if (datetime.now(timezone.utc) - since).total_seconds() < UNIT_REMOTE_STUCK_SECONDS:
         return None
     return gate["token"], target
 
@@ -825,6 +848,120 @@ def settle_stuck_remote_erasure(uid: str, *, kind: str, token: str, firestore_cl
     """Release a stuck unit gate once its remote erasure is proven settled (same gate token, still in flight)."""
     return _settle_remote_erasure_transaction(
         firestore_client.transaction(), firestore_client, uid, kind, token, datetime.now(timezone.utc)
+    )
+
+
+def stuck_remote_unit(uid: str, *, kind: str, firestore_client: Any, stuck_after: float) -> dict[str, Any] | None:
+    """The identified unit (token, target, unit) whose remote erasure outcome stayed unknown past ``stuck_after``."""
+    gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
+    if gate is None or gate["state"] != "running" or gate["kind"] != kind or not gate.get("remote_inflight"):
+        return None
+    since, target, unit = gate.get("remote_inflight_at"), gate.get("remote_target"), gate.get("remote_unit")
+    if not isinstance(since, datetime) or not all(isinstance(value, str) and value for value in (target, unit)):
+        return None
+    if (datetime.now(timezone.utc) - since).total_seconds() < stuck_after:
+        return None
+    return {"token": gate["token"], "target": target, "unit": unit}
+
+
+def _same_stuck_unit(gate: dict[str, Any] | None, uid: str, kind: str, token: str, target: str, unit: str) -> bool:
+    return (
+        gate is not None
+        and gate["state"] == "running"
+        and gate["uid"] == uid
+        and gate["kind"] == kind
+        and gate["token"] == token
+        and bool(gate.get("remote_inflight"))
+        and gate.get("remote_target") == target
+        and gate.get("remote_unit") == unit
+    )
+
+
+@transactional
+def _claim_remote_erasure_transaction(
+    transaction: Any, client: Any, uid: str, kind: str, token: str, target: str, unit: str, claim: str, lease: float
+) -> bool:
+    gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
+    gate = _validated_gate(gate_ref.get(transaction=transaction))
+    if not _same_stuck_unit(gate, uid, kind, token, target, unit):
+        return False
+    now = datetime.now(timezone.utc)
+    held_at = gate.get("remote_recovery_claimed_at")
+    if gate.get("remote_recovery_claim") and isinstance(held_at, datetime) and (now - held_at).total_seconds() < lease:
+        return False  # Another recovery holds a live claim on this unit.
+    transaction.set(gate_ref, {**gate, "remote_recovery_claim": claim, "remote_recovery_claimed_at": now})
+    return True
+
+
+def claim_stuck_remote_erasure(
+    uid: str, *, kind: str, token: str, target: str, unit: str, claim: str, firestore_client: Any, lease: float
+) -> bool:
+    """Claim one stuck unit for recovery: same token, exact target and unit, and no live claim."""
+    return _claim_remote_erasure_transaction(
+        firestore_client.transaction(), firestore_client, uid, kind, token, target, unit, claim, lease
+    )
+
+
+@transactional
+def _settle_claimed_remote_erasure_transaction(
+    transaction: Any,
+    client: Any,
+    uid: str,
+    kind: str,
+    token: str,
+    target: str,
+    unit: str,
+    claim: str,
+    release: bool,
+    reason: str | None,
+    proven: bool,
+) -> bool:
+    gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
+    gate = _validated_gate(gate_ref.get(transaction=transaction))
+    if not _same_stuck_unit(gate, uid, kind, token, target, unit) or gate.get("remote_recovery_claim") != claim:
+        return False
+    if not proven:
+        # Unproven replay: the unit stays stuck and held; free the claim so the next run resumes it.
+        update = {"remote_recovery_claim": None, "remote_recovery_claimed_at": None, "remote_recovery_reason": reason}
+        transaction.set(gate_ref, {**gate, **update})
+        return True
+    cleared = {
+        "remote_inflight": False,
+        "remote_inflight_at": None,
+        "remote_target": None,
+        "remote_unit": None,
+        "remote_recovery_claim": None,
+        "remote_recovery_claimed_at": None,
+        "remote_recovery_reason": None,
+    }
+    terminal = {"state": "failed", "finished_at": datetime.now(timezone.utc)} if release else {}
+    transaction.set(gate_ref, {**gate, **cleared, **terminal})
+    return True
+
+
+def settle_claimed_remote_erasure(
+    uid: str,
+    *,
+    kind: str,
+    token: str,
+    target: str,
+    unit: str,
+    claim: str,
+    firestore_client: Any,
+    release: bool,
+) -> bool:
+    """After a proven replay, clear the claimed unit's mark, and (``release``) end its abandoned gate as failed."""
+    return _settle_claimed_remote_erasure_transaction(
+        firestore_client.transaction(), firestore_client, uid, kind, token, target, unit, claim, release, None, True
+    )
+
+
+def release_remote_erasure_claim(
+    uid: str, *, kind: str, token: str, target: str, unit: str, claim: str, reason: str, firestore_client: Any
+) -> bool:
+    """Give back an unproven recovery claim with a bounded reason; the gate stays held and resumable."""
+    return _settle_claimed_remote_erasure_transaction(
+        firestore_client.transaction(), firestore_client, uid, kind, token, target, unit, claim, False, reason, False
     )
 
 
@@ -882,7 +1019,12 @@ class UnitAuthority:
         return rpc_deadline.override(at if self._ceiling is None else min(at, self._ceiling))
 
     def remote(
-        self, call: Callable[[], Any], *, target: str | None = None, prove: Callable[[], Any] | None = None
+        self,
+        call: Callable[[], Any],
+        *,
+        target: str | None = None,
+        prove: Callable[[], Any] | None = None,
+        unit: str | None = None,
     ) -> Any:
         """Run one irreversible remote erasure without letting the gate change hands until its outcome is known.
 
@@ -890,10 +1032,18 @@ class UnitAuthority:
         blocking (expiry ignored) until a definitive outcome clears it. An outcome
         that stays unknown leaves the gate held: fail closed. ``prove`` (default:
         ``call``) is what settles an unknown outcome; a multi-step erasure passes one
-        that returns only when the whole target is gone.
+        that returns only when the whole target is gone. ``unit`` identifies this
+        erasure on the gate so recovery can claim and settle exactly it.
         """
+        identity = {} if unit is None else {"unit": unit}
         mark_remote_erasure(
-            self.uid, kind=self.kind, token=self.token, inflight=True, firestore_client=self.client, target=target
+            self.uid,
+            kind=self.kind,
+            token=self.token,
+            inflight=True,
+            firestore_client=self.client,
+            target=target,
+            **identity,
         )
         try:
             result = call()
@@ -902,9 +1052,9 @@ class UnitAuthority:
                 self.unresolved = True
                 logger.error("remote erasure outcome unknown; account gate stays held: %s", type(error).__name__)
                 raise
-            self._clear()
+            self._clear(identity)
             raise
-        self._clear()
+        self._clear(identity)
         return result
 
     def _resolve(self, call: Callable[[], Any]) -> bool:
@@ -914,12 +1064,17 @@ class UnitAuthority:
                     return True
         return False
 
-    def _clear(self) -> None:
+    def _clear(self, identity: dict[str, str] | None = None) -> None:
         with self._after_call(UNIT_REMOTE_CLEAR_SECONDS):
             for attempt in range(_RELEASE_CONTENTION_ATTEMPTS):
                 try:
                     mark_remote_erasure(
-                        self.uid, kind=self.kind, token=self.token, inflight=False, firestore_client=self.client
+                        self.uid,
+                        kind=self.kind,
+                        token=self.token,
+                        inflight=False,
+                        firestore_client=self.client,
+                        **(identity or {}),
                     )
                     return
                 except Exception as error:  # noqa: BLE001 - an uncleared mark only keeps the gate held

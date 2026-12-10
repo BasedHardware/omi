@@ -6,8 +6,8 @@ import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+from uuid import uuid4
 
-from config.batch_pipeline_pendant_journal import batch_bucket_name
 from database.pendant_journal_queries import child_rows
 from database import legal_holds
 from database.legal_holds import journal_erasure_unit
@@ -36,12 +36,31 @@ class BatchInput:
     path: str
 
 
-def batch_input(uid, uri, stage):
+# A GCS bucket name, as persisted by the journal's own server-written rows.
+_BUCKET_NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{1,220}[a-z0-9]')
+
+
+def persisted_bucket(name, configured=None):
+    """Open and qualify the bucket a journal row persisted, never the current config.
+
+    The row (and the gate target copied from it) is server-written, so its bucket is the one
+    the object was stored in even after BUCKET_PRIVATE_CLOUD_SYNC or the batch bucket changes.
+    Any access or qualification failure raises, which leaves the erasure pending and the gate held.
+    """
     from utils.other.local_storage import create_storage_client
+
+    if not isinstance(name, str) or not _BUCKET_NAME.fullmatch(name):
+        raise ValueError('invalid persisted journal bucket')
+    bucket = configured if configured is not None and configured.name == name else create_storage_client().bucket(name)
+    qualify_bucket(bucket)
+    return bucket
+
+
+def batch_input(uid, uri, stage):
+    """The persisted batch input locator, on the bucket its URI names (see ``persisted_bucket``)."""
     from utils.sync.stage import current_stage
 
     address = urlsplit(uri)
-    configured = batch_bucket_name()
     namespace = 'batch_pipeline_' + stage
     if current_stage() in ('offline', 'local'):
         namespace = 'batch_pipeline_test_pendant_journal'
@@ -49,17 +68,14 @@ def batch_input(uid, uri, stage):
     path = address.path.removeprefix('/')
     if (
         address.scheme != 'gs'
-        or address.netloc != configured
-        or not configured
+        or not _BUCKET_NAME.fullmatch(address.netloc)
         or address.query
         or address.fragment
         or not path.startswith(prefix)
         or not re.fullmatch(r'[0-9a-f]{64}/[0-9a-f-]+\.enc', path[len(prefix) :])
     ):
         raise ValueError('invalid registered journal batch input')
-    bucket = create_storage_client().bucket(configured)
-    qualify_bucket(bucket)
-    return bucket, BatchInput(path)
+    return persisted_bucket(address.netloc), BatchInput(path)
 
 
 def revoke_journal_recordings(uid, *, delete_recordings):
@@ -130,18 +146,24 @@ def _begin_erasure(uid, *, client, revoke, expected, stage):
 # Gate kinds a journal original erasure can hold: its own bounded unit, or an account wipe's gate.
 _JOURNAL_GATE_KINDS = ('pendant_original_erasure', 'account_deletion')
 _TARGET = 'pendant-journal:'
-# One remote unit erases at most _PAGE versions with _RPC_SECONDS per GCS call and starts no
-# delete after _UNIT_SECONDS: about 40 s worst case. With the unit's own resolve replays a live
-# unit keeps its in-flight mark for at most ~125 s, so settlement waits _STUCK_SECONDS.
+# One remote unit (live or replay) erases page after page, _PAGE versions at _RPC_SECONDS per GCS
+# call, under one in-flight mark until the final proof. No page, delete or resolve retry starts
+# after its _UNIT_SECONDS deadline, so a unit keeps its mark at most ~95 s: the deadline plus one
+# page's fence, list, delete and reload. Recovery waits _STUCK_SECONDS and claims for _CLAIM_SECONDS.
 _PAGE = 4
 _RPC_SECONDS = 5
-_UNIT_SECONDS = 30.0
+_UNIT_SECONDS = 60.0
 _STUCK_SECONDS = 180.0
-_SETTLE_PAGES = 32
+_CLAIM_SECONDS = 120.0
+_MAX_PAGES = 64
 
 
 class JournalErasureUnproven(RuntimeError):
-    """A journal erasure step that proves nothing about an earlier request. Never carries a 412."""
+    """A definitive journal erasure refusal that proves nothing about an earlier request. Never a 412."""
+
+
+class JournalErasureIncomplete(TimeoutError):
+    """The deadline came before the final proof: the outcome stays unknown, so the gate stays held."""
 
 
 def _journal_bucket(bucket):
@@ -160,86 +182,105 @@ def _input_target(uri):
     return f'{_TARGET}input:{uri}'
 
 
-def _erase_page(storage, locator):
+def _erase_page(storage, locator, deadline):
     """One bounded erasure page; False means more versions remain.
 
     A 412 here is a concurrent writer moving the locator, never proof that an earlier request
     can no longer act, so it is re-raised as a non-412 (legal_holds.settles_unknown_erasure).
     """
     try:
-        return erase_versions(
-            storage, locator, limit=_PAGE, timeout=_RPC_SECONDS, deadline=time.monotonic() + _UNIT_SECONDS
-        )
+        return erase_versions(storage, locator, limit=_PAGE, timeout=_RPC_SECONDS, deadline=deadline)
     except Exception as error:
         if getattr(error, 'code', None) == 412:
             raise JournalErasureUnproven('journal erasure raced a writer') from error
         raise
 
 
-def _prove_erased(storage, locator):
-    """Return only when a fresh page finds the fence marker live and no other version left."""
-    if not _erase_page(storage, locator):
-        raise JournalErasureUnproven('journal versions remain')
+def _erase_through(storage, locator, deadline):
+    """Erase page after page until the final proof (fence marker live, no other version), else raise."""
+    for _ in range(_MAX_PAGES):
+        if time.monotonic() >= deadline:
+            break
+        if _erase_page(storage, locator, deadline):
+            return True
+    raise JournalErasureIncomplete('journal erasure reached its deadline before the final proof')
 
 
-def _erase_all(storage, locator):
-    for _ in range(_SETTLE_PAGES):
-        if _erase_page(storage, locator):
-            return
-    raise JournalErasureUnproven('more journal versions to erase')
-
-
-def _replay_locator(uid, target, bucket, stage):
-    """(storage, locator) for a target this code wrote, on its exact qualified bucket; else None."""
+def _parse_target(uid, target):
+    """('archive', bucket, (owner_key, name)) or ('input', None, uri) for a target this code wrote, else None."""
     if not target.startswith(_TARGET):
         return None
     place, _, rest = target[len(_TARGET) :].partition(':')
     if place == 'archive':
         bucket_name, owner_key, name = (rest.split(':', 2) + ['', ''])[:3]
-        if not name or owner_key != privacy_owner_key(uid) or bucket_name != bucket.name:
+        if not name or owner_key != privacy_owner_key(uid) or not _BUCKET_NAME.fullmatch(bucket_name):
             return None
-        qualify_bucket(bucket)
-        return bucket, Intent(owner_key, name)
-    if place == 'input':
-        return batch_input(uid, rest, stage)  # pins the configured bucket and qualifies it
+        return place, bucket_name, (owner_key, name)
+    if place == 'input' and rest.startswith('gs://'):
+        return place, None, rest
     return None
+
+
+def _open_target(uid, parsed, bucket, stage):
+    place, bucket_name, rest = parsed
+    if place == 'archive':
+        return persisted_bucket(bucket_name, bucket), Intent(*rest)
+    return batch_input(uid, rest, stage)
+
+
+def _unsettled_reason(error):
+    if isinstance(error, JournalErasureIncomplete):
+        return 'incomplete'
+    if isinstance(error, JournalErasureUnproven):
+        return 'unproven'
+    if isinstance(error, ValueError):
+        return 'invalid_target'
+    return 'unavailable'  # access, qualification or transport
 
 
 def settle_stuck_erasure(uid, *, client, bucket, stage):
     """Settle an account gate left held by a journal erasure whose GCS outcome stayed unknown.
 
-    Only a complete replay on the target's exact, qualified bucket settles it: every version
-    but the live fence marker is gone, so the earlier request can no longer act. A gate this
-    context already holds (the same account wipe retrying) only has its in-flight mark cleared,
-    never set to failed. Anything else leaves the gate held. Returns True when a gate was settled.
+    Recovery claims the exact stuck unit (gate token, target and unit id) in one transaction,
+    replays it to the final proof on the target's persisted, qualified bucket within one deadline,
+    and settles it in a second transaction that re-proves the same unit and claim. A gate this
+    context already holds (the same account wipe retrying) only has its mark cleared; any other
+    abandoned gate ends as failed. An unproven replay gives the claim back with a bounded reason,
+    leaving the gate held and resumable. Returns True when a gate was settled.
     """
     bound = legal_holds.bound_journal_authority(uid)
     settled = False
     for kind in _JOURNAL_GATE_KINDS:
-        stuck = legal_holds.stuck_remote_erasure(uid, kind=kind, firestore_client=client, stuck_after=_STUCK_SECONDS)
+        stuck = legal_holds.stuck_remote_unit(uid, kind=kind, firestore_client=client, stuck_after=_STUCK_SECONDS)
         if stuck is None:
             continue
-        token, target = stuck
-        own = bound == (kind, token)
+        own = bound == (kind, stuck['token'])
         if bound is not None and not (own and kind == 'account_deletion'):
             continue  # Never settle from inside another live gate.
-        try:
-            replay = _replay_locator(uid, target, bucket, stage)
-            if replay is None:
-                continue  # Not a locator this code wrote for this bucket; leave the gate held.
-            _erase_all(*replay)
-        except Exception as error:  # noqa: BLE001 - an unproven replay leaves the gate held
-            logging.getLogger(__name__).warning(
-                'event=pendant_journal_erasure_unsettled kind=%s type=%s', kind, type(error).__name__
-            )
+        parsed = _parse_target(uid, stuck['target'])
+        if parsed is None:
+            continue  # Not a locator this code wrote for this owner; leave the gate held.
+        unit = dict(kind=kind, token=stuck['token'], target=stuck['target'], unit=stuck['unit'])
+        claim = uuid4().hex
+        if not legal_holds.claim_stuck_remote_erasure(
+            uid, **unit, claim=claim, firestore_client=client, lease=_CLAIM_SECONDS
+        ):
             continue
-        if own:
-            legal_holds.mark_remote_erasure(uid, kind=kind, token=token, inflight=False, firestore_client=client)
-            settled = True
-        else:
-            settled = (
-                legal_holds.settle_stuck_remote_erasure(uid, kind=kind, token=token, firestore_client=client) or settled
+        try:
+            _erase_through(*_open_target(uid, parsed, bucket, stage), time.monotonic() + _UNIT_SECONDS)
+        except Exception as error:  # noqa: BLE001 - an unproven replay leaves the gate held
+            reason = _unsettled_reason(error)
+            logging.getLogger(__name__).warning(
+                'event=pendant_journal_erasure_unsettled kind=%s reason=%s', kind, reason
             )
+            legal_holds.release_remote_erasure_claim(uid, **unit, claim=claim, reason=reason, firestore_client=client)
+            continue
+        settled = (
+            legal_holds.settle_claimed_remote_erasure(
+                uid, **unit, claim=claim, firestore_client=client, release=not own
+            )
+            or settled
+        )
     return settled
 
 
@@ -251,13 +292,11 @@ def _erase_pending(uid, requests, bucket):
 
 
 def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
-    from utils.other.storage import get_private_cloud_sync_bucket
-
     key = Key(owner_key, Source('0' * 64, '0' * 32), generation, 0)
     if not repo.fence_owner(key, lambda tx, k: None):
         raise RuntimeError('journal readers draining')
-    bucket = get_private_cloud_sync_bucket() if bucket is None else bucket
-    qualify_bucket(bucket)
+    bucket = _journal_bucket(bucket)
+    opened = {}  # persisted bucket name -> qualified bucket
 
     def still_erasing(tx):
         state = root.get(transaction=tx).to_dict() or {}
@@ -274,23 +313,26 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
             repo.transaction(drop)
 
     def erase_locator(storage, locator, target):
-        # The tagged target lets settle_stuck_erasure re-issue this exact erasure after a lost outcome.
-        for _ in range(_SETTLE_PAGES):
-            with journal_erasure_unit(uid, firestore_client=repo.client) as unit:
-                done = unit.remote(
-                    lambda: _erase_page(storage, locator), target=target, prove=lambda: _prove_erased(storage, locator)
-                )
-                if unit.unresolved:
-                    # The mark stayed set: the gate is held, so this generation is not erased yet.
-                    raise RuntimeError('journal erasure outcome unresolved')
-                if done:
-                    return
-        raise RuntimeError('more journal versions to erase')
+        # One unit holds the gate across every page until the final proof; the tagged target and unit
+        # id let settle_stuck_erasure claim and replay exactly this erasure after a lost outcome.
+        with journal_erasure_unit(uid, firestore_client=repo.client) as unit:
+            deadline = time.monotonic() + _UNIT_SECONDS
+
+            def erase():
+                return _erase_through(storage, locator, deadline)
+
+            unit.remote(erase, target=target, prove=erase, unit=uuid4().hex)
+            if unit.unresolved:
+                # The mark stayed set: the gate is held, so this generation is not erased yet.
+                raise RuntimeError('journal erasure outcome unresolved')
 
     def erase_object(row):
-        if row['bucket'] != bucket.name:
-            raise RuntimeError('journal archive bucket mismatch')
-        erase_locator(bucket, Intent(owner_key, row['object']), _archive_target(bucket.name, owner_key, row['object']))
+        if row['bucket'] not in opened:
+            opened[row['bucket']] = persisted_bucket(row['bucket'], bucket)
+        storage = opened[row['bucket']]
+        erase_locator(
+            storage, Intent(owner_key, row['object']), _archive_target(storage.name, owner_key, row['object'])
+        )
 
     for snap in child_rows(root, 'batch_inputs'):
         row = snap.to_dict()

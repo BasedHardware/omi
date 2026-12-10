@@ -1,6 +1,7 @@
 """Journal erasure under the legal-hold gate, and journal generations in every settling fence (#27974)."""
 
 import hashlib
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -9,49 +10,58 @@ from google.api_core.exceptions import PreconditionFailed
 from database import legal_holds
 from database import pendant_journal_erasure as erasure
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
+from tests.unit.test_conversation_delete_gate_wait import _Client as _GateClient
 
 UID = 'synthetic-owner'
 OWNER = privacy_owner_key(UID)
 NAME = hashlib.sha256(b'attempt').hexdigest()
 BUCKET = SimpleNamespace(name='archive-bucket')
 ARCHIVE = f'pendant-journal:archive:archive-bucket:{OWNER}:{NAME}'
-
-
-def _stuck(kind_target, seen=None):
-    def stuck(uid, *, kind, firestore_client, stuck_after):
-        if seen is not None:
-            seen.append(stuck_after)
-        return ('token-' + kind, kind_target[kind]) if kind in kind_target else None
-
-    return stuck
+GATE = f'{legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION}/{UID}'
 
 
 @pytest.fixture
-def gate(monkeypatch):
-    """Stub the gate document's settle/clear writes and bucket qualification."""
-    calls = SimpleNamespace(settled=[], cleared=[], qualified=[])
-    monkeypatch.setattr(
-        legal_holds,
-        'settle_stuck_remote_erasure',
-        lambda uid, *, kind, token, firestore_client: calls.settled.append((kind, token)) or True,
-    )
-    monkeypatch.setattr(
-        legal_holds,
-        'mark_remote_erasure',
-        lambda uid, *, kind, token, inflight, firestore_client, target=None: calls.cleared.append(
-            (kind, token, inflight)
-        ),
-    )
-    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: calls.qualified.append(bucket.name))
-    return calls
+def gates(monkeypatch):
+    """The real gate transactions (mark, claim, settle) over one in-memory client."""
+    for name in (
+        '_mark_remote_erasure_transaction',
+        '_claim_remote_erasure_transaction',
+        '_settle_claimed_remote_erasure_transaction',
+    ):
+        monkeypatch.setattr(legal_holds, name, getattr(legal_holds, name).to_wrap)
+    client = _GateClient()
+    client.qualified = []
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: client.qualified.append(bucket.name))
+    return client
 
 
-def _pages(monkeypatch, *results):
+def _seed(client, *, kind='pendant_original_erasure', token='t1', target=ARCHIVE, unit='u1', age=200, **extra):
+    now = datetime.now(timezone.utc)
+    client.docs[GATE] = {
+        'schema_version': legal_holds.LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
+        'uid': UID,
+        'kind': kind,
+        'token': token,
+        'state': 'running',
+        'started_at': now - timedelta(seconds=age),
+        'finished_at': None,
+        'remote_inflight': True,
+        'remote_inflight_at': now - timedelta(seconds=age),
+        'remote_target': target,
+        'remote_unit': unit,
+        **extra,
+    }
+    return client.docs[GATE]
+
+
+def _pages(monkeypatch, *results, side_effect=None):
     """erase_versions returning (or raising) each result in turn; records its bounds."""
     seen, queue = [], list(results)
 
     def erase(storage, locator, *, limit, timeout, deadline):
         seen.append((storage.name, locator.path, limit, timeout))
+        if side_effect is not None:
+            side_effect()
         result = queue.pop(0)
         if isinstance(result, BaseException):
             raise result
@@ -61,109 +71,196 @@ def _pages(monkeypatch, *results):
     return seen
 
 
-def test_stuck_erasure_is_replayed_to_completion_on_its_qualified_bucket(monkeypatch, gate):
-    thresholds = []
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'pendant_original_erasure': ARCHIVE}, thresholds))
+def _settle(client, bucket=BUCKET):
+    return erasure.settle_stuck_erasure(UID, client=client, bucket=bucket, stage='dev')
+
+
+def _held(gate):
+    return gate['state'] == 'running' and gate['remote_inflight'] is True and not gate.get('remote_recovery_claim')
+
+
+def test_stuck_unit_is_claimed_replayed_to_final_proof_and_settled(monkeypatch, gates):
+    _seed(gates)
     pages = _pages(monkeypatch, False, False, True)
-    assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is True
+    assert _settle(gates) is True
     assert pages == [('archive-bucket', f'pendant-journal-v1/{OWNER}/{NAME}', 4, 5)] * 3
-    assert gate.qualified == ['archive-bucket']
-    assert gate.settled == [('pendant_original_erasure', 'token-pendant_original_erasure')]
-    # A live unit keeps its mark ~125 s at most (body plus resolves); settlement waits longer.
-    assert thresholds and all(value == erasure._STUCK_SECONDS > 125 for value in thresholds)
+    assert gates.qualified == ['archive-bucket']
+    gate = gates.docs[GATE]
+    assert gate['state'] == 'failed' and gate['remote_inflight'] is False
+    assert gate['remote_unit'] is None and gate['remote_recovery_claim'] is None
 
 
-def test_an_abandoned_account_wipe_gate_is_settled_by_standalone_recovery(monkeypatch, gate):
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'account_deletion': ARCHIVE}))
+def test_a_unit_younger_than_the_live_worst_case_is_not_stuck(monkeypatch, gates):
+    # A live unit keeps its mark ~95 s at most (deadline plus one page); recovery waits longer.
+    assert erasure._STUCK_SECONDS > erasure._UNIT_SECONDS + 35 and erasure._CLAIM_SECONDS > erasure._UNIT_SECONDS + 35
+    _seed(gates, age=erasure._UNIT_SECONDS + 35)
+    monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('replayed a live unit'))
+    assert _settle(gates) is False and _held(gates.docs[GATE])
+
+
+def test_an_abandoned_account_wipe_gate_is_settled_by_standalone_recovery(monkeypatch, gates):
+    _seed(gates, kind='account_deletion', token='account-deletion:' + UID)
     _pages(monkeypatch, True)
-    assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is True
-    assert gate.settled == [('account_deletion', 'token-account_deletion')] and gate.cleared == []
+    assert _settle(gates) is True
+    assert gates.docs[GATE]['state'] == 'failed'
 
 
-def test_the_same_wipe_retrying_only_clears_its_own_mark(monkeypatch, gate):
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'account_deletion': ARCHIVE}))
+def test_the_same_wipe_retrying_only_clears_its_own_mark(monkeypatch, gates):
+    _seed(gates, kind='account_deletion', token='account-deletion:' + UID)
     _pages(monkeypatch, True)
-    with legal_holds.account_wipe_gate(UID, 'token-account_deletion'):
-        assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is True
-    assert gate.settled == []
-    assert gate.cleared == [('account_deletion', 'token-account_deletion', False)]
+    with legal_holds.account_wipe_gate(UID, 'account-deletion:' + UID):
+        assert _settle(gates) is True
+    gate = gates.docs[GATE]
+    assert gate['state'] == 'running' and gate['remote_inflight'] is False and gate['remote_unit'] is None
 
 
-def test_settlement_never_runs_inside_another_live_gate(monkeypatch, gate):
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'pendant_original_erasure': ARCHIVE}))
+def test_settlement_never_runs_inside_another_live_gate(monkeypatch, gates):
+    _seed(gates)
     monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('replayed inside a live gate'))
     reset = legal_holds._ACTIVE_GATE.set((UID, 'pendant_original_erasure', 'live-unit'))
     try:
-        assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is False
+        assert _settle(gates) is False
     finally:
         legal_holds._ACTIVE_GATE.reset(reset)
-    assert gate.settled == [] and gate.cleared == []
+    assert _held(gates.docs[GATE])
 
 
 @pytest.mark.parametrize(
     'target',
     [
         'late-batch:batch_pipeline_dev:gs://other/object',  # another consumer's gate
-        f'pendant-journal:archive:other-bucket:{OWNER}:{NAME}',  # bucket changed since the attempt
         f'pendant-journal:archive:archive-bucket:{"0" * 64}:{NAME}',  # a different owner's locator
         f'pendant-journal:archive:{OWNER}:{NAME}',  # pre-v2 target without its bucket
+        f'pendant-journal:archive:Not_A_Bucket!:{OWNER}:{NAME}',  # not a bucket name
         'pendant-journal:archive:archive-bucket',  # malformed
         'pendant-journal:unknown:x',
     ],
 )
-def test_gates_held_for_other_targets_are_left_alone(monkeypatch, gate, target):
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'pendant_original_erasure': target}))
+def test_gates_held_for_other_targets_are_left_alone(monkeypatch, gates, target):
+    _seed(gates, target=target)
     monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('re-issued a foreign erasure'))
-    assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is False
-    assert gate.settled == [] and gate.cleared == []
+    assert _settle(gates) is False
+    assert _held(gates.docs[GATE])
+
+
+def test_unidentified_marks_are_never_claimed(monkeypatch, gates):
+    _seed(gates, unit=None)  # written by a consumer that does not identify its units
+    monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('replayed an unidentified unit'))
+    assert _settle(gates) is False
 
 
 @pytest.mark.parametrize(
-    'outcome',
+    'outcome, reason',
     [
-        [PreconditionFailed('a concurrent writer moved the locator')],  # 412 is never proof
-        [TimeoutError('synthetic lost reply')],
-        [False] * erasure._SETTLE_PAGES,  # versions remain
+        ([PreconditionFailed('a concurrent writer moved the locator')], 'unproven'),  # 412 is never proof
+        ([TimeoutError('synthetic lost reply')], 'unavailable'),
+        ([False] * erasure._MAX_PAGES, 'incomplete'),  # versions remain
     ],
-    ids=['412-race', 'timeout', 'partial'],
+    ids=['412-race', 'timeout', 'incomplete'],
 )
-def test_unproven_replay_keeps_the_gate_held(monkeypatch, gate, outcome):
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'pendant_original_erasure': ARCHIVE}))
+def test_unproven_replay_keeps_the_gate_held_and_resumable(monkeypatch, gates, outcome, reason):
+    _seed(gates)
     _pages(monkeypatch, *outcome)
-    assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is False
-    assert gate.settled == []
+    assert _settle(gates) is False
+    gate = gates.docs[GATE]
+    assert _held(gate) and gate['remote_recovery_reason'] == reason
+    _pages(monkeypatch, True)  # the next run resumes the same unit
+    assert _settle(gates) is True and gates.docs[GATE]['state'] == 'failed'
 
 
-def test_a_bucket_that_fails_qualification_keeps_the_gate_held(monkeypatch, gate):
-    monkeypatch.setattr(legal_holds, 'stuck_remote_erasure', _stuck({'pendant_original_erasure': ARCHIVE}))
+def test_a_bucket_that_fails_qualification_keeps_the_gate_held(monkeypatch, gates):
+    _seed(gates)
 
     def soft_delete(bucket):
         raise RuntimeError('journal bucket does not permit immediate physical erasure')
 
     monkeypatch.setattr(erasure, 'qualify_bucket', soft_delete)
     monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('replayed on an unqualified bucket'))
-    assert erasure.settle_stuck_erasure(UID, client=object(), bucket=BUCKET, stage='dev') is False
-    assert gate.settled == []
+    assert _settle(gates) is False
+    assert _held(gates.docs[GATE]) and gates.docs[GATE]['remote_recovery_reason'] == 'unavailable'
+
+
+def test_recovery_uses_the_persisted_bucket_after_config_drift(monkeypatch, gates):
+    from utils.other import local_storage
+
+    _seed(gates, target=f'pendant-journal:archive:old-bucket:{OWNER}:{NAME}')
+    monkeypatch.setattr(
+        local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: SimpleNamespace(name=name))
+    )
+    pages = _pages(monkeypatch, True)
+    assert _settle(gates, bucket=SimpleNamespace(name='new-bucket')) is True
+    assert gates.qualified == ['old-bucket'] and pages[0][0] == 'old-bucket'
+
+
+def test_a_live_claim_blocks_a_second_recoverer_until_its_lease_lapses(monkeypatch, gates):
+    now = datetime.now(timezone.utc)
+    _seed(gates, remote_recovery_claim='other', remote_recovery_claimed_at=now)
+    monkeypatch.setattr(erasure, 'erase_versions', lambda *a, **k: pytest.fail('replayed under a live claim'))
+    assert _settle(gates) is False
+    gates.docs[GATE]['remote_recovery_claimed_at'] = now - timedelta(seconds=erasure._CLAIM_SECONDS + 1)
+    _pages(monkeypatch, True)
+    assert _settle(gates) is True
+
+
+def test_settlement_re_proves_the_exact_unit_and_claim(monkeypatch, gates):
+    gate = _seed(gates)
+
+    def another_unit_marks():
+        gates.docs[GATE] = {**gate, 'remote_unit': 'u2', 'remote_recovery_claim': None}
+
+    _pages(monkeypatch, True, side_effect=another_unit_marks)
+    assert _settle(gates) is False
+    assert gates.docs[GATE]['state'] == 'running' and gates.docs[GATE]['remote_unit'] == 'u2'
+
+
+def test_a_unit_never_clears_another_units_mark(gates):
+    _seed(gates, unit='u2')
+    now = datetime.now(timezone.utc)
+    with pytest.raises(legal_holds.DestructiveGateTakeover):
+        legal_holds._mark_remote_erasure_transaction(
+            gates.transaction(), gates, UID, 'pendant_original_erasure', 't1', False, now, None, unit='u1'
+        )
+    assert gates.docs[GATE]['remote_inflight'] is True
+
+
+def test_unidentified_consumers_write_no_identity_fields(gates):
+    _seed(gates, unit=None)
+    del gates.docs[GATE]['remote_unit']
+    now = datetime.now(timezone.utc)
+    legal_holds._mark_remote_erasure_transaction(
+        gates.transaction(), gates, UID, 'pendant_original_erasure', 't1', False, now, None
+    )
+    assert 'remote_unit' not in gates.docs[GATE] and 'remote_recovery_claim' not in gates.docs[GATE]
+
+
+def test_no_page_starts_after_the_unit_deadline(monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(erasure.time, 'monotonic', lambda: clock.now)
+
+    def slow_page():
+        clock.now += 25  # each page takes 25 s
+
+    pages = _pages(monkeypatch, *([False] * 10), side_effect=slow_page)
+    with pytest.raises(erasure.JournalErasureIncomplete):
+        erasure._erase_through(BUCKET, erasure.Intent(OWNER, NAME), erasure._UNIT_SECONDS)
+    assert len(pages) == 3  # pages start at 0, 25 and 50 s; none at 75 s
 
 
 def test_a_412_never_reaches_settles_unknown_erasure_as_proof(monkeypatch):
+    locator = erasure.Intent(OWNER, NAME)
     _pages(monkeypatch, PreconditionFailed('concurrent writer'))
-    assert (
-        legal_holds.settles_unknown_erasure(lambda: erasure._erase_page(BUCKET, erasure.Intent(OWNER, NAME))) is False
-    )
-    _pages(monkeypatch, False)
-    assert (
-        legal_holds.settles_unknown_erasure(lambda: erasure._prove_erased(BUCKET, erasure.Intent(OWNER, NAME))) is False
-    )
-    _pages(monkeypatch, True)
-    assert (
-        legal_holds.settles_unknown_erasure(lambda: erasure._prove_erased(BUCKET, erasure.Intent(OWNER, NAME))) is True
-    )
+    assert legal_holds.settles_unknown_erasure(lambda: erasure._erase_page(BUCKET, locator, 1e12)) is False
+    _pages(monkeypatch, *([False] * erasure._MAX_PAGES))
+    assert legal_holds.settles_unknown_erasure(lambda: erasure._erase_through(BUCKET, locator, 1e12)) is False
+    _pages(monkeypatch, False, True)
+    assert legal_holds.settles_unknown_erasure(lambda: erasure._erase_through(BUCKET, locator, 1e12)) is True
 
 
 def test_unit_resolves_an_unknown_outcome_with_its_proof_not_the_page(monkeypatch):
     marks, proofs = [], []
-    monkeypatch.setattr(legal_holds, 'mark_remote_erasure', lambda *a, inflight, **k: marks.append(inflight))
+    monkeypatch.setattr(
+        legal_holds, 'mark_remote_erasure', lambda *a, inflight, **k: marks.append((inflight, k.get('unit')))
+    )
     unit = legal_holds.UnitAuthority(UID, 'pendant_original_erasure', 'token', object(), None)
 
     def lost():
@@ -171,12 +268,12 @@ def test_unit_resolves_an_unknown_outcome_with_its_proof_not_the_page(monkeypatc
 
     def prove():
         proofs.append(True)
-        raise erasure.JournalErasureUnproven('journal versions remain')
+        raise erasure.JournalErasureIncomplete('journal versions remain')
 
     with pytest.raises(TimeoutError):
-        unit.remote(lost, target=ARCHIVE, prove=prove)
+        unit.remote(lost, target=ARCHIVE, prove=prove, unit='u1')
     assert proofs == [True] * legal_holds.UNIT_REMOTE_RESOLVE_ATTEMPTS
-    assert unit.unresolved is True and marks == [True]  # the mark stays set: the gate stays held
+    assert unit.unresolved is True and marks == [(True, 'u1')]  # the mark stays set: the gate stays held
 
 
 def test_account_wipe_gate_is_visible_to_journal_erasure_only():
@@ -202,6 +299,27 @@ def test_erase_owner_settles_even_when_nothing_is_pending(monkeypatch):
     assert settled == [('archive-bucket', 'prod'), ('archive-bucket', 'dev')]
 
 
+def test_batch_inputs_are_erased_on_their_persisted_bucket(monkeypatch):
+    from utils.other import local_storage
+    from utils.sync import stage
+
+    monkeypatch.setattr(stage, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(
+        local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: SimpleNamespace(name=name))
+    )
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: None)
+    path = f'batch-pipeline/batch_pipeline_dev/owners/{OWNER}/audio/{"a" * 64}/{"b" * 8}.enc'
+    storage, locator = erasure.batch_input(UID, f'gs://old-batch-bucket/{path}', 'dev')
+    assert storage.name == 'old-batch-bucket' and locator.path == path
+    for uri in (
+        f'gs://old-batch-bucket/batch-pipeline/batch_pipeline_dev/owners/{"0" * 64}/audio/{"a" * 64}/b.enc',
+        f'gs://Bad_Bucket!/{path}',
+        f'https://old-batch-bucket/{path}',
+    ):
+        with pytest.raises(ValueError):
+            erasure.batch_input(UID, uri, 'dev')
+
+
 class _Snap:
     def __init__(self, row, ref=None):
         self.row, self.reference, self.id = row, ref or object(), NAME
@@ -210,7 +328,7 @@ class _Snap:
         return dict(self.row)
 
 
-def test_an_unresolved_unit_never_lets_the_generation_finish(monkeypatch):
+def _generation(monkeypatch, unit_cls, rows):
     from contextlib import contextmanager
 
     finished = []
@@ -225,27 +343,55 @@ def test_an_unresolved_unit_never_lets_the_generation_finish(monkeypatch):
         def transaction(self, operation):
             finished.append(operation.__name__)
 
+    @contextmanager
+    def unit_scope(uid, *, firestore_client):
+        yield unit_cls()
+
+    monkeypatch.setattr(erasure, 'child_rows', lambda ref, name: rows.get(name, []))
+    monkeypatch.setattr(erasure, 'journal_erasure_unit', unit_scope)
+    monkeypatch.setattr(erasure, 'Key', lambda *a: None)
+    monkeypatch.setattr(erasure, 'dispatch_queue', lambda client, stage: None)
+    return Repo(), finished
+
+
+def test_one_identified_unit_holds_the_gate_across_pages_on_the_persisted_bucket(monkeypatch):
+    from utils.other import local_storage
+
+    calls, qualified = [], []
+
     class Unit:
         unresolved = False
 
-        def remote(self, call, *, target, prove):
+        def remote(self, call, *, target, prove, unit):
+            calls.append((target, unit, call is prove, call()))
+
+    monkeypatch.setattr(
+        local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: SimpleNamespace(name=name))
+    )
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: qualified.append(bucket.name))
+    pages = _pages(monkeypatch, False, False, True)
+    row = {'key': [OWNER, 'x', 'y', 7], 'bucket': 'old-bucket', 'object': NAME}
+    repo, finished = _generation(monkeypatch, Unit, {'batch_inputs': [], 'intents': [_Snap(row)]})
+    erasure._erase_generation(UID, OWNER, repo, object(), object(), 7, BUCKET)
+    [(target, unit, same, done)] = calls
+    assert target == f'pendant-journal:archive:old-bucket:{OWNER}:{NAME}' and unit and same and done is True
+    assert len(pages) == 3 and qualified == ['old-bucket']
+    assert finished[-1] == 'finish'
+
+
+def test_an_unresolved_unit_never_lets_the_generation_finish(monkeypatch):
+    class Unit:
+        unresolved = False
+
+        def remote(self, call, *, target, prove, unit):
             self.unresolved = True  # the in-flight mark could not be cleared
             return True
 
-    @contextmanager
-    def unit_scope(uid, *, firestore_client):
-        yield Unit()
-
-    rows = {
-        'batch_inputs': [],
-        'intents': [_Snap({'key': [OWNER, 'x', 'y', 7], 'bucket': 'archive-bucket', 'object': NAME})],
-    }
-    monkeypatch.setattr(erasure, 'child_rows', lambda ref, name: rows.get(name, []))
-    monkeypatch.setattr(erasure, 'journal_erasure_unit', unit_scope)
     monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: None)
-    monkeypatch.setattr(erasure, 'Key', lambda *a: None)
+    row = {'key': [OWNER, 'x', 'y', 7], 'bucket': 'archive-bucket', 'object': NAME}
+    repo, finished = _generation(monkeypatch, Unit, {'batch_inputs': [], 'intents': [_Snap(row)]})
     with pytest.raises(RuntimeError, match='unresolved'):
-        erasure._erase_generation(UID, OWNER, Repo(), object(), object(), 7, BUCKET)
+        erasure._erase_generation(UID, OWNER, repo, object(), object(), 7, BUCKET)
     assert 'finish' not in finished
 
 
