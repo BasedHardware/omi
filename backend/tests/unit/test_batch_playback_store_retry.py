@@ -129,9 +129,11 @@ def test_fence_read_failure_wrapping_a_transient_error_retries(world):
         wrapped.__cause__ = cause
     calls.error = wrapped
 
-    with pytest.raises(LegalHoldAuthorityUnavailable):
+    with pytest.raises(merge_audio.StoreRetryable) as raised:
         _finish(projector)
-    assert calls.ready == []
+    assert raised.value.__cause__ is wrapped and calls.ready == []
+    # The sync owner walk's head rule must see the same retryable failure, never poison.
+    assert not projection.head_holds_without_retry(raised.value, None)
 
 
 def test_exhausted_sdk_retry_on_upload_retries(world):
@@ -140,9 +142,10 @@ def test_exhausted_sdk_retry_on_upload_retries(world):
     projector, calls = world
     calls.error = RetryError('deadline exceeded', ServiceUnavailable('gcs 503'))
 
-    with pytest.raises(RetryError):
+    with pytest.raises(merge_audio.StoreRetryable) as raised:
         _finish(projector)
-    assert calls.ready == []
+    assert isinstance(raised.value.__cause__, RetryError) and calls.ready == []
+    assert not projection.head_holds_without_retry(raised.value, None)
 
 
 @pytest.mark.parametrize(

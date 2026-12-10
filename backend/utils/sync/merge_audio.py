@@ -27,6 +27,17 @@ def retry_owed(retry_on: Optional[Callable[[BaseException], bool]], error: BaseE
     return any(isinstance(link, BaseException) and retry_on(link) for link in links)
 
 
+class StoreRetryable(ConnectionError):
+    """A store failure retryable only through its cause chain, re-raised as a transient type so the
+    projection walk's head rule, the async bound and phase logs all classify it as retryable."""
+
+
+def _raise_retryable(retry_on: Callable[[BaseException], bool], error: BaseException) -> None:
+    if retry_on(error):
+        raise error
+    raise StoreRetryable(type(error).__name__) from error
+
+
 def _strict(retry_on: Optional[Callable[[BaseException], bool]]) -> dict[str, Any]:
     """A strict caller's uploads never overwrite a differing chunk and surface verification-read failures."""
     return {'strict': True} if retry_on is not None else {}
@@ -95,8 +106,8 @@ def store_partial_merge_survivor_audio(
             )
         del pcm
     except Exception as e:
-        if retry_owed(retry_on, e):
-            raise
+        if retry_on is not None and retry_owed(retry_on, e):
+            _raise_retryable(retry_on, e)
         logger.warning(
             f'sync: failed to store partial merge survivor audio for {conversation_id}@{file_timestamp}: {e}'
         )
@@ -141,8 +152,8 @@ def store_sync_audio_chunk(
             **_strict(retry_on),
         )
     except Exception as error:
-        if retry_owed(retry_on, error):
-            raise
+        if retry_on is not None and retry_owed(retry_on, error):
+            _raise_retryable(retry_on, error)
         logger.warning('sync: failed to store audio chunk for %s@%s: %s', conversation_id, timestamp, error)
 
 
