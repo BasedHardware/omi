@@ -58,14 +58,22 @@ class _Usage extends UsageProvider {
   _Usage() : super(deviceTimeZone: () async => 'UTC');
 
   final sessions = <(String, int?, String?)>[];
+
+  /// `superwall_paywall` of each checkout: a native surface always says false.
+  final superwallMarkers = <bool>[];
   @override
   Future<void> fetchSubscription({bool fresh = false}) async {}
   @override
   Future<void> loadAvailablePlans() async {}
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays, String? currency}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     sessions.add((priceId, trialDays, promotionCode));
+    superwallMarkers.add(superwallPaywall);
     return {'error': true, 'status_code': 400, 'detail': 'Fixture: checkout handoff captured'};
   }
 }
@@ -276,6 +284,7 @@ void main() {
         await _capture(tester, '${tag}_trial_${price.interval}_card');
         await _tap(tester, find.byKey(const Key('trial_paywall_cta')));
         expect(usage.sessions.last, (price.priceId, 7, null));
+        expect(usage.superwallMarkers.last, isFalse, reason: 'today\'s trial paywall is not a Superwall paywall');
         await tester.pump(const Duration(seconds: 9));
         await tester.pumpAndSettle();
       }
@@ -347,6 +356,7 @@ void main() {
       await _capture(tester, '${tag}_promo');
       await _tap(tester, find.byKey(const Key('plans_sheet_upgrade_button')));
       expect(usage.sessions.last, (_offer.yearly!.priceId, null, 'FIXTURE_PROMO'));
+      expect(usage.superwallMarkers.last, isFalse, reason: 'the plans sheet is not a Superwall paywall');
     });
 
     testWidgets('$tag V2 paid cards show the exact recurring checkout total', (tester) async {

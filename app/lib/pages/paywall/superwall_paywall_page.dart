@@ -118,6 +118,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   bool _presented = false;
   bool _busy = false;
   bool _closed = false;
+  bool _declineOffered = false;
   PaywallOffer? _offer;
   int _experimentId = 0;
   int _variantId = 0;
@@ -248,6 +249,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                 source: widget.source,
                 trialDays: TrialPaywallPage.trialDays,
                 currency: price.currency,
+                superwallPaywall: true,
+                onCheckoutSession: SuperwallPurchases.checkoutSession,
               );
       outcome = await start(context, price, offer.tierId);
     } finally {
@@ -281,8 +284,10 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     }
   }
 
+  /// The decline paywall is offered once per visit, like today's paywall offers monthly once.
   Future<void> _offerDecline() async {
-    if (!mounted || _closed) return;
+    if (_declineOffered || !mounted || _closed) return;
+    _declineOffered = true;
     final bought = await (widget.decline ?? SuperwallPaywallPage.showDecline)(context, widget.source);
     if (bought) _pop(true);
   }
