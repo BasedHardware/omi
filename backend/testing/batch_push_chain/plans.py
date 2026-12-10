@@ -213,14 +213,25 @@ def result_rows(plan: dict) -> int:
     )
 
 
+def stock_page_rows(page_rows: int) -> int:
+    """Rows of the stock scan one pass advances.
+
+    A pass that reads the newest commits spends half its limit there: ``ProjectionDiscovery.next`` reads
+    ``limit // 2`` in ``recent_page`` and gives the read what is left (``limit - read``), so a successful
+    recent read of a full half page leaves at most the other half for the cursor read."""
+    return max(1, page_rows - page_rows // 2)
+
+
 def stock_reads(plan: dict, page_rows: int | None = None) -> int:
     """Stock reads a row the newest-commits read missed can wait for.
 
-    The scan advances one page per read from the cursor, and a row committed after that cursor waits out the
-    pages between the two. One read covers a page; one more keeps the ceiling off the exact page a process
-    happens to run with (the deploy literal above is what the harness sets, not a guarantee of the reader)."""
+    The scan advances one stock page per read, and a row committed after that cursor waits out the pages
+    between the two. One read covers a stock page; one more keeps the ceiling off the exact page a process
+    happens to run with (the deploy literal above is what the harness sets, not a guarantee of the reader).
+    The newest-commits read of the same pass can take a full half page, so budget the other half: a plan
+    whose rows need three whole serving pages needs four reads at the page the reader actually walks."""
     page = serving_page_rows() if page_rows is None else page_rows
-    return -(-result_rows(plan) // max(1, page)) + 1
+    return -(-result_rows(plan) // stock_page_rows(page)) + 1
 
 
 def text_ceiling(plan: dict, timing: Timing, *, paced: bool = True) -> float:
