@@ -1,6 +1,6 @@
 # One End, one conversation
 
-See the [conversation ownership contract](../../listen_pusher_pipeline.mdx#conversation-ownership-after-end).
+See the [conversation ownership contract](../conversation-lifecycle.md#conversation-ownership-after-end).
 
 Reliability experiment `end_open_conversation` (no new flag). Follows
 [an End with no stored text gets its conversation at once](2026-12-01-end-with-no-stored-text-gets-its-conversation.md),
