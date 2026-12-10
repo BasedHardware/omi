@@ -9,11 +9,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 )
 
@@ -28,6 +28,7 @@ type command func(ctx context.Context, t tree, args []string, stdout, stderr io.
 
 func commands() map[string]command {
 	return map[string]command{
+		"run":    cmdRun,
 		"doctor": cmdDoctor,
 		"digest": cmdDigest,
 	}
@@ -35,9 +36,30 @@ func commands() map[string]command {
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	status := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	status := mainStatus(ctx, os.Args[1:])
 	stop()
 	os.Exit(status)
+}
+
+// mainStatus handles `-report FILE`, which scripts/parity.sh uses: the tool's standard
+// output goes to FILE and its exit status to FILE.status, so a wrapper that adds its own
+// output and its own status (the emulator's) cannot hide either.
+func mainStatus(ctx context.Context, args []string) int {
+	if len(args) < 2 || args[0] != "-report" {
+		return run(ctx, args, os.Stdout, os.Stderr)
+	}
+	file, err := os.Create(args[1])
+	if err != nil {
+		return setupError(os.Stderr, err)
+	}
+	status := run(ctx, args[2:], file, os.Stderr)
+	if err := file.Close(); err != nil {
+		status = setupError(os.Stderr, err)
+	}
+	if err := os.WriteFile(args[1]+".status", []byte(strconv.Itoa(status)), 0o600); err != nil {
+		return setupError(os.Stderr, err)
+	}
+	return status
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -56,23 +78,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(stderr io.Writer) int {
-	fmt.Fprintln(stderr, "usage: parity <run|selftest|drift|lanecheck|faults|doctor|digest> [flags]; see docs/port-lane.md")
-	return exitSetup
+	return setupError(stderr, fmt.Errorf("usage: parity <run|selftest|drift|lanecheck|faults|doctor|digest> [flags]; see docs/port-lane.md"))
 }
 
+// setupError reports why a command could not run. A failed write to stderr has nowhere
+// further to be reported, so the status is the report.
 func setupError(stderr io.Writer, err error) int {
-	fmt.Fprintln(stderr, "parity:", err)
+	if _, writeErr := fmt.Fprintln(stderr, "parity:", err); writeErr != nil {
+		return exitSetup
+	}
 	return exitSetup
 }
-
-// errUsage marks a flag error whose message the flag package has already printed.
-var errUsage = errors.New("usage")
 
 func cmdDoctor(ctx context.Context, t tree, _ []string, stdout, stderr io.Writer) int {
-	if err := doctor(ctx, t, stdout); err != nil {
+	out := &printer{w: stdout}
+	if err := doctor(ctx, t, out); err != nil {
 		return setupError(stderr, err)
 	}
-	return exitOK
+	return finish(stderr, out, exitOK)
 }
 
 func cmdDigest(_ context.Context, t tree, _ []string, stdout, stderr io.Writer) int {
@@ -80,6 +103,7 @@ func cmdDigest(_ context.Context, t tree, _ []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return setupError(stderr, err)
 	}
-	fmt.Fprintln(stdout, short(digest))
-	return exitOK
+	out := &printer{w: stdout}
+	out.f("%s\n", short(digest))
+	return finish(stderr, out, exitOK)
 }

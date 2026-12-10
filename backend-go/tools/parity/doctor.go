@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 )
@@ -11,28 +10,28 @@ import (
 // doctor prints what only the harness can know about this checkout: the harness digest,
 // the registered units, and whether the working tree's changes stay inside one unit's
 // write scope. It changes nothing. scripts/cloud-doctor.sh prints the tool and service half.
-func doctor(ctx context.Context, t tree, out io.Writer) error {
+func doctor(ctx context.Context, t tree, out *printer) error {
 	digest, err := harnessDigest(t)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "harness   %s\n", short(digest))
+	out.f("harness   %s\n", short(digest))
 	reg, err := t.registry()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "units     %d registered: %s\n", len(reg.Units), strings.Join(reg.ids(), " "))
+	out.f("units     %d registered: %s\n", len(reg.Units), strings.Join(reg.ids(), " "))
 	base, ref, err := t.integrationBase(ctx)
 	if err != nil {
-		fmt.Fprintf(out, "scope     unknown: %v\n", err)
+		out.f("scope     unknown: %v\n", err)
 		return nil
 	}
 	changed, err := t.workingChanges(ctx, base)
 	if err != nil {
-		fmt.Fprintf(out, "scope     unknown: %v\n", err)
+		out.f("scope     unknown: %v\n", err)
 		return nil
 	}
-	fmt.Fprintf(out, "scope     %s\n", scopeLine(reg, changed, ref, base))
+	out.f("scope     %s\n", scopeLine(reg, changed, ref, base))
 	return nil
 }
 

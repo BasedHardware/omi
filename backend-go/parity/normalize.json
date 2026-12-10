@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "note": "The closed list of normalization rules. A case's `normalize` may name only these. Each rule checks evidence on the side it excuses before it changes anything, and none treats null and absent as equal. tools/parity implements them (normalize.go); the Python recorder applies the first one to its own side.",
+  "rules": {
+    "server-timestamp-in-window": {
+      "pointer": "/body/** and /firestore_after/**",
+      "excuses": "An instant that follows the real clock instead of given.clock: the store's server timestamp.",
+      "evidence": "The value parses as an instant and lies inside that side's own execution window for the case (two seconds of slack). given.clock is at least a day from the real time, so a frozen-clock value can never qualify. Each side replaces a qualifying value with the sentinel \"<server-timestamp>\"; both must then hold the sentinel at the same pointer."
+    },
+    "generated-id": {
+      "pointer": "/body/** and /firestore_after/** (values, map keys and document paths)",
+      "excuses": "A version 4 UUID the Go draft generated in a different draw order than Python.",
+      "evidence": "The Go value is a well-formed version 4 UUID and stands where Python has one: at the same pointer in the response body, in a document whose path already matches, or in the path of a document left unmatched in the same collection. The binding is one to one for the whole case, so two Go ids never become one Python id; an id with no counterpart stays a difference."
+    },
+    "validation-message": {
+      "pointer": "/body/detail/*/{msg,input,ctx,url}",
+      "excuses": "The framework's wording of a 422 validation error and the input it echoes back.",
+      "evidence": "Both sides answered 422 and every detail item on a side has `loc` and `type`. Those two fields are compared exactly; only the wording is dropped."
+    }
+  }
+}

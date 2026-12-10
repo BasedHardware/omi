@@ -9,7 +9,7 @@ IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity
-.PHONY: cloud-doctor cloud-check parity-record parity-rerecord
+.PHONY: cloud-doctor cloud-check parity parity-record parity-rerecord
 # The recorder's interpreter: the backend virtualenv, relative to ../backend.
 PYTHON ?= .venv/bin/python
 RECORD = cd ../backend && ../backend-go/scripts/with-cloud.sh ../backend-go/scripts/with-firestore.sh $(PYTHON) -m testing.port_goldens
@@ -68,6 +68,14 @@ cloud-doctor:
 # Redis are required, so nothing skips silently, and root sessions use the system Postgres.
 cloud-check:
 	./scripts/with-cloud.sh $(MAKE) check
+
+# How close is the Go draft of a unit to Python? Replays the unit's recorded cases against
+# cmd/parityd from outside and ends with one PARITY line. No UNIT runs every unit. Exit 0
+# only at score 1.00 with every gate held; 1 for differences; 2 when the run cannot be
+# trusted (setup error, stale corpus, nothing executed). HELD_OUT=<dir> adds outside cases.
+# make itself answers 2 for any failure: scripts/parity.sh run -unit <id> keeps the status.
+parity:
+	@./scripts/parity.sh run $(if $(UNIT),-unit $(UNIT)) $(if $(HELD_OUT),-held-out $(HELD_OUT))
 
 # Write `then` for a unit's cases from the real Python backend on the Firestore emulator.
 # Expected values come only from here; nobody types one. CASE=<id> records a single case.

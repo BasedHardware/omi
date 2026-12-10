@@ -4,3 +4,4 @@ bin/
 /jobd
 firestore-debug.log
 ui-debug.log
+.parity/
