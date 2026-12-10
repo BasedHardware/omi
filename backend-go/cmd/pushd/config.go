@@ -15,7 +15,8 @@ type lookupEnv func(string) (string, bool)
 // config is every environment input, read once at startup.
 type config struct {
 	addr string
-	// mode is always "shadow" in this build: see README.md for the serving gate.
+	// mode is "shadow" (the default: fixed settings, no egress) or "live" (real adapters).
+	// live starts only once every port has its adapter; see liveSinks and README.md.
 	mode string
 	// maxSessions bounds concurrent sockets; excess sockets are accepted and closed 1013.
 	maxSessions int
@@ -31,11 +32,13 @@ type config struct {
 	finalizeTimeout time.Duration
 	// shadowSettings are the switches every shadow session uses, to exercise buffering.
 	shadowSettings pushd.Settings
+	// live is read only in live mode.
+	live liveConfig
 }
 
 const (
 	modeShadow = "shadow"
-	modeServe  = "serve"
+	modeLive   = "live"
 )
 
 func readConfig(lookup lookupEnv) (config, error) {
@@ -50,18 +53,16 @@ func readConfig(lookup lookupEnv) (config, error) {
 	if v, ok := lookup("PUSHD_MODE"); ok && v != "" {
 		cfg.mode = v
 	}
+	var err error
 	switch cfg.mode {
 	case modeShadow:
-	case modeServe:
-		// Serving needs finalization, custody, speaker learning and
-		// delivery adapters that this build does not have. Refuse at startup, like Python's
-		// _validate_static_capabilities, instead of silently dropping work.
-		return config{}, errors.New("PUSHD_MODE=serve needs the finalization, custody, speaker-learning and " +
-			"delivery adapters listed in cmd/pushd/README.md; this build runs shadow only")
+	case modeLive:
+		if cfg.live, err = readLiveConfig(lookup); err != nil {
+			return config{}, err
+		}
 	default:
-		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeServe)
+		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeLive)
 	}
-	var err error
 	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
 		return config{}, err
 	}

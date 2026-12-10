@@ -1,5 +1,6 @@
-// pushd serves the listen→pusher WebSocket (/v1/trigger/listen) in Go. This build runs in
-// shadow mode: the full wire protocol, bounded queues and drain, with counting adapters.
+// pushd serves the listen→pusher WebSocket (/v1/trigger/listen) in Go. It runs in shadow mode
+// by default: the full wire protocol, bounded queues and drain, with counting adapters. Live
+// mode wires the real adapters and refuses to start until every port has one.
 package main
 
 import (
@@ -29,7 +30,17 @@ func serve() int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, shadowSinks(cfg.shadowSettings), newMetrics(), log); err != nil {
+	ports, release, err := buildSinks(ctx, cfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			log.Error("pushd adapter release failed", "error_type", errorType(releaseErr))
+		}
+	}()
+	if err := run(ctx, cfg, ports, newMetrics(), log); err != nil {
 		log.Error("pushd exited", "error", err.Error())
 		return 1
 	}
