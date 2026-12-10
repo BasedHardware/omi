@@ -5,7 +5,11 @@
 that asked for it. The ``instant_live_text`` follow-up (``-late-``) is its own attempt under
 ``late_follow_up``. ``result`` is ``created`` (this call made the task), ``deduped`` (Cloud Tasks
 refused the name: a same-minute or same-name task exists or ran recently) or ``error`` (the create
-raised; the caller's existing handling applies).
+raised; the caller's existing handling applies). SCA-6050 Phase 1 (``CONVERSATIONS_V3_WAKE_COALESCE=on``)
+adds two: ``skipped``, a wake never attempted that would have been with coalescing off (a builder pass's later
+ordinary wakes, or an ``instant_live_text`` follow-up whose refused task is undispatched and due no later than
+the follow-up), and ``coalesced``, a write to owed work whose epoch-and-slot name Cloud Tasks refused (the
+write joined that task; its follow-up, if any, is a ``late_follow_up`` attempt and an ``owed_late`` delivery).
 
 ``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
 reconcile route by the shape of its task name, how the route answered, and which Firestore writes the
@@ -56,12 +60,13 @@ WAKE_SOURCES = frozenset(
         'late_follow_up',
     }
 )
-WAKE_RESULTS = ('created', 'deduped', 'error')
+WAKE_RESULTS = ('created', 'deduped', 'error', 'skipped', 'coalesced')
 
 WAKES = Counter(
     'omi_conversations_v3_wakes_total',
     'Builder and summary task create attempts by the call site that asked (closed source enum) and '
-    'whether Cloud Tasks created the task, refused its name as a duplicate, or the create raised',
+    'whether Cloud Tasks created the task, refused its name as a duplicate, or the create raised; skipped '
+    'counts wakes Phase 1 coalescing left out, coalesced the owed writes it folded into an existing task',
     ['source', 'result'],
 )
 
@@ -79,11 +84,16 @@ _HEX = r'[0-9a-f]{32}'
 _TASK_RESOURCE_PREFIX = re.compile(r'projects/[^/]+/locations/[^/]+/queues/[^/]+/tasks/([^/]+)')
 NAME_CLASSES = (
     ('late', re.compile(rf'{_OWNER}-\d+-late-\d+')),
+    ('owed_late', re.compile(rf'{_OWNER}-owed-\d+-\d+-late-\d+')),  # SCA-6050 C1: an owed write's follow-up
     ('wake', re.compile(rf'{_OWNER}-.+-wake-{_HEX}')),
     ('finish', re.compile(rf'{_OWNER}-finish-landed-{_HEX}')),
     ('native', re.compile(rf'{_OWNER}-native-(ready|rearm)-{_HEX}-\d+')),
     ('end', re.compile(rf'{_OWNER}-\d+-end-{_HEX}')),
     ('settle', re.compile(rf'{_OWNER}-settle-\d+')),
+    # SCA-6050 Phase 1: a write's wake for owed work (C1) and a paged pass's coalesced continuation (C3).
+    ('owed', re.compile(rf'{_OWNER}-owed-\d+-\d+')),
+    ('unvisited', re.compile(rf'{_OWNER}-\d+-unvisited')),
+    ('backoff', re.compile(rf'{_OWNER}-backoff-\d+')),
     ('minute', re.compile(rf'{_OWNER}-\d+')),
     ('stage', re.compile(r'conversations-v3-summary-[0-9a-f]{32}-[0-9a-f]{16}-\d+-\d+-\d+-\d+')),
 )

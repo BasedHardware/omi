@@ -14632,6 +14632,16 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Tahunan: $monthly/bln di tahun pertama';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Ditagih tahunan: $price untuk tahun pertama, lalu $yearly per tahun';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Paket yang sama, dibayar setahun sekali';
 
   @override
@@ -14643,10 +14653,23 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Tahun pertama';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/bln, $price per tahun';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Dibayar hari ini';
 
   @override
   String get yearlySwitchRenews => 'Diperpanjang';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date seharga $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Termasuk kredit untuk sisa bulan ini.';
@@ -15607,6 +15630,13 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Periksa email Anda untuk konfirmasinya.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Tukarkan kode prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kode yang sudah dibayar penuh di muka yang dapat ditukarkan di sini.';
 
   @override
   String get prepaidCodeEntry => 'Punya kode?';
@@ -17171,4 +17201,16 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Periksa kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebagian audio tidak ditranskripsi';
+
+  @override
+  String get capturePhoneWarm => 'Ponsel hangat, dijeda';
 }

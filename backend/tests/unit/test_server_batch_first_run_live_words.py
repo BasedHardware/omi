@@ -1,5 +1,9 @@
 """Old app builds in first run keep live words so their voice step can finish (app #27555)."""
 
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 
@@ -18,6 +22,7 @@ def fresh_onboarded_cache():
 
 
 from config import server_batch
+from routers.listen import conversations
 from tests.unit.test_server_batch_auto_language import admission_env, mobile  # noqa: F401  (autouse env)
 
 
@@ -54,6 +59,64 @@ def test_first_run_session_on_old_build_stays_live_and_unowned():
     assert not server_batch.suppress_live(h)  # Live words reach the voice step.
 
 
+def test_first_run_policy_keeps_existing_batch_custody():
+    h, row = mobile(language='en', expected=('en',))
+    h.language_profile.primary = 'en'
+    h.language_profile.source = 'declared'
+    assert server_batch.owned(row)
+    assert server_batch.suppress_live(h)
+
+    h.first_run_live_words = True
+
+    assert not server_batch.request_eligible(h)
+    assert server_batch.request_eligible(h, existing_capture=True)
+    assert server_batch.capture_compatible(h, row)
+    assert server_batch.suppress_live(h)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('path', ['client_id', 'legacy', 'continuation'])
+async def test_batch_only_resume_closes_on_unowned_live_capture(path):
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    h, row = mobile(language='en', expected=('en',))
+    row.pop('record_lane_owner')
+    row.update(started_at=now, finished_at=now, external_data={})
+    h.batch_record_capture = None
+    h.server_batch_only = True
+    h.request.websocket = SimpleNamespace(close=AsyncMock())
+    h.client_device_context.client_device_id = None
+    h.conversation_creation_timeout = 120
+    h.client_conversation_id = None if path == 'legacy' else row['id']
+    h.recording_session_id = 'session'
+    h.recording_session_ids_by_conversation = {}
+    h.state = SimpleNamespace(active=True, close_code=None, current_conversation_id=None)
+    h._policy_resume_candidate = row
+    binding = {
+        'requires_rollover': False,
+        'conversation_id': row['id'],
+        'conversation_snapshot_known': True,
+        'conversation_snapshot': row,
+    }
+    h.persistence = SimpleNamespace(call=AsyncMock(side_effect=[binding]))
+    controller = conversations.LiveConversationController(h, clock=lambda: now)
+    controller._claim_batch_producer = AsyncMock()
+
+    if path == 'continuation':
+        controller._continuation = AsyncMock(
+            return_value={'conversation_id': row['id'], 'recording_session_id': h.recording_session_id}
+        )
+        await controller.create_new_in_progress_conversation(rollover=True)
+    else:
+        await controller.prepare()
+
+    h.request.websocket.close.assert_awaited_once_with(code=1013, reason='Capture policy changed; reconnect')
+    assert h.state.close_code == 1013
+    assert not h.state.active
+    assert h.state.current_conversation_id is None
+    controller._claim_batch_producer.assert_not_awaited()
+    h.persistence.call.assert_awaited_once()
+
+
 def test_flag_must_be_exactly_true():
     h, _ = mobile(language='en', expected=('en',))
     h.language_profile.primary = 'en'
@@ -64,8 +127,6 @@ def test_flag_must_be_exactly_true():
 
 
 def _first_run(platform='ios', version='1.0.605', onboarding_mode=False):
-    from types import SimpleNamespace
-
     from utils.listen_session_bootstrap import load_first_run_live_words
 
     return load_first_run_live_words(
@@ -166,8 +227,6 @@ async def test_slow_read_keeps_batch(monkeypatch):
 
 
 def test_onboarding_field_read_is_projected():
-    from types import SimpleNamespace
-
     from database import users
 
     calls = []

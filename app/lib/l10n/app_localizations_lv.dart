@@ -14653,6 +14653,16 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Gada: $monthly/mēn. pirmajā gadā';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Rēķins reizi gadā: pirmais gads $price, pēc tam $yearly gadā';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Tas pats plāns, maksa reizi gadā';
 
   @override
@@ -14664,10 +14674,23 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Pirmais gads';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mēn., $price gadā';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Maksājams šodien';
 
   @override
   String get yearlySwitchRenews => 'Atjaunojas';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date par $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Ietver kredītu par atlikušo šī mēneša daļu.';
@@ -15628,6 +15651,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Pasūtījums veikts. Apstiprinājumu meklējiet e-pastā.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Izmantot priekšapmaksas kodu';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Šeit var izmantot tikai pilnībā iepriekš apmaksātus kodus.';
 
   @override
   String get prepaidCodeEntry => 'Vai jums ir kods?';
@@ -17185,4 +17214,16 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
+
+  @override
+  String get captureSttAudioRefused => 'Daļa audio netranskribēta';
+
+  @override
+  String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
 }

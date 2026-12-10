@@ -1,0 +1,4 @@
+{
+  "change": "Fixed an issue that could prevent offline recordings from being saved on Android.",
+  "platforms": ["android"]
+}

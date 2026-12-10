@@ -14675,6 +14675,16 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Éves: $monthly/hó az első évben';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Éves számlázás: az első év $price, utána évi $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ugyanaz a csomag, évente egyszer fizetve';
 
   @override
@@ -14686,10 +14696,23 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Első év';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/hó, évi $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Ma fizetendő';
 
   @override
   String get yearlySwitchRenews => 'Megújul';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Tartalmazza a hónap hátralévő részének jóváírását.';
@@ -15649,6 +15672,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'A rendelés leadva. A visszaigazolást az e-mailjeidben találod.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Előre fizetett kód beváltása';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Itt csak teljes egészében előre fizetett kódok válthatók be.';
 
   @override
   String get prepaidCodeEntry => 'Van kódod?';
@@ -17211,4 +17240,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
+
+  @override
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
+
+  @override
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
 }
