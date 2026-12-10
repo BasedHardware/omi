@@ -290,9 +290,33 @@ Structural, as the brief requires:
 
 - one fixture test per archcheck rule above that fails without the rule (`tools/archcheck`);
 - `TestMountListIsFresh` and `tools/mountgen`'s own tests;
-- the ownership check run against a scratch branch that strays outside its Owns: command and
-  output are appended below when run;
+- the ownership check run against a scratch commit that strays outside its Owns (below);
 - `make check` green on `go-port/integration` with the reference unit `edge` mounted.
+
+### Ownership check, demonstrated (2026-12-10)
+
+The scratch commit `afb82a8a817` was built with Git plumbing on top of
+`origin/lane/gp-19-folders` (`28fbc64a417`) and never pushed. It adds one file inside the
+lane's Owns (`backend-go/internal/api/folders/extra.go`) and edits two outside it.
+
+```
+$ backend-go/docs/ports/integration/ownscheck.sh gp-19-folders afb82a8a817f1083d4120b33e147811b3018924d
+REFUSED gp-19-folders: outside its Owns: backend-go/cmd/apid/units_gen.go
+REFUSED gp-19-folders: outside its Owns: backend-go/go.mod
+exit=1
+```
+
+Rewritten history, with `seen.tsv` holding the scratch commit as the lane's last seen head
+and the lane's real head offered:
+
+```
+$ backend-go/docs/ports/integration/ownscheck.sh gp-19-folders 28fbc64a4179b27198f8a87482f90f9c90d60251
+REFUSED gp-19-folders: history rewritten: afb82a8a817f1083d4120b33e147811b3018924d (last seen) is not an ancestor of 28fbc64a4179b27198f8a87482f90f9c90d60251
+exit=1
+```
+
+The same script accepts the eleven lane branches pushed at that time except
+`wave0-cloud-harness`, which carries its own copy of `backend-go/parity/units.json`.
 
 ETA: 7 hours of lane time for steps 1 to 5 (archcheck 2.5, mountgen and `cmd/apid` 2.5 once
 `gp-01-apix`'s types are merged, shared additions 1, DESIGN and registry 1), then about 0.75
