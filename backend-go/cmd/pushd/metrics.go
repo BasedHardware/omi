@@ -34,6 +34,10 @@ type metrics struct {
 	dispatch  *prometheus.CounterVec
 	unported  *prometheus.CounterVec
 	inflight  prometheus.Gauge
+
+	settingsReads  *prometheus.CounterVec
+	firestoreReads *prometheus.CounterVec
+	portSeconds    *prometheus.HistogramVec
 }
 
 func newMetrics() *metrics {
@@ -63,8 +67,19 @@ func newMetrics() *metrics {
 		inflight: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "omi_pushd_finalizations_inflight", Help: "Process-scoped finalization tasks running.",
 		}),
+		settingsReads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_settings_reads_total", Help: "Per-socket settings reads by result (ok, redis_error, firestore_error, error).",
+		}, []string{"result"}),
+		firestoreReads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_firestore_reads_total", Help: "Firestore read calls by operation (lookup, count).",
+		}, []string{"op"}),
+		portSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "omi_pushd_port_seconds", Help: "Production adapter call latency by port and result.",
+			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60},
+		}, []string{"port", "result"}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.inflight,
+		m.settingsReads, m.firestoreReads, m.portSeconds,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
@@ -96,6 +111,11 @@ func (m *metrics) dispatched(sink string, err error) {
 		result = "error"
 	}
 	m.dispatch.WithLabelValues(sink, result).Inc()
+}
+
+// firestoreRead counts one Firestore read call; op is docstore's closed operation name.
+func (m *metrics) firestoreRead(op string) {
+	m.firestoreReads.WithLabelValues(op).Inc()
 }
 
 func (m *metrics) handler() http.Handler {

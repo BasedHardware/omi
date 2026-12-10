@@ -5,10 +5,15 @@ A Go server for the listen→pusher WebSocket, meant to replace Python `prod-omi
 `/v1/trigger/listen` wire protocol. The session engine is
 [`internal/pushd`](../../internal/pushd/README.md).
 
-**This build is shadow-only.** Every side effect goes through a port in `ports.go`. The only
-adapter is `shadow`, which returns fixed settings and accepts every dispatch without egress.
-`PUSHD_MODE=serve` refuses to start until the adapters below exist, the same way Python's
-`_validate_static_capabilities` refuses a revision that cannot finalize.
+**This build serves shadow only.** Every side effect goes through a port in `ports.go`. A
+port uses its `shadow` adapter, which returns fixed settings and accepts every dispatch
+without egress, unless its production adapter is selected (`adapters.go`). `PUSHD_MODE=serve`
+refuses to start while any port has no production adapter, naming each one, the same way
+Python's `_validate_static_capabilities` refuses a revision that cannot finalize.
+
+| Port | Production adapter | Selected by |
+| --- | --- | --- |
+| `settingsSource` | [`pushdsettings`](../../internal/adapters/pushdsettings/README.md): Python's Redis keys and Firestore documents, read once per socket | `PUSHD_SETTINGS=live` with `REDIS_DB_HOST`/`REDIS_DB_PORT`/`REDIS_DB_PASSWORD`, `FIRESTORE_PROJECT`, `FIRESTORE_DATABASE_ID` |
 
 ## What runs today
 
@@ -21,7 +26,9 @@ adapter is `shadow`, which returns fixed settings and accepts every dispatch wit
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
 | Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, drains their queues and waits up to `PUSHD_FINALIZE_TIMEOUT` for finalizations. | `TestShutdownRefusesNewSocketsClosesOpenOnes1012AndWaitsForFinalization`, `TestShutdownReportsAStuckFinalization`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains` |
 | Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. | `TestHundredsOfSessionsFitTheMemoryBudget` |
-| Config | Defaults to shadow mode. Serve mode is refused. Bad values fail at startup. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters` |
+| Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
+| Serve gate | `PUSHD_MODE=serve` needs live settings and is refused while any port lacks a production adapter; the refusal names each. | `TestServeIsRefusedUntilEveryPortHasAProductionAdapter` |
+| Settings | Live settings reach the session and are measured (`omi_pushd_settings_reads_total{result}`, `omi_pushd_firestore_reads_total{op}`, `omi_pushd_port_seconds{port="settings"}`). | `TestLiveSettingsAreWiredAndMeasured` |
 
 Metrics are served at `/metrics`. Python's names are in parentheses:
 `omi_pushd_active_ws_connections` (`pusher_active_ws_connections`),
@@ -44,10 +51,10 @@ queue guard with durable receipts. Realtime transcripts and audio have no revisi
 receipt. Its SSRF-safe sender (`internal/adapters/integrations/network.go`) should move to
 `internal/platform` and be shared by the delivery adapters below.
 
-1. **Settings** (`settingsSource`): webhook status and URL from Redis
-   (`users:{uid}:developer:webhook*`), enabled audio apps from Firestore
-   (`get_enabled_apps` + `get_audio_apps_count`), and the private-cloud flag. Read once per
-   socket. Measure the reads per socket against Python before ramping.
+1. **Settings** (`settingsSource`): done, `pushdsettings`. Python caches none of these
+   reads, so neither does pushd: per socket, 1–2 Redis `GET`s, one `SMEMBERS`, one
+   Firestore read for `users/{uid}`, and one count query per 30 enabled apps until a hit.
+   `omi_pushd_firestore_reads_total` measures it against Python during the mirror step.
 2. **Transcript delivery** (`transcriptSink` ×2): `trigger_realtime_integrations` (app
    webhooks, proactive notifications, account-deletion gate) and
    `realtime_transcript_webhook` (client segment projection, `uid` query, 1/5/30 s retry,

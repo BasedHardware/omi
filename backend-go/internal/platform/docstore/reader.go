@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	firestorepb "cloud.google.com/go/firestore/apiv1/firestorepb"
 )
 
 // Reader exposes non-transactional Firestore reads. It is safe for concurrent use.
@@ -19,7 +20,7 @@ type ReaderOption struct{ count func(op string) }
 
 // WithReadCounter records each read attempt, including empty results and failures.
 // The callback may run concurrently and receives only the operation name:
-// lookup, scan_children, or read_deletion_marker.
+// lookup, scan_children, count, or read_deletion_marker.
 func WithReadCounter(count func(op string)) ReaderOption {
 	return ReaderOption{count: count}
 }
@@ -159,4 +160,27 @@ func (r *Reader) ReadDeletionMarker(ctx context.Context, tenant string) (map[str
 		return nil, err
 	}
 	return snapshots[0].Fields, nil
+}
+
+// Count counts the documents of a root collection that match every filter, with one
+// aggregation query and no document transfer. Firestore bills one read per batch of up to
+// 1000 matched index entries.
+func (r *Reader) Count(ctx context.Context, collection string, filters ...Filter) (int64, error) {
+	r.recordRead("count")
+	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
+		return 0, ErrPath
+	}
+	query := r.client.Collection(collection).Query
+	for _, filter := range filters {
+		query = query.Where(filter.Field, filter.Operator, filter.Value)
+	}
+	result, err := query.NewAggregationQuery().WithCount("count").Get(ctx)
+	if err != nil {
+		return 0, classify(err)
+	}
+	value, ok := result["count"].(*firestorepb.Value)
+	if !ok {
+		return 0, &CallError{Kind: KindRejected, Code: "Undecodable"}
+	}
+	return value.GetIntegerValue(), nil
 }
