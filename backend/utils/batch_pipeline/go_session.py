@@ -15,12 +15,16 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_edge_key, workerd_endpoint
-from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
+from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
+# Per-operation workerd timeout (connect is 3 s). A record admission also has a
+# wall-clock send deadline, so its whole request is bounded; see go_native_record.
+HTTP_TIMEOUT_SECONDS = 30
+SEND_SLICE_BYTES = 1 << 20
 
 
 def is_handle(handle):
@@ -76,12 +80,16 @@ class Upload:
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
         return 'bp_go_' + digest
 
-    def submit(self, total_files, lane, *, content_id=None, record=None):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
         parts that workerd could publish, or promote on a Finish, before the
         rest arrived; the caller keeps Python custody instead.
+
+        ``send_by`` (epoch seconds) aborts the upload before its last byte once
+        passed, so a slow link can never deliver a body after the caller's
+        custody lease ends.
         """
         keys = self._keys()
         handle = self.handle()
@@ -97,9 +105,9 @@ class Upload:
         head, tail = envelope[:-1] + b',"chunks":[', b']}'
         budget = MAX_ADMISSION_BYTES - len(head) - len(tail)
         if any(length > budget for _, length in self._chunks):
-            raise GoAdmissionUnavailable('session chunk exceeds the admission body limit')
+            raise GoAdmissionRefused('session chunk exceeds the admission body limit')
         if record is not None and sum(length for _, length in self._chunks) + len(self._chunks) - 1 > budget:
-            raise GoAdmissionUnavailable('native record exceeds one admission request')
+            raise GoAdmissionRefused('native record exceeds one admission request')
         self._file.seek(0)
         part = []
         remaining = budget
@@ -113,11 +121,18 @@ class Upload:
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
-def _call(method, path, uid, payload=None, *, byok=None):
+def _bounded(payload, send_by):
+    for offset in range(0, len(payload), SEND_SLICE_BYTES):
+        if time.time() >= send_by:
+            raise TimeoutError('admission send deadline passed')
+        yield payload[offset : offset + SEND_SLICE_BYTES]
+
+
+def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -136,6 +151,7 @@ def _call(method, path, uid, payload=None, *, byok=None):
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
+    refused = False
     try:
         token = fetch_id_token(GoogleRequest(), audience)
         if not isinstance(token, str) or not token:
@@ -143,17 +159,18 @@ def _call(method, path, uid, payload=None, *, byok=None):
         with httpx.stream(
             method,
             origin + path,
-            content=payload,
+            content=payload if send_by is None or payload is None else _bounded(payload, send_by),
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
             },
-            timeout=httpx.Timeout(30, connect=3),
+            timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
             follow_redirects=False,
         ) as response:
             if response.status_code in {404, 410}:
                 return None
+            refused = response.status_code in {403, 422}
             if response.status_code != 200:
                 raise ValueError
             reply = json.loads(read_workerd_receipt(response, 65536))
@@ -161,6 +178,8 @@ def _call(method, path, uid, payload=None, *, byok=None):
                 raise ValueError
             return reply
     except Exception:
+        if refused:
+            raise GoAdmissionRefused('session workerd refused the request') from None
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
 
 
@@ -176,8 +195,9 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed')
 
 
-def _submit(uid, body, handle, *, allow_staged=False):
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False)
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
+    bound = {} if send_by is None else {'send_by': send_by}
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None

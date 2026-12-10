@@ -636,8 +636,15 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Go Batch Phase 2a: a recording the Go session log owns settles there,
     # before any listing or download. No I/O unless the row or owner is marked.
     go_outcome = await go_native_record.resume(store, pending, current, now=now)
+    # Only a fence resume() proved terminal may be replaced by route(); never one read later.
+    go_terminal = {}
     if go_outcome is not None:
-        return go_outcome
+        if go_outcome.get('outcome') != go_native_record.REROUTE:
+            return go_outcome
+        go_terminal = {
+            'verified_terminal_handle': go_outcome['verified_terminal_handle'],
+            'verified_terminal_token': go_outcome['verified_terminal_token'],
+        }
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
@@ -713,6 +720,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
             untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
             now=now,
+            **go_terminal,
         )
         if go_outcome is not None:
             return go_outcome
