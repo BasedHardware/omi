@@ -113,7 +113,7 @@ func TestHandlersAnswerAsTheFastAPIRoutersDo(t *testing.T) {
 				t.Fatalf("status: got %d, want %d (body %s)", got.status, v.Status, plainJSON(t, got.body))
 			}
 			if v.Text != nil {
-				if text, _ := got.body.(string); text != *v.Text {
+				if text := as[string](got.body); text != *v.Text {
 					t.Fatalf("page:\n got %q\nwant %q", got.body, *v.Text)
 				}
 				return

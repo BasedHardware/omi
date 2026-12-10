@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,7 +58,7 @@ func ValidateBatch(payload any, now time.Time, digest Digest) (Batch, *ContractE
 	if fail != nil {
 		return Batch{}, fail
 	}
-	if fail := rejectUnknown(body, InEnvelopeKeys, "batch"); fail != nil {
+	if fail = rejectUnknown(body, InEnvelopeKeys, "batch"); fail != nil {
 		return Batch{}, fail
 	}
 	if !numberEquals(body["schema_version"], SchemaVersion) {
@@ -140,9 +142,7 @@ func contentHash(o Observation, digest Digest) string {
 	attributes := o.Attributes
 	if o.ScreenCounters != nil {
 		attributes = make(map[string]any, len(o.Attributes)+1)
-		for key, value := range o.Attributes {
-			attributes[key] = value
-		}
+		maps.Copy(attributes, o.Attributes)
 		attributes["_counters"] = o.ScreenCounters
 	}
 	return digest([]byte(CanonicalJSON(map[string]any{
@@ -277,12 +277,7 @@ func (c *check) requireKeys(attributes map[string]any, required, optional []stri
 }
 
 func contains(items []string, wanted string) bool {
-	for _, item := range items {
-		if item == wanted {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(items, wanted)
 }
 
 // dimensionPair is one (name, value) of _dimensions; skip marks a Python None.

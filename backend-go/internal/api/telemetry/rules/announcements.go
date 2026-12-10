@@ -237,15 +237,8 @@ func PendingAnnouncements(active []Announcement, dismissed map[string]bool, q Pe
 }
 
 func pendingFor(a Announcement, dismissed map[string]bool, q PendingQuery, uid string, now time.Time) bool {
-	targeting, display := a.effectiveTargeting(), a.effectiveDisplay()
-	if display.ShowOnce && dismissed[a.ID] {
-		return false
-	}
-	expires := display.ExpiresAt
-	if expires == nil {
-		expires = a.ExpiresAt
-	}
-	if (display.StartAt != nil && now.Before(*display.StartAt)) || (expires != nil && now.After(*expires)) {
+	targeting := a.effectiveTargeting()
+	if !showable(a, dismissed, now) {
 		return false
 	}
 	// An immediate announcement shows on every trigger; any other shows only on its own.
@@ -258,16 +251,36 @@ func pendingFor(a Announcement, dismissed map[string]bool, q PendingQuery, uid s
 	if !withinVersions(q.AppVersion, text(targeting.AppVersionMin), text(targeting.AppVersionMax)) {
 		return false
 	}
-	if text(targeting.FirmwareVersionMin) != "" || text(targeting.FirmwareVersionMax) != "" {
-		if q.FirmwareVersion == "" ||
-			!withinVersions(q.FirmwareVersion, text(targeting.FirmwareVersionMin), text(targeting.FirmwareVersionMax)) {
-			return false
-		}
+	if !firmwareWithin(q.FirmwareVersion, text(targeting.FirmwareVersionMin), text(targeting.FirmwareVersionMax)) {
+		return false
 	}
 	if len(targeting.DeviceModels) > 0 && (q.DeviceModel == "" || !contains(targeting.DeviceModels, q.DeviceModel)) {
 		return false
 	}
 	return len(targeting.TestUIDs) == 0 || containsTrimmed(targeting.TestUIDs, uid)
+}
+
+// showable reports whether the announcement's display rules allow it now: not already
+// dismissed when it shows once, started, and not expired by its display or its own expiry.
+func showable(a Announcement, dismissed map[string]bool, now time.Time) bool {
+	display := a.effectiveDisplay()
+	if display.ShowOnce && dismissed[a.ID] {
+		return false
+	}
+	expires := display.ExpiresAt
+	if expires == nil {
+		expires = a.ExpiresAt
+	}
+	return (display.StartAt == nil || !now.Before(*display.StartAt)) && (expires == nil || !now.After(*expires))
+}
+
+// firmwareWithin is the firmware half of the targeting: with no bound it admits everyone;
+// with one, the caller must report a firmware version inside it.
+func firmwareWithin(have, low, high string) bool {
+	if low == "" && high == "" {
+		return true
+	}
+	return have != "" && withinVersions(have, low, high)
 }
 
 func withinVersions(have, low, high string) bool {

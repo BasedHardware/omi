@@ -30,11 +30,11 @@ func ParseFleetSchema(raw []byte) (FleetSchema, error) {
 	if !ok {
 		return FleetSchema{}, ErrFleetSchema
 	}
-	alternatives, _ := dig(counters, "items", "oneOf").([]any)
+	alternatives := as[[]any](dig(counters, "items", "oneOf"))
 	if len(alternatives) == 0 {
 		return FleetSchema{}, ErrFleetSchema
 	}
-	counter, _ := alternatives[0].(map[string]any)
+	counter := as[map[string]any](alternatives[0])
 	properties, ok := counter["properties"].(map[string]any)
 	if !ok {
 		return FleetSchema{}, ErrFleetSchema
@@ -185,13 +185,13 @@ func objectValid(s map[string]any, instance any) bool {
 	if !ok {
 		return true
 	}
-	properties, _ := s["properties"].(map[string]any)
+	properties := as[map[string]any](s["properties"])
 	for name, schema := range properties {
 		if value, present := object[name]; present && !schemaValid(schema, value) {
 			return false
 		}
 	}
-	required, _ := s["required"].([]any)
+	required := as[[]any](s["required"])
 	if !hasAll(object, required) {
 		return false
 	}
@@ -202,10 +202,10 @@ func objectValid(s map[string]any, instance any) bool {
 			}
 		}
 	}
-	dependent, _ := s["dependentRequired"].(map[string]any)
+	dependent := as[map[string]any](s["dependentRequired"])
 	for name, needs := range dependent {
 		if _, present := object[name]; present {
-			list, _ := needs.([]any)
+			list := as[[]any](needs)
 			if !hasAll(object, list) {
 				return false
 			}
@@ -216,7 +216,7 @@ func objectValid(s map[string]any, instance any) bool {
 
 func hasAll(object map[string]any, names []any) bool {
 	for _, name := range names {
-		key, _ := name.(string)
+		key := as[string](name)
 		if _, present := object[key]; !present {
 			return false
 		}
@@ -236,7 +236,7 @@ func arrayValid(s map[string]any, instance any) bool {
 	if high, has := numeric(s["maxItems"]); has && size > high {
 		return false
 	}
-	prefix, _ := s["prefixItems"].([]any)
+	prefix := as[[]any](s["prefixItems"])
 	for index, item := range items {
 		if index < len(prefix) {
 			if !schemaValid(prefix[index], item) {
@@ -259,7 +259,7 @@ func arrayValid(s map[string]any, instance any) bool {
 }
 
 func combinatorsValid(s map[string]any, instance any) bool {
-	all, _ := s["allOf"].([]any)
+	all := as[[]any](s["allOf"])
 	for _, schema := range all {
 		if !schemaValid(schema, instance) {
 			return false
@@ -301,12 +301,12 @@ func collectKeywords(schema any, seen map[string]bool) {
 		seen[keyword] = true
 		switch keyword {
 		case "properties":
-			named, _ := value.(map[string]any)
+			named := as[map[string]any](value)
 			for _, child := range named {
 				collectKeywords(child, seen)
 			}
 		case "allOf", "oneOf", "prefixItems":
-			list, _ := value.([]any)
+			list := as[[]any](value)
 			for _, child := range list {
 				collectKeywords(child, seen)
 			}

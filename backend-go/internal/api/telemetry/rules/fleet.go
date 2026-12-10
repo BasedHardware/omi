@@ -206,7 +206,7 @@ func ValidateFleetSummary(payload any, registry FleetRegistry, schema FleetSchem
 }
 
 func fleetText(value any) string {
-	text, _ := value.(string)
+	text := as[string](value)
 	return text
 }
 
@@ -218,7 +218,7 @@ func fleetNames(counters, histograms []any, registry FleetRegistry) FleetReason 
 		if index >= 101 {
 			break
 		}
-		item, _ := raw.(map[string]any)
+		item := as[map[string]any](raw)
 		event, ok := item["event"].(string)
 		if !ok {
 			return FleetInvalidSchema
@@ -235,7 +235,7 @@ func fleetNames(counters, histograms []any, registry FleetRegistry) FleetReason 
 		if index >= 7 {
 			break
 		}
-		item, _ := raw.(map[string]any)
+		item := as[map[string]any](raw)
 		name, ok := item["name"].(string)
 		if !ok {
 			return FleetInvalidSchema
@@ -274,35 +274,42 @@ func fleetInstant(value any) (time.Time, bool) {
 	return at, ok && aware
 }
 
-func fleetInstantShape(text string) bool {
-	const date = "dddd-dd-ddTdd:dd:dd"
-	for index := 0; index < len(date); index++ {
-		c := text[index]
-		switch date[index] {
-		case 'd':
-			if c < '0' || c > '9' {
-				return false
-			}
-		case 'T':
-			if c != 'T' && c != 't' {
-				return false
-			}
-		default:
-			if c != date[index] {
-				return false
-			}
-		}
+// fleetDateShape is the fixed-width head of the pattern.
+const fleetDateShape = "dddd-dd-ddTdd:dd:dd"
+
+// fleetShapeByte reports whether c fits one position of fleetDateShape.
+func fleetShapeByte(shape, c byte) bool {
+	switch shape {
+	case 'd':
+		return c >= '0' && c <= '9'
+	case 'T':
+		return c == 'T' || c == 't'
+	default:
+		return c == shape
 	}
-	rest := text[len(date):]
-	if strings.HasPrefix(rest, ".") {
-		end := 1
-		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-			end++
-		}
-		if end == 1 {
+}
+
+// fleetAfterFraction drops an optional ".digits" fraction; a dot with no digit fails.
+func fleetAfterFraction(rest string) (string, bool) {
+	if !strings.HasPrefix(rest, ".") {
+		return rest, true
+	}
+	end := 1
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	return rest[end:], end > 1
+}
+
+func fleetInstantShape(text string) bool {
+	for index := range len(fleetDateShape) {
+		if !fleetShapeByte(fleetDateShape[index], text[index]) {
 			return false
 		}
-		rest = rest[end:]
+	}
+	rest, ok := fleetAfterFraction(text[len(fleetDateShape):])
+	if !ok {
+		return false
 	}
 	if rest == "Z" || rest == "z" {
 		return true
@@ -345,7 +352,7 @@ func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*Flee
 			out.Ring.Observations[name] = value
 		}
 	}
-	passes, _ := ring["passes"].(map[string]any)
+	passes := as[map[string]any](ring["passes"])
 	for outcome, raw := range passes {
 		if value, ok := numeric(raw); ok {
 			out.Ring.Passes[outcome] = value
@@ -360,7 +367,7 @@ func fleetCounts(out FleetSummary, counters, histograms []any) (FleetSummary, Fl
 	seen := map[string]bool{}
 	total := int64(0)
 	for _, raw := range counters {
-		item, _ := raw.(map[string]any)
+		item := as[map[string]any](raw)
 		event, outcome := fleetText(item["event"]), fleetText(item["outcome"])
 		count, isInt := fleetInt(item["count"])
 		if seen[event+"\x00"+outcome] || !isInt {
@@ -373,9 +380,9 @@ func fleetCounts(out FleetSummary, counters, histograms []any) (FleetSummary, Fl
 	}
 	names := map[string]bool{}
 	for _, raw := range histograms {
-		item, _ := raw.(map[string]any)
+		item := as[map[string]any](raw)
 		name := fleetText(item["name"])
-		buckets, _ := item["buckets"].([]any)
+		buckets := as[[]any](item["buckets"])
 		counts, ok := fleetBucketCounts(buckets)
 		if names[name] || !ok || len(counts) == 0 {
 			return FleetSummary{}, FleetInvalidSchema
@@ -399,7 +406,7 @@ func fleetCounts(out FleetSummary, counters, histograms []any) (FleetSummary, Fl
 func fleetBucketCounts(buckets []any) ([]int64, bool) {
 	counts := make([]int64, 0, len(buckets))
 	for _, raw := range buckets {
-		bucket, _ := raw.(map[string]any)
+		bucket := as[map[string]any](raw)
 		count, isInt := fleetInt(bucket["count"])
 		if !isInt || (len(counts) > 0 && count < counts[len(counts)-1]) {
 			return nil, false

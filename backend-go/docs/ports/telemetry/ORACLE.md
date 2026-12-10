@@ -111,15 +111,15 @@ write. `n` events, `u` upload attempts, `d` days, `s` shards, `h` signal hours.
 | 1 batch | R `1+n+u+d+s+(h..2h)`, W `1+2n+u+d+s+(h..2h)` | the same + R 1 (marker) |
 | 1 batch, rate limited | R as above, W 0 | R 2, W 0 |
 | 1 batch, stored conflict | R as above, W 1 (rate) | the same + R 1 |
-| 3 aggregates over `D` days | R `D` + shards + up to 256 rate documents + 1 + hinted owners | R `D` + shards; with voice rows + 1 + distinct actors |
+| 3 aggregates over `D` days | R `D` + shards + up to 256 rate documents + 1 + hinted owners | R one per existing day + its shards (a query that finds nothing bills 1); with voice rows + 1 + distinct actors |
 | 8 feedback | R 1 to 3, W 1 | R 1 (marker) + 1 to 3, W 0 or 1 |
-| 9 CSAT config | R 0 or 1 | R 0 or 1 (+ the shell's gate read) |
-| 10 CSAT rating | R 0 or 1, W 1 | R 1 (marker) + 1 + 0 or 1, W 0 or 1 |
+| 9 CSAT config | R 0 or 1 | R 0, or 2 with a cold cache (marker, document) |
+| 10 CSAT rating | R 0 or 1, W 1 | R 2 (marker, rating) + 2 with a cold cache, W 0 or 1 |
 | 12 unsubscribe write | W 1 | R 2, W 0 or 1 |
 | 13 to 15, 18 lists | R one per matching document | the same, in pages of 500 |
 | 16 pending | R dismissals + active announcements | R 1 (marker) + the same |
 | 17 dismiss | R 1, W 1 | R 1 (marker) + 1, W 1 |
-| 19 get | R 1 | R 1 |
+| 19 get | R 1 | R 1; the collection when no document has that id field |
 | 7 fleet | 1 Redis script | 1 Redis script |
 | 2, 11 | 0 | 0 |
 | 4, 5, 6, 20, 21, 22 | see DESIGN | not built (503) |

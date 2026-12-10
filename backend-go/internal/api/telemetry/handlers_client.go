@@ -20,8 +20,7 @@ func (u *unit) contractRefusal(fail *rules.ContractError) *apix.Error {
 // own response, a store fault is the contract's 503, and anything else (an owner being
 // deleted among them) is the shell's to answer.
 func (u *unit) telemetryFault(err error) error {
-	var fail *rules.ContractError
-	if errors.As(err, &fail) {
+	if fail, ok := errors.AsType[*rules.ContractError](err); ok {
 		return u.contractRefusal(fail)
 	}
 	if errors.Is(err, ErrUnavailable) {

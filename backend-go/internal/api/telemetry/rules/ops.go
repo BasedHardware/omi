@@ -42,7 +42,7 @@ func Seal(day string, now time.Time, current *Day) *Day {
 
 // SealDayRequest is the body check of the seal route: an object with a string day.
 func SealDayRequest(payload any) (string, *ContractError) {
-	body, _ := payload.(map[string]any)
+	body := as[map[string]any](payload)
 	day, ok := body["day"].(string)
 	if !ok {
 		return "", invalid("body must carry day: YYYY-MM-DD")
@@ -58,7 +58,7 @@ type Enrollment struct {
 
 // EnrollRequest is the body check of the enroll route followed by enroll_channel's own.
 func EnrollRequest(payload any) (Enrollment, *ContractError) {
-	body, _ := payload.(map[string]any)
+	body := as[map[string]any](payload)
 	owner, okOwner := body["owner"].(string)
 	channel, okChannel := body["channel"].(string)
 	if !okOwner || !okChannel {
@@ -89,7 +89,7 @@ const HomeRowsMax = 500
 
 // HomeRowCount is the body check of the home-rows route: row_count an integer 0 to 500.
 func HomeRowCount(payload any) (int, *ContractError) {
-	body, _ := payload.(map[string]any)
+	body := as[map[string]any](payload)
 	number, ok := body["row_count"].(json.Number)
 	if ok && IsIntegerLiteral(number) {
 		if count, err := strconv.Atoi(number.String()); err == nil && count >= 0 && count <= HomeRowsMax {

@@ -73,18 +73,19 @@ func safeLabel(value string) string {
 // optionally followed by a plus sign and a build of 1-10 digits.
 func isReleaseVersion(label string) bool {
 	version, build, hasBuild := strings.Cut(label, "+")
-	if hasBuild && !digitRun(build, 1, 10) {
+	if hasBuild && !digitRun(build, 10) {
 		return false
 	}
 	parts := strings.Split(version, ".")
-	return len(parts) == 3 && digitRun(parts[0], 1, 3) && digitRun(parts[1], 1, 3) && digitRun(parts[2], 1, 5)
+	return len(parts) == 3 && digitRun(parts[0], 3) && digitRun(parts[1], 3) && digitRun(parts[2], 5)
 }
 
-func digitRun(text string, low, high int) bool {
-	if len(text) < low || len(text) > high {
+// digitRun reports whether text is one to high decimal digits.
+func digitRun(text string, high int) bool {
+	if text == "" || len(text) > high {
 		return false
 	}
-	for index := 0; index < len(text); index++ {
+	for index := range len(text) {
 		if text[index] < '0' || text[index] > '9' {
 			return false
 		}

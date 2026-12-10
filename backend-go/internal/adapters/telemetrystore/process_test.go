@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,12 +130,7 @@ func everySummary(r rules.FleetRegistry, record func(rules.FleetSummary, string)
 }
 
 func contains(items []string, wanted string) bool {
-	for _, item := range items {
-		if item == wanted {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(items, wanted)
 }
 
 // TestFleetSeriesStayWithinTheRegistryBound records every beacon the validator can admit
@@ -305,7 +301,11 @@ func TestFleetLimiterReportsRedisDownAsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	for name, limiter := range map[string]*telemetrystore.Limiter{
 		"server down": telemetrystore.NewLimiter(client), "no client": telemetrystore.NewLimiter(nil),
 	} {

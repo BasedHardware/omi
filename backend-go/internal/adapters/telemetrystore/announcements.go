@@ -31,24 +31,35 @@ func equal(field string, value any) docstore.Filter {
 // scan returns the announcements matching every filter, in document-id order, which is the
 // order Python's unordered equality queries stream in.
 func (s *Store) scan(ctx context.Context, filters ...docstore.Filter) ([]rules.Announcement, error) {
+	rows, err := s.rows(ctx, filters...)
+	if err != nil {
+		return nil, err
+	}
 	var out []rules.Announcement
+	for _, found := range rows {
+		if item, ok := rules.AnnouncementFromDoc(found.Fields, lastSegment(found.Path)); ok {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+// rows pages through the announcement documents matching every filter.
+func (s *Store) rows(ctx context.Context, filters ...docstore.Filter) ([]docstore.ScanRow, error) {
+	var out []docstore.ScanRow
 	after := ""
 	for range scanPages {
-		rows, err := s.collection(ctx, docstore.GroupScan{
+		page, err := s.collection(ctx, docstore.GroupScan{
 			Collection: announcements, Filters: filters, Fields: announcementFields(), AfterPath: after, Limit: scanPage,
 		})
 		if err != nil {
 			return nil, fault(err)
 		}
-		for _, row := range rows {
-			if item, ok := rules.AnnouncementFromDoc(row.Fields, lastSegment(row.Path)); ok {
-				out = append(out, item)
-			}
-		}
-		if len(rows) < scanPage {
+		out = append(out, page...)
+		if len(page) < scanPage {
 			break
 		}
-		after = rows[len(rows)-1].Path
+		after = page[len(page)-1].Path
 	}
 	return out, nil
 }
@@ -151,22 +162,36 @@ func (s *Store) List(ctx context.Context, _ apix.Call, kind string, activeOnly b
 	return s.scan(ctx, filters...)
 }
 
-// Get reads one announcement.
+// Get reads one announcement by its document id. The stored id field equals the document id
+// for every announcement the create route wrote, so that is one equality query; a document
+// edited by hand whose field differs is found by reading the collection.
 func (s *Store) Get(ctx context.Context, _ apix.Call, id string) (rules.Announcement, bool, error) {
-	ref, err := docstore.Doc(announcements, id)
-	if err != nil {
-		// An id that cannot name a document names no announcement.
-		return rules.Announcement{}, false, nil
-	}
-	snapshots, err := s.lookup(ctx, []docstore.Ref{ref})
+	doc, found, err := s.row(ctx, announcements, "id", id, announcementFields())
 	if err != nil {
 		return rules.Announcement{}, false, fault(err)
 	}
-	if len(snapshots) != 1 || !snapshots[0].Exists {
-		return rules.Announcement{}, false, nil
+	if !found {
+		doc, found, err = s.byDocumentID(ctx, id)
+		if err != nil || !found {
+			return rules.Announcement{}, false, err
+		}
 	}
-	item, ok := rules.AnnouncementFromDoc(snapshots[0].Fields, id)
+	item, ok := rules.AnnouncementFromDoc(doc, id)
 	return item, ok, nil
+}
+
+// byDocumentID reads the collection for the document with this id, whatever its id field.
+func (s *Store) byDocumentID(ctx context.Context, id string) (doc map[string]any, found bool, err error) {
+	rows, err := s.rows(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, candidate := range rows {
+		if lastSegment(candidate.Path) == id {
+			return candidate.Fields, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 // Create needs a transaction for a document with no tenant.

@@ -197,6 +197,16 @@ func newUnit(t *testing.T, r *recorder) apix.Unit {
 	return built
 }
 
+// as returns value as a T, or T's zero value when it is not one.
+func as[T any](value any) T {
+	out, ok := value.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return out
+}
+
 // request is one HTTP request as a route sees it.
 type request struct {
 	method, path string
@@ -280,8 +290,7 @@ func serve(t *testing.T, built apix.Unit, req request) response {
 	}
 	call := apix.CallForTest(t, apix.TestCall{Principal: principal, Unit: built.Name, Method: route.Method, Pattern: route.Pattern})
 	out, err := route.Handle(t.Context(), call, in)
-	var refused *apix.Error
-	if errors.As(err, &refused) {
+	if refused, ok := errors.AsType[*apix.Error](err); ok {
 		return refusedResponse(refused)
 	}
 	if err != nil {
@@ -309,7 +318,7 @@ func plainJSON(t *testing.T, value any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	var generic any
-	if err := json.Unmarshal(raw, &generic); err != nil {
+	if err = json.Unmarshal(raw, &generic); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	out, err := json.Marshal(generic)

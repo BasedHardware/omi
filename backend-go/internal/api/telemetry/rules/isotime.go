@@ -165,17 +165,16 @@ func microseconds(fraction string) (int, bool) {
 }
 
 func isoOffset(text string) (time.Duration, bool) {
-	sign := time.Duration(1)
-	if text[0] == '-' {
-		sign = -1
-	}
 	clock, ok := isoClock(text[1:])
 	if !ok {
 		return 0, false
 	}
 	offset := time.Duration(clock.hour)*time.Hour + time.Duration(clock.minute)*time.Minute +
 		time.Duration(clock.second)*time.Second + time.Duration(clock.micro)*time.Microsecond
-	return sign * offset, true
+	if text[0] == '-' {
+		offset = -offset
+	}
+	return offset, true
 }
 
 // digits parses a non-empty run of ASCII digits (at most nine, which covers every field).

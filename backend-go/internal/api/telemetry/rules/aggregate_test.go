@@ -1,21 +1,10 @@
 package rules
 
 import (
-	"encoding/json"
-	"strconv"
 	"testing"
 )
 
-func str(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-func num(v any) int64 {
-	n, _ := v.(json.Number)
-	out, _ := strconv.ParseInt(n.String(), 10, 64)
-	return out
-}
+func str(v any) string { return as[string](v) }
 
 // TestProjectQueryMatchesThePythonContract replays testdata/aggregates.json, produced by
 // merge_day_for_query and project_query: sealed runs, gaps, staleness, channel filters, a

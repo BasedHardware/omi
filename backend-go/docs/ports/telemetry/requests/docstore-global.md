@@ -5,8 +5,8 @@ To: `gp-00-captain`. From: `gp-14-telemetry`.
 ## What
 
 Six operations of the telemetry unit write documents that have no owner uid. `docstore` has
-`Fenced` and `FencedRead`, which need an owner, and (on the integration branch today)
-`Reader.Lookup` and `Store.ScanCollection` for global reads. It has no way to write a
+`Fenced` and `FencedRead`, which need an owner, and `Store.ScanCollection` for bounded
+global reads (`Reader` is reserved to two other adapters). It has no way to write a
 global document, so the six adapter methods return `telemetrystore.ErrNeedsGlobalWrites`
 and their routes answer `503` with a declared reason. The decisions are already pure rules
 with tests; only the transaction is missing.

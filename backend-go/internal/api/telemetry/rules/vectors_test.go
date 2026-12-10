@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -48,9 +49,7 @@ type vectorError struct {
 // pythonObservation renders a normalized observation in the shape validate_batch returns.
 func pythonObservation(o Observation, owner string) map[string]any {
 	attributes := map[string]any{}
-	for key, value := range o.Attributes {
-		attributes[key] = value
-	}
+	maps.Copy(attributes, o.Attributes)
 	if o.ScreenCounters != nil {
 		attributes["_counters"] = o.ScreenCounters
 	}

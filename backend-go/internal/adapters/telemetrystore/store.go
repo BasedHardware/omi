@@ -43,16 +43,9 @@ const (
 	users                 = "users"
 )
 
-// Lookup is a non-transactional point read of documents that belong to no tenant.
-// *docstore.Reader is one.
-type Lookup interface {
-	Lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.Snapshot, error)
-}
-
 // Store implements the unit's document ports.
 type Store struct {
 	docs  *docstore.Store
-	read  Lookup
 	clock clock.Clock
 
 	mu       sync.Mutex
@@ -60,15 +53,14 @@ type Store struct {
 	configAt time.Time
 }
 
-// New returns the store. read serves the documents that belong to no tenant (aggregates,
-// the roster, the CSAT configuration, one announcement); c times the configuration cache.
-// docs and read may be nil, which is how apid builds the unit when it only prints its
-// routes: every operation that needs the missing one then reports the store unavailable.
-func New(docs *docstore.Store, read Lookup, c clock.Clock) (*Store, error) {
+// New returns the store; c times the CSAT configuration cache. docs may be nil, which is
+// how apid builds the unit when it only prints its routes: every operation then reports
+// the store unavailable.
+func New(docs *docstore.Store, c clock.Clock) (*Store, error) {
 	if c == nil {
 		return nil, errors.New("telemetrystore: a clock is required")
 	}
-	return &Store{docs: docs, read: read, clock: c}, nil
+	return &Store{docs: docs, clock: c}, nil
 }
 
 // errNotOpened is what an operation reports when the store was built without the
@@ -143,7 +135,11 @@ func storable(value any) any {
 				return out
 			}
 		}
-		out, _ := strconv.ParseFloat(v.String(), 64)
+		out, err := strconv.ParseFloat(v.String(), 64)
+		if err != nil {
+			// Not a number the store can hold as one: keep the literal.
+			return v.String()
+		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
@@ -161,22 +157,35 @@ func storable(value any) any {
 	return value
 }
 
-func lastSegment(path string) string {
-	return path[strings.LastIndex(path, "/")+1:]
+// as returns value as a T, or T's zero value when it is not one.
+func as[T any](value any) T {
+	out, ok := value.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return out
 }
 
-// lookup reads documents in chunks of the reader's limit, in order.
-func (s *Store) lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.Snapshot, error) {
-	if s.read == nil {
-		return nil, errNotOpened
+// row reads the document of a root collection whose id is id, through the field Python
+// stores equal to the id; found is false when there is none. docstore has no point read for a document
+// with no tenant, so this is one bounded, projected equality query. A document whose field
+// does not equal its id is not found here.
+func (s *Store) row(ctx context.Context, collection, field, id string, fields []string) (doc map[string]any, found bool, err error) {
+	rows, err := s.collection(ctx, docstore.GroupScan{
+		Collection: collection, Filters: []docstore.Filter{equal(field, id)}, Fields: fields, Limit: scanPage,
+	})
+	if err != nil {
+		return nil, false, err
 	}
-	out := make([]docstore.Snapshot, 0, len(refs))
-	for start := 0; start < len(refs); start += 100 {
-		page, err := s.read.Lookup(ctx, refs[start:min(start+100, len(refs))])
-		if err != nil {
-			return nil, err
+	for _, candidate := range rows {
+		if lastSegment(candidate.Path) == id {
+			return candidate.Fields, true, nil
 		}
-		out = append(out, page...)
 	}
-	return out, nil
+	return nil, false, nil
+}
+
+func lastSegment(path string) string {
+	return path[strings.LastIndex(path, "/")+1:]
 }

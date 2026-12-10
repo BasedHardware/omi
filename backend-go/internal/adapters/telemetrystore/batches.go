@@ -177,7 +177,7 @@ func signalWrites(tx *docstore.Tx, owner string, plan rules.BatchPlan) ([]write,
 			return nil, err
 		}
 		var seen []string
-		stored, _ := existing["signals"].([]any)
+		stored := as[[]any](existing["signals"])
 		for _, item := range stored {
 			if text, ok := item.(string); ok {
 				seen = append(seen, text)
@@ -257,7 +257,7 @@ func writePlan(tx *docstore.Tx, owner string, plan rules.BatchPlan, signals []wr
 func planWrites(owner string, plan rules.BatchPlan, add func(collection, id string, doc map[string]any) error) error {
 	for eventID, claim := range plan.Dedup {
 		id := rules.DocID(telemetry.Digest, owner, eventID)
-		observation, _ := storable(rules.ObservationDoc(plan.Observations[eventID])).(map[string]any)
+		observation := as[map[string]any](storable(rules.ObservationDoc(plan.Observations[eventID])))
 		if err := add(dedupCollection, id, rules.DedupDoc(claim)); err != nil {
 			return err
 		}
@@ -291,62 +291,57 @@ func planWrites(owner string, plan rules.BatchPlan, add func(collection, id stri
 	return nil
 }
 
-// Days loads each day's summary and the shard documents its manifest names.
+func dayFields() []string {
+	return []string{
+		"day", "rollup_sealed", "sealed_at", "accepted_observations", "accepted_batches", "last_accepted_at", "series",
+		"voice", "shards", "series_counts",
+	}
+}
+
+// Days loads each day's summary and the shard documents its manifest names: one equality
+// query per day on each of the two collections.
 func (s *Store) Days(ctx context.Context, _ apix.Call, days []string) (map[string]rules.QueryDay, error) {
-	refs := make([]docstore.Ref, 0, len(days))
+	out := map[string]rules.QueryDay{}
 	for _, day := range days {
-		ref, err := docstore.Doc(dayCollection, day)
+		doc, found, err := s.row(ctx, dayCollection, "day", day, dayFields())
 		if err != nil {
 			return nil, fault(err)
 		}
-		refs = append(refs, ref)
-	}
-	summaries, err := s.lookup(ctx, refs)
-	if err != nil {
-		return nil, fault(err)
-	}
-	out := map[string]rules.QueryDay{}
-	for index, snapshot := range summaries {
-		if !snapshot.Exists {
+		if !found {
 			continue
 		}
-		summary := rules.DayFromDoc(snapshot.Fields)
-		shards, err := s.shards(ctx, summary)
+		summary := rules.DayFromDoc(doc)
+		shards, err := s.shards(ctx, day, summary)
 		if err != nil {
 			return nil, fault(err)
 		}
-		out[days[index]] = rules.QueryDayOf(summary, shards)
+		out[day] = rules.QueryDayOf(summary, shards)
 	}
 	return out, nil
 }
 
-func (s *Store) shards(ctx context.Context, summary *rules.Day) (map[string]*rules.Shard, error) {
-	ids := sortedKeys(summary.Shards)
-	refs := make([]docstore.Ref, 0, len(ids))
-	for _, id := range ids {
-		ref, err := docstore.Doc(shardCollection, id)
-		if err != nil {
-			return nil, err
-		}
-		refs = append(refs, ref)
+// shards reads the day's shard documents and keeps the ones the summary's manifest names.
+func (s *Store) shards(ctx context.Context, day string, summary *rules.Day) (map[string]*rules.Shard, error) {
+	out := map[string]*rules.Shard{}
+	if len(summary.Shards) == 0 {
+		return out, nil
 	}
-	if len(refs) == 0 {
-		return nil, nil
-	}
-	snapshots, err := s.lookup(ctx, refs)
+	rows, err := s.collection(ctx, docstore.GroupScan{
+		Collection: shardCollection, Filters: []docstore.Filter{equal("day", day)},
+		Fields: []string{"day", "shard_id", "series", "voice"}, Limit: scanPage,
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]*rules.Shard{}
-	for index, snapshot := range snapshots {
-		if snapshot.Exists {
-			out[ids[index]] = rules.ShardFromDoc(snapshot.Fields)
+	for _, found := range rows {
+		if id := lastSegment(found.Path); summary.Shards[id] {
+			out[id] = rules.ShardFromDoc(found.Fields)
 		}
 	}
 	return out, nil
 }
 
-// Roster reads one roster document per actor. No actors means nothing to classify: no read,
+// Roster reads one roster document per actor, by the owner field enroll_channel stores. No actors means nothing to classify: no read,
 // and a seeded, empty roster, as channel_roster returns for no owners. The roster counts as
 // seeded when the collection holds any document, which is what Python's anchor document
 // stands for; the anchor's own id, "__anchor__", is one the document store reserves and
@@ -363,24 +358,13 @@ func (s *Store) Roster(ctx context.Context, _ apix.Call, actors []string) (rules
 	if len(enrolled) == 0 {
 		return rules.Roster{}, nil
 	}
-	var refs []docstore.Ref
-	var named []string
 	for _, actor := range actors {
-		// An id that cannot name a document was never enrolled.
-		if ref, err := docstore.Doc(rosterCollection, actor); err == nil {
-			refs, named = append(refs, ref), append(named, actor)
+		doc, _, err := s.row(ctx, rosterCollection, "owner", actor, []string{"owner", "channel"})
+		if err != nil {
+			return rules.Roster{}, fault(err)
 		}
-	}
-	if len(refs) == 0 {
-		return roster, nil
-	}
-	snapshots, err := s.lookup(ctx, refs)
-	if err != nil {
-		return rules.Roster{}, fault(err)
-	}
-	for index, snapshot := range snapshots {
-		if channel, ok := snapshot.Fields["channel"].(string); ok && rules.InChannels(channel) {
-			roster.ChannelOf[named[index]] = channel
+		if channel, ok := doc["channel"].(string); ok && rules.InChannels(channel) {
+			roster.ChannelOf[actor] = channel
 		}
 	}
 	return roster, nil

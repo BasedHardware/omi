@@ -34,14 +34,7 @@ func AnnouncementFromDoc(doc map[string]any, docID string) (Announcement, bool) 
 	if content, ok := doc["content"].(map[string]any); ok {
 		out.Content = content
 	}
-	if models, ok := doc["device_models"].([]any); ok {
-		out.DeviceModels = []string{}
-		for _, model := range models {
-			if model != nil {
-				out.DeviceModels = append(out.DeviceModels, pyString(model))
-			}
-		}
-	}
+	out.DeviceModels = deviceModelsFromDoc(doc["device_models"])
 	out.AppVersion, out.FirmwareVersion = optionalString(doc["app_version"]), optionalString(doc["firmware_version"])
 	if raw, ok := doc["targeting"].(map[string]any); ok && len(raw) > 0 {
 		if targeting, valid := TargetingFromDoc(raw); valid {
@@ -54,6 +47,22 @@ func AnnouncementFromDoc(doc map[string]any, docID string) (Announcement, bool) 
 		}
 	}
 	return out, true
+}
+
+// deviceModelsFromDoc keeps the non-null entries of a stored list as strings; a value that
+// is not a list is no list.
+func deviceModelsFromDoc(value any) []string {
+	models, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	out := []string{}
+	for _, model := range models {
+		if model != nil {
+			out = append(out, pyString(model))
+		}
+	}
+	return out
 }
 
 // truthy is Python truthiness for a stored scalar.

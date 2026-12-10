@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"maps"
 	"strconv"
 )
 
@@ -183,9 +184,7 @@ func normalizeDeviceSignal(a map[string]any, c *check) fields {
 	}
 	c.requireKeys(a, []string{"event"}, optional)
 	stored := make(map[string]any, len(a)+1)
-	for key, value := range a {
-		stored[key] = value
-	}
+	maps.Copy(stored, a)
 	if reason, present := dims["block_reason"]; present {
 		stored["block_reason"] = reason
 	}

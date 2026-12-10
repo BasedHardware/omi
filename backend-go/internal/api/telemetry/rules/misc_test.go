@@ -13,10 +13,14 @@ func firestoreValue(value any) any {
 	switch v := value.(type) {
 	case json.Number:
 		if IsIntegerLiteral(v) {
-			out, _ := v.Int64()
-			return out
+			if out, err := v.Int64(); err == nil {
+				return out
+			}
 		}
-		out, _ := v.Float64()
+		out, err := v.Float64()
+		if err != nil {
+			return v.String()
+		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
@@ -108,7 +112,7 @@ func TestNormalizeCSATConfigMatchesPython(t *testing.T) {
 	var vectors miscVectors
 	loadVectors(t, "misc.json", &vectors)
 	for _, tc := range vectors.CSATConfigs {
-		doc, _ := firestoreValue(tc.Raw).(map[string]any)
+		doc := as[map[string]any](firestoreValue(tc.Raw))
 		got := NormalizeCSATConfig(doc)
 		rendered := map[string]any{
 			"enabled": got.Enabled, "title": got.Title, "body": got.Body, "thank_you_text": got.ThankYouText,
@@ -173,13 +177,13 @@ func TestAppBuildDoesNotDependOnProcessHistory(t *testing.T) {
 	t.Parallel()
 	var vectors miscVectors
 	loadVectors(t, "misc.json", &vectors)
-	for round := 0; round < 2; round++ {
+	for range 2 {
 		for _, tc := range vectors.AppBuilds {
 			if got := AppBuild(tc.Values...); got != tc.Build {
 				t.Errorf("AppBuild(%q) = %q, Python gives %q", tc.Values, got, tc.Build)
 			}
 		}
-		for build := 0; build < 300; build++ {
+		for build := range 300 {
 			AppBuild(time.Unix(int64(build), 0).UTC().Format("150405"))
 		}
 	}

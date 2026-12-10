@@ -68,18 +68,18 @@ func SignalHours(accepted map[string]StoredObservation) []SignalHour {
 
 // deviceSignals is _signals: the event plus the filters its flags imply.
 func deviceSignals(attributes map[string]any) []string {
-	event, _ := attributes["event"].(string)
+	event := as[string](attributes["event"])
 	out := []string{event}
 	switch event {
 	case "local_wal_stuck":
-		if flag, _ := attributes["over_age"].(bool); flag {
+		if flag := as[bool](attributes["over_age"]); flag {
 			out = append(out, "wal_backlog_age_24h")
 		}
-		if flag, _ := attributes["over_count"].(bool); flag {
+		if flag := as[bool](attributes["over_count"]); flag {
 			out = append(out, "wal_backlog_over_cap")
 		}
 	case "capture_wedge_detected":
-		reason, _ := attributes["block_reason"].(string)
+		reason := as[string](attributes["block_reason"])
 		switch reason {
 		case "count_cap":
 			out = append(out, "wedge_count_cap")

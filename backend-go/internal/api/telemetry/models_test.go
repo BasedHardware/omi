@@ -289,10 +289,14 @@ func storeValue(t *testing.T, value any) any {
 	switch v := value.(type) {
 	case json.Number:
 		if rules.IsIntegerLiteral(v) {
-			out, _ := strconv.ParseInt(v.String(), 10, 64)
-			return out
+			if out, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
+				return out
+			}
 		}
-		out, _ := strconv.ParseFloat(v.String(), 64)
+		out, err := strconv.ParseFloat(v.String(), 64)
+		if err != nil {
+			t.Fatalf("number %s: %v", v, err)
+		}
 		return out
 	case map[string]any:
 		if text, ok := v["$ts"].(string); ok && len(v) == 1 {
@@ -341,7 +345,7 @@ func TestStoredAnnouncementsSerializeAsThePythonModel(t *testing.T) {
 		if !ok {
 			t.Fatalf("document %s is not JSON", v.DocID)
 		}
-		doc, _ := storeValue(t, value).(map[string]any)
+		doc := as[map[string]any](storeValue(t, value))
 		got, parsed := rules.AnnouncementFromDoc(doc, v.DocID)
 		if !parsed {
 			t.Fatalf("document %s: skipped, Python serves it", v.DocID)

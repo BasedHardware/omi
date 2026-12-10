@@ -120,6 +120,16 @@ func decodePending(in apix.Input) (rules.PendingQuery, *apix.Error) {
 	return req, nil
 }
 
+// noticeRule is the maintenance-notice rule for the caller. An unreadable rule is no rule,
+// as in Python: the notice is an addition to the list, never a reason to fail the request.
+func (u *unit) noticeRule(ctx context.Context, call apix.Call) NoticeRule {
+	rule, err := u.ports.Notices.Rule(ctx, call)
+	if err != nil {
+		return NoticeRule{}
+	}
+	return rule
+}
+
 // pending lists what the caller should see now, with the maintenance notice first when the
 // flag rule admits the caller, the notice is before its stop and the caller has not
 // dismissed it.
@@ -134,9 +144,8 @@ func (u *unit) pending(ctx context.Context, call apix.Call, req rules.PendingQue
 		active, dismissed = nil, nil
 	}
 	out := rules.PendingAnnouncements(active, dismissed, req, now)
-	// An unreadable rule is no notice, as in Python.
-	rule, err := u.ports.Notices.Rule(ctx, call)
-	if err != nil || !rule.Admits {
+	rule := u.noticeRule(ctx, call)
+	if !rule.Admits {
 		return out, nil
 	}
 	notice, ok := rules.ActiveNotice(rule.Payload, now)
@@ -172,7 +181,7 @@ func (u *unit) dismiss(ctx context.Context, call apix.Call, req dismissRequest) 
 		return actionBody{}, missing
 	}
 	// An unreadable rule leaves only the default notice id acceptable, as in Python.
-	rule, _ := u.ports.Notices.Rule(ctx, call)
+	rule := u.noticeRule(ctx, call)
 	allowMissing := slices.Contains(rules.NoticeIDs(rule.RulePayload), req.id)
 	found, err := u.ports.Announcements.Dismiss(ctx, call, req.id, req.ctaClicked, allowMissing, req.now)
 	switch {

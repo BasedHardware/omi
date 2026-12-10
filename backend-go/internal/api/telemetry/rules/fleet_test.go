@@ -48,15 +48,15 @@ func pythonFleetSummary(s FleetSummary) map[string]any {
 }
 
 func expectedFleetSummary(summary map[string]any) map[string]any {
-	counters, _ := summary["counters"].([]any)
+	counters := as[[]any](summary["counters"])
 	histograms := []any{}
-	raw, _ := summary["histograms"].([]any)
+	raw := as[[]any](summary["histograms"])
 	for _, item := range raw {
-		hist, _ := item.(map[string]any)
+		hist := as[map[string]any](item)
 		counts := []any{}
-		buckets, _ := hist["buckets"].([]any)
+		buckets := as[[]any](hist["buckets"])
 		for _, bucket := range buckets {
-			b, _ := bucket.(map[string]any)
+			b := as[map[string]any](bucket)
 			counts = append(counts, b["count"])
 		}
 		histograms = append(histograms, map[string]any{"name": hist["name"], "counts": counts})

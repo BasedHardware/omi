@@ -2,6 +2,7 @@ package telemetrystore_test
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestSubmitCreatesFeedbackOnceForATargetTheCallerOwns(t *testing.T) {
 	}
 	wantID := rules.FeedbackEventID(owner, "fb-1", telemetry.Digest)
 	stored := b.read(t, "feedback_events/"+wantID)
-	stored["created_at"] = stored["created_at"].(time.Time).UTC().Format(time.RFC3339Nano)
+	stored["created_at"] = as[time.Time](stored["created_at"]).UTC().Format(time.RFC3339Nano)
 	want := `{"app_build":"240","app_version":"1.0.5+240","created_at":"2026-12-10T12:00:30.25Z","feedback_id":"fb-1",` +
 		`"feedback_kind":"summary_helpfulness","id":"` + wantID + `","model_name":"model-x","platform":"ios",` +
 		`"prompt_commit":"abc123","related_conversation_id":"conv-1","surface":"conversation_summary",` +
@@ -90,7 +91,8 @@ func TestSubmitResolvesARecordingThroughTheCallersBinding(t *testing.T) {
 			"target_kind": stored["target_kind"], "related": stored["related_conversation_id"], "trace": stored["trace_id"],
 		}))
 	}
-	if _, refusal, err := b.store.Submit(t.Context(), callFor(t, owner), recording("fb-r2", "rec-none"), rules.FeedbackClientHeaders{}, testNow()); err != nil || refusal == nil || refusal.Status != 404 {
+	_, refusal, err = b.store.Submit(t.Context(), callFor(t, owner), recording("fb-r2", "rec-none"), rules.FeedbackClientHeaders{}, testNow())
+	if err != nil || refusal == nil || refusal.Status != 404 {
 		t.Fatalf("unbound recording: %+v, %v, want 404", refusal, err)
 	}
 	_, refusal, err = b.store.Submit(t.Context(), callFor(t, owner), recording("fb-r3", "rec-bad"), rules.FeedbackClientHeaders{}, testNow())
@@ -187,8 +189,8 @@ func TestOptOutWritesOnlyToAUserDocumentThatExists(t *testing.T) {
 		t.Fatalf("opt-out: %v", err)
 	}
 	user := b.read(t, "users/"+owner)
-	preferences, _ := user["email_preferences"].(map[string]any)
-	at, _ := preferences["lifecycle_opted_out_at"].(time.Time)
+	preferences := as[map[string]any](user["email_preferences"])
+	at := as[time.Time](preferences["lifecycle_opted_out_at"])
 	if user["name"] != "x" || preferences["digest"] != true || preferences["lifecycle_opted_out"] != true || !at.Equal(testNow()) {
 		t.Fatalf("user after opt-out: name %v, preferences %v", user["name"], preferences)
 	}
@@ -210,9 +212,7 @@ func TestAnnouncementsAreListedDismissedAndReadFromTheStore(t *testing.T) {
 	created := time.Date(2026, 11, 1, 8, 30, 0, 0, time.UTC)
 	doc := func(id, kind string, active bool, extra map[string]any) {
 		fields := map[string]any{"id": id, "type": kind, "active": active, "created_at": created, "content": map[string]any{"title": id}}
-		for key, value := range extra {
-			fields[key] = value
-		}
+		maps.Copy(fields, extra)
 		b.seed(t, "announcements/"+id, fields)
 	}
 	doc("c-1", "changelog", true, map[string]any{"app_version": "1.0.5"})
@@ -250,6 +250,11 @@ func TestAnnouncementsAreListedDismissedAndReadFromTheStore(t *testing.T) {
 	if _, found, err := b.store.Get(t.Context(), public, "nope"); err != nil || found {
 		t.Errorf("get of a missing id: %v, %v", found, err)
 	}
+	// A document edited by hand, with no id field, is still found by its document id.
+	b.seed(t, "announcements/hand-edited", map[string]any{"type": "feature", "active": false, "content": map[string]any{"title": "h"}})
+	if one, found, err := b.store.Get(t.Context(), public, "hand-edited"); err != nil || !found || one.ID != "hand-edited" || one.Type != "feature" {
+		t.Errorf("get of a document without an id field: %+v, %v, %v", one, found, err)
+	}
 	if found, err := b.store.Dismiss(t.Context(), call, "nope", true, false, testNow()); err != nil || found {
 		t.Errorf("dismiss of a missing announcement: %v, %v", found, err)
 	}
@@ -259,7 +264,7 @@ func TestAnnouncementsAreListedDismissedAndReadFromTheStore(t *testing.T) {
 		}
 	}
 	dismissal := b.read(t, "users/"+owner+"/dismissed_announcements/g-1")
-	if at, _ := dismissal["dismissed_at"].(time.Time); dismissal["cta_clicked"] != true || !at.Equal(testNow()) {
+	if at := as[time.Time](dismissal["dismissed_at"]); dismissal["cta_clicked"] != true || !at.Equal(testNow()) {
 		t.Errorf("stored dismissal: %v", dismissal)
 	}
 	active, dismissed, err := b.store.Pending(t.Context(), call)

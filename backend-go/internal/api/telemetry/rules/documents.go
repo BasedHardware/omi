@@ -1,8 +1,10 @@
 package rules
 
 import (
+	"maps"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // The types below are the durable client-telemetry documents as values. The adapter's
@@ -159,9 +161,7 @@ func (s *Series) addCounter(name string, amount int64) {
 
 func newSeries(o Observation) *Series {
 	dims := make(map[string]string, len(o.Dimensions))
-	for key, value := range o.Dimensions {
-		dims[key] = value
-	}
+	maps.Copy(dims, o.Dimensions)
 	return &Series{
 		Platform: o.Platform, Channel: o.Channel, Family: o.Family, Dimensions: dims,
 		Counters: map[string]int64{}, Durations: map[string]*Histogram{},
@@ -195,12 +195,12 @@ func ObservationShardID(owner string, o Observation, digest Digest) string {
 
 // DocID is doc_id: the digest of the parts joined by NUL.
 func DocID(digest Digest, parts ...string) string {
-	joined := ""
+	var joined strings.Builder
 	for index, part := range parts {
 		if index > 0 {
-			joined += "\x00"
+			joined.WriteString("\x00")
 		}
-		joined += part
+		joined.WriteString(part)
 	}
-	return digest([]byte(joined))
+	return digest([]byte(joined.String()))
 }

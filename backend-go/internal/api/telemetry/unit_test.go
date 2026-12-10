@@ -68,12 +68,12 @@ func TestEveryRouteStatesAFullPolicy(t *testing.T) {
 // none reuses a name the shell reserves.
 func TestReasonsAreClosedAndNotTheShells(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]bool{}
+	seen := map[string]bool{}
 	for _, reason := range Reasons() {
-		if seen[reason] || slices.Contains(apix.ShellReasons(), reason) {
+		if seen[string(reason)] || slices.Contains(apix.ShellReasons(), reason) {
 			t.Errorf("reason %q is repeated or is one of the shell's", reason)
 		}
-		seen[reason] = true
+		seen[string(reason)] = true
 	}
 	if _, err := Unit(Ports{}, Config{}, fixedClock()); err == nil {
 		t.Error("a unit with no ports was built")
@@ -208,10 +208,10 @@ func TestPendingAnnouncementsCountAStoreFaultServedEmpty(t *testing.T) {
 	const payload = `{"id":"maintenance-test","title":"t","body":"b","show_until":"2026-12-31T00:00:00Z"}`
 	ids := func(ports *recorder) []string {
 		got := serve(t, newUnit(t, ports), pendingRequest())
-		items, _ := got.body.([]map[string]any)
+		items := as[[]map[string]any](got.body)
 		var out []string
 		for _, item := range items {
-			id, _ := item["id"].(string)
+			id := as[string](item["id"])
 			out = append(out, id)
 		}
 		return out

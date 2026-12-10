@@ -92,7 +92,7 @@ func binding(tx *docstore.Tx, owner string, request rules.FeedbackRequest) (rule
 	if err != nil {
 		return rules.BindingFacts{}, fmt.Errorf("%w: %w", telemetry.ErrBindingUnavailable, err)
 	}
-	conversation, _ := doc["conversation_id"].(string)
+	conversation := as[string](doc["conversation_id"])
 	return rules.BindingFacts{
 		Found: true, ConversationID: conversation,
 		Mismatch: doc["uid"] != owner || doc["recording_session_id"] != request.TargetID,
@@ -180,7 +180,7 @@ const configTTL = 60 * time.Second
 // Config is the product CSAT configuration: csat_config/product, normalized, cached for a
 // minute. Missing or unreadable is the defaults; an unreadable one is not cached, so the
 // next call tries again.
-func (s *Store) Config(ctx context.Context, _ apix.Call) rules.CSATConfig {
+func (s *Store) Config(ctx context.Context, call apix.Call) rules.CSATConfig {
 	now := s.clock.Now()
 	s.mu.Lock()
 	cached, at := s.config, s.configAt
@@ -188,17 +188,19 @@ func (s *Store) Config(ctx context.Context, _ apix.Call) rules.CSATConfig {
 	if !at.IsZero() && now.Sub(at) < configTTL {
 		return cached
 	}
-	ref, err := docstore.Doc(csatConfigCollection, "product")
+	var stored map[string]any
+	err := s.fencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+		doc, _, err := get(tx, csatConfigCollection, "product")
+		stored = doc
+		return err
+	})
 	if err != nil {
-		return rules.DefaultCSATConfig()
-	}
-	snapshots, err := s.lookup(ctx, []docstore.Ref{ref})
-	if err != nil || len(snapshots) != 1 {
+		// Unreadable is the defaults, and is not cached.
 		return rules.DefaultCSATConfig()
 	}
 	config := rules.DefaultCSATConfig()
-	if snapshots[0].Exists {
-		config = rules.NormalizeCSATConfig(snapshots[0].Fields)
+	if stored != nil {
+		config = rules.NormalizeCSATConfig(stored)
 	}
 	s.mu.Lock()
 	s.config, s.configAt = config, now

@@ -95,8 +95,14 @@ func integer(value any, label string, low, high int64) (int64, *ContractError) {
 	return parsed, nil
 }
 
-func duration(value any, label string, high int64) (int64, *ContractError) {
-	return integer(value, label, 0, high)
+// as returns value as a T, or T's zero value when it is not one.
+func as[T any](value any) T {
+	out, ok := value.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return out
 }
 
 // IsoZ renders an instant the way iso_z does: UTC, microseconds only when non-zero, "Z".

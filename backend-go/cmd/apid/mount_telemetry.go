@@ -11,10 +11,8 @@ import (
 // mountTelemetry builds the telemetry unit: client telemetry, the fleet beacon, product
 // feedback, CSAT, the unsubscribe link and announcements.
 //
-// Three things the builder does not hand out yet are filled with their off state
+// Two things the builder does not hand out yet are filled with their off state
 // (docs/ports/telemetry/requests/builder-dependencies.md):
-//   - a reader for documents that belong to no tenant: nil, so aggregates and single
-//     announcements answer 503 and the CSAT configuration is the default;
 //   - the process metrics registry: the unit's series are registered on a registry of
 //     their own and are not scraped;
 //   - a product-event sender and the maintenance notice rule: no sender, rule off.
@@ -30,7 +28,7 @@ func mountTelemetry(b *builder) (apix.Unit, error) {
 	if err != nil {
 		return apix.Unit{}, err
 	}
-	store, err := telemetrystore.New(b.Docs, nil, b.Clock)
+	store, err := telemetrystore.New(b.Docs, b.Clock)
 	if err != nil {
 		return apix.Unit{}, err
 	}

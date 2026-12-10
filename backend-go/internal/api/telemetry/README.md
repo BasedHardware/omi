@@ -38,6 +38,7 @@ store or the network.
 | 22 routes, each with a full policy; the gate is enforced exactly for app-user routes; a verifier only on the signed-token route | `TestEveryRouteStatesAFullPolicy` |
 | The reason set is closed and shares no name with the shell's | `TestReasonsAreClosedAndNotTheShells` |
 | Batch outcomes map to the contract's responses and ingest counter results; an unknown store error reaches the shell unchanged | `TestBatchOutcomesMapToTheContractResponses` |
+| A batch body carrying `NaN` or `Infinity` is not JSON: `422 telemetry_invalid`, nothing reaches the store (DESIGN T9) | `TestBatchBodyWithANonJSONLiteralIsNotJSON` |
 | The fleet route spends the rate slot before it reads the body, and counts each refusal once | `TestFleetSpendsTheRateSlotBeforeReadingTheBody` |
 | The aggregates roster is read for exactly the actors of the rows returned (departure T3) | `TestAggregatesReadTheRosterForTheActorsOfTheRows` |
 | A store fault on a list route is served empty and counted (departure T8); the maintenance notice comes first only while the rule admits the caller, it is before its stop and not dismissed | `TestPendingAnnouncementsCountAStoreFaultServedEmpty` |

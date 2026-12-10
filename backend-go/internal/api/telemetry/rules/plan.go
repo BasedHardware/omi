@@ -239,13 +239,13 @@ func addVoice(shard *Shard, owner string, o Observation) {
 // (accepted, failed, deferred or completed), and an accepted attempt stays pending until its
 // completion arrives, possibly in a later batch and another series.
 func (p *planner) conserveUpload(series *Series, o Observation) {
-	attemptID, _ := o.Attributes["attempt_id"].(string)
+	attemptID := as[string](o.Attributes["attempt_id"])
 	attempt, ok := p.plan.Attempts[attemptID]
 	if !ok {
 		attempt = &Attempt{Owner: p.owner, AttemptID: attemptID}
 		p.plan.Attempts[attemptID] = attempt
 	}
-	phase, _ := o.Attributes["phase"].(string)
+	phase := as[string](o.Attributes["phase"])
 	series.addCounter(phase, 1)
 	switch {
 	case phase == "started":

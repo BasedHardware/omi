@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"maps"
 	"sort"
 	"testing"
 )
@@ -47,9 +48,7 @@ func copySeries(all map[string]*Series) map[string]*Series {
 	for key, s := range all {
 		clone := &Series{Platform: s.Platform, Channel: s.Channel, Family: s.Family,
 			Dimensions: s.Dimensions, Counters: map[string]int64{}, Durations: map[string]*Histogram{}}
-		for name, value := range s.Counters {
-			clone.Counters[name] = value
-		}
+		maps.Copy(clone.Counters, s.Counters)
 		for name, hist := range s.Durations {
 			clone.Durations[name] = &Histogram{Count: hist.Count, SumMs: hist.SumMs,
 				Buckets: append([]int64(nil), hist.Buckets...), Session: hist.Session}
@@ -85,7 +84,7 @@ func (m *memoryStore) state(owner string, observations []Observation) BatchState
 		if o.Family != "upload" {
 			continue
 		}
-		attemptID, _ := o.Attributes["attempt_id"].(string)
+		attemptID := as[string](o.Attributes["attempt_id"])
 		if a, ok := m.attempts[owner+"\x00"+attemptID]; ok {
 			clone := *a
 			state.Attempts[attemptID] = &clone
@@ -103,9 +102,7 @@ func (m *memoryStore) state(owner string, observations []Observation) BatchState
 			for id := range d.Shards {
 				clone.Shards[id] = true
 			}
-			for key, count := range d.SeriesCounts {
-				clone.SeriesCounts[key] = count
-			}
+			maps.Copy(clone.SeriesCounts, d.SeriesCounts)
 			state.Days[day] = &clone
 		}
 	}
@@ -128,12 +125,8 @@ func (m *memoryStore) commit(owner string, plan BatchPlan) {
 	for id, a := range plan.Attempts {
 		m.attempts[owner+"\x00"+id] = a
 	}
-	for id, d := range plan.Days {
-		m.days[id] = d
-	}
-	for id, s := range plan.Shards {
-		m.shards[id] = s
-	}
+	maps.Copy(m.days, plan.Days)
+	maps.Copy(m.shards, plan.Shards)
 }
 
 func pythonSignalHours(plan BatchPlan) map[string]any {

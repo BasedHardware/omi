@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,32 +24,31 @@ const owner = "uid-test-owner"
 
 func testNow() time.Time { return time.Date(2026, 12, 10, 12, 0, 30, 250_000_000, time.UTC) }
 
-// bench is one test's emulator project: the adapter under test, a raw client to arrange
-// documents and a reader to inspect them.
+// bench is one test's emulator project: the adapter under test and the emulator's own
+// client, to arrange documents and to inspect them.
 type bench struct {
 	docstoretest.Bench
-	store  *telemetrystore.Store
-	reader *docstore.Reader
+	store *telemetrystore.Store
 }
 
 func open(t *testing.T) bench {
 	t.Helper()
 	b := docstoretest.Open(t)
-	project := strings.Split(b.Raw.Collection("x").Path, "/")[1]
-	reader, err := docstore.OpenReader(t.Context(), docstore.Config{Project: project, Emulator: os.Getenv(docstoretest.HostEnv)})
-	if err != nil {
-		t.Fatalf("open reader: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := reader.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	store, err := telemetrystore.New(b.Store, reader, clock.Fixed{T: testNow()})
+	store, err := telemetrystore.New(b.Store, clock.Fixed{T: testNow()})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	return bench{Bench: b, store: store, reader: reader}
+	return bench{Bench: b, store: store}
+}
+
+// as returns value as a T, or T's zero value when it is not one.
+func as[T any](value any) T {
+	out, ok := value.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return out
 }
 
 func callFor(t *testing.T, uid string) apix.Call {
@@ -70,19 +69,14 @@ func (b bench) seed(t *testing.T, path string, fields map[string]any) {
 // read returns a document's fields, or nil when it does not exist.
 func (b bench) read(t *testing.T, path string) map[string]any {
 	t.Helper()
-	segments := strings.Split(path, "/")
-	ref, err := docstore.Doc(segments[0], segments[1], segments[2:]...)
-	if err != nil {
-		t.Fatalf("path %s: %v", path, err)
+	if !b.Exists(t, path) {
+		return nil
 	}
-	snapshots, err := b.reader.Lookup(t.Context(), []docstore.Ref{ref})
+	snapshot, err := b.Raw.Doc(path).Get(context.Background())
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	if !snapshots[0].Exists {
-		return nil
-	}
-	return snapshots[0].Fields
+	return snapshot.Data()
 }
 
 func decode(t *testing.T, raw []byte, dst any) {
@@ -194,9 +188,7 @@ func replayStep(t *testing.T, b bench, index int, step planStep) {
 	}
 	want := map[string]any{"client_telemetry_rate/" + rules.DocID(telemetry.Digest, step.Owner): step.Plan.Written["rate"]}
 	for section, ids := range step.Plan.Written {
-		for path, doc := range pathsOf(section, step.Owner, ids) {
-			want[path] = doc
-		}
+		maps.Copy(want, pathsOf(section, step.Owner, ids))
 	}
 	for path, doc := range want {
 		stored := b.read(t, path)
@@ -280,7 +272,7 @@ func TestSignalHoursCountAnOwnerOncePerHour(t *testing.T) {
 		t.Fatalf("membership signals: %s", got)
 	}
 	shard := b.read(t, "client_telemetry_signal_hour_shards/2026-12-10-"+strconv.Itoa(rules.SignalShard(hash)))
-	hours, _ := shard["hours"].(map[string]any)
+	hours := as[map[string]any](shard["hours"])
 	if got := rules.CanonicalJSON(hours[rules.SignalHour{Hour: hour}.HourID()]); got != `{"local_wal_stuck":1,"wal_backlog_age_24h":1}` {
 		t.Fatalf("hour counts after two batches: %s", got)
 	}
@@ -305,11 +297,11 @@ func TestAggregatesAreReadBackThroughDaysAndRoster(t *testing.T) {
 	if !ok || len(days) != 1 || day.Summary.AcceptedObservations != 1 || len(day.Series) != 1 {
 		t.Fatalf("days: got %d days, %+v", len(days), day.Summary)
 	}
-	if roster, err := b.store.Roster(t.Context(), admin, nil); err != nil || !roster.Seeded || len(roster.ChannelOf) != 0 {
-		t.Fatalf("no actors: %+v, %v", roster, err)
+	if roster, rosterErr := b.store.Roster(t.Context(), admin, nil); rosterErr != nil || !roster.Seeded || len(roster.ChannelOf) != 0 {
+		t.Fatalf("no actors: %+v, %v", roster, rosterErr)
 	}
-	if roster, err := b.store.Roster(t.Context(), admin, []string{"uid-test-a"}); err != nil || roster.Seeded {
-		t.Fatalf("empty roster collection: %+v, %v", roster, err)
+	if roster, rosterErr := b.store.Roster(t.Context(), admin, []string{"uid-test-a"}); rosterErr != nil || roster.Seeded {
+		t.Fatalf("empty roster collection: %+v, %v", roster, rosterErr)
 	}
 	b.seed(t, "client_telemetry_channel_roster/uid-test-a", map[string]any{"owner": "uid-test-a", "channel": "beta"})
 	b.seed(t, "client_telemetry_channel_roster/uid-test-c", map[string]any{"owner": "uid-test-c", "channel": "internal"})

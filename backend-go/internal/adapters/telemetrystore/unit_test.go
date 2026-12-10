@@ -102,15 +102,15 @@ func TestUnitServesFromTheRealStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	const receipt = `{"schema_version":1,"batch_id":"6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",`
-	if status, body, err := m.handle(t, "POST", "/v1/telemetry/client/batches", user, nil, batch); err != nil ||
-		body != receipt+`"accepted_count":1,"duplicate_count":0}` {
+	status, body, err := m.handle(t, "POST", "/v1/telemetry/client/batches", user, nil, batch)
+	if err != nil || body != receipt+`"accepted_count":1,"duplicate_count":0}` {
 		t.Fatalf("first batch: %d %s %v", status, body, err)
 	}
-	if _, body, err := m.handle(t, "POST", "/v1/telemetry/client/batches", user, nil, batch); err != nil ||
-		body != receipt+`"accepted_count":0,"duplicate_count":1}` {
+	_, body, err = m.handle(t, "POST", "/v1/telemetry/client/batches", user, nil, batch)
+	if err != nil || body != receipt+`"accepted_count":0,"duplicate_count":1}` {
 		t.Fatalf("repeated batch: %s %v", body, err)
 	}
-	_, body, err := m.handle(t, "GET", "/v1/telemetry/client/aggregates", admin, map[string]string{"days": "1", "channel": "all"}, nil)
+	_, body, err = m.handle(t, "GET", "/v1/telemetry/client/aggregates", admin, map[string]string{"days": "1", "channel": "all"}, nil)
 	var aggregates struct {
 		Rows []struct {
 			Family   string           `json:"family"`
@@ -124,20 +124,22 @@ func TestUnitServesFromTheRealStore(t *testing.T) {
 	m.seed(t, "users/"+owner, map[string]any{"name": "x"})
 	m.seed(t, "users/"+owner+"/conversations/conv-1", map[string]any{})
 	feedback := []byte(`{"feedback_id":"fb-e2e","kind":"summary_helpfulness","target_id":"conv-1","value":1}`)
-	status, body, err := m.handle(t, "POST", "/v1/mobile/feedback", user, nil, feedback)
+	status, body, err = m.handle(t, "POST", "/v1/mobile/feedback", user, nil, feedback)
 	eventID := rules.FeedbackEventID(owner, "fb-e2e", telemetry.Digest)
 	if err != nil || status != 201 || !m.Exists(t, "feedback_events/"+eventID) {
 		t.Fatalf("feedback: %d %s %v", status, body, err)
 	}
 	token := telemetry.MintUnsubscribeToken([]byte(signingKey), owner)
-	if status, _, err := m.handle(t, "POST", "/email/unsubscribe", apix.Principal{}, map[string]string{"token": token}, nil); err != nil || status != 200 {
+	status, _, err = m.handle(t, "POST", "/email/unsubscribe", apix.Principal{}, map[string]string{"token": token}, nil)
+	if err != nil || status != 200 {
 		t.Fatalf("unsubscribe: %d %v", status, err)
 	}
-	if preferences, _ := m.read(t, "users/"+owner)["email_preferences"].(map[string]any); preferences["lifecycle_opted_out"] != true {
+	if preferences := as[map[string]any](m.read(t, "users/"+owner)["email_preferences"]); preferences["lifecycle_opted_out"] != true {
 		t.Fatalf("opt-out not stored: %v", preferences)
 	}
-	if status, _, _ := m.handle(t, "POST", "/email/unsubscribe", apix.Principal{}, map[string]string{"token": token + "x"}, nil); status != 400 {
-		t.Fatalf("tampered token: status %d, want 400", status)
+	status, _, err = m.handle(t, "POST", "/email/unsubscribe", apix.Principal{}, map[string]string{"token": token + "x"}, nil)
+	if err == nil || status != 400 {
+		t.Fatalf("tampered token: status %d, %v, want a refusal with 400", status, err)
 	}
 	for pattern, request := range map[string]struct{ method, body string }{
 		"/v1/telemetry/client/ops/seal-day":       {"POST", `{"day":"2026-12-01"}`},
@@ -177,15 +179,15 @@ func TestUnitLeavesADeletingOwnerToTheShell(t *testing.T) {
 }
 
 // TestAStoreBuiltWithNothingOpenedReportsUnavailable covers the unit as apid builds it to
-// print its routes, with no document store and no reader: nothing panics, every operation
+// print its routes, with no document store: nothing panics, every operation
 // reports the store unavailable, and the CSAT configuration is the default.
 func TestAStoreBuiltWithNothingOpenedReportsUnavailable(t *testing.T) {
 	t.Parallel()
-	store, err := telemetrystore.New(nil, nil, clock.Fixed{T: testNow()})
+	store, err := telemetrystore.New(nil, clock.Fixed{T: testNow()})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
-	if _, err := telemetrystore.New(nil, nil, nil); err == nil {
+	if _, err := telemetrystore.New(nil, nil); err == nil {
 		t.Error("a store was built without a clock")
 	}
 	call := callFor(t, owner)
@@ -207,6 +209,6 @@ func TestAStoreBuiltWithNothingOpenedReportsUnavailable(t *testing.T) {
 		}
 	}
 	if config := store.Config(t.Context(), call); config != rules.DefaultCSATConfig() {
-		t.Errorf("configuration without a reader: %+v", config)
+		t.Errorf("configuration without a store: %+v", config)
 	}
 }

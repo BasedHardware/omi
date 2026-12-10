@@ -145,7 +145,7 @@ func ObservationDoc(o StoredObservation) map[string]any {
 }
 
 func docText(value any) string {
-	text, _ := value.(string)
+	text := as[string](value)
 	return text
 }
 
@@ -169,22 +169,22 @@ func docInt(value any) int64 {
 
 func seriesFromDoc(raw any) map[string]*Series {
 	out := map[string]*Series{}
-	all, _ := raw.(map[string]any)
+	all := as[map[string]any](raw)
 	for key, item := range all {
-		doc, _ := item.(map[string]any)
+		doc := as[map[string]any](item)
 		s := &Series{
 			Platform: docText(doc["platform"]), Channel: docText(doc["channel"]), Family: docText(doc["family"]),
 			Dimensions: map[string]string{}, Counters: map[string]int64{}, Durations: map[string]*Histogram{},
 		}
-		dimensions, _ := doc["dimensions"].(map[string]any)
+		dimensions := as[map[string]any](doc["dimensions"])
 		for name, value := range dimensions {
 			s.Dimensions[name] = docText(value)
 		}
-		counters, _ := doc["counters"].(map[string]any)
+		counters := as[map[string]any](doc["counters"])
 		for name, value := range counters {
 			s.Counters[name] = docInt(value)
 		}
-		durations, _ := doc["durations"].(map[string]any)
+		durations := as[map[string]any](doc["durations"])
 		for name, value := range durations {
 			s.Durations[name] = histogramFromDoc(value)
 		}
@@ -194,10 +194,10 @@ func seriesFromDoc(raw any) map[string]*Series {
 }
 
 func histogramFromDoc(raw any) *Histogram {
-	doc, _ := raw.(map[string]any)
-	session, _ := doc["session"].(bool)
+	doc := as[map[string]any](raw)
+	session := as[bool](doc["session"])
 	h := &Histogram{Count: docInt(doc["count"]), SumMs: docInt(doc["sum_ms"]), Session: session}
-	buckets, _ := doc["buckets"].([]any)
+	buckets := as[[]any](doc["buckets"])
 	for _, bucket := range buckets {
 		h.Buckets = append(h.Buckets, docInt(bucket))
 	}
@@ -206,9 +206,9 @@ func histogramFromDoc(raw any) *Histogram {
 
 func voiceFromDoc(raw any) map[string]*VoiceRow {
 	out := map[string]*VoiceRow{}
-	all, _ := raw.(map[string]any)
+	all := as[map[string]any](raw)
 	for key, item := range all {
-		doc, _ := item.(map[string]any)
+		doc := as[map[string]any](item)
 		out[key] = &VoiceRow{
 			Day: docText(doc["day"]), Channel: docText(doc["channel"]), ActorID: docText(doc["actor_id"]),
 			HealthEvent: docText(doc["health_event"]), Outcome: docText(doc["outcome"]),
@@ -223,7 +223,7 @@ func voiceFromDoc(raw any) map[string]*VoiceRow {
 // DayFromDoc reads a stored day summary. A document written before sharding has no shards
 // manifest and carries its series and voice rows itself.
 func DayFromDoc(doc map[string]any) *Day {
-	sealed, _ := doc["rollup_sealed"].(bool)
+	sealed := as[bool](doc["rollup_sealed"])
 	d := &Day{
 		Day: docText(doc["day"]), RollupSealed: sealed, SealedAt: docText(doc["sealed_at"]),
 		AcceptedObservations: docInt(doc["accepted_observations"]), AcceptedBatches: docInt(doc["accepted_batches"]),
@@ -256,7 +256,7 @@ func ShardFromDoc(doc map[string]any) *Shard {
 // AttemptFromDoc reads a stored upload attempt.
 func AttemptFromDoc(doc map[string]any) *Attempt {
 	pending, pendingSet := doc["pending"].(bool)
-	completed, _ := doc["accepted_completed"].(bool)
+	completed := as[bool](doc["accepted_completed"])
 	return &Attempt{
 		Owner: docText(doc["owner"]), AttemptID: docText(doc["attempt_id"]),
 		RequestTerminal: docText(doc["request_terminal"]), PendingSet: pendingSet, Pending: pending,
