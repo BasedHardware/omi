@@ -11,6 +11,11 @@ ids only. Nothing in it is trusted: every referenced run is fetched from the
 GitHub API, its prod-environment approvals are read from the run's `approvals`
 endpoint, and its receipt is read from that run's artifact. The dispatching run
 id is bound from `GITHUB_RUN_ID`, never from the packet.
+
+The prior image is likewise not trusted from the packet alone. Each accepted
+baseline is pinned in this module, and the live incumbent's qualification run,
+protected promotion run and receipt artifact are re-resolved from the GitHub
+API before that digest may serve as the observed baseline.
 """
 
 from __future__ import annotations
@@ -61,6 +66,19 @@ from verify_pusher_promotion_evidence import _validate_canary, canonical_sha256
 BASELINE = "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f"
 # Serving receipt restored by Release on SCA-6392, qualified by run 47095012320.
 SCA_6392_BASELINE = "gcr.io/based-hardware/pusher@sha256:705b678dc392fec93bd7eed0b4ce495cf5f76d7c541d1787996de12b12b2ec49"
+# Live incumbent promoted by the protected 2026-12-09 image-only run. Its lineage
+# is pinned here and re-verified from those runs, never taken from the packet: the
+# packet's qualification_run_id qualifies this run's candidate, and a rollback
+# packet's promotion.run_id names the future promotion being reversed.
+INCUMBENT_IMAGE = "gcr.io/based-hardware/pusher@sha256:3177d6b53a5ed6f9a9ec71756987db5106c69fa919ae5809d702f0386468ad37"
+INCUMBENT_EVIDENCE = {
+    "source_sha": "1d68e5b33b2e270c85b1b0aa5d4cdb128f2a437d",
+    "qualification_run_id": 48165732617,
+    "promotion_run_id": 48180073125,
+    "receipt_artifact_id": 16227862076,
+}
+BASELINES = (BASELINE, SCA_6392_BASELINE, INCUMBENT_IMAGE)
+PROTECTED_ROLLBACK_BASELINES = (SCA_6392_BASELINE, INCUMBENT_IMAGE)
 REQUIRED_FIXES = (
     "8609f6c25c6c4d6586dbc87c17e75e59a66b8f1f",  # #25779
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
@@ -380,7 +398,7 @@ def validate_packet(packet, mode, workflow_sha, run_id):
     references = {}
     if mode in {"canary", "promote"}:
         references = {"reviewed_preview": "reviewed_forward_preview_missing", "canary": "canary_evidence_missing"}
-    if mode == "rollback" and prior == SCA_6392_BASELINE:
+    if mode == "rollback" and prior in PROTECTED_ROLLBACK_BASELINES:
         references = {"promotion": "protected_promotion_missing"}
     require(
         packet.get("schema") == 2
@@ -389,7 +407,7 @@ def validate_packet(packet, mode, workflow_sha, run_id):
         and set(packet) == PACKET_FIELDS | references.keys()
         and SHA.fullmatch(packet.get("source_sha") or "")
         and packet["source_sha"] != "0" * 40
-        and prior in (BASELINE, SCA_6392_BASELINE)
+        and prior in BASELINES
         and IMAGE.fullmatch(packet.get("candidate_image") or "")
         and packet["candidate_image"].split("@")[1] != prior.split("@")[1]
         and type(packet.get("qualification_run_id")) is int
@@ -485,6 +503,94 @@ def download_receipt(run_id):
         receipt = read_json(Path(tmp) / "receipt.json")
     require(receipt["status"] == "PASS" and receipt["run_id"] == run_id, "protected_run_receipt_refused")
     return receipt
+
+
+def protected_receipt_artifact(run_id, artifact_id):
+    """Prove the named run still publishes exactly the receipt artifact the record pins.
+
+    The artifact id is part of the pinned lineage, not a lookup hint: a run whose
+    receipt artifact was replaced, expired or re-uploaded under another id is not
+    the run that promoted the incumbent.
+    """
+    require(type(artifact_id) is int and artifact_id > 0, "protected_receipt_artifact_invalid")
+    payload = json.loads(
+        run(
+            ["gh", "api", f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100"],
+            "protected_receipt_artifact_unavailable",
+        )
+    )
+    artifacts = payload.get("artifacts") if isinstance(payload, dict) else None
+    require(isinstance(artifacts, list), "protected_receipt_artifact_unavailable")
+    matches = [artifact for artifact in artifacts if artifact.get("id") == artifact_id]
+    require(
+        len(matches) == 1
+        and matches[0].get("name") == RECEIPT_ARTIFACT
+        and matches[0].get("expired") is False
+        and (matches[0].get("workflow_run") or {}).get("id") == run_id,
+        "protected_receipt_artifact_mismatch",
+    )
+
+
+def check_incumbent_baseline():
+    """Bind the live incumbent to the qualification and protected promotion that produced it.
+
+    The three ids and the receipt artifact are pinned constants. Every one is
+    re-resolved from the GitHub API and the receipt is compared field by field, so
+    a missing, failed or mismatched piece of the lineage refuses the baseline
+    instead of admitting the digest on its provenance claims alone.
+    """
+    evidence = INCUMBENT_EVIDENCE
+    qualification = workflow_run_metadata(
+        evidence["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=evidence["source_sha"]
+    )
+    protected_receipt_artifact(evidence["promotion_run_id"], evidence["receipt_artifact_id"])
+    promotion = workflow_run_metadata(evidence["promotion_run_id"], PROMOTION_WORKFLOW)
+    receipt = download_receipt(evidence["promotion_run_id"])
+    receipt_fields = {
+        *BINDING_FIELDS,
+        "schema",
+        "mode",
+        "stage",
+        "status",
+        "run_id",
+        "workflow_sha",
+        "serving_image",
+        "live_inverse_server_dry_run",
+        "canary_inverse_receipt",
+        "deploy_status_report",
+        "binding_sha256",
+    }
+    require(isinstance(receipt, dict) and receipt_fields <= set(receipt), "incumbent_baseline_evidence_mismatch")
+    binding = {key: receipt[key] for key in BINDING_FIELDS}
+    require(
+        receipt["schema"] == 2
+        and receipt["mode"] == "promote"
+        and receipt["stage"] == "complete"
+        and receipt["status"] == "PASS"
+        and receipt["run_id"] == evidence["promotion_run_id"]
+        and receipt["workflow_sha"] == promotion["head_sha"]
+        and receipt["source_sha"] == evidence["source_sha"]
+        and receipt["qualification_run_id"] == evidence["qualification_run_id"]
+        and receipt["prior_image"] != INCUMBENT_IMAGE
+        and receipt["candidate_image"] == INCUMBENT_IMAGE
+        and receipt["serving_image"] == INCUMBENT_IMAGE
+        and receipt["live_inverse_server_dry_run"] == "PASS"
+        and receipt["canary_inverse_receipt"] == "PASS"
+        and receipt["deploy_status_report"] == "PASS"
+        and receipt["binding_sha256"] == canonical_sha256(binding),
+        "incumbent_baseline_evidence_mismatch",
+    )
+    return {
+        "image": INCUMBENT_IMAGE,
+        "source_sha": evidence["source_sha"],
+        "qualification_run_id": evidence["qualification_run_id"],
+        "qualification_workflow_id": qualification["workflow_id"],
+        "promotion_run_id": evidence["promotion_run_id"],
+        "promotion_workflow_id": promotion["workflow_id"],
+        "promotion_workflow_sha": promotion["head_sha"],
+        "receipt_artifact_id": evidence["receipt_artifact_id"],
+        "binding_sha256": receipt["binding_sha256"],
+    }
 
 
 def download_canary(run_id):
@@ -846,6 +952,9 @@ def verify_serving(live, before, changed, image, result):
 def execute(mode, packet, live, result, *, writer=None):
     """Run one operation. `live` is read-only; only promote and rollback receive a writer."""
     require((writer is not None) == (mode in {"promote", "rollback"}), "invalid_execution_binding")
+    if packet["prior_image"] == INCUMBENT_IMAGE:
+        result["stage"] = "verify_incumbent_baseline"
+        result["incumbent_baseline"] = check_incumbent_baseline()
     candidate = packet["candidate_image"]
     if mode == "rollback":
         return rollback(packet, live, writer, result)
@@ -1025,7 +1134,7 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
 
 
 def check_rollback_promotion(packet, result):
-    """Bind the SCA-6392 inverse to a successful protected image-only promotion."""
+    """Bind the inverse to the successful protected image-only promotion it reverses."""
     run_id = packet["promotion"]["run_id"]
     metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW)
     approvers = run_approvals(run_id)
@@ -1050,7 +1159,7 @@ def rollback(packet, live, writer, result):
     prior = packet["prior_image"]
     candidate = packet["candidate_image"]
     promotion = None
-    if prior == SCA_6392_BASELINE:
+    if prior in PROTECTED_ROLLBACK_BASELINES:
         result["stage"] = "verify_protected_promotion"
         promotion = check_rollback_promotion(packet, result)
     result["stage"] = "verify_baseline_registry"

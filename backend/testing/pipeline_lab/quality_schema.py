@@ -20,6 +20,7 @@ QUALITY_KEYS = frozenset(
         'cards_total',
         'cards_under_2m',
         'cards_under_30s',
+        'compound_title_shown_count',
         'consecutive_repeat_loops_shown',
         'daily_summary_chars',
         'daily_summary_inputs_observed',
@@ -28,6 +29,7 @@ QUALITY_KEYS = frozenset(
         'day_memory_third_party_count',
         'echo_duplicate_segments_shown',
         'hollow_envelope_shown_count',
+        'language_named_title_shown_count',
         'language_or_placeholder_title_shown_count',
         'llm_calls_per_shown_card',
         'llm_calls_total',
@@ -57,6 +59,9 @@ QUALITY_KEYS = frozenset(
         'r20261026_02_media_or_bg_shown',
         'r20261026_02_total_leaks',
         'reads',
+        'repeat_loops_min3_shown',
+        'sections_exceed_segments_shown',
+        'short_shown_cards',
         'title_ttft_samples',
         'total_llm_wall_ms',
         'total_words_shown',
@@ -64,6 +69,7 @@ QUALITY_KEYS = frozenset(
         'ungrounded_second_person_cards',
         'ungrounded_second_person_rate',
         'writes',
+        'zero_owner_dense_label_shown',
         'zero_owner_shown_cards',
     }
 )

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from config.conversations_v3 import stretch_cohesion_enabled
-from utils.conversations.v3 import outline, planner
+from utils.conversations.v3 import outline, planner, section_clip
 
 AT = datetime(2026, 11, 18, tzinfo=timezone.utc)
 
@@ -206,4 +206,5 @@ def test_resume_merges_within_the_cap_partition_and_keeps_sections(monkeypatch):
     windows = planner.windows(outline.stretches([raw], AT + timedelta(minutes=10)), [topics], cohesion=True)
     # Topic 3 resumes Topic 2 inside the first cap partition; Topic 4 cannot resume across the cut.
     assert [[line['segment']['id'] for line in w['lines']] for w in windows] == [['0'], ['8', '9'], ['18']]
-    assert windows[1]['sections'] == [{'first_line': 3, 'title': 'Topic 3'}]
+    kept = section_clip.own(windows[1]['sections'], windows[1]['lines'])
+    assert [{key: s[key] for key in ('first_line', 'title')} for s in kept] == [{'first_line': 3, 'title': 'Topic 3'}]

@@ -53,6 +53,45 @@ Run `workerd migrate` with the migrator's Postgres URL before starting the worke
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
 
+## Preflight
+
+Run `workerd preflight` with the deployment's environment and service account before
+starting a new rollout step. It validates the same configuration as the worker. It then
+runs read-only probes, each bounded to 15 seconds and 45 seconds overall, for every surface
+the environment turns on. It writes one JSON report to stdout. The report has a `verdict`
+(`pass`, `fail` or `unverified`) and one entry per check with a `status` (`ok`, `failed`,
+`unverified` or `skipped`) and a closed `cause`. It never prints tokens, keys, key lengths,
+DSNs, bucket objects or remote error text. The exit status is zero only for `pass`.
+
+| Check | Runs when | Probe |
+| --- | --- | --- |
+| `config` | always | `readConfig`, the same validation as serving |
+| `postgres_queue_schema` | always | Queue migration checksums, as `/ready` |
+| `postgres_session_schema` | `GO_BATCH_SESSION_EDGE_KEY` set | Session log and privacy schema readiness |
+| `gcp_credentials` | erase, session, or no `FIRESTORE_EMULATOR_HOST` | Mints one ADC (Workload Identity) token and discards it |
+| `firestore_erase_marker` | `ERASE_PORT` set | Reads `account_deletions/workerd-preflight-probe` in `ERASE_FIRESTORE_PROJECT`/`ERASE_FIRESTORE_DATABASE` |
+| `firestore_session_marker` | session | The same read in `FIRESTORE_PROJECT`/`FIRESTORE_DATABASE_ID` |
+| `gcs_session_staging` | session | Lists at most one name under the staging prefix and tests object create, get, delete and list permissions |
+| `cloud_tasks_summary_queue` | session and summary dispatch set | `testIamPermissions` for `cloudtasks.tasks.create` |
+| `vendor_modulate_key`, `vendor_soniox_key` | session | Presence only |
+| `tls_erase_keypair`, `tls_intake_keypair` | `ERASE_PORT` / `INTAKE_PORT` set | Loads the key pair and checks the validity window |
+
+`permission_denied` means the identity lacks a role. `missing_credentials` means no usable
+identity, such as a missing Workload Identity binding. `unverified` is a timeout or a
+transient remote fault, and says nothing about the wiring. These probes never run from
+`/ready`, so a Firestore, GCS or Cloud Tasks blip cannot take workers out of rotation.
+
+| Rule | Test |
+| --- | --- |
+| Preflight probes only the surfaces the environment turns on | `TestPreflightSkipsSurfacesTheEnvironmentLeavesOff`, `TestPreflightProbesEveryConfiguredSurface` |
+| Failures map to closed causes and exit nonzero; transient faults are `unverified` | `TestPreflightReportsClosedCausesAndExitsNonzero`, `TestClassifyProbeSeparatesTransientFromWiringFaults` |
+| Each probe is bounded even when a client ignores its context | `TestPreflightBoundsEachProbe` |
+| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightFailsMissingVendorKeyWithoutReadingIt`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
+| Storage and Cloud Tasks probes are read-only | `TestStagingProbeIsReadOnlyAndNeedsObjectPermissions`, `TestSummaryQueueProbeOnlyTestsPermissions`, `TestPreflightMarkerReadWritesNothing` |
+| Schema probes follow real migrations | `TestPreflightSchemaProbesFollowRealMigrations` |
+
+## Rules
+
 | Rule | Test |
 | --- | --- |
 | Invalid inputs are rejected without echoing sensitive values | `TestConfigRefusesInvalidSettingsWithoutEchoingInputs` |

@@ -1,0 +1,270 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/api/googleapi"
+	"google.golang.org/api/option"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+)
+
+func TestClassifyProbeSeparatesTransientFromWiringFaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status checkStatus
+		cause  checkCause
+	}{
+		{"nil", nil, statusOK, causeNone},
+		{"deadline", context.DeadlineExceeded, statusUnverified, causeTimeout},
+		{"canceled", context.Canceled, statusUnverified, causeTimeout},
+		{"docstore deadline", &docstore.CallError{Kind: docstore.KindTransient, Code: "DeadlineExceeded"}, statusUnverified, causeUnavailable},
+		{"http 429", &googleapi.Error{Code: 429}, statusUnverified, causeUnavailable},
+		{"http 400", &googleapi.Error{Code: 400}, statusFailed, causeRejected},
+		{"too many connections", &pgconn.PgError{Code: "53300"}, statusUnverified, causeUnavailable},
+		{"undefined table", &pgconn.PgError{Code: "42P01"}, statusFailed, causeSchema},
+		{"insufficient privilege", &pgconn.PgError{Code: "42501"}, statusFailed, causePermissionDenied},
+		{"database missing", &pgconn.PgError{Code: "3D000"}, statusFailed, causeNotFound},
+		{"credentials", errProbeCredentials, statusFailed, causeMissingCredentials},
+		{"missing file", os.ErrNotExist, statusFailed, causeMissing},
+		{"unreadable file", os.ErrPermission, statusFailed, causePermissionDenied},
+		{"docstore rejected", &docstore.CallError{Kind: docstore.KindRejected, Code: "FailedPrecondition"}, statusFailed, causeRejected},
+	} {
+		status, cause := classifyProbe(tc.err)
+		if status != tc.status || cause != tc.cause {
+			t.Errorf("%s: %s/%s, want %s/%s", tc.name, status, cause, tc.status, tc.cause)
+		}
+	}
+}
+
+func TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err   error
+		cause checkCause
+	}{
+		{errors.New("session schema 0001.sql checksum mismatch"), causeSchema},
+		{&pgconn.PgError{Code: "42P01"}, causeSchema},
+		{&pgconn.PgError{Code: "42501"}, causePermissionDenied},
+		{&pgconn.PgError{Code: "28P01"}, causeMissingCredentials},
+	} {
+		if _, cause := classifyProbe(sessionSchemaError(tc.err)); cause != tc.cause {
+			t.Errorf("%v: cause %s, want %s", tc.err, cause, tc.cause)
+		}
+	}
+}
+
+// fakeGCS serves the two read-only calls the staging probe makes and refuses anything else.
+func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("staging probe sent %s %s", r.Method, r.URL.Path)
+			http.Error(w, "read only", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/storage/v1/b/staging/o":
+			query := r.URL.Query()
+			if query.Get("prefix") != "batch-pipeline/ns/session-staging/owners/" || query.Get("maxResults") != "1" ||
+				query.Get("fields") != "nextPageToken" {
+				t.Errorf("unexpected list query %s", r.URL.RawQuery)
+			}
+			w.WriteHeader(listStatus)
+			if _, err := w.Write([]byte(`{}`)); err != nil {
+				t.Error(err)
+			}
+		case "/storage/v1/b/staging/iam/testPermissions":
+			if err := json.NewEncoder(w).Encode(map[string]any{"permissions": granted}); err != nil {
+				t.Error(err)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestStagingProbeIsReadOnlyAndNeedsObjectPermissions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		bucket     string
+		listStatus int
+		granted    []string
+		status     checkStatus
+		cause      checkCause
+	}{
+		{"granted", "staging", http.StatusOK, stagingPermissions, statusOK, causeNone},
+		{"list forbidden", "staging", http.StatusForbidden, stagingPermissions, statusFailed, causePermissionDenied},
+		{"no credentials", "staging", http.StatusUnauthorized, stagingPermissions, statusFailed, causeMissingCredentials},
+		{"cannot delete", "staging", http.StatusOK, []string{"storage.objects.list"}, statusFailed, causePermissionDenied},
+		{"bucket missing", "absent", http.StatusOK, stagingPermissions, statusFailed, causeNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := fakeGCS(t, tc.listStatus, tc.granted)
+			err := probeStaging(t.Context(), tc.bucket, "batch-pipeline/ns/session-staging/owners/",
+				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if status, cause := classifyProbe(err); status != tc.status || cause != tc.cause {
+				t.Fatalf("%s/%s, want %s/%s (%v)", status, cause, tc.status, tc.cause, err)
+			}
+		})
+	}
+}
+
+func TestSummaryQueueProbeOnlyTestsPermissions(t *testing.T) {
+	t.Parallel()
+	const name = "projects/demo/locations/us-central1/queues/session-summary"
+	for _, tc := range []struct {
+		name   string
+		code   int
+		reply  string
+		status checkStatus
+		cause  checkCause
+	}{
+		{"granted", http.StatusOK, `{"permissions":["cloudtasks.tasks.create"]}`, statusOK, causeNone},
+		{"not granted", http.StatusOK, `{}`, statusFailed, causePermissionDenied},
+		{"forbidden", http.StatusForbidden, `{}`, statusFailed, causePermissionDenied},
+		{"queue missing", http.StatusNotFound, `{}`, statusFailed, causeNotFound},
+		{"unavailable", http.StatusServiceUnavailable, `{}`, statusUnverified, causeUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/v2/"+name+":testIamPermissions" {
+					t.Errorf("summary probe sent %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.code)
+				if _, err := w.Write([]byte(tc.reply)); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			err := probeSummaryQueue(t.Context(), name,
+				option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if status, cause := classifyProbe(err); status != tc.status || cause != tc.cause {
+				t.Fatalf("%s/%s, want %s/%s (%v)", status, cause, tc.status, tc.cause, err)
+			}
+		})
+	}
+}
+
+func writeKeyPair(t *testing.T, dir, name string, notBefore, notAfter time.Time) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "workerd.test"},
+		NotBefore: notBefore, NotAfter: notAfter}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath, keyPath := filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
+	for path, block := range map[string]*pem.Block{certPath: {Type: "CERTIFICATE", Bytes: der}, keyPath: {Type: "PRIVATE KEY", Bytes: keyDER}} {
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return certPath, keyPath
+}
+
+func TestKeyPairProbe(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	cert, key := writeKeyPair(t, dir, "good", now.Add(-time.Hour), now.Add(24*time.Hour))
+	expiredCert, expiredKey := writeKeyPair(t, dir, "expired", now.Add(-48*time.Hour), now.Add(-time.Hour))
+	_, otherKey := writeKeyPair(t, dir, "other", now.Add(-time.Hour), now.Add(24*time.Hour))
+	garbage := filepath.Join(dir, "garbage.crt")
+	if err := os.WriteFile(garbage, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, cert, key string
+		cause           checkCause
+	}{
+		{"valid", cert, key, causeNone},
+		{"expired", expiredCert, expiredKey, causeExpired},
+		{"mismatched key", cert, otherKey, causeInvalid},
+		{"not PEM", garbage, key, causeInvalid},
+		{"missing cert", filepath.Join(dir, "absent.crt"), key, causeMissing},
+		{"missing key", cert, filepath.Join(dir, "absent.key"), causeMissing},
+	} {
+		if _, cause := classifyProbe(probeKeyPair(tc.cert, tc.key, now)); cause != tc.cause {
+			t.Errorf("%s: cause %s, want %s", tc.name, cause, tc.cause)
+		}
+	}
+}
+
+func TestPreflightSchemaProbesFollowRealMigrations(t *testing.T) {
+	t.Parallel()
+	url := pgtest.New(t)
+	cfg := config{databaseURL: url, policy: queuetest.Policy()}
+	for name, err := range map[string]error{
+		"queue":   probeQueueSchema(t.Context(), cfg),
+		"session": probeSessionSchema(t.Context(), url),
+	} {
+		if _, cause := classifyProbe(err); cause != causeSchema {
+			t.Fatalf("unmigrated %s schema cause %s (%v)", name, cause, err)
+		}
+	}
+	store, err := queue.Open(t.Context(), url, cfg.policy, nil, nil, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := migrateWorkerd(t.Context(), store, url, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeQueueSchema(t.Context(), cfg); err != nil {
+		t.Fatalf("migrated queue schema: %v", err)
+	}
+	if err := probeSessionSchema(t.Context(), url); err != nil {
+		t.Fatalf("migrated session schema: %v", err)
+	}
+}
+
+func TestPreflightMarkerReadWritesNothing(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	if err := readProbeMarker(t.Context(), bench.Store); err != nil {
+		t.Fatalf("absent probe marker: %v", err)
+	}
+	if bench.Exists(t, docstore.MarkerCollection+"/"+preflightMarkerProbeID) {
+		t.Fatal("marker probe created a document")
+	}
+}

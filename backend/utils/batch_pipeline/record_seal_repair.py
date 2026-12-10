@@ -103,9 +103,14 @@ def seal_refusal(
         return 'already_closed'
     if row.get('status') != 'completed':
         return 'not_completed'
-    if row.get('deleted') or row.get('discarded') or not row.get('private_cloud_sync_enabled'):
+    if privacy_refused_row(row):
         return 'privacy_refused'
     return None
+
+
+def privacy_refused_row(row) -> bool:
+    """A deleted, discarded or private-sync-off row can never be sealed by producer proof."""
+    return bool(row.get('deleted') or row.get('discarded') or not row.get('private_cloud_sync_enabled'))
 
 
 def observe_orphan_parked(job, row, refusal, *, seal_path):
