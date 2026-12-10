@@ -1,0 +1,43 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-breakglass-wrong-key",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "admin-key",
+    "breakglass"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "not-the-key"
+      ]
+    ],
+    "json": {
+      "actor": "release-operator",
+      "current_release_id": "v0.11.300+11300-macos",
+      "expected_generation": 3,
+      "incident_url": "https://github.com/BasedHardware/omi/issues/1",
+      "operation": "rollback",
+      "reason": "beta build crashes at launch",
+      "request_id": "https://github.com/BasedHardware/omi/actions/runs/1/attempts/1",
+      "target_release_id": "v0.11.250+11250-macos"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/beta/breakglass",
+    "query": []
+  }
+}
