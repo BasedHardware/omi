@@ -65,7 +65,7 @@ func QuestionOrder(data []byte) []string {
 			order = append(order, name)
 		}
 		var skipped json.RawMessage
-		if err := decoder.Decode(&skipped); err != nil {
+		if decoder.Decode(&skipped) != nil {
 			return order
 		}
 	}

@@ -133,6 +133,16 @@ func asObject(v any) (map[string]any, bool) {
 	return object, ok
 }
 
+func asList(v any) ([]any, bool) {
+	list, ok := v.([]any)
+	return list, ok
+}
+
+func asString(v any) (string, bool) {
+	text, ok := v.(string)
+	return text, ok
+}
+
 func trimmedOrEmpty(v any) string {
 	if s, ok := v.(string); ok {
 		return pyTrim(s)

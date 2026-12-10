@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"maps"
 	"strconv"
 	"time"
 )
@@ -41,9 +42,9 @@ func ApplyOutputBudget(request map[string]any, routeBudget int) (map[string]any,
 	if routeBudget <= 0 {
 		return request, OutputBudget{Source: BudgetNone}
 	}
-	capped := make(map[string]any, len(request)+1)
-	for key, value := range request {
-		capped[key] = value
+	capped := maps.Clone(request)
+	if capped == nil {
+		capped = map[string]any{}
 	}
 	capped["max_completion_tokens"] = json64(int64(routeBudget))
 	return capped, OutputBudget{Source: BudgetFromRoute, MaxCompletionTokens: int64(routeBudget)}

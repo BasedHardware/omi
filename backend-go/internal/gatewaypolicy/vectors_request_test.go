@@ -44,7 +44,11 @@ func TestValidateEmbeddingVectors(t *testing.T) {
 
 func TestValidateSystemOneVectors(t *testing.T) {
 	runVectors(t, "validate_systemone", 38, func(_ world, in fields) fields {
-		request, rejection := rules.ValidateSystemOne(in.obj("body"), in.strs("question_order"))
+		var order []string
+		for _, name := range in.list("question_order") {
+			order = append(order, cast[string](name))
+		}
+		request, rejection := rules.ValidateSystemOne(in.obj("body"), order)
 		if rejection != nil {
 			return rejected(rejection)
 		}
@@ -58,7 +62,7 @@ func TestValidateSystemOneVectors(t *testing.T) {
 func outputBudget(in fields) fields {
 	if in.str("kind") == "bucket" {
 		budget := rules.OutputBudget{Source: rules.BudgetNone}
-		_, known := in["value"].(interface{ Int64() (int64, error) })
+		known := in.isNumber("value")
 		if known {
 			budget = rules.OutputBudget{Source: rules.BudgetFromCaller, MaxCompletionTokens: in.num("value")}
 		}
@@ -85,9 +89,8 @@ func milliseconds(value int64) time.Duration {
 
 func TestBackoffVectors(t *testing.T) {
 	runVectors(t, "backoff", 600, func(_ world, in fields) fields {
-		_, hasRetryAfter := in["retry_after_ms"].(interface{ Int64() (int64, error) })
 		delay := rules.Backoff429(
-			int(in.num("attempt")), milliseconds(in.num("retry_after_ms")), hasRetryAfter,
+			int(in.num("attempt")), milliseconds(in.num("retry_after_ms")), in.isNumber("retry_after_ms"),
 			milliseconds(in.num("remaining_ms")), milliseconds(in.num("jitter_ms")),
 		)
 		return fields{"delay_ms": delay.Milliseconds()}

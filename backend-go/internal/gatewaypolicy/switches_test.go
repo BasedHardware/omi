@@ -80,7 +80,7 @@ func TestParseSwitchesRefusesNonsense(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.variable) {
 				t.Errorf("ParseSwitches = %v, want an error naming %s", err, tc.variable)
 			}
-			if _, err := Load(Compiled(), lookupFrom(map[string]string{tc.variable: tc.value})); err == nil {
+			if _, loadErr := Load(Compiled(), lookupFrom(map[string]string{tc.variable: tc.value})); loadErr == nil {
 				t.Error("Load accepted the same switch")
 			}
 		})

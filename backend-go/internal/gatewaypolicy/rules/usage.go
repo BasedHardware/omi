@@ -332,10 +332,10 @@ func CacheRequestedForOpenAI(request map[string]any) bool {
 	if !isExplicitCacheOptions(request["prompt_cache_options"]) {
 		return true
 	}
-	messages, _ := request["messages"].([]any)
+	messages, _ := asList(request["messages"])
 	for _, raw := range messages {
 		message, _ := asObject(raw)
-		parts, _ := message["content"].([]any)
+		parts, _ := asList(message["content"])
 		for _, rawPart := range parts {
 			if part, ok := asObject(rawPart); ok && isExplicitBreakpoint(part["prompt_cache_breakpoint"]) {
 				return true

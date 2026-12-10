@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,10 +109,7 @@ func validateMessages(value any) ([]any, *Rejection) {
 			if role != "assistant" {
 				return nil, invalidRequest("message content is required", param+".content")
 			}
-			filled := make(map[string]any, len(message)+1)
-			for key, item := range message {
-				filled[key] = item
-			}
+			filled := maps.Clone(message)
 			filled["content"] = ""
 			message = filled
 		}
@@ -275,8 +273,8 @@ func validateOutputLimits(forwarded map[string]any) *Rejection {
 			return invalidRequest(name+" must be a positive integer", name)
 		}
 	}
-	maxTokens, completion := forwarded["max_tokens"], forwarded["max_completion_tokens"]
-	if maxTokens != nil && completion != nil && maxTokens != completion {
+	limit, completion := forwarded["max_tokens"], forwarded["max_completion_tokens"]
+	if limit != nil && completion != nil && limit != completion {
 		return invalidRequest("max_tokens and max_completion_tokens must match when both are provided", "max_completion_tokens")
 	}
 	return nil

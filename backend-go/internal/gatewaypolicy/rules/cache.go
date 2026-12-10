@@ -2,6 +2,7 @@ package rules
 
 import (
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -70,7 +71,7 @@ func copyList(items []any) []any {
 
 // withContent is a copy of message whose content is a copy of parts.
 func withContent(message map[string]any, parts []any) map[string]any {
-	out, _ := deepCopy(message).(map[string]any)
+	out, _ := asObject(deepCopy(message))
 	out["content"] = copyList(parts)
 	return out
 }
@@ -79,7 +80,7 @@ func withContent(message map[string]any, parts []any) map[string]any {
 func markedBoundary(messages []any) (messageIndex, partIndex int, found bool) {
 	for index, raw := range messages {
 		message, _ := asObject(raw)
-		parts, _ := message["content"].([]any)
+		parts, _ := asList(message["content"])
 		for part, rawPart := range parts {
 			if object, ok := asObject(rawPart); ok {
 				if _, marked := object["prompt_cache_breakpoint"]; marked {
@@ -104,7 +105,7 @@ func hasRole(raw any, role string) bool {
 func SplitPrefix(messages []any, seed bool) (prefix, suffix []any) {
 	if index, part, found := markedBoundary(messages); found {
 		message, _ := asObject(messages[index])
-		parts, _ := message["content"].([]any)
+		parts, _ := asList(message["content"])
 		prefix = append(copyList(messages[:index]), withContent(message, parts[:part+1]))
 		suffix = copyList(messages[index+1:])
 		if rest := parts[part+1:]; len(rest) > 0 {
@@ -173,7 +174,7 @@ func stripCache(request map[string]any) map[string]any {
 	stripped := copyList(messages)
 	for _, raw := range stripped {
 		message, _ := asObject(raw)
-		parts, _ := message["content"].([]any)
+		parts, _ := asList(message["content"])
 		for _, rawPart := range parts {
 			if part, isObject := asObject(rawPart); isObject {
 				delete(part, "prompt_cache_breakpoint")
@@ -211,7 +212,7 @@ func PlanCache(c Config, sw Switches, lane Lane, ref ProviderRef, request map[st
 	if lane.Traits.OutlineCacheSwitch && mode == CacheExplicit && !sw.OutlineExplicitCache {
 		mode = CacheImplicit
 	}
-	messages, _ := request["messages"].([]any)
+	messages, _ := asList(request["messages"])
 	prefix, suffix := SplitPrefix(messages, lane.Traits.CacheSeed)
 	var estimate int64
 	if len(prefix) > 0 {
@@ -243,7 +244,7 @@ func PlanCache(c Config, sw Switches, lane Lane, ref ProviderRef, request map[st
 	}
 	markPrefixEnd(prefix)
 	out["prompt_cache_key"] = "gateway-" + digest(EncodeJSON([]any{prefix, request["tools"]}, JSONStyle{ASCII: true}))
-	out["messages"] = append(prefix, suffix...)
+	out["messages"] = slices.Concat(prefix, suffix)
 	return plan
 }
 

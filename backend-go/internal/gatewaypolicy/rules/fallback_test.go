@@ -156,10 +156,10 @@ func TestMaxAttempts(t *testing.T) {
 	chat, dream := c.Lanes[chatLane], c.Lanes[dreamLane]
 	route := c.Routes[activeID]
 	cases := []struct {
-		name             string
-		lane             Lane
-		limit, cap, made int
-		want             int
+		name                 string
+		lane                 Lane
+		limit, allowed, made int
+		want                 int
 	}{
 		{"the route's retry limit applies when there is no cap", chat, 3, 0, 0, 3},
 		{"a route limit below one still allows one attempt", chat, 0, 0, 0, 1},
@@ -171,7 +171,7 @@ func TestMaxAttempts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			route.MaxAttempts = tc.limit
-			if got := MaxAttempts(tc.lane, route, tc.cap, tc.made); got != tc.want {
+			if got := MaxAttempts(tc.lane, route, tc.allowed, tc.made); got != tc.want {
 				t.Errorf("MaxAttempts = %d, want %d", got, tc.want)
 			}
 		})

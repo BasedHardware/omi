@@ -36,8 +36,8 @@ func (s *Snapshot) Serve(r rules.Resolved) (rules.Serving, *rules.Rejection) {
 	if rejected != nil {
 		return rules.Serving{}, rejected
 	}
-	if rejected := rules.DreamCapacityGate(s.config.PT, r.Lane, serving.Route); rejected != nil {
-		return rules.Serving{}, rejected
+	if gate := rules.DreamCapacityGate(s.config.PT, r.Lane, serving.Route); gate != nil {
+		return rules.Serving{}, gate
 	}
 	return serving, nil
 }

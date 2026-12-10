@@ -66,7 +66,7 @@ func Load(document []byte, lookup Lookup) (*Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("gateway policy: %w", err)
 	}
-	if err := rules.ValidateConfig(config); err != nil {
+	if err = rules.ValidateConfig(config); err != nil {
 		return nil, fmt.Errorf("gateway policy: %w", err)
 	}
 	switches, err := ParseSwitches(config, lookup)

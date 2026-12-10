@@ -17,23 +17,23 @@ func setRoute(c Config, id string, change func(*Route)) {
 	c.Routes[id] = route
 }
 
-func setLane(c Config, id string, change func(*Lane)) {
-	lane := c.Lanes[id]
+func setChatLane(c Config, change func(*Lane)) {
+	lane := c.Lanes[chatLane]
 	change(&lane)
-	c.Lanes[id] = lane
+	c.Lanes[chatLane] = lane
 }
 
 func TestValidateConfigRefuses(t *testing.T) {
 	cases := []struct {
 		name   string
-		break_ func(c *Config)
+		damage func(c *Config)
 		want   string
 	}{
 		{"a lane whose active route does not exist", func(c *Config) {
-			setLane(*c, chatLane, func(l *Lane) { l.ActiveRoute = "route.missing" })
+			setChatLane(*c, func(l *Lane) { l.ActiveRoute = "route.missing" })
 		}, "active_route route not found"},
 		{"a lane pointing at another lane's route", func(c *Config) {
-			setLane(*c, chatLane, func(l *Lane) { l.LastKnownGood = desktopID })
+			setChatLane(*c, func(l *Lane) { l.LastKnownGood = desktopID })
 		}, "lane_id mismatch"},
 		{"a route whose capabilities differ from its lane's", func(c *Config) {
 			setRoute(*c, lkgID, func(r *Route) { r.Capabilities.Tools = false })
@@ -56,7 +56,7 @@ func TestValidateConfigRefuses(t *testing.T) {
 			setRoute(*c, lkgID, func(r *Route) { r.Fallback.NeverFallbackOn = append(r.Fallback.NeverFallbackOn, TimeoutBeforeOutput) })
 		}, "fallback_on and never_fallback_on overlap"},
 		{"a failure class in both credential lists", func(c *Config) {
-			setLane(*c, chatLane, func(l *Lane) { l.Credential.NeverFallback = append(l.Credential.NeverFallback, TimeoutBeforeOutput) })
+			setChatLane(*c, func(l *Lane) { l.Credential.NeverFallback = append(l.Credential.NeverFallback, TimeoutBeforeOutput) })
 		}, "credential fallback class sets overlap"},
 		{"an active route below full traffic", func(c *Config) {
 			setRoute(*c, lkgID, func(r *Route) { r.Rollout.Percent = 50 })
@@ -74,17 +74,17 @@ func TestValidateConfigRefuses(t *testing.T) {
 			setRoute(*c, lkgID, func(r *Route) { r.ContentDigest = "sha256:abc" })
 		}, "content digest"},
 		{"a translation lane without json_schema output", func(c *Config) {
-			setLane(*c, chatLane, func(l *Lane) { l.Capabilities.Translation, l.Capabilities.StructuredOutput = true, JSONObject })
+			setChatLane(*c, func(l *Lane) { l.Capabilities.Translation, l.Capabilities.StructuredOutput = true, JSONObject })
 		}, "translation lanes require json_schema"},
 		{"a Dream route with a fallback provider", func(c *Config) {
 			setRoute(*c, dreamID, func(r *Route) { r.Fallbacks = []ProviderRef{luna()} })
-		}, "Dream requires pinned reserved routes"},
+		}, "a Dream route must be pinned"},
 		{"a Dream route that may retry", func(c *Config) {
 			setRoute(*c, dreamID, func(r *Route) { r.MaxAttempts = 2 })
-		}, "Dream requires pinned reserved routes"},
+		}, "a Dream route must be pinned"},
 		{"a Dream route outside its location", func(c *Config) {
 			setRoute(*c, dreamID, func(r *Route) { r.Location = "us-central1" })
-		}, "Dream requires pinned reserved routes"},
+		}, "a Dream route must be pinned"},
 		{"a Dream capacity mode on another lane", func(c *Config) {
 			setRoute(*c, lkgID, func(r *Route) { r.DreamMode = DreamOnDemand })
 		}, "only a Dream lane"},
@@ -126,7 +126,7 @@ func TestValidateConfigRefuses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			config := testConfig()
-			tc.break_(&config)
+			tc.damage(&config)
 			err := ValidateConfig(config)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("ValidateConfig = %v, want an error containing %q", err, tc.want)

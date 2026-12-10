@@ -132,7 +132,7 @@ func TestValidateChatLeavesTheBodyUnchanged(t *testing.T) {
 	if rejection != nil {
 		t.Fatalf("rejected: %+v", rejection)
 	}
-	filled, _ := request.Messages[0].(map[string]any)
+	filled, _ := asObject(request.Messages[0])
 	if filled["content"] != "" {
 		t.Errorf("an assistant message with no content was not given an empty one: %v", filled)
 	}

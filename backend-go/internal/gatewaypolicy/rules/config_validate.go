@@ -189,7 +189,7 @@ func validateDreamRoute(pt PTPolicy, route Route) error {
 		route.Location == pt.DreamLocation &&
 		route.MaxAttempts == 1
 	if !pinned {
-		return errors.New("Dream requires pinned reserved routes without fallback")
+		return errors.New("a Dream route must be pinned and reserved, with one attempt and no fallback")
 	}
 	return nil
 }

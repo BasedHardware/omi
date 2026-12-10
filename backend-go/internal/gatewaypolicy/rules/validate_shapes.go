@@ -159,7 +159,7 @@ func validateQuestion(question map[string]any, param string) *Rejection {
 	if name, found := firstUnknownKey(question, "type", "instructions", "criteria"); found {
 		return invalidRequest("unsupported question field: "+name, param)
 	}
-	kind, _ := question["type"].(string)
+	kind, _ := asString(question["type"])
 	if kind != "noul" && kind != "choice" && kind != "score" {
 		return invalidRequest("question type must be noul, choice, or score", param+".type")
 	}

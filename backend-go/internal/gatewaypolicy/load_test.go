@@ -3,6 +3,7 @@ package gatewaypolicy
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,9 +57,7 @@ func edited(t *testing.T, change func(document map[string]any)) []byte {
 }
 
 func first(document map[string]any, list string) map[string]any {
-	items, _ := document[list].([]any)
-	item, _ := items[0].(map[string]any)
-	return item
+	return cast[map[string]any](cast[[]any](document[list])[0])
 }
 
 func refuses(t *testing.T, document []byte, want string) {
@@ -71,7 +70,7 @@ func refuses(t *testing.T, document []byte, want string) {
 func TestLoadRefusesUnknownField(t *testing.T) {
 	refuses(t, edited(t, func(d map[string]any) { d["objective"] = "cheapest" }), "unknown field")
 	refuses(t, edited(t, func(d map[string]any) { first(d, "routes")["evidence"] = []any{} }), "unknown field")
-	refuses(t, edited(t, func(d map[string]any) { first(d, "lanes")["traits"].(map[string]any)["dreamy"] = true }), "unknown field")
+	refuses(t, edited(t, func(d map[string]any) { cast[map[string]any](first(d, "lanes")["traits"])["dreamy"] = true }), "unknown field")
 }
 
 func TestLoadRefusesUnknownSchema(t *testing.T) {
@@ -82,16 +81,16 @@ func TestLoadRefusesUnknownClosedValue(t *testing.T) {
 	cases := map[string]func(d map[string]any){
 		"surface": func(d map[string]any) { first(d, "lanes")["surface"] = "openai.responses" },
 		"rollout.stage": func(d map[string]any) {
-			first(d, "routes")["rollout"].(map[string]any)["stage"] = "beta"
+			cast[map[string]any](first(d, "routes")["rollout"])["stage"] = "beta"
 		},
 		"fallback_policy.fallback_on": func(d map[string]any) {
-			first(d, "routes")["fallback_policy"].(map[string]any)["fallback_on"] = []any{"provider_500"}
+			cast[map[string]any](first(d, "routes")["fallback_policy"])["fallback_on"] = []any{"provider_500"}
 		},
 		"cache_policies.default": func(d map[string]any) {
-			d["cache_policies"].(map[string]any)["default"] = "sometimes"
+			cast[map[string]any](d["cache_policies"])["default"] = "sometimes"
 		},
 		"background_flex_gate": func(d map[string]any) {
-			first(d, "lanes")["traits"].(map[string]any)["background_flex_gate"] = "always"
+			cast[map[string]any](first(d, "lanes")["traits"])["background_flex_gate"] = "always"
 		},
 	}
 	for field, change := range cases {
@@ -115,12 +114,12 @@ func TestLoadRefusesMissingRate(t *testing.T) {
 // finds it here, so the resolver has no such outcome.
 func TestLoadRefusesRouteLaneMismatch(t *testing.T) {
 	refuses(t, edited(t, func(d map[string]any) {
-		first(d, "routes")["capabilities"].(map[string]any)["tools"] = true
+		cast[map[string]any](first(d, "routes")["capabilities"])["tools"] = true
 	}), "capabilities mismatch")
 	refuses(t, edited(t, func(d map[string]any) { first(d, "lanes")["active_route"] = "route.missing" }), "route not found")
 	refuses(t, edited(t, func(d map[string]any) {
-		routes, _ := d["routes"].([]any)
-		d["routes"] = append(routes, routes[0])
+		routes := cast[[]any](d["routes"])
+		d["routes"] = slices.Concat(routes, routes[:1])
 	}), "duplicate route")
 }
 
@@ -176,7 +175,7 @@ func TestServe(t *testing.T) {
 		t.Errorf("a shadow active route did not hand over to the last-known-good route: %+v %+v", serving, rejection)
 	}
 	resolved.Active.Rollout = rules.Rollout{Stage: rules.StageCanary, Percent: 100}
-	if serving, _ := snapshot.Serve(resolved); serving.Class != rules.ServedCanary {
-		t.Errorf("a full canary served as %q", serving.Class)
+	if canary, _ := snapshot.Serve(resolved); canary.Class != rules.ServedCanary {
+		t.Errorf("a full canary served as %q", canary.Class)
 	}
 }

@@ -5,23 +5,24 @@ import (
 	"time"
 )
 
-func costAt(day int, usage Usage) CostInput {
+// priced is an Omi-paid Luna attempt late on 10 December 2026 UTC.
+func priced(usage Usage) CostInput {
 	usage.Unit = UnitTokens
 	return CostInput{
 		Payer: "omi", Provider: openAI, Model: lunaModel, Usage: usage, HasUsage: true, UsageStatus: UsageConfirmed,
-		At: time.Date(2026, 12, day, 23, 59, 0, 0, time.UTC),
+		At: time.Date(2026, 12, 10, 23, 59, 0, 0, time.UTC),
 	}
 }
 
 func TestEstimateCost(t *testing.T) {
 	cards := testCards()
-	unknown := costAt(10, Usage{UncachedInputTokens: 1000})
+	unknown := priced(Usage{UncachedInputTokens: 1000})
 	unknown.Model = "gpt-unknown"
-	byok := costAt(10, Usage{UncachedInputTokens: 1000})
+	byok := priced(Usage{UncachedInputTokens: 1000})
 	byok.Payer = "byok"
-	flex := costAt(10, Usage{UncachedInputTokens: 3, OutputTokens: 1})
+	flex := priced(Usage{UncachedInputTokens: 3, OutputTokens: 1})
 	flex.TrafficType = "flex"
-	noUsage := costAt(10, Usage{})
+	noUsage := priced(Usage{})
 	noUsage.HasUsage = false
 	cases := []struct {
 		name string
@@ -30,7 +31,7 @@ func TestEstimateCost(t *testing.T) {
 	}{
 		{
 			"tokens are priced by the card in effect on the UTC day",
-			costAt(10, Usage{UncachedInputTokens: 1000, CachedInputTokens: 1000, OutputTokens: 100}),
+			priced(Usage{UncachedInputTokens: 1000, CachedInputTokens: 1000, OutputTokens: 100}),
 			Estimate{
 				Status: CostEstimated, CostMicroUSD: 3000, HasCost: true, CacheSavingsMicroUSD: 1800, HasSavings: true,
 				RateCardID: "openai.luna.new", Basis: BasisMarginal,
@@ -47,7 +48,7 @@ func TestEstimateCost(t *testing.T) {
 		},
 		{
 			"a context above the threshold is priced wholly at the long-context rates",
-			costAt(10, Usage{UncachedInputTokens: 100_001}),
+			priced(Usage{UncachedInputTokens: 100_001}),
 			Estimate{Status: CostEstimated, CostMicroUSD: 400_004, HasCost: true, HasSavings: true, RateCardID: "openai.luna.new", Basis: BasisMarginal},
 		},
 		{
@@ -57,7 +58,7 @@ func TestEstimateCost(t *testing.T) {
 		},
 		{
 			"a cache write that no read has repaid is a negative saving",
-			costAt(10, Usage{CacheWriteTokens: 1000, CacheWriteTTL: "30m"}),
+			priced(Usage{CacheWriteTokens: 1000, CacheWriteTTL: "30m"}),
 			Estimate{
 				Status: CostEstimated, CostMicroUSD: 2500, HasCost: true, CacheSavingsMicroUSD: -500, HasSavings: true,
 				RateCardID: "openai.luna.new", Basis: BasisMarginal,
@@ -71,12 +72,12 @@ func TestEstimateCost(t *testing.T) {
 		},
 		{
 			"a one-hour cache write with no one-hour rate is unpriced",
-			costAt(10, Usage{CacheWriteTokens: 1000, CacheWriteTTL: "1h"}),
+			priced(Usage{CacheWriteTokens: 1000, CacheWriteTTL: "1h"}),
 			Estimate{Status: CostUnpriced, RateCardID: "openai.luna.new", Basis: BasisWriteRateMissing},
 		},
 		{
 			"cache storage with no storage rate is unpriced",
-			costAt(10, Usage{CacheStorageTokenSeconds: 3600}),
+			priced(Usage{CacheStorageTokenSeconds: 3600}),
 			Estimate{Status: CostUnpriced, RateCardID: "openai.luna.new", Basis: BasisStorageRateMissing},
 		},
 	}
@@ -106,14 +107,14 @@ func TestEstimateRefusesOutOfRangeUsage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := EstimateCost(cards, nil, costAt(10, tc.usage))
+			got := EstimateCost(cards, nil, priced(tc.usage))
 			want := Estimate{Status: CostUnpriced, RateCardID: "openai.luna.new", Basis: BasisUsageOutOfRange}
 			if got != want {
 				t.Errorf("EstimateCost = %+v, want %+v", got, want)
 			}
 		})
 	}
-	atBound := EstimateCost(cards, nil, costAt(10, Usage{UncachedInputTokens: maxTokens, OutputTokens: maxTokens}))
+	atBound := EstimateCost(cards, nil, priced(Usage{UncachedInputTokens: maxTokens, OutputTokens: maxTokens}))
 	if atBound.Status != CostEstimated || atBound.CostMicroUSD <= 0 {
 		t.Errorf("usage at the bound = %+v, want a positive estimate", atBound)
 	}

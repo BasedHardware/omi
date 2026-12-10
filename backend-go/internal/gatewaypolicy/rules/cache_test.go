@@ -121,7 +121,7 @@ func TestPlanCacheKeyMaterial(t *testing.T) {
 	request := longRequest()
 	request["tools"] = []any{map[string]any{"type": "function"}}
 	plan := PlanCache(c, DefaultSwitches(), c.Lanes[chatLane], luna(), request, fakeDigest)
-	key, _ := plan.Request["prompt_cache_key"].(string)
+	key, _ := asString(plan.Request["prompt_cache_key"])
 	wantPrefix := `gateway-digest([[{"content": [{"prompt_cache_breakpoint": {"mode": "explicit"}, "text": "stable instructions `
 	wantSuffix := `", "type": "text"}], "role": "system"}], [{"type": "function"}]])`
 	if !strings.HasPrefix(key, wantPrefix) || !strings.HasSuffix(key, wantSuffix) {

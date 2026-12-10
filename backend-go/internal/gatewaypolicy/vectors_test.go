@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,39 +24,44 @@ const vectorSchema = "gateway-policy-vectors/v1"
 // fields is one decoded JSON object from a vector.
 type fields map[string]any
 
+// cast reads a decoded JSON value as T; a value of another type reads as T's zero value.
+func cast[T any](value any) T {
+	typed, ok := value.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return typed
+}
+
 func (f fields) str(key string) string {
-	value, _ := f[key].(string)
-	return value
+	return cast[string](f[key])
 }
 
 func (f fields) num(key string) int64 {
-	number, _ := f[key].(json.Number)
-	value, _ := number.Int64()
+	value, err := cast[json.Number](f[key]).Int64()
+	if err != nil {
+		return 0
+	}
 	return value
 }
 
 func (f fields) flag(key string) bool {
-	value, _ := f[key].(bool)
-	return value
+	return cast[bool](f[key])
 }
 
 func (f fields) obj(key string) fields {
-	value, _ := f[key].(map[string]any)
-	return value
+	return cast[map[string]any](f[key])
 }
 
 func (f fields) list(key string) []any {
-	value, _ := f[key].([]any)
-	return value
+	return cast[[]any](f[key])
 }
 
-func (f fields) strs(key string) []string {
-	var out []string
-	for _, item := range f.list(key) {
-		text, _ := item.(string)
-		out = append(out, text)
-	}
-	return out
+// isNumber reports whether the field holds a number rather than null.
+func (f fields) isNumber(key string) bool {
+	_, ok := f[key].(json.Number)
+	return ok
 }
 
 type vector struct {
@@ -112,9 +118,7 @@ func expand(value any) any {
 		}
 	case map[string]any:
 		if repeat, ok := typed["$repeat"].([]any); ok && len(typed) == 1 && len(repeat) == 2 {
-			unit, _ := repeat[0].(string)
-			count, _ := repeat[1].(json.Number).Int64()
-			return strings.Repeat(unit, int(count))
+			return strings.Repeat(cast[string](repeat[0]), int(fields{"n": repeat[1]}.num("n")))
 		}
 		for key, item := range typed {
 			typed[key] = expand(item)
@@ -141,9 +145,7 @@ func readVectors(t *testing.T, name string) (vectorDocument, world) {
 	}
 	snapshot := loadCompiled(t)
 	w := world{snapshot: snapshot, config: snapshot.Config(), routes: map[string]rules.Route{}}
-	for id, route := range w.config.Routes {
-		w.routes[id] = route
-	}
+	maps.Copy(w.routes, w.config.Routes)
 	c := &converter{}
 	for id, wire := range document.Routes {
 		w.routes[id] = c.route(wire)
@@ -217,7 +219,7 @@ func runVectors(t *testing.T, name string, minimum int, rule func(w world, in fi
 	}
 	failed := 0
 	for _, v := range document.Vectors {
-		in, _ := expand(v.In).(map[string]any)
+		in := cast[map[string]any](expand(v.In))
 		want := canonical(expand(v.Out))
 		got := canonical(rule(w, in))
 		if got == want {
