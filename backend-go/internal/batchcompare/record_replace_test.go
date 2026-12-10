@@ -2,6 +2,7 @@ package batchcompare
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"testing"
 )
@@ -10,7 +11,11 @@ const recordOracle = "testdata/record/golden.json"
 
 func loadRecordOracle(t *testing.T) map[string]RecordCase {
 	t.Helper()
-	cases, err := LoadRecordCases(recordOracle)
+	raw, err := os.ReadFile(recordOracle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := DecodeRecordCases(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

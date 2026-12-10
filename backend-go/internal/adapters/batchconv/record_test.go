@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -135,7 +136,11 @@ func asPlanTree(t *testing.T, plan rules.AssignmentPlan, reads, writes uint64) b
 // field for field and stay within 1.05x Python's reads and writes per part.
 func TestRecordReplacementPythonParity(t *testing.T) {
 	t.Parallel()
-	cases, err := batchcompare.LoadRecordCases(recordOracle)
+	raw, err := os.ReadFile(recordOracle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := batchcompare.DecodeRecordCases(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
