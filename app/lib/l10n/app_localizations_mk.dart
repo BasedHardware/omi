@@ -15683,6 +15683,12 @@ class AppLocalizationsMk extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Нарачката е направена. Потврдата ќе ја најдете во е-поштата.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Искористи однапред платен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тука може да се искористат само целосно однапред платени кодови.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override
@@ -17244,4 +17250,13 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.';
+
+  @override
+  String get captureCheckSttKey => 'Проверете го API клучот';
+
+  @override
+  String get captureSttAudioRefused => 'Дел од аудиото не е транскрибиран';
+
+  @override
+  String get capturePhoneWarm => 'Телефонот е загреан, пауза';
 }

@@ -15669,6 +15669,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Поръчката е направена. Проверете имейла си за потвърждението.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активиране на предплатен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тук могат да се активират само изцяло предплатени кодове.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override
@@ -17235,4 +17241,13 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
+
+  @override
+  String get captureCheckSttKey => 'Проверка на API ключа';
+
+  @override
+  String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
+
+  @override
+  String get capturePhoneWarm => 'Телефонът е топъл, пауза';
 }

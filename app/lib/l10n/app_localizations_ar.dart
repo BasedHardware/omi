@@ -15533,6 +15533,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'تم تقديم الطلب. تحقق من بريدك الإلكتروني للاطلاع على التأكيد.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'استرداد رمز مدفوع مسبقًا';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'يمكن هنا استرداد الرموز المدفوعة بالكامل مسبقًا فقط.';
+
+  @override
   String get prepaidCodeEntry => 'لديك رمز؟';
 
   @override
@@ -17067,4 +17073,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
+
+  @override
+  String get captureCheckSttKey => 'تحقّق من مفتاح API';
+
+  @override
+  String get captureSttAudioRefused => 'بعض الصوت بلا نص مكتوب';
+
+  @override
+  String get capturePhoneWarm => 'الهاتف دافئ، إيقاف مؤقت';
 }

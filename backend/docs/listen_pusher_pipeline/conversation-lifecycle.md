@@ -518,6 +518,15 @@ invalidation and enabled search synchronization run after commit. This does
 not change the completed-before-external-fanout ordering for normal processing.
 See [the atomic completion note](changes/2026-11-05-atomic-server-batch-completion.md).
 
+An ordinary capture end also uses this metadata handoff for a native
+`batch_live_v1` recording with a full upload seal, recorded audio references
+and an empty, readable live transcript. The handoff compares the Firestore
+snapshot revision against the current row. It rechecks consent and registers
+the batch obligation in the same transaction that closes capture. Newly arrived
+text or photos send the leased job back through finalization. Home shows the
+existing transcription wait until batch delivery. The batch workers still own
+allowance admission, transcription and projection.
+
 ```mermaid
 sequenceDiagram
     participant Client

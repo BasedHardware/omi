@@ -15399,6 +15399,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '주문이 완료되었습니다. 확인 메일을 확인하세요.';
 
   @override
+  String get prepaidCodeOnlyEntry => '선불 코드 사용하기';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '여기에서는 전액 선불 결제된 코드만 사용할 수 있습니다.';
+
+  @override
   String get prepaidCodeEntry => '코드가 있나요?';
 
   @override
@@ -16924,4 +16930,13 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
+
+  @override
+  String get captureCheckSttKey => 'API 키 확인';
+
+  @override
+  String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
+
+  @override
+  String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
 }
