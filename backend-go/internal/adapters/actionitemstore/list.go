@@ -87,9 +87,9 @@ func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResu
 	m := s.meter(q.Budget)
 	var rows []rules.Row
 	var documents int
-	err := s.read(ctx, call, func(tx *docstore.Tx) error {
+	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
 		documents = 0
-		reader := bucketReader{tx: tx, owner: call.Tenant(), query: q, meter: m, documents: &documents}
+		reader := bucketReader{tx: tx, owner: owner, query: q, meter: m, documents: &documents}
 		var err error
 		rows, err = reader.rows(need)
 		return err
@@ -231,12 +231,12 @@ func documentID(path string) string {
 // of that bucket.
 func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget Budget) (ids []string, truncated bool, err error) {
 	m := s.meter(budget)
-	err = s.read(ctx, call, func(tx *docstore.Tx) error {
+	err = s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
 		scan := itemScan{fields: []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), meter: m}
 		if completed != nil {
 			scan.filters = []docstore.Filter{{Field: rules.FieldCompleted, Operator: "==", Value: *completed}}
 		}
-		rows, scanErr := scanItems(tx, call.Tenant(), scan)
+		rows, scanErr := scanItems(tx, owner, scan)
 		if scanErr != nil {
 			return scanErr
 		}
@@ -263,8 +263,8 @@ func fullProjection() []string {
 // request that are not exported yet, and up to 100 already exported to Apple Reminders,
 // newest update first. Soft-deleted rows are left out of both.
 func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synced []rules.Row, err error) {
-	err = s.read(ctx, call, func(tx *docstore.Tx) error {
-		requested, scanErr := scanItems(tx, call.Tenant(), itemScan{
+	err = s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
+		requested, scanErr := scanItems(tx, owner, itemScan{
 			filters: []docstore.Filter{{Field: rules.FieldSyncRequested, Operator: "==", Value: true}},
 			fields:  fullProjection(), maxDocs: 50,
 		})
@@ -277,7 +277,7 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 				pending = append(pending, row)
 			}
 		}
-		exported, scanErr := scanItems(tx, call.Tenant(), itemScan{
+		exported, scanErr := scanItems(tx, owner, itemScan{
 			filters: []docstore.Filter{
 				{Field: rules.FieldExportPlatform, Operator: "==", Value: "apple_reminders"},
 				{Field: rules.FieldExported, Operator: "==", Value: true},
@@ -294,8 +294,8 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 // of them are completed.
 func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string) (rules.Counts, error) {
 	var counts rules.Counts
-	err := s.read(ctx, call, func(tx *docstore.Tx) error {
-		rows, scanErr := scanItems(tx, call.Tenant(), itemScan{
+	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
+		rows, scanErr := scanItems(tx, owner, itemScan{
 			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
 			fields:  []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
 		})

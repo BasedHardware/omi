@@ -130,9 +130,9 @@ func getItem(tx *docstore.Tx, owner, id string) (rules.Fields, bool, error) {
 func (s *Store) Get(ctx context.Context, call apix.Call, id string) (rules.Fields, bool, error) {
 	var fields rules.Fields
 	var found bool
-	err := s.read(ctx, call, func(tx *docstore.Tx) error {
+	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
 		var err error
-		fields, found, err = getItem(tx, call.Tenant(), id)
+		fields, found, err = getItem(tx, owner, id)
 		return err
 	})
 	return fields, found, err
@@ -142,9 +142,9 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string) (rules.Field
 // nil entry is a row that does not exist.
 func (s *Store) GetMany(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error) {
 	out := make([]rules.Fields, len(ids))
-	err := s.read(ctx, call, func(tx *docstore.Tx) error {
+	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
 		for i, id := range ids {
-			fields, found, err := getItem(tx, call.Tenant(), id)
+			fields, found, err := getItem(tx, owner, id)
 			if err != nil {
 				return err
 			}
@@ -164,9 +164,9 @@ type ConversationState = actionitems.ConversationState
 // Conversation reads the gate fields of one conversation.
 func (s *Store) Conversation(ctx context.Context, call apix.Call, id string) (ConversationState, error) {
 	var state ConversationState
-	err := s.read(ctx, call, func(tx *docstore.Tx) error {
+	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
 		var err error
-		state, err = conversationState(tx, call.Tenant(), id)
+		state, err = conversationState(tx, owner, id)
 		return err
 	})
 	return state, err
@@ -191,16 +191,9 @@ func conversationState(tx *docstore.Tx, owner, id string) (ConversationState, er
 }
 
 // read runs fn as one fenced read of the caller's own documents.
-func (s *Store) read(ctx context.Context, call apix.Call, fn func(tx *docstore.Tx) error) error {
-	return fenced(s.docs.FencedRead(ctx, call, call.Tenant(), fn))
-}
-
-// fenced turns the store's own refusal of a deleting owner into the unit's.
-func fenced(err error) error {
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		return errors.Join(actionitems.ErrOwnerDeleting, err)
-	}
-	return err
+func (s *Store) read(ctx context.Context, call apix.Call, fn func(tx *docstore.Tx, owner string) error) error {
+	owner := call.Tenant()
+	return s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error { return fn(tx, owner) })
 }
 
 // classifyWrite turns a docstore failure into this package's contention sentinel where it
@@ -209,5 +202,5 @@ func classifyWrite(err error) error {
 	if failed, ok := errors.AsType[*docstore.CallError](err); ok && failed.Code == "Aborted" {
 		return errors.Join(ErrContention, err)
 	}
-	return fenced(err)
+	return err
 }

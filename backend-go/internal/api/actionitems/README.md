@@ -5,7 +5,7 @@ Draft: staged on the Go port swarm's branches, mounted nowhere that serves.
 Design, cost, crash table and departures: `docs/ports/action-items/DESIGN.md`. Parity cases:
 `parity/corpus/action-items/`, described in `docs/ports/action-items/ORACLE.md`.
 
-- `rules/` holds every decision as a pure function (its own README lists rule → test).
+- `rules/` holds every decision as a pure function, each with a table test beside it.
 - This package decodes requests, calls ports, maps refusals to Python's responses and encodes.
 - `internal/adapters/actionitemstore` implements the storage ports. `Search`, `Directory`,
   `Throttle` and `Links` have no adapter yet (`docs/ports/action-items/requests/`).
@@ -17,8 +17,8 @@ transaction (`Decide`, `Screen` in `ports.go`), never on a read made before it.
 | --- | --- |
 | The unit mounts exactly Python's 19 routes, each with a full policy and a body bound that fits. | `TestTheUnitMountsThePythonRoutesEachWithAFullPolicy` |
 | Only `GET /v1/action-items` is rate limited (`action_items:list`, 12/min per uid, fail open); only the share preview is public; the count route is filed under conversations. | `TestOnlyTheListIsRateLimitedAndOnlyTheSharePreviewIsPublic` |
-| Each reason is listed once and none is the shell's; a write the deletion fence refuses answers as the shell's gate does. | `TestEveryReasonIsListedOnceAndNoneIsTheShells` |
-| Each port refusal has one response; an unknown error passes through for the shell's 500. | `TestKnownMapsEachPortRefusalToItsResponse` |
+| Each reason is listed once and none is the shell's. | `TestEveryReasonIsListedOnceAndNoneIsTheShells` |
+| Each port refusal has one response; any other error, the deletion fence's refusal included, passes through unchanged for the shell to answer. | `TestKnownMapsEachPortRefusalToItsResponse` |
 | The entity tag is Python's for the same page. | `TestEntityTagsMatchThePythonRuntime` |
 | Instants are `…Z` with six fractional digits only when non-zero; floats keep `.0`. | `TestInstantsAndFloatsAreWrittenAsPythonWritesThem` |
 | An item carries all 30 contract fields, null for no value; a malformed row fails a single read and is left out of a list. | `TestAnItemIsWrittenWithEveryContractFieldAndNullForNoValue` |

@@ -17,7 +17,7 @@ One router, `backend/routers/action_items.py` (1,228 lines, 19 routes), over one
 | 7 | `GET /v1/action-items/ids` | `:715-748` | Every id (no field reads), or the non-deleted ids of one `completed` bucket. |
 | 8 | `GET /v1/action-items/{action_item_id}` | `:751-759` | One read; 404 when missing or `deleted`, 402 when `is_locked` (`:180-191`). |
 | 9 | `PATCH /v1/action-items/{action_item_id}` | `:762-842` | Validity read, link check, write (`database/action_items.py:1555-1625`), vector re-index on a new description, re-read, reminder reconcile, product events. |
-| 10 | `PATCH /v1/action-items/{action_item_id}/completed` | `:845-895` | Validity read, write, re-read, reminder reconcile, and a push to the sharer when a shared task is completed for the first time. |
+| 10 | `PATCH /v1/action-items/{action_item_id}/completed` | `:845-895` | Validity read, write, re-read, reminder reconcile, and a push to the sharer when the request completes a shared task that the validity read saw as not completed (`:880-892`). |
 | 11 | `DELETE /v1/action-items/{action_item_id}` | `:898-914` | Validity read, existence read, hard delete, vector delete, reminder cancel. 204. |
 | 12 | `POST /v1/action-items/batch-delete` | `:921-949` | Up to 10,000 ids. Locked preflight in batch-gets of 500, then unconditional deletes in batch commits of 499 (`database/action_items.py:1707-1729`); every requested id is reported deleted. |
 | 13 | `GET /v1/conversations/{conversation_id}/action-items` | `:957-972` | Conversation gate (404 missing/deleted/recording, 402 locked), then the list reader with a conversation filter and no limit (hard cap 2,000). |
@@ -90,7 +90,7 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 
 | Route | Python today | Go design |
 | --- | --- | --- |
-| 1 batch reorder | 0 R, N W | fast path m R, N W in one transaction; when an id is missing the transaction is rerun with N point reads to name it |
+| 1 batch reorder | 0 R, N W | m + N R, N W in one transaction: each row is read so that a missing id is reported and never created, and so the whole batch commits or none of it does (AI-2). N more reads than Python; the route carries at most 500 entries |
 | 2 pending-sync | ≤150 R | m + ≤150 R |
 | 3 sync-batch | N pre-reads + ≤N completion reads + ≤N re-reads, N W | m + N R, ≤N W, one transaction |
 | 4 create | control 1 R + idempotency query ≥1 R + source conversation 1 R + undo marker 1 R + re-read 1 R, 1 W | m + control 1 R + the same conditional reads, 1 W; no re-read (the response is built from what was written) |
@@ -100,10 +100,10 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 | 6 search | vector hits H: H R | m + H R |
 | 7 ids | one read per 500-id page with no fields (`select([])`) or per document in the bucket | the same pages; `ScanChildren` refuses an empty projection, so the all-ids scan projects `completed` (same billed reads, a few more bytes) |
 | 8 get | 1 R | m + 1 R |
-| 9 update | validity 1 R + store 1 R + re-read 1 R (+ links), 1 W | m + 1 R (+ links), 1 W |
+| 9 update | validity 1 R + store 1 R + re-read 1 R (+ links), 1 W | m + 1 R before the write (the goal and workstream the item would end up with are validated outside the transaction, as in Python), then m + 1 R, 1 W in the write's transaction (+ links): one read fewer than Python |
 | 10 toggle | 3 R, 1 W | m + 1 R, 1 W |
 | 11 delete | validity 1 R + existence 1 R, 1 W | m + 1 R, 1 W |
-| 12 batch-delete | N R preflight, N W | m per 499-chunk + N R, N W (read and delete of a chunk in one transaction) |
+| 12 batch-delete | N R preflight, N W | up to 499 ids: m + N R, N W in one transaction. More than 499: Python's N R preflight for the whole request (m per 500) first, then m + N R, N W per 499-chunk, so a locked item anywhere refuses the request before anything is deleted |
 | 13 conversation list | conversation 1 R + list as route 5 default with P = 2,000 | m + the same |
 | 14 conversation count | conversation 1 R + 2 counts + deleted subset | with `Tx.Count`: the same. Without: conversation 1 R + a two-field scan of the conversation's items (one read per item) |
 | 15 conversation delete | conversation 1 R + list (≤2,000 R) + a second stream of the same items, N W | m + conversation 1 R + one scan, N W |
@@ -122,7 +122,7 @@ Paid calls: route 6 makes one embedding call per request (Python and Go). Vector
 
 | Implicit thing in Python | Where | Go |
 | --- | --- | --- |
-| The list cache is correct only if every writer bumps `ail:ver:{uid}`. Writers outside this router (conversation processing, candidates, chat tools, MCP, task sync) do it through `database/action_items.py`. | `action_items_cache.py:106-122` | The bump and the ticket live in one adapter function, `withTicket`, that every write method of `actionitemstore` goes through; there is no write method without it (test `TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket`). A Go writer in another unit must use the same function: `actionitemstore.Invalidator` is exported for that. Go finalization does not write this collection today (`git grep -n -i action_item -- backend-go/internal/adapters/finalizationdocs` shows only a read of the conversation's embedded `structured.action_items`), so there is no second Go writer yet; when one appears it takes `Invalidator` through `cmd` wiring. The TTL (≤300 s) stays the bound for a writer that forgets. |
+| The list cache is correct only if every writer bumps `ail:ver:{uid}`. Writers outside this router (conversation processing, candidates, chat tools, MCP, task sync) do it through `database/action_items.py`. | `action_items_cache.py:106-122` | The bump and the ticket live in one adapter function, `commit`, that every write method of `actionitemstore` goes through; there is no write method without it (test `TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket`). A Go writer in another unit must use the same function: `actionitemstore.Invalidator` is exported for that. Go finalization does not write this collection today (`git grep -n -i action_item -- backend-go/internal/adapters/finalizationdocs` shows only a read of the conversation's embedded `structured.action_items`), so there is no second Go writer yet; when one appears it takes `Invalidator` through `cmd` wiring. The TTL (≤300 s) stays the bound for a writer that forgets. |
 | A cached page is addressed by the version read *after* the Firestore read unless the page lever is on. | `routers/action_items.py:543-579,635` | Go always pins the version before the read and stores only if it is unchanged after (the lever-on behaviour); a page computed before a concurrent write can no longer be stored under the newer version. Same wire, fewer stale pages; no case can observe it in one request, it is covered by `TestAPageReadBeforeAWriteIsNotStoredUnderTheNewVersion`. |
 | Executor submissions that outlive the request: auto task sync (`routers/action_items.py:423-427`). In-request best-effort calls whose failure is swallowed: vector upsert, FCM reminder messages, dream dirty mark, proactivity purge, follow-up completion. | router and store | One job, `action_item_effects`, see "Durable effects" below. Nothing runs after the response. |
 | Process-local caches: the lazily built bounded Redis client (`action_items_cache.py:71-74`), the lever JSON parse (`firestore_read_levers.py:101`), `ACTION_ITEMS_LIST_HOT_CLIENT_MAX` read at import. | — | Config is parsed once in `mount_actionitems.go`; the Redis client is the binary's. No package state. |
@@ -140,7 +140,7 @@ Paid calls: route 6 makes one embedding call per request (Python and Go). Vector
 
 **What an API write does when another writer holds a ticket.** Nothing different: it adds its own ticket, commits, removes it. The version stays busy until the last ticket is gone, then becomes a new random value. No writer waits and none is refused.
 
-**Go, same interleaving.** `withTicket` runs Python's `_BEGIN` script, then the fenced transaction, then `_END` in a deferred call with its own deadline, so a ticket is released on error, on panic and on cancellation. A Redis failure at begin is recorded as an unanswered ticket and `_END` is still attempted with the same arguments Python sends (`ticket[1] = 0`), which poisons the hash exactly as Python does. Go and Python writers therefore share one writers hash and see each other's tickets.
+**Go, same interleaving.** `commit` (`actionitemstore/write.go`) runs Python's `_BEGIN` script, then the fenced transaction, then `_END` with its own deadline whatever the transaction returned, so a ticket is released on error and on cancellation. A Redis failure at begin is recorded as an unanswered ticket and `_END` is still attempted with the same arguments Python sends (`ticket[1] = 0`), which poisons the hash exactly as Python does. Go and Python writers therefore share one writers hash and see each other's tickets.
 
 **The exclusion that does exist is Firestore's.** Python writes an unlinked update with a blind `update` after a separate read (`database/action_items.py:1603-1621`); two writers of one item are last-writer-wins per field and neither is told. In Go every single-item mutation reads and writes in one fenced transaction, so the decision (exists, not deleted, not locked, completion timestamp kept) is made against the state it overwrites. See the race table for who wins.
 
@@ -148,13 +148,21 @@ Paid calls: route 6 makes one embedding call per request (Python and Go). Vector
 
 One job kind, `action_item_effects`. Its input is references only: the item ids and which derived stores to reconcile (`vector`, `reminder`, `task_sync`, `proactivity`, `followup`, `dream`, `share_completion`). Its work is state-derived: it reads each item and makes the derived store match (item present with a description: upsert the vector; absent: delete the vector, cancel the reminder, purge proactivity items; open with a due date: send the schedule message, else the cancel message). Running it twice, late, or for a write that never committed is harmless.
 
-Order in the request: **enqueue as `Initializing` → fenced Firestore write → `Scope.Activate` → response.** The enqueue, the write and the activation all happen inside one `queue.Store.Tenant` admission, so an account erase either sees the job row or refuses the admission.
+Order in the request: **enqueue as `Initializing` → fenced Firestore write → `Scope.Activate` → response.**
+
+As built these are three steps and two tenant admissions (`admitEffects`, then the write, then `settleEffects` in `actionitemstore/effects.go` and `write.go`), not one admission around all three as first sketched. The architecture check refuses a closure that captures the request capability unless it is called on the spot, and the fenced write needs that capability, so it cannot run inside the `Store.Tenant` callback. What the single admission would have added is that a queue erase waits for the write. Without it the order still holds: the job row exists before the write can commit; an account deletion writes the Firestore marker before it erases the queue, so a write that starts after the erase is refused by the fence; and a settle that finds the tenant erased returns `apix.ErrAccountErased`. Request `requests/tenant-callback-capability.md` asks for the single admission back.
 
 Why this and not an outbox document: an outbox entry in the write's own transaction is atomic with the write, but it is a second document per mutation (a new Firestore collection that Python's deletion and export do not know, one more billed write and one delete per request) plus a sweeper that scans every owner for stranded entries. The queue already has the durable record and the sweeper: a job inserted as `Initializing` is revisited by a worker after one second "in case admission died" (`internal/queue/scope.go`, `initialSchedule`). Because the job row exists before the write can commit, there is no instant at which a committed write has no record.
 
 The one rule this needs (custody: absence of a record is never proof the other side will not commit later): a worker that claims the job while it is still `Initializing` may **not** settle it until the admission can no longer commit. The job's meta carries the admission's start time; a Firestore transaction cannot commit more than 270 s after it began (the transaction lifetime that `database/firestore_transaction_retry.py:55-60` also relies on), so the worker yields until `start + 300 s` and only then reconciles and settles. Before that instant the only path to work is `Activate`, which the request issues after its commit returned. A reconcile that ran early would settle the job, `Activate` on a settled job is a no-op, and the effects of a commit that landed afterwards would be lost; the yield closes that.
 
 The one effect that is an event rather than state, the "Task completed" push to the sharer (`routers/action_items.py:880-892`), is made state-derived by a marker: the request's completion write stamps `completed_at` with the request's single clock reading, the job meta carries that instant, and the job notifies only when the stored item is completed, has `shared_from.sender_uid`, and its `completed_at` equals the marker. An item that was already completed keeps its earlier `completed_at` (`database/action_items.py:1609-1610`), so the marker cannot match and nobody is notified twice. The push itself is keyed by the job's `Operation`.
+
+As built, three details of the admission:
+
+- **Job key.** `action_item_effects:{call.Operation("effects:" + hash of the item ids)}:{chunk}`. A retry with the same `Idempotency-Key` that names the same items maps to the same job.
+- **A write that changed nothing.** When this request inserted the job and its transaction committed no document change (a no-op update, a keyed create that found the first row, a delete of ids that do not exist), the request removes the job with `Scope.CancelInitialization`. A job that an *earlier* attempt inserted is never removed by a later attempt that changed nothing: that attempt may have committed and died before `Activate`, so the later one activates it.
+- **A reused key.** When the key's job has already left admission (an earlier request with the same `Idempotency-Key` finished) the request records a second job under `{key}:{fresh id}`, because the client may have sent a different change under the same key and the first job may already have run.
 
 This lane does not own a family directory, `internal/queue` or `cmd/workerd`. The enqueue side (declaration, key, meta, the initializing protocol) is in `actionitemstore` and tested with `queuetest`; the worker side is specified in `WIRING.md` and requested in `requests/effects-job-family.md`.
 
@@ -178,7 +186,7 @@ This lane does not own a family directory, `internal/queue` or `cmd/workerd`. Th
 
 | Id | Python | Go | Why healthier | Oracle case |
 | --- | --- | --- | --- | --- |
-| D1 | Mutations rely on the HTTP deletion gate; store writes carry no deletion check (`database/action_items.py:1375-1379`) | Every write is inside `Store.Fenced`; a deleting owner gets the gate response and nothing is written | The check and the write are one atomic step | `d1-create-deleting-owner`, `d1-update-deleting-owner`, `d1-batch-update-deleting-owner`, `d1-batch-delete-deleting-owner` |
+| D1 | Mutations rely on the HTTP deletion gate; store writes carry no deletion check (`database/action_items.py:1375-1379`) | Every write is inside `Store.Fenced`; for a deleting owner nothing is written and the handler passes `docstore.ErrOwnerDeleting` to the shell, which answers as its gate does | The check and the write are one atomic step | `d1-create-deleting-owner`, `d1-update-deleting-owner`, `d1-batch-update-deleting-owner`, `d1-batch-delete-deleting-owner` |
 | D2 | Auto task sync runs on an executor after the response; vector, reminder, purge and follow-up calls are best-effort in-request and lost on failure (`routers/action_items.py:411-427`) | One `action_item_effects` job recorded before the write | Work survives a crash and is retried | `d2-create-effects-after-quiesce`, `d2-delete-effects-after-quiesce`, `d2-toggle-shared-completion-notifies-once` |
 | D5 | — | No instance: no field of this collection is protected (see Protection above). Cases `plain-owner-get` and `enhanced-owner-get` pin that an owner at the enhanced level reads and writes the same plaintext | — | the two cases named |
 | D7 | The embedding call for a vector upsert repeats on every client retry | Keyed by the job's operation | One charge per request identity | `d7-create-retry-embeds-once` |
@@ -199,26 +207,32 @@ Two shapes were sketched.
 
 ```
 internal/api/actionitems/
-  rules/        Item, Patch, Draft (domain types, no tags); Normalize, PrepareCreate, PreparePatch,
-                Access (missing/deleted/locked), ApplyPatch, SortKey + Page, ListPlan, Reminder,
-                Effects, ETag/CacheKey/IfNoneMatch, ClientClass, BatchReceipt, DueBucket, ShareAccept
-  unit.go       Unit(p Ports) apix.Unit
-  routes.go     19 apix.Route values with full Policy
-  ports.go      Reader, Writer, BatchWriter, PageCache, Shares, Search, Conversations, Directory, Throttle
-  handlers.go   decode → rules → port → encode (split by route group to stay under 500 lines)
-  wire.go       request and response structs with JSON tags; FastAPI 422 shapes
-  reasons.go    closed Reason set
+  rules/        Fields, Item, Draft, Change (domain types, no tags); Normalize, Project, CreateFields,
+                PreparePatch, Update, Admit (missing/deleted/locked), Less + Rank + Paginate, ReminderFor,
+                EffectsOf, IfNoneMatch, ClassifyClient, Receipt, DueBucket, JudgeShare, the body parsers
+  unit.go       Unit(p Ports, cfg Config) (apix.Unit, error); the 19 apix.Route values with full Policy
+  ports.go      the ports and the types they exchange
+  decode.go     path, query, header and body decoding into FastAPI's 422 shapes
+  read.go, write.go, share.go   handlers: decode → rules → port → encode
+  wire.go       response structs with JSON tags
+  etag.go       the entity tag over Python-canonical JSON
+  reasons.go    closed Reason set and the responses of the known refusals
 internal/adapters/actionitemstore/
-  stored.go     storedItem with firestore tags, exactly Python's field names
-  read.go, list.go, write.go, batch.go   docstore calls
+  store.go      point reads, conversation gate
+  list.go       bucketed bounded list, ids, pending sync, count
+  write.go      commit (effects → ticket → fenced transaction), Create, Mutate, Delete
   ticket.go     writer ticket + version bump (Redis, Python's Lua)
   cache.go, shares.go                    Redis page cache and share tokens
   effects.go    the initializing → write → activate protocol over internal/queue
-cmd/apid/mount_actionitems.go, cmd/parityd/unit_action-items.go
+cmd/apid/mount_actionitems.go
 ```
 
-Ports (each at most six methods, every context-taking method takes `apix.Call`): `Reader` (Get, GetMany, List, IDs, PendingSync, CountForConversation), `Writer` (Create, CreateBatch, Mutate, MutateBatch, Delete, DeleteMany), `PageCache` (Version, Load, Store), `Shares` (Put, Get, Accept, UndoAccept, ReadGranted), `Search` (IDs), `Conversations` (Gate), `Directory` (DisplayName), `Throttle` (HotClient).
+`cmd/parityd/unit_action-items.go` is not written: `cmd/parityd` is not on `go-port/integration` yet.
 
-Requests filed with this note (each is a file under `requests/`): `docstore-tx-count.md` (count aggregation inside a fenced read), `docstore-scan-order.md` (a scan whose tie-break follows the last order direction, so Go uses the indexes Python already has), `share-grant-read.md` (a read of another tenant's documents authorised by a share record, for routes 18 and 19), `effects-job-family.md` (a family directory and workerd wiring for `action_item_effects`), `product-telemetry.md`.
+Ports (each at most six methods, every context-taking method takes `apix.Call`): `Reader` (Get, GetMany, List, IDs, PendingSync, Count), `Conversations` (Conversation, ConversationItemIDs), `Writer` (Create, Mutate, Delete), `PageCache` (ListVersion, LoadPage, StorePage), `Shares` (PutShare, GetShare, AcceptShare, UndoAcceptShare, ReadGranted), `Search` (Search), `Directory` (DisplayName), `Throttle` (HotClient), `Links` (Check). The store rows cross the ports as `rules.Fields` (a map), because absent, null and present are three different stored states and a struct would merge two of them. `Search`, `Directory`, `Throttle` and `Links` have no adapter in this draft; `mount_actionitems.go` fills them with stand-ins that each name their request.
+
+Goal and workstream links are validated before the write, outside its transaction, as Python's router does; Python's additional relationship check inside the create and update transactions (`TaskRelationshipConflictError`, `database/action_items.py`) is not ported (request `links-in-transaction.md`), and until a `Links` adapter exists a task that names a goal or workstream is refused with 503.
+
+Requests filed with this note (each is a file under `requests/`): `docstore-tx-count.md` (count aggregation inside a fenced read), `docstore-scan-order.md` (a scan whose tie-break follows the last order direction, so Go uses the indexes Python already has), `share-grant-read.md` (a read of another tenant's documents authorised by a share record, for routes 18 and 19), `effects-job-family.md` (a family directory and workerd wiring for `action_item_effects`), `product-telemetry.md`, and, added while building: `links-in-transaction.md`, `task-search-index.md`, `display-name-directory.md`, `hot-client-ceiling.md`, `tenant-callback-capability.md`.
 
 ETA: 14 hours of lane time for rules, adapter, handlers and the corpus halves; recording and the mutation run add 2 hours once the harness is on `go-port/integration`.

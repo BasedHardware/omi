@@ -1,0 +1,123 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "list-locked-description-truncated",
+ "rules": [
+  "action-items.list"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {
+   "users/uid-test-1/action_items/ai-locked": {
+    "fields": {
+     "description": {
+      "stringValue": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+     },
+     "completed": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "active"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": true
+     },
+     "exported": {
+      "booleanValue": false
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     }
+    }
+   },
+   "users/uid-test-1/action_items/ai-short": {
+    "fields": {
+     "description": {
+      "stringValue": "short"
+     },
+     "completed": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "active"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": true
+     },
+     "exported": {
+      "booleanValue": false
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/action-items",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

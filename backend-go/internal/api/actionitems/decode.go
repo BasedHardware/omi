@@ -2,8 +2,6 @@ package actionitems
 
 import (
 	"bytes"
-	"encoding/json"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -97,7 +95,8 @@ func (q *query) refusal() *apix.Error {
 }
 
 // invalidBody turns the rules' violations into FastAPI's 422. A body that is empty is
-// "missing"; one that is not JSON is located at the byte where decoding stopped.
+// "missing". For one that is not JSON the offset is the shell's to compute; until it does,
+// this passes zero (docs/ports/integration/answers/folders-apix-and-registration.md).
 func invalidBody(data []byte, violations []rules.Violation) *apix.Error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return apix.Invalid(apix.Issue{Type: rules.TypeMissing, Loc: []any{"body"}})
@@ -105,7 +104,7 @@ func invalidBody(data []byte, violations []rules.Violation) *apix.Error {
 	issues := make([]apix.Issue, 0, len(violations))
 	for _, v := range violations {
 		if v.Type == rules.TypeJSONInvalid {
-			return apix.BadJSON(jsonErrorOffset(data))
+			return apix.BadJSON(0)
 		}
 		loc := make([]any, 0, len(v.Loc)+1)
 		loc = append(loc, "body")
@@ -119,15 +118,6 @@ func invalidBody(data []byte, violations []rules.Violation) *apix.Error {
 		issues = append(issues, apix.Issue{Type: v.Type, Loc: loc})
 	}
 	return apix.Invalid(issues...)
-}
-
-func jsonErrorOffset(data []byte) int64 {
-	var value any
-	err := json.Unmarshal(data, &value)
-	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return max(0, syntax.Offset-1)
-	}
-	return int64(len(data))
 }
 
 // body adapts one of the rules' body parsers to a decode function.

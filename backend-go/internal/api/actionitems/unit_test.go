@@ -112,15 +112,11 @@ func TestEveryReasonIsListedOnceAndNoneIsTheShells(t *testing.T) {
 			t.Errorf("%v uses a reason the unit does not list", response)
 		}
 	}
-	if errOwnerDeleting().Reason != apix.ReasonAccountDeleting || errOwnerDeleting().Status != 403 {
-		t.Errorf("a write refused by the deletion fence must answer as the shell's gate does: %v", errOwnerDeleting())
-	}
 }
 
 func TestKnownMapsEachPortRefusalToItsResponse(t *testing.T) {
 	t.Parallel()
 	cases := map[int]error{
-		403: fmt.Errorf("commit: %w", ErrOwnerDeleting),
 		503: fmt.Errorf("commit: %w", ErrContention),
 		404: ErrSourceUnavailable,
 		409: &LinkConflict{Message: "goal does not exist"},

@@ -1,0 +1,34 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "accept-missing-token",
+ "rules": [
+  "action-items.accept",
+  "action-items.validation"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {},
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/action-items/accept",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {}
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

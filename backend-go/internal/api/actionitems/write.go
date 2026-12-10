@@ -263,19 +263,22 @@ func anyLocked(rows []rules.Fields) bool {
 	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() })
 }
 
-// removeMany deletes up to 10,000 items. The whole request is screened for a locked item
-// before anything is deleted, as in Python (backend/routers/action_items.py:936-941); each
-// transaction of at most 499 then screens its own rows again, so an item locked in between
-// is not deleted. Every requested id is reported deleted, whether or not it existed.
+// removeMany deletes up to 10,000 items. A request that fits one transaction is screened
+// for a locked item and deleted atomically. A larger one is first screened as a whole, as in
+// Python (backend/routers/action_items.py:936-941), so a locked item anywhere refuses it
+// before anything is deleted; each transaction then screens its own rows again. Every
+// requested id is reported deleted, whether or not it existed.
 func (u unit) removeMany(ctx context.Context, call apix.Call, ids []string) (deletedWire, error) {
 	unique := distinct(ids)
-	for chunk := range slices.Chunk(unique, rules.ScanPage) {
-		rows, err := u.p.Reader.GetMany(ctx, call, chunk)
-		if err != nil {
-			return deletedWire{}, known(err)
-		}
-		if anyLocked(rows) {
-			return deletedWire{}, errItemsLocked()
+	if len(unique) > DeleteChunk {
+		for chunk := range slices.Chunk(unique, rules.ScanPage) {
+			rows, err := u.p.Reader.GetMany(ctx, call, chunk)
+			if err != nil {
+				return deletedWire{}, known(err)
+			}
+			if anyLocked(rows) {
+				return deletedWire{}, errItemsLocked()
+			}
 		}
 	}
 	err := u.p.Writer.Delete(ctx, call, rules.MutationDelete, unique, func(rows []rules.Fields) error {

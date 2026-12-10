@@ -91,15 +91,6 @@ func errInvalidRange(first, second string) *apix.Error { // :606-613
 	return &apix.Error{Status: 400, Reason: ReasonInvalidRange, Detail: first + " must be earlier than or equal to " + second}
 }
 
-// errOwnerDeleting answers a write whose own transaction found the owner's deletion marker,
-// in the form the shell's gate uses for the same state (backend/utils/other/endpoints.py:126-133).
-func errOwnerDeleting() *apix.Error {
-	return &apix.Error{
-		Status: 403, Reason: apix.ReasonAccountDeleting,
-		Detail: map[string]any{"code": "account_deletion_in_progress", "retryable": false},
-	}
-}
-
 func errShareNotFound() *apix.Error { // :1127, :1156
 	return &apix.Error{Status: 404, Reason: ReasonShareNotFound, Detail: "Share link expired or not found"}
 }

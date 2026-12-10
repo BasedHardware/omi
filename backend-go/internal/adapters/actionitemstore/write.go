@@ -23,23 +23,25 @@ import (
 // reports whether it staged any document change.
 func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, apply func(tx *docstore.Tx) (changed bool, err error)) error {
 	owner := call.Tenant()
-	return s.withEffects(ctx, call, plan, func() (bool, error) {
-		held := s.beginTicket(ctx, owner)
-		var changed bool
-		err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-			var applyErr error
-			changed, applyErr = apply(tx)
-			return applyErr
-		})
-		s.finishTicket(ctx, owner, held)
-		if err != nil {
-			return false, classifyWrite(err)
-		}
-		if changed {
-			s.bumpListVersion(ctx, owner)
-		}
-		return changed, nil
+	admitted, err := s.admitEffects(ctx, call, plan)
+	if err != nil {
+		return err
+	}
+	held := s.beginTicket(ctx, owner)
+	var changed bool
+	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+		var applyErr error
+		changed, applyErr = apply(tx)
+		return applyErr
 	})
+	s.finishTicket(ctx, owner, held)
+	if err != nil {
+		return classifyWrite(err)
+	}
+	if changed {
+		s.bumpListVersion(ctx, owner)
+	}
+	return s.settleEffects(ctx, owner, admitted, changed)
 }
 
 // CreateOrder, Created, Decide and Screen are the unit's own types.
@@ -225,8 +227,8 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 	return writes, err
 }
 
-// deleteChunk is the most deletes one transaction carries; Firestore allows 500 writes.
-const deleteChunk = 499
+// deleteChunk is the most deletes one transaction carries.
+const deleteChunk = actionitems.DeleteChunk
 
 // Delete removes rows by id in transactions of at most 499. Within a chunk the rows are
 // read, screened and deleted atomically. Deleting an id that does not exist is not an error.
@@ -283,9 +285,8 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 // ConversationItemIDs returns the id of every action item of a conversation, soft-deleted
 // rows included: deleting a conversation's items removes those too.
 func (s *Store) ConversationItemIDs(ctx context.Context, call apix.Call, conversationID string) ([]string, error) {
-	owner := call.Tenant()
 	var ids []string
-	err := s.read(ctx, call, func(tx *docstore.Tx) error {
+	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
 		rows, err := scanItems(tx, owner, itemScan{
 			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
 			fields:  []string{rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
@@ -303,5 +304,5 @@ func (s *Store) ConversationItemIDs(ctx context.Context, call apix.Call, convers
 // response of its own, as opposed to a failure.
 func IsRefusal(err error) bool {
 	return errors.Is(err, ErrSourceUnavailable) || errors.Is(err, ErrContention) ||
-		errors.Is(err, actionitems.ErrOwnerDeleting) || errors.Is(err, apix.ErrAccountErased)
+		errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, apix.ErrAccountErased)
 }

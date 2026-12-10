@@ -156,8 +156,6 @@ func known(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrOwnerDeleting):
-		return errOwnerDeleting()
 	case errors.Is(err, ErrContention):
 		return errContention()
 	case errors.Is(err, ErrSourceUnavailable):

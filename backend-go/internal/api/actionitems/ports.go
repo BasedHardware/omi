@@ -9,17 +9,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// Refusals a port reports with errors.Is. Each has one response; any other error from a
-// port is a failure the shell answers with 500.
+// Refusals a port reports with errors.Is. Each has one response. Any other error passes
+// through to the shell unchanged: it answers a write that the deletion fence refused
+// (docstore.ErrOwnerDeleting) and an erased account (apix.ErrAccountErased) itself, and
+// everything else with 500.
 var (
 	// ErrSourceUnavailable means a new task cites a conversation that is missing, deleted
 	// or still recording.
 	ErrSourceUnavailable = errors.New("action items: task source conversation is unavailable")
 	// ErrContention means the write kept colliding with other writers and gave up.
 	ErrContention = errors.New("action items: transaction contention exhausted")
-	// ErrOwnerDeleting means the owner's account deletion began after the request was
-	// admitted: the write's own transaction read the marker and committed nothing.
-	ErrOwnerDeleting = errors.New("action items: the owner's account is being deleted")
 	// ErrGrantReadUnavailable means the store cannot read a sharer's tasks for a recipient.
 	ErrGrantReadUnavailable = errors.New("action items: share-grant read is not available")
 	// ErrShareUnavailable means an acceptance could not be recorded or checked.
@@ -107,6 +106,9 @@ type Decide func(id string, found bool, current rules.Fields) (rules.Write, erro
 // the delete's transaction. A nil entry is a row that does not exist. An error refuses the
 // whole request and reaches the handler unchanged.
 type Screen func(rows []rules.Fields) error
+
+// DeleteChunk is the most rows one delete transaction removes; Firestore allows 500 writes.
+const DeleteChunk = 499
 
 // PageKey addresses one cacheable list page: the unfiltered listing.
 type PageKey struct {
