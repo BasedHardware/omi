@@ -69,8 +69,8 @@ Which released clients still call the retired routes: `contracts/client-compat/c
 
 | System | Path or key | Route | Through |
 | --- | --- | --- | --- |
-| Firestore (flag database) | `omi_flags_meta/state`, collection `omi_flags` | 15 | `docstore.Store.ScanCollection` on a store opened for the flag database. The builder has no such store yet (request `requests/apid-flag-store.md`); until it does the unit mounts only where no flag project is configured |
-| Firestore (main database) | collection `trends` | 16 | `docstore.Store.ScanCollection` |
+| Firestore (flag database) | `omi_flags_meta/state`, collection `omi_flags` | 15 | `docstore.Store.ReadGlobal` (the state document) and `ScanGlobal` (the rules) on a store opened for the flag database. The builder has no such store yet (request `requests/apid-flag-store.md`); until it does the unit mounts only where no flag project is configured |
+| Firestore (main database) | collection `trends` | 16 | `docstore.Store.ScanGlobal` |
 | Firestore (main database) | collections `trends/{id}/topics` | 16 | no `docstore` read exists for a child of a non-tenant document (request `requests/docstore-global-reads.md`); until it does a response with any category is a 500 |
 | Redis | `omi_flags:version` | 15 | `redisx`, bounded at 250 ms |
 | Redis | `staticmap:<sha256>` | 3 | `redisx` |
@@ -79,7 +79,7 @@ Which released clients still call the retired routes: `contracts/client-compat/c
 
 No tenant document is read. No bucket, queue or Postgres table is touched.
 
-The three root scans use `ScanCollection` because it is the only root-collection read on the integration branch; they move to `ScanGlobal` when it lands. The flag reader accepts what `FlagRule.from_doc` accepts for scalars and lists: a list element that is a string, integer, float, boolean or null is converted as Python's `str()` does. See departure E6 for the remainder.
+`ReadGlobal` and `ScanGlobal` refuse `users` and `account_deletions`, so nothing in this adapter can reach an account's documents. The flag reader accepts what `FlagRule.from_doc` accepts for scalars and lists: a list element that is a string, integer, float, boolean or null is converted as Python's `str()` does. See departure E6 for the remainder.
 
 ## Writes
 
@@ -216,8 +216,8 @@ internal/api/edge/
   README.md      each rule with its test
   rules/         pure decisions: pins, frame, flags, trends, query and body validation, time format
 internal/adapters/edgestore/
-  flags.go       FlagStore over docstore collection scans and redisx, holding the snapshot
-  trends.go      TrendStore over docstore collection scans
+  flags.go       FlagStore over docstore global reads and redisx, holding the snapshot
+  trends.go      TrendStore over docstore global reads
   mapcache.go    MapCache over redisx
   maps.go        MapRenderer over its own http.Client; pins.go draws the dots
   metrics.go     Exposition over the registry handed in by the mount file

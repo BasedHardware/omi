@@ -25,7 +25,7 @@ func newFlagRig(t *testing.T, redis *redisx.Client, versionKey string) *flagRig 
 	t.Helper()
 	bench := docstoretest.Open(t)
 	r := &flagRig{
-		t: t, bench: bench, store: &outage{RootScanner: bench.Store},
+		t: t, bench: bench, store: &outage{FlagDocs: bench.Store},
 		clock: &manual{now: time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)},
 	}
 	r.flags = NewFlags(FlagsConfig{Docs: r.store, Redis: redis, VersionKey: versionKey}, r.clock, quiet())
@@ -34,7 +34,7 @@ func newFlagRig(t *testing.T, redis *redisx.Client, versionKey string) *flagRig 
 
 func (r *flagRig) setVersion(version int64) {
 	r.t.Helper()
-	if _, err := r.bench.Raw.Doc(flagsMetaDocument).Set(r.t.Context(), map[string]any{"version": version}); err != nil {
+	if _, err := r.bench.Raw.Collection(flagsMeta).Doc(flagsMetaState).Set(r.t.Context(), map[string]any{"version": version}); err != nil {
 		r.t.Fatal(err)
 	}
 }

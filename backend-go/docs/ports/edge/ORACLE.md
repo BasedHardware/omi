@@ -4,7 +4,9 @@
 and `"expect_go": null`. No `then` was typed by hand. The harness that records and replays
 (`cmd/parityd/main.go`, `tools/parity`, `backend/testing/port_goldens`, `make parity`) was not
 on `origin/go-port/integration` when this lane finished (checked at `72203ffa5ca`,
-2026-12-10 23:07 UTC, and again before the final report), so:
+2026-12-10 23:07 UTC, and at `d65a463fd8c`, 23:50 UTC: the integration lane's round record
+`docs/ports/integration/rounds/2026-12-10T2246Z.md` says the harness branch was refused in
+round 1), so:
 
 - `make parity UNIT=edge` has never run. There is no PARITY line, no score and no mutant count.
 - `cmd/parityd/unit_edge.go` is not written: the file it registers with does not exist.

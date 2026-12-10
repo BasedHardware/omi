@@ -30,13 +30,13 @@ var ErrNoChildScan = errors.New("edgestore: no reader for a non-tenant child col
 // and kind, each with a topics collection under it. The collection holds no account's
 // documents; a topic's memory_ids are only counted, never returned.
 type Trends struct {
-	docs     RootScanner
+	docs     GlobalScanner
 	children ChildScanner
 }
 
 // NewTrends returns the store. children may be nil until docstore can read a non-tenant
 // child collection; Topics then fails and the route answers 500.
-func NewTrends(docs RootScanner, children ChildScanner) *Trends {
+func NewTrends(docs GlobalScanner, children ChildScanner) *Trends {
 	return &Trends{docs: docs, children: children}
 }
 
@@ -50,7 +50,7 @@ func (t *Trends) Categories(ctx context.Context, call apix.Call) ([]rules.TrendC
 		Collection: trendsCollection, Fields: []string{"id", "category", "type", "created_at"}, Limit: scanPage,
 	}
 	for {
-		rows, err := t.docs.ScanCollection(ctx, scan)
+		rows, err := t.docs.ScanGlobal(ctx, scan)
 		if err != nil {
 			return nil, err
 		}

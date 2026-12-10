@@ -18,9 +18,9 @@ import (
 
 const (
 	// The flag store's layout (database/omi_flags.py:29-33).
-	flagsCollection   = "omi_flags"
-	flagsMetaDocument = "omi_flags_meta/state"
-	flagsMeta         = "omi_flags_meta"
+	flagsCollection = "omi_flags"
+	flagsMeta       = "omi_flags_meta"
+	flagsMetaState  = "state"
 	// FlagsVersionKey is the Redis key the flag writer publishes the store version under.
 	FlagsVersionKey = "omi_flags:version"
 	// A slow store must not stall the request that triggered the refresh
@@ -38,9 +38,17 @@ func flagFields() []string {
 	}
 }
 
-// RootScanner is docstore.Store's bounded scan of one root collection.
-type RootScanner interface {
-	ScanCollection(ctx context.Context, scan docstore.GroupScan) ([]docstore.ScanRow, error)
+// GlobalScanner is docstore.Store's bounded scan of a root collection that belongs to no
+// account.
+type GlobalScanner interface {
+	ScanGlobal(ctx context.Context, scan docstore.GroupScan) ([]docstore.ScanRow, error)
+}
+
+// FlagDocs is what the snapshot reads from the flag database: one document and one
+// collection, neither of them an account's. *docstore.Store implements it.
+type FlagDocs interface {
+	GlobalScanner
+	ReadGlobal(ctx context.Context, ref docstore.Ref, dst any) (found bool, err error)
 }
 
 // held is the process's snapshot and when each source was last asked.
@@ -59,7 +67,7 @@ type held struct {
 // keeps the held snapshot; its age is reported so the unit can refuse one that is too old.
 // No goroutine outlives a request.
 type Flags struct {
-	docs       RootScanner
+	docs       FlagDocs
 	redis      *redisx.Client
 	versionKey string
 	clock      clock.Clock
@@ -74,7 +82,7 @@ type Flags struct {
 // FlagsConfig is what the snapshot reads from.
 type FlagsConfig struct {
 	// Docs is the flag database. Nil means the deployment configures no flag store.
-	Docs RootScanner
+	Docs FlagDocs
 	// Redis carries the version hint. Nil means only the store poll finds a change.
 	Redis *redisx.Client
 	// VersionKey is the hint's key: FlagsVersionKey outside tests.
@@ -205,17 +213,20 @@ func (f *Flags) read(ctx context.Context, state held) (version int64, loaded []r
 }
 
 func (f *Flags) readVersion(ctx context.Context) (int64, error) {
-	rows, err := f.docs.ScanCollection(ctx, docstore.GroupScan{Collection: flagsMeta, Fields: []string{"version"}, Limit: scanPage})
+	state, err := docstore.Doc(flagsMeta, flagsMetaState)
 	if err != nil {
 		return 0, err
 	}
-	for _, row := range rows {
-		if row.Path == flagsMetaDocument {
-			return storedVersion(row.Fields["version"])
-		}
+	var doc map[string]any
+	found, err := f.docs.ReadGlobal(ctx, state, &doc)
+	if err != nil {
+		return 0, err
 	}
-	// No state document yet: Python reads version 0.
-	return 0, nil
+	if !found {
+		// No state document yet: Python reads version 0.
+		return 0, nil
+	}
+	return storedVersion(doc["version"])
 }
 
 // storedVersion is int(value or 0) for the types a version is stored as.
@@ -235,7 +246,7 @@ func (f *Flags) readRules(ctx context.Context) ([]rules.FlagRule, error) {
 	loaded := []rules.FlagRule{}
 	scan := docstore.GroupScan{Collection: flagsCollection, Fields: flagFields(), Limit: scanPage}
 	for {
-		rows, err := f.docs.ScanCollection(ctx, scan)
+		rows, err := f.docs.ScanGlobal(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
