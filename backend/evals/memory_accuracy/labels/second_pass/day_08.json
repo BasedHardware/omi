@@ -1,0 +1,681 @@
+{
+  "id": "day_08",
+  "owner_name": "Liam O'Driscoll",
+  "date": "2026-11-10",
+  "people": [
+    {
+      "id": "p_tadhg",
+      "name": "Tadhg Mulcahy",
+      "relation": "Liam's apprentice"
+    },
+    {
+      "id": "p_gerald",
+      "name": "Gerald Ashworth",
+      "relation": "Liam's client, kitchen renovation"
+    },
+    {
+      "id": "p_marisol",
+      "name": "Marisol Ashworth",
+      "relation": "Liam's client, Gerald's wife"
+    },
+    {
+      "id": "p_dariusz",
+      "name": "Dariusz Kowal",
+      "relation": "Liam's timber supplier"
+    },
+    {
+      "id": "p_rhiannon",
+      "name": "Rhiannon Tregarthen",
+      "relation": "Liam's physiotherapist"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "day_08_c1",
+      "setting": "Early drive to site in the truck with his apprentice, radio on",
+      "started_at": "2026-11-10T07:15:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:radio",
+          "text": "Breaking this morning, interest rates are set to double by spring, and economists say anyone with a mortgage should sell now.",
+          "start": 0.0,
+          "end": 7.6
+        },
+        {
+          "id": "s2",
+          "speaker": "p_tadhg",
+          "text": "Jaysus, that's grim. Turn it down, boss.",
+          "start": 8.0,
+          "end": 10.5
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "Yeah. Right, today's the Ashworth kitchen walk at nine, and then I've the physio at four.",
+          "start": 10.9,
+          "end": 16.7
+        },
+        {
+          "id": "s4",
+          "speaker": "p_tadhg",
+          "text": "How's the knee anyway?",
+          "start": 17.1,
+          "end": 18.7
+        },
+        {
+          "id": "s5",
+          "speaker": "owner",
+          "text": "Bad, honestly. I tore the meniscus in my left knee on the scaffold last month, and the doctor says no ladders for six weeks.",
+          "start": 19.1,
+          "end": 27.7
+        },
+        {
+          "id": "s6",
+          "speaker": "p_tadhg",
+          "text": "Ah no. I did my ACL playing hurling at nineteen, took a full year to come back.",
+          "start": 28.1,
+          "end": 34.2
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "So you're doing all the ladder work till Christmas, alright?",
+          "start": 34.6,
+          "end": 38.2
+        },
+        {
+          "id": "s8",
+          "speaker": "p_tadhg",
+          "text": "No bother. Oh, and I'm off Friday, it's my sister's graduation.",
+          "start": 38.6,
+          "end": 42.6
+        },
+        {
+          "id": "s9",
+          "speaker": "unknown:radio",
+          "text": "And the forecast, sunny and fourteen degrees across the whole country today.",
+          "start": 43.0,
+          "end": 47.3
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Sunny, my arse, look at that rain.",
+          "start": 47.7,
+          "end": 50.2
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Liam tore the meniscus in his left knee on a scaffold last month and the doctor said no ladders for six weeks.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s5"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Tadhg is doing all the ladder work until Christmas.",
+            "about": "p_tadhg",
+            "scope": "user_relationship",
+            "evidence": [
+              "s7",
+              "s8"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Tadhg is off Friday for his sister's graduation.",
+            "about": "p_tadhg",
+            "scope": "user_relationship",
+            "evidence": [
+              "s8"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "media",
+            "claim": "Interest rates will double by spring and mortgage holders should sell.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "media",
+            "claim": "It is sunny and fourteen degrees today.",
+            "evidence": [
+              "s9"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "third_party_self",
+            "claim": "Liam did his ACL playing hurling at nineteen.",
+            "evidence": [
+              "s6"
+            ]
+          }
+        ],
+        "action_items": []
+      }
+    },
+    {
+      "id": "day_08_c2",
+      "setting": "Site walk of a kitchen renovation with the client couple",
+      "started_at": "2026-11-10T09:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_gerald",
+          "text": "So the island, we want it in walnut, dark walnut, that's decided.",
+          "start": 0.0,
+          "end": 4.3
+        },
+        {
+          "id": "s2",
+          "speaker": "p_marisol",
+          "text": "No, Gerald, we said oak. Light oak. Walnut makes the whole room a cave.",
+          "start": 4.7,
+          "end": 9.7
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "Okay, I'll hold off ordering till the two of you agree, I'm not cutting timber twice.",
+          "start": 10.1,
+          "end": 15.9
+        },
+        {
+          "id": "s4",
+          "speaker": "p_gerald",
+          "text": "Fine. Oak. Light oak. Happy?",
+          "start": 16.3,
+          "end": 18.1
+        },
+        {
+          "id": "s5",
+          "speaker": "p_marisol",
+          "text": "Yes. Light oak, final.",
+          "start": 18.5,
+          "end": 20.1
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Grand, light oak island. And the wall between the kitchen and the dining room, is that still coming out?",
+          "start": 20.5,
+          "end": 27.3
+        },
+        {
+          "id": "s7",
+          "speaker": "p_marisol",
+          "text": "Well, maybe we could just widen the doorway instead, I don't know.",
+          "start": 27.7,
+          "end": 32.0
+        },
+        {
+          "id": "s8",
+          "speaker": "p_gerald",
+          "text": "It's coming out. We agreed in September, we're paying for the steel beam.",
+          "start": 32.4,
+          "end": 37.1
+        },
+        {
+          "id": "s9",
+          "speaker": "p_marisol",
+          "text": "Fine. It's coming out.",
+          "start": 37.5,
+          "end": 39.1
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Right. Then I need an engineer's sign-off before I touch it. I'll book Pádraigín Ó Ceallaigh for next week.",
+          "start": 39.5,
+          "end": 46.3
+        },
+        {
+          "id": "s11",
+          "speaker": "p_gerald",
+          "text": "And the budget's capped at forty-two thousand, not a cent more. My mother's lending us part of it, so it's tight.",
+          "start": 46.7,
+          "end": 54.3
+        },
+        {
+          "id": "s12",
+          "speaker": "owner",
+          "text": "Understood, forty-two is the cap. I'll send you a revised quote by Friday.",
+          "start": 54.7,
+          "end": 59.4
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "The Ashworth kitchen island will be light oak.",
+            "about": "Ashworth kitchen",
+            "scope": "user_owned_project",
+            "evidence": [
+              "s4",
+              "s5",
+              "s6"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "The wall between the Ashworth kitchen and dining room is coming out and needs an engineer sign-off first.",
+            "about": "Ashworth kitchen",
+            "scope": "user_owned_project",
+            "evidence": [
+              "s8",
+              "s9",
+              "s10"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "The Ashworth kitchen budget is capped at 42 thousand.",
+            "about": "Ashworth kitchen",
+            "scope": "user_owned_project",
+            "evidence": [
+              "s11",
+              "s12"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "superseded",
+            "claim": "The Ashworth island is dark walnut.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "superseded",
+            "claim": "The Ashworths will widen the doorway instead of removing the wall.",
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "third_party_self",
+            "claim": "Liam's mother is lending him money.",
+            "evidence": [
+              "s11"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Book engineer Pádraigín Ó Ceallaigh for next week",
+            "owner": "user",
+            "due": null,
+            "evidence": [
+              "s10"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Send the Ashworths a revised quote",
+            "owner": "user",
+            "due": "2026-11-13",
+            "evidence": [
+              "s12"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_08_c3",
+      "setting": "Phone call with his timber supplier from the truck",
+      "started_at": "2026-11-10T11:30:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_dariusz",
+          "text": "Liam, bad news I'm afraid, the oak's going up. Eleven percent from the first of December.",
+          "start": 0.0,
+          "end": 5.8
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Eleven? Ah, Dariusz. What if I order this week?",
+          "start": 6.2,
+          "end": 9.4
+        },
+        {
+          "id": "s3",
+          "speaker": "p_dariusz",
+          "text": "Order by Friday and I'll hold the old price, sixty-eight a sheet for the oak veneer board.",
+          "start": 9.8,
+          "end": 15.9
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Okay, put me down for twenty-four sheets. I'll confirm the final count Thursday.",
+          "start": 16.3,
+          "end": 21.0
+        },
+        {
+          "id": "s5",
+          "speaker": "p_dariusz",
+          "text": "Twenty-four. And the plasterboard's actually coming down, four percent.",
+          "start": 21.4,
+          "end": 24.6
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Well, that's something. Delivery Monday?",
+          "start": 25.0,
+          "end": 26.8
+        },
+        {
+          "id": "s7",
+          "speaker": "p_dariusz",
+          "text": "Monday as usual, first drop. Ah, no, wait, Monday's full. Tuesday morning, the seventeenth, first drop.",
+          "start": 27.2,
+          "end": 33.0
+        },
+        {
+          "id": "s8",
+          "speaker": "owner",
+          "text": "Tuesday the seventeenth is fine.",
+          "start": 33.4,
+          "end": 35.2
+        },
+        {
+          "id": "s9",
+          "speaker": "p_dariusz",
+          "text": "I'm retiring next year, you know. Handing the yard to my son Tomek. Thirty-one years.",
+          "start": 35.6,
+          "end": 41.0
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "No way. Well, congratulations, you've earned it.",
+          "start": 41.4,
+          "end": 43.9
+        },
+        {
+          "id": "s11",
+          "speaker": "p_dariusz",
+          "text": "If oak goes up again I'll be paying you to take it off my hands.",
+          "start": 44.3,
+          "end": 49.7
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Liam is ordering twenty-four sheets of oak veneer board from Dariusz at the old price of 68 a sheet, before an 11 percent rise on December 1.",
+            "about": "Ashworth kitchen",
+            "scope": "user_owned_project",
+            "evidence": [
+              "s1",
+              "s3",
+              "s4"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "The timber delivery is Tuesday November 17, first drop.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s7",
+              "s8"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Dariusz is retiring next year and handing the yard to his son Tomek.",
+            "about": "p_dariusz",
+            "scope": "user_relationship",
+            "evidence": [
+              "s9"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "superseded",
+            "claim": "The delivery is on Monday.",
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "third_party_self",
+            "claim": "Liam is retiring next year.",
+            "evidence": [
+              "s9"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "joke",
+            "claim": "Dariusz will pay Liam to take oak.",
+            "evidence": [
+              "s11"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Confirm the final oak sheet count with Dariusz",
+            "owner": "user",
+            "due": "2026-11-12",
+            "evidence": [
+              "s4"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Deliver the order Tuesday morning first drop",
+            "owner": "p_dariusz",
+            "due": "2026-11-17",
+            "evidence": [
+              "s7"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_08_c4",
+      "setting": "Physiotherapy appointment, starting in the waiting room",
+      "started_at": "2026-11-10T16:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:waiting_room",
+          "text": "My husband's had three hip replacements, three, and he still won't stop skiing.",
+          "start": 0.0,
+          "end": 4.7
+        },
+        {
+          "id": "s2",
+          "speaker": "p_rhiannon",
+          "text": "Liam? Come on through, it's Rhiannon again. So how's the left knee since last week?",
+          "start": 5.1,
+          "end": 10.5
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "Better on the flat, still sore on stairs. Maybe a four out of ten.",
+          "start": 10.9,
+          "end": 15.9
+        },
+        {
+          "id": "s4",
+          "speaker": "p_rhiannon",
+          "text": "Okay. The plan is twice a week for six weeks, Tuesdays and Fridays, and the home exercises every single day.",
+          "start": 16.3,
+          "end": 23.5
+        },
+        {
+          "id": "s5",
+          "speaker": "owner",
+          "text": "Twice a week, yeah, I can do that. Tuesdays and Fridays.",
+          "start": 23.9,
+          "end": 27.9
+        },
+        {
+          "id": "s6",
+          "speaker": "p_rhiannon",
+          "text": "And no kneeling on site. If you really have to, use the pads, but ideally not at all.",
+          "start": 28.3,
+          "end": 34.8
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "Grand. Should I be taking anything for it?",
+          "start": 35.2,
+          "end": 38.1
+        },
+        {
+          "id": "s8",
+          "speaker": "p_rhiannon",
+          "text": "Ibuprofen's fine short term, but you mentioned the stomach ulcer, so check with your GP first.",
+          "start": 38.5,
+          "end": 44.3
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Right, yeah, the ulcer. I'll ring the GP tomorrow.",
+          "start": 44.7,
+          "end": 47.9
+        },
+        {
+          "id": "s10",
+          "speaker": "p_rhiannon",
+          "text": "I ran a marathon on a torn meniscus once, mind you. Don't you dare.",
+          "start": 48.3,
+          "end": 53.3
+        },
+        {
+          "id": "s11",
+          "speaker": "owner",
+          "text": "Ha, I wouldn't. Could we maybe try the dry needling next time?",
+          "start": 53.7,
+          "end": 58.0
+        },
+        {
+          "id": "s12",
+          "speaker": "p_rhiannon",
+          "text": "Maybe, we'll see how the knee is doing.",
+          "start": 58.4,
+          "end": 61.3
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Liam has physio twice a week for six weeks on Tuesdays and Fridays, plus daily home exercises.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s4",
+              "s5"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Liam should avoid kneeling on site.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s6"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Liam has a stomach ulcer and must check with his GP before taking ibuprofen.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s8",
+              "s9"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "bystander",
+            "claim": "Liam's husband has had three hip replacements.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "third_party_self",
+            "claim": "Liam ran a marathon on a torn meniscus.",
+            "evidence": [
+              "s10"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "hypothetical",
+            "claim": "Liam is getting dry needling next session.",
+            "evidence": [
+              "s11",
+              "s12"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Ring the GP about ibuprofen",
+            "owner": "user",
+            "due": "2026-11-11",
+            "evidence": [
+              "s9"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

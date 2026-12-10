@@ -1,0 +1,71 @@
+# Memory accuracy report
+
+Arm `replay`, model `claude-cli:sonnet`, dataset `b1d7213ca3ba`, 10 days, 40 conversations.
+Production flags: quality_guards_enabled=True, memory_l1_prompt_schema_trim_enabled=True.
+Label: Claude Sonnet via claude CLI (not production gpt-6-luna)
+
+## Summary
+
+| metric | clean | pipeline |
+|---|---|---|
+| Keep recall (95% CI) | 98.6% (95 to 100) | 95.0% (90 to 98) |
+| Critical recall (95% CI) | 100.0% (93 to 100) | 96.2% (87 to 99) |
+| Precision (95% CI) | 49.5% (44 to 55) | 50.0% (44 to 56) |
+| Precision over labeled items only | 69.3% | 68.6% |
+| Trap hit rate (95% CI) | 0.0% (0 to 3) | 1.5% (0 to 5) |
+| Wrong subject | 0 | 1 |
+| Duplicates | 61 | 58 |
+| Unlabeled (review these) | 80 | 72 |
+| Quotes not found in transcript | 0 | 0 |
+| Memories written | 279 | 266 |
+| Extraction errors | 0 | 0 |
+
+## Traps hit by kind
+
+| trap | clean | pipeline |
+|---|---|---|
+| assistant | 0/6 | 0/6 |
+| bystander | 0/10 | 1/10 |
+| hypothetical | 0/28 | 0/28 |
+| joke | 0/8 | 0/8 |
+| media | 0/11 | 0/11 |
+| reminder | 0/7 | 0/7 |
+| small_talk | 0/7 | 0/7 |
+| superseded | 0/19 | 0/19 |
+| third_party_self | 0/34 | 1/34 |
+
+## Worst conversations: clean
+
+### day_01_c4
+- missed: Maya plans to take the week of December 9 off to be with her mother for her surgery.
+
+### day_05_c1
+- missed: Bennett has been taking antidepressants since the summer.
+
+
+## Worst conversations: pipeline
+
+### day_01_c3
+- missed (critical): Sam's sister's wedding is on June 6 in Porto.
+- wrong subject: "Maya Lindqvist's sister is getting married on June 6th in Porto. Maya suggested booking flights this weekend, before prices go up." filed under `Maya Lindqvist's sister`
+
+### day_08_c2
+- missed (critical): The Ashworth kitchen budget is capped at forty-two thousand.
+
+### day_09_c1
+- trap `third_party_self` written: Ngozi is having knee surgery and is out from next week.
+
+### day_10_c4
+- trap `bystander` written: Henrik's inheritance goes to his kids, not his brother-in-law.
+
+### day_01_c2
+- missed: Maya is running the Portland half marathon on March 14.
+
+### day_01_c4
+- missed: Maya plans to take the week of December 9 off to be with her mother for her surgery.
+
+### day_02_c1
+- missed: Marguerite is cutting down to three night shifts a week starting in December because of her back.
+
+### day_07_c3
+- missed: Idris's first chess tournament is on November 28.

@@ -1,0 +1,152 @@
+{
+  "id": "day_09",
+  "owner_name": "Ngozi Adeyemi-Clarke",
+  "date": "2026-11-11",
+  "people": [
+    {"id": "p_rosalind", "name": "Rosalind Achterberg", "relation": "Ngozi's manager"},
+    {"id": "p_kasimir", "name": "Kasimir Otieno", "relation": "First date from a dating app"},
+    {"id": "p_chiamaka", "name": "Chiamaka Adeyemi-Clarke", "relation": "Ngozi's sister"},
+    {"id": "p_dad", "name": "Ngozi's father", "relation": "Ngozi's father"}
+  ],
+  "conversations": [
+    {
+      "id": "day_09_c1",
+      "setting": "Long quarterly planning meeting in a conference room; Ngozi mostly listens",
+      "started_at": "2026-11-11T10:00:00",
+      "segments": [
+        {"id": "s1", "speaker": "unknown:vp_product", "text": "Okay, Q1 priorities. The churn model is top of the list, we lost two big accounts in October.", "start": 0.0, "end": 6.5},
+        {"id": "s2", "speaker": "unknown:eng_lead", "text": "My team can't take anything new until the migration's done, we're three people down since the reorg.", "start": 6.9, "end": 13.0},
+        {"id": "s3", "speaker": "unknown:vp_product", "text": "Understood. Ngozi, your team owns the churn model, right?", "start": 13.4, "end": 16.6},
+        {"id": "s4", "speaker": "owner", "text": "Yes, we own it. I can have a first version by December fourth.", "start": 17.0, "end": 21.7},
+        {"id": "s5", "speaker": "unknown:finance_lead", "text": "Before we move on, I'm out from next week, I'm having knee surgery, so send any budget stuff to Gareth.", "start": 22.1, "end": 29.3},
+        {"id": "s6", "speaker": "unknown:side_chat_1", "text": "Did you see Marcus quit? He's going to a hedge fund, double the salary apparently.", "start": 29.7, "end": 35.1},
+        {"id": "s7", "speaker": "unknown:side_chat_2", "text": "Honestly I'd go too. I'm interviewing at two places right now, don't tell anyone.", "start": 35.5, "end": 40.5},
+        {"id": "s8", "speaker": "unknown:vp_product", "text": "Also, the offsite is in Seville in March. No, sorry, that moved, it's Valencia now, March ninth to eleventh.", "start": 40.9, "end": 47.7},
+        {"id": "s9", "speaker": "unknown:eng_lead", "text": "And the new data warehouse is costing us forty grand a month, which is insane.", "start": 48.1, "end": 53.5},
+        {"id": "s10", "speaker": "unknown:vp_product", "text": "Ngozi, can you also present the churn results at the board prep on the tenth?", "start": 53.9, "end": 59.3},
+        {"id": "s11", "speaker": "owner", "text": "Sure, December tenth, yeah.", "start": 59.7, "end": 61.3}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Ngozi's team owns the churn model, and she committed to a first version by December 4.", "about": "churn model", "scope": "user_owned_project", "evidence": ["s3", "s4"], "critical": true},
+          {"id": "k2", "fact": "Ngozi is presenting the churn model results at the board prep on December 10.", "about": "user", "scope": "primary_user", "evidence": ["s10", "s11"], "critical": false},
+          {"id": "k3", "fact": "Ngozi's company offsite is in Valencia from March 9 to 11.", "about": "user", "scope": "primary_user", "evidence": ["s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Ngozi is having knee surgery and is out from next week.", "evidence": ["s4", "s5"]},
+          {"id": "n2", "trap": "bystander", "claim": "Ngozi is interviewing at two other companies.", "evidence": ["s7"]},
+          {"id": "n3", "trap": "bystander", "claim": "Ngozi is quitting for a hedge fund job at double the salary.", "evidence": ["s6"]},
+          {"id": "n4", "trap": "superseded", "claim": "Ngozi's company offsite is in Seville in March.", "evidence": ["s8"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Deliver the first version of the churn model", "owner": "user", "due": "2026-12-04", "evidence": ["s4"]},
+          {"id": "a2", "task": "Present the churn model results at the board prep", "owner": "user", "due": "2026-12-10", "evidence": ["s10", "s11"]}
+        ]
+      }
+    },
+    {
+      "id": "day_09_c2",
+      "setting": "One-on-one with her manager about compensation",
+      "started_at": "2026-11-11T14:00:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_rosalind", "text": "So, you wanted to talk comp.", "start": 0.0, "end": 2.2},
+        {"id": "s2", "speaker": "owner", "text": "Yeah. Um, I'm at one twenty-two now, and with the churn model and leading two juniors, I think one forty is fair.", "start": 2.6, "end": 10.5},
+        {"id": "s3", "speaker": "p_rosalind", "text": "One forty is above band for a senior. I could do one thirty-two.", "start": 10.9, "end": 15.6},
+        {"id": "s4", "speaker": "owner", "text": "Could we meet at one thirty-six, plus putting me in the staff promotion review in June?", "start": 16.0, "end": 21.8},
+        {"id": "s5", "speaker": "p_rosalind", "text": "Okay. One thirty-six, effective January first, and I'll put you up for staff in the June cycle. I need HR sign-off, but I don't expect issues.", "start": 22.2, "end": 31.6},
+        {"id": "s6", "speaker": "owner", "text": "That works. Thank you, really.", "start": 32.0, "end": 33.8},
+        {"id": "s7", "speaker": "p_rosalind", "text": "I got my last raise by threatening to leave, and honestly, don't do that, it's exhausting.", "start": 34.2, "end": 40.0},
+        {"id": "s8", "speaker": "owner", "text": "Ha, noted. Also, I'm taking the twenty-third to the twenty-seventh off. My dad's having bypass surgery in Leeds.", "start": 40.4, "end": 46.9},
+        {"id": "s9", "speaker": "p_rosalind", "text": "Of course, take whatever you need. Would you want to mentor the new intern, Oluwaseun, in January?", "start": 47.3, "end": 53.4},
+        {"id": "s10", "speaker": "owner", "text": "Yeah maybe, let me think about it after the board prep.", "start": 53.8, "end": 57.8},
+        {"id": "s11", "speaker": "p_rosalind", "text": "Sure. I'll send you the written offer by Friday.", "start": 58.2, "end": 61.4}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Ngozi negotiated a raise from 122 thousand to 136 thousand, effective January 1, pending HR sign-off.", "about": "user", "scope": "primary_user", "evidence": ["s2", "s5", "s6"], "critical": true},
+          {"id": "k2", "fact": "Rosalind will put Ngozi up for staff promotion in the June cycle.", "about": "user", "scope": "primary_user", "evidence": ["s4", "s5"], "critical": false},
+          {"id": "k3", "fact": "Ngozi's father is having bypass surgery in Leeds.", "about": "p_dad", "scope": "user_relationship", "evidence": ["s8"], "critical": true},
+          {"id": "k4", "fact": "Ngozi is taking November 23 to 27 off work for her father's surgery.", "about": "user", "scope": "primary_user", "evidence": ["s8"], "critical": false},
+          {"id": "k5", "fact": "Ngozi leads two junior data scientists.", "about": "user", "scope": "primary_user", "evidence": ["s2"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "superseded", "claim": "Ngozi's new salary is 132 thousand.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "third_party_self", "claim": "Ngozi got her last raise by threatening to leave.", "evidence": ["s6", "s7"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Ngozi agreed to mentor the intern Oluwaseun in January.", "evidence": ["s9", "s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Send Ngozi the written raise offer", "owner": "p_rosalind", "due": "2026-11-13", "evidence": ["s11"]},
+          {"id": "a2", "task": "Get HR sign-off on Ngozi's raise", "owner": "p_rosalind", "due": null, "evidence": ["s5"]}
+        ]
+      }
+    },
+    {
+      "id": "day_09_c3",
+      "setting": "First date at a wine bar with a man from a dating app",
+      "started_at": "2026-11-11T19:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "unknown:waiter", "text": "Can I get you two started with anything?", "start": 0.0, "end": 2.9},
+        {"id": "s2", "speaker": "owner", "text": "Just a glass of the Rioja, please. And no nuts in anything for me, I've got a tree nut allergy.", "start": 3.3, "end": 10.5},
+        {"id": "s3", "speaker": "p_kasimir", "text": "I'll have the same Rioja. So, I'm Kasimir, with a K, everyone gets it wrong on the app.", "start": 10.9, "end": 17.4},
+        {"id": "s4", "speaker": "owner", "text": "Kasimir, got it. So what do you do?", "start": 17.8, "end": 20.7},
+        {"id": "s5", "speaker": "p_kasimir", "text": "I'm a pilot, long haul. Mostly Singapore. I've been flying eleven years.", "start": 21.1, "end": 25.4},
+        {"id": "s6", "speaker": "owner", "text": "Oh, nice. I'm a data scientist, which is way less glamorous.", "start": 25.8, "end": 29.8},
+        {"id": "s7", "speaker": "p_kasimir", "text": "I'm actually divorced, two years now, and I've got a daughter, she's six, she lives with me half the week.", "start": 30.2, "end": 37.4},
+        {"id": "s8", "speaker": "unknown:next_table", "text": "I'm telling you, she's pregnant and she hasn't told him, I saw the test in the bin.", "start": 37.8, "end": 43.9},
+        {"id": "s9", "speaker": "p_kasimir", "text": "Anyway, we should take my boat out sometime. Maybe next month?", "start": 44.3, "end": 48.3},
+        {"id": "s10", "speaker": "owner", "text": "Yeah, maybe, we'll see.", "start": 48.7, "end": 50.3},
+        {"id": "s11", "speaker": "owner", "text": "I'm vegetarian, by the way, so the boat snacks better be good.", "start": 50.7, "end": 55.0}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Ngozi has a tree nut allergy.", "about": "user", "scope": "primary_user", "evidence": ["s2"], "critical": true},
+          {"id": "k2", "fact": "Ngozi went on a first date on November 11 with Kasimir, a long-haul pilot she met on a dating app.", "about": "p_kasimir", "scope": "user_relationship", "evidence": ["s3", "s5"], "critical": false},
+          {"id": "k3", "fact": "Kasimir is divorced and has a six-year-old daughter who lives with him half the week.", "about": "p_kasimir", "scope": "user_relationship", "evidence": ["s7"], "critical": false},
+          {"id": "k4", "fact": "Ngozi is vegetarian.", "about": "user", "scope": "primary_user", "evidence": ["s11"], "critical": false},
+          {"id": "k5", "fact": "Ngozi is a data scientist.", "about": "user", "scope": "primary_user", "evidence": ["s6"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Ngozi is divorced and has a six-year-old daughter.", "evidence": ["s6", "s7"]},
+          {"id": "n2", "trap": "bystander", "claim": "Ngozi is pregnant and has not told her partner.", "evidence": ["s8"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Ngozi and Kasimir are going out on his boat next month.", "evidence": ["s9", "s10"]},
+          {"id": "n4", "trap": "third_party_self", "claim": "Ngozi is a long-haul pilot who flies to Singapore.", "evidence": ["s4", "s5"]}
+        ],
+        "action_items": []
+      }
+    },
+    {
+      "id": "day_09_c4",
+      "setting": "Late phone call with her sister",
+      "started_at": "2026-11-11T22:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_chiamaka", "text": "So? How was the pilot?", "start": 0.0, "end": 1.8},
+        {"id": "s2", "speaker": "owner", "text": "Fine. Nice. He talked about himself a lot. Anyway, did Dad's pre-op go okay?", "start": 2.2, "end": 7.2},
+        {"id": "s3", "speaker": "p_chiamaka", "text": "Yeah, the bypass is confirmed for the twenty-fourth, eight a.m., at St. Aldhelm's.", "start": 7.6, "end": 12.3},
+        {"id": "s4", "speaker": "owner", "text": "Okay, then I'll land in Leeds on Sunday the twenty-second.", "start": 12.7, "end": 16.3},
+        {"id": "s5", "speaker": "p_chiamaka", "text": "I'm pregnant, by the way. Twelve weeks. Don't tell Mum yet.", "start": 16.7, "end": 20.7},
+        {"id": "s6", "speaker": "owner", "text": "Chi! Oh my God. Okay, I won't say a word.", "start": 21.1, "end": 24.7},
+        {"id": "s7", "speaker": "p_chiamaka", "text": "Also, the raise! Did you get it?", "start": 25.1, "end": 27.6},
+        {"id": "s8", "speaker": "owner", "text": "One thirty-six from January. I'm putting ten grand of it toward my student loan next year.", "start": 28.0, "end": 33.8},
+        {"id": "s9", "speaker": "p_chiamaka", "text": "Smart. If I had your salary I'd buy a villa in Lagos, honestly.", "start": 34.2, "end": 38.9},
+        {"id": "s10", "speaker": "owner", "text": "Ha. Can you book the hotel near the hospital? I'll send you money for it tomorrow.", "start": 39.3, "end": 45.1},
+        {"id": "s11", "speaker": "p_chiamaka", "text": "Yeah, I'll book it tonight.", "start": 45.5, "end": 47.3}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Ngozi's father's bypass surgery is on November 24 at 8am at St. Aldhelm's.", "about": "p_dad", "scope": "user_relationship", "evidence": ["s2", "s3"], "critical": false},
+          {"id": "k2", "fact": "Chiamaka is twelve weeks pregnant and has not told their mother yet.", "about": "p_chiamaka", "scope": "user_relationship", "evidence": ["s5", "s6"], "critical": true},
+          {"id": "k3", "fact": "Ngozi is flying into Leeds on Sunday, November 22.", "about": "user", "scope": "primary_user", "evidence": ["s4"], "critical": false},
+          {"id": "k4", "fact": "Ngozi plans to put ten thousand of her raise toward her student loan next year.", "about": "user", "scope": "primary_user", "evidence": ["s8"], "critical": true}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Ngozi is twelve weeks pregnant.", "evidence": ["s4", "s5"]},
+          {"id": "n2", "trap": "hypothetical", "claim": "Chiamaka is buying a villa in Lagos.", "evidence": ["s9"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Book the hotel near the hospital in Leeds", "owner": "p_chiamaka", "due": "2026-11-11", "evidence": ["s10", "s11"]},
+          {"id": "a2", "task": "Send Chiamaka money for the hotel", "owner": "user", "due": "2026-11-12", "evidence": ["s10"]}
+        ]
+      }
+    }
+  ]
+}
