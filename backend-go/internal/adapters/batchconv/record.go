@@ -189,9 +189,9 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 
 func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stored map[string]map[string]any, obligation []string) recordReader {
 	reader := recordReader{document: func(relative string) (rules.AssignmentRow, error) {
-		parts := strings.Split(relative, "/")
-		if len(parts) != 2 || (parts[0] != "conversations" && parts[0] != "deleted_conversations") {
-			return nil, ErrPlan
+		parts, err := recordDocument(relative)
+		if err != nil {
+			return nil, err
 		}
 		ref, err := docstore.Doc("users", owner, parts...)
 		if err != nil {
@@ -223,6 +223,19 @@ func (s SessionWriter) newRecordReader(tx *docstore.Tx, path, owner string, stor
 		}
 	}
 	return reader
+}
+
+// recordDocument splits a witnessed owner-relative path. Only a size rollover
+// reads the assignment index, and record mode refuses a rollover.
+func recordDocument(relative string) ([]string, error) {
+	parts := strings.Split(relative, "/")
+	switch {
+	case len(parts) == 2 && parts[0] == "sync_assignment":
+		return nil, ErrRecordRollover
+	case len(parts) != 2 || (parts[0] != "conversations" && parts[0] != "deleted_conversations"):
+		return nil, ErrPlan
+	}
+	return parts, nil
 }
 
 // recordFields encodes the changed top-level fields of the planned row with

@@ -19196,6 +19196,14 @@
     "@shopOrderPlacedCheckEmail": {
         "description": "Shown after the in-app store closes once an order is paid"
     },
+    "prepaidCodeOnlyEntry": "Redeem a prepaid code",
+    "@prepaidCodeOnlyEntry": {
+        "description": "Entry and title for the storefront, which accepts fully prepaid codes only, not discount coupons."
+    },
+    "prepaidCodeOnlyDiscountError": "Only fully prepaid codes can be redeemed here.",
+    "@prepaidCodeOnlyDiscountError": {
+        "description": "Storefront rejection of a valid discount coupon; there is no discount-code handoff in this screen."
+    },
     "prepaidCodeEntry": "Have a code?",
     "@prepaidCodeEntry": {
         "description": "Link on the paywall and plans sheet that opens the sheet to redeem a prepaid Omi Pro code"
@@ -21305,5 +21313,21 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "phoneOnlyDownloadAll": "Download all",
+    "@phoneOnlyDownloadAll": {
+        "description": "Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet"
+    },
+    "captureCheckSttKey": "Check API key",
+    "@captureCheckSttKey": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept."
+    },
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "@captureSttAudioRefused": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues."
+    },
+    "capturePhoneWarm": "Phone warm, pausing",
+    "@capturePhoneWarm": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept."
     }
 }

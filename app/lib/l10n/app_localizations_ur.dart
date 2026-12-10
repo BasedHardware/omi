@@ -15632,6 +15632,12 @@ class AppLocalizationsUr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'آرڈر دے دیا گیا۔ تصدیق کے لیے اپنی ای میل دیکھیں۔';
 
   @override
+  String get prepaidCodeOnlyEntry => 'پری پیڈ کوڈ استعمال کریں';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'یہاں صرف مکمل طور پر پیشگی ادا شدہ کوڈ استعمال کیے جا سکتے ہیں۔';
+
+  @override
   String get prepaidCodeEntry => 'کوڈ ہے؟';
 
   @override
@@ -17187,4 +17193,16 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API کی چیک کریں';
+
+  @override
+  String get captureSttAudioRefused => 'کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی';
+
+  @override
+  String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
 }

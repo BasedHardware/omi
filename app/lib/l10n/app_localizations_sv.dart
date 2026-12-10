@@ -15629,6 +15629,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Beställningen är lagd. Bekräftelsen finns i din e-post.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Lös in en förbetald kod';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Endast helt förbetalda koder kan lösas in här.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kod?';
 
   @override
@@ -17185,4 +17191,16 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kontrollera API-nyckeln';
+
+  @override
+  String get captureSttAudioRefused => 'En del ljud har inte transkriberats';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen är varm, pausar';
 }

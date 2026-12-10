@@ -15650,6 +15650,12 @@ class AppLocalizationsUk extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Замовлення оформлено. Підтвердження надійде на вашу пошту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активувати передплачений код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тут можна активувати лише повністю передплачені коди.';
+
+  @override
   String get prepaidCodeEntry => 'Маєте код?';
 
   @override
@@ -17212,4 +17218,16 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Перевірте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Частину аудіо не транскрибовано';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрівається, пауза';
 }

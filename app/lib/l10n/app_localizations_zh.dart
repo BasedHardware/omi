@@ -15368,6 +15368,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '订单已提交。请查收确认邮件。';
 
   @override
+  String get prepaidCodeOnlyEntry => '兑换预付费代码';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的代码。';
+
+  @override
   String get prepaidCodeEntry => '有兑换码？';
 
   @override
@@ -16888,4 +16894,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => '请检查 API 密钥';
+
+  @override
+  String get captureSttAudioRefused => '部分音频未转写';
+
+  @override
+  String get capturePhoneWarm => '手机发热，已暂停';
 }

@@ -15632,6 +15632,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Periksa email Anda untuk konfirmasinya.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Tukarkan kode prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kode yang sudah dibayar penuh di muka yang dapat ditukarkan di sini.';
+
+  @override
   String get prepaidCodeEntry => 'Punya kode?';
 
   @override
@@ -17194,4 +17201,16 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Periksa kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebagian audio tidak ditranskripsi';
+
+  @override
+  String get capturePhoneWarm => 'Ponsel hangat, dijeda';
 }

@@ -31,6 +31,7 @@ const (
 const (
 	OpFinalizationResult Opcode = 201
 	OpAudioTimelineAck   Opcode = 202
+	OpAudioCustodyAck    Opcode = 203
 	OpRecordCloseResult  Opcode = 206
 )
 
@@ -109,7 +110,7 @@ func ParseFrame(data []byte) (Frame, error) {
 	case OpSpeakerSample:
 		s, err := parseSpeakerSample(body)
 		return Frame{Op: op, SpeakerSample: s}, err
-	case OpFinalizationResult, OpAudioTimelineAck, OpRecordCloseResult:
+	case OpFinalizationResult, OpAudioTimelineAck, OpAudioCustodyAck, OpRecordCloseResult:
 		// Outbound opcodes are never valid from listen.
 	}
 	return Frame{}, protocolError("unknown frame type")

@@ -15695,6 +15695,12 @@ class AppLocalizationsIt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Ordine effettuato. Controlla l\'email per la conferma.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Riscatta un codice prepagato';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Qui è possibile riscattare solo codici interamente prepagati.';
+
+  @override
   String get prepaidCodeEntry => 'Hai un codice?';
 
   @override
@@ -17266,4 +17272,16 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Verifica chiave API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte dell\'audio non trascritta';
+
+  @override
+  String get capturePhoneWarm => 'Telefono caldo, pausa';
 }

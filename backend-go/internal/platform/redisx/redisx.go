@@ -1,0 +1,255 @@
+// Package redisx is a small Redis client for the commands backend-go needs: plain RESP2
+// over TCP, a bounded connection pool, and failures typed so that nothing from the server's
+// message reaches a log.
+//
+// It speaks to the same Redis the Python backend uses (REDIS_DB_HOST/PORT/PASSWORD, user
+// "default", no TLS). It is not a general client: no pub/sub, no cluster, no RESP3.
+package redisx
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"net"
+	"strconv"
+	"sync/atomic"
+	"time"
+)
+
+// ErrorKind says what a caller can do about a failed call. The set is closed.
+type ErrorKind uint8
+
+// The error kinds.
+const (
+	// KindTransient means the call may succeed later: no reply arrived, or the stream broke.
+	// The server may have applied a write.
+	KindTransient ErrorKind = iota + 1
+	// KindRejected means the server answered with an error reply; repeating will fail the
+	// same way.
+	KindRejected
+)
+
+// CallError is a failed call. Code is the server's error code word ("WRONGTYPE") for
+// KindRejected, or a fixed name for KindTransient. It carries nothing else from the server.
+type CallError struct {
+	Kind  ErrorKind
+	Code  string
+	cause error
+}
+
+func (e *CallError) Error() string { return "redisx: " + e.Code }
+
+// Unwrap returns the transport cause (a context error, a net.Error), never server text.
+func (e *CallError) Unwrap() error { return e.cause }
+
+// Config says where Redis is and how the pool behaves.
+type Config struct {
+	// Addr is host:port.
+	Addr string
+	// Username and Password authenticate with AUTH when Password is set. Python's client uses
+	// the user "default".
+	Username string
+	Password string
+	// DialTimeout bounds connecting and authenticating. Default 2 s.
+	DialTimeout time.Duration
+	// CallTimeout bounds one call when the caller's context has no earlier deadline.
+	// Default 5 s.
+	CallTimeout time.Duration
+	// MaxActive bounds open connections; a caller over it waits for one or for its context.
+	// Default 32.
+	MaxActive int
+	// MaxIdle bounds connections kept open between calls. Default 8.
+	MaxIdle int
+}
+
+// Client is a pooled Redis connection. It is safe for concurrent use.
+type Client struct {
+	cfg    Config
+	dialer net.Dialer
+	slots  chan struct{}
+	idle   chan *conn
+	closed chan struct{}
+	// closeFailures counts surplus connections whose Close failed after a good call.
+	closeFailures atomic.Int64
+}
+
+type conn struct {
+	nc net.Conn
+	r  *bufio.Reader
+	w  *bufio.Writer
+}
+
+// New returns a client. It does not connect until the first call.
+func New(cfg Config) (*Client, error) {
+	if _, _, err := net.SplitHostPort(cfg.Addr); err != nil {
+		return nil, errors.New("redisx: address must be host:port")
+	}
+	if cfg.DialTimeout <= 0 {
+		cfg.DialTimeout = 2 * time.Second
+	}
+	if cfg.CallTimeout <= 0 {
+		cfg.CallTimeout = 5 * time.Second
+	}
+	if cfg.MaxActive <= 0 {
+		cfg.MaxActive = 32
+	}
+	if cfg.MaxIdle <= 0 || cfg.MaxIdle > cfg.MaxActive {
+		cfg.MaxIdle = min(8, cfg.MaxActive)
+	}
+	return &Client{
+		cfg: cfg, dialer: net.Dialer{Timeout: cfg.DialTimeout},
+		slots: make(chan struct{}, cfg.MaxActive), idle: make(chan *conn, cfg.MaxIdle),
+		closed: make(chan struct{}),
+	}, nil
+}
+
+// Close closes idle connections. Calls in flight finish and then close their connection.
+func (c *Client) Close() error {
+	select {
+	case <-c.closed:
+		return nil
+	default:
+	}
+	close(c.closed)
+	var errs []error
+	for {
+		select {
+		case cn := <-c.idle:
+			errs = append(errs, cn.nc.Close())
+		default:
+			return errors.Join(errs...)
+		}
+	}
+}
+
+// Do sends one command and reads its reply under the caller's deadline or CallTimeout,
+// whichever is first.
+func (c *Client) Do(ctx context.Context, args ...string) (Value, error) {
+	if len(args) == 0 {
+		return Value{}, &CallError{Kind: KindRejected, Code: "EMPTY"}
+	}
+	if err := ctx.Err(); err != nil {
+		return Value{}, &CallError{Kind: KindTransient, Code: "cancelled", cause: err}
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.cfg.CallTimeout)
+	defer cancel()
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		return Value{}, &CallError{Kind: KindTransient, Code: "pool_wait", cause: ctx.Err()}
+	case <-c.closed:
+		return Value{}, &CallError{Kind: KindTransient, Code: "closed"}
+	}
+	defer func() { <-c.slots }()
+	cn, err := c.get(ctx)
+	if err != nil {
+		return Value{}, err
+	}
+	v, err := roundTrip(ctx, cn, args)
+	if callErr, ok := errors.AsType[*CallError](err); err != nil && (!ok || callErr.Kind != KindRejected) {
+		// The stream may hold a partial reply: never reuse it.
+		return Value{}, errors.Join(transient("io", err), cn.nc.Close())
+	}
+	c.put(cn)
+	return v, err
+}
+
+// roundTrip writes one command and reads one reply. ctx always has a deadline here; the
+// socket's deadline is set from it so a stalled server cannot hold the call longer.
+func roundTrip(ctx context.Context, cn *conn, args []string) (Value, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := cn.nc.SetDeadline(deadline); err != nil {
+			return Value{}, err
+		}
+	}
+	if err := encode(cn.w, args); err != nil {
+		return Value{}, err
+	}
+	return decode(cn.r, 0)
+}
+
+func (c *Client) get(ctx context.Context) (*conn, error) {
+	select {
+	case cn := <-c.idle:
+		return cn, nil
+	default:
+	}
+	nc, err := c.dialer.DialContext(ctx, "tcp", c.cfg.Addr)
+	if err != nil {
+		return nil, transient("dial", err)
+	}
+	cn := &conn{nc: nc, r: bufio.NewReader(nc), w: bufio.NewWriter(nc)}
+	if c.cfg.Password == "" {
+		return cn, nil
+	}
+	auth := []string{"AUTH", c.cfg.Password}
+	if c.cfg.Username != "" {
+		auth = []string{"AUTH", c.cfg.Username, c.cfg.Password}
+	}
+	authCtx, cancel := context.WithTimeout(ctx, c.cfg.DialTimeout)
+	defer cancel()
+	if _, err := roundTrip(authCtx, cn, auth); err != nil {
+		closeErr := nc.Close()
+		if callErr, ok := errors.AsType[*CallError](err); ok && callErr.Kind == KindRejected {
+			return nil, errors.Join(&CallError{Kind: KindRejected, Code: "AUTH"}, closeErr)
+		}
+		return nil, errors.Join(transient("auth", err), closeErr)
+	}
+	return cn, nil
+}
+
+func (c *Client) put(cn *conn) {
+	select {
+	case <-c.closed:
+	case c.idle <- cn:
+		return
+	default:
+	}
+	if err := cn.nc.Close(); err != nil {
+		c.closeFailures.Add(1)
+	}
+}
+
+// CloseFailures counts pooled connections whose Close failed after a successful call.
+func (c *Client) CloseFailures() int64 { return c.closeFailures.Load() }
+
+func transient(code string, err error) error {
+	if callErr, ok := errors.AsType[*CallError](err); ok {
+		return callErr
+	}
+	return &CallError{Kind: KindTransient, Code: code, cause: err}
+}
+
+// Get reads a string key. ok is false when the key is absent.
+func (c *Client) Get(ctx context.Context, key string) (value string, ok bool, err error) {
+	v, err := c.Do(ctx, "GET", key)
+	if err != nil {
+		return "", false, err
+	}
+	if v.Nil {
+		return "", false, nil
+	}
+	if v.Items != nil {
+		return "", false, &CallError{Kind: KindRejected, Code: "UNEXPECTED"}
+	}
+	return v.Str, true, nil
+}
+
+// SMembers reads a set's members, in the server's order. An absent key is an empty set.
+func (c *Client) SMembers(ctx context.Context, key string) ([]string, error) {
+	v, err := c.Do(ctx, "SMEMBERS", key)
+	if err != nil {
+		return nil, err
+	}
+	members := make([]string, 0, len(v.Items))
+	for _, item := range v.Items {
+		if item.Nil || item.Items != nil {
+			return nil, &CallError{Kind: KindRejected, Code: "UNEXPECTED"}
+		}
+		members = append(members, item.Str)
+	}
+	return members, nil
+}
+
+// Itoa formats an integer argument.
+func Itoa(n int64) string { return strconv.FormatInt(n, 10) }

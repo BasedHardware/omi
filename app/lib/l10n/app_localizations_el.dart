@@ -15721,6 +15721,12 @@ class AppLocalizationsEl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Η παραγγελία καταχωρήθηκε. Δείτε το email σας για την επιβεβαίωση.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Εξαργύρωση προπληρωμένου κωδικού';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Εδώ μπορούν να εξαργυρωθούν μόνο πλήρως προπληρωμένοι κωδικοί.';
+
+  @override
   String get prepaidCodeEntry => 'Έχετε κωδικό;';
 
   @override
@@ -17301,4 +17307,16 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
+
+  @override
+  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
+
+  @override
+  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
 }

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import math
 from datetime import datetime, timedelta, timezone
 
+from config.llm_spend import v3_summary_first_open_gating_enabled
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
@@ -74,6 +75,17 @@ CAPTURE_SKEW = timedelta(seconds=10)
 # How long a manual-end cut waits for the batch transcript of its own or a preceding sealed recording.
 # Equal to the default lock delay: a Finish never settles later than the same speech would without one.
 FINISH_WAIT = timedelta(minutes=5)
+
+
+def needs_open_reconcile(row, *, promote_llm=False):
+    return row.get('v3_derived') and (
+        row.get('status') == 'in_progress'
+        or row.get('v3_unlocked')
+        or (
+            row.get('v3_process_failure_reason') == 'outline'
+            and (promote_llm or v3_summary_first_open_gating_enabled())
+        )
+    )
 
 
 def live_title_candidate(row):
