@@ -115,6 +115,24 @@ def fast_tier_command_paths(root: Path) -> list[str]:
     )
 
 
+def touched_package_roots(changed: list[str]) -> list[str]:
+    """Whole package roots the diff touches, for architecture-guardrails' per-package file counts.
+
+    check_package_architecture_maps.py counts every source file under backend/utils/<package>/ and
+    desktop/macos/agent/src/ on disk. A sparse tree holding only the changed files would under-count a
+    touched package and pass growth past its limit, so each touched root is materialized in full. An
+    untouched package keeps its committed count, which main already passed.
+    """
+    roots: set[str] = set()
+    for path in changed:
+        parts = path.split("/")
+        if len(parts) >= 4 and parts[:2] == ["backend", "utils"]:
+            roots.add("/".join(parts[:3]) + "/")
+        elif path.startswith("desktop/macos/agent/src/"):
+            roots.add("desktop/macos/agent/src/")
+    return sorted(roots)
+
+
 def widened_patterns(existing: list[str], literal_paths: list[str]) -> list[str]:
     additions = [*FAST_TIER_SUPPORT_PATTERNS, *(escape_pattern(path) for path in literal_paths)]
     return list(dict.fromkeys([*existing, *additions]))
@@ -150,7 +168,10 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
         return 0
     cone = git_config_bool(root, "core.sparseCheckoutCone")
     existing = current_patterns(root, cone)
-    patterns = widened_patterns(existing, [*fast_tier_command_paths(root), *changed_paths(root, base, head)])
+    changed = changed_paths(root, base, head)
+    patterns = widened_patterns(
+        existing, [*fast_tier_command_paths(root), *touched_package_roots(changed), *changed]
+    )
     git(root, "sparse-checkout", "set", "--no-cone", "--stdin", stdin="".join(f"{line}\n" for line in patterns))
     return len(patterns) - len(existing)
 

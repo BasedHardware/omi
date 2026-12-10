@@ -72,6 +72,19 @@ class PatternTests(unittest.TestCase):
         for support in FAST_TIER_SUPPORT_PATTERNS:
             self.assertIn(support, patterns)
 
+    def test_touched_package_roots_are_materialized_whole(self) -> None:
+        roots = ci_preflight_fast.touched_package_roots(
+            [
+                "backend/utils/screen_frames/new_source.py",
+                "backend/utils/screen_frames/sub/deep.py",
+                "backend/utils/top_level_module.py",
+                "desktop/macos/agent/src/tools/x.ts",
+                "app/lib/main.dart",
+            ]
+        )
+        self.assertEqual(roots, ["backend/utils/screen_frames/", "desktop/macos/agent/src/"])
+        self.assertIn("/backend/utils/screen_frames/", widened_patterns([], roots))
+
     def test_literal_support_patterns_exist_in_this_repository(self) -> None:
         tracked = subprocess.run(
             ["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=REPO_ROOT, env=clean_env(),
@@ -118,6 +131,8 @@ class SparseCheckoutTests(unittest.TestCase):
             "config/policy.json": "{}\n",
             "backend/tests/.import_time_side_effects_legacy": "\n",
             "backend/utils/big/blob.bin": "x" * 1024,
+            "backend/utils/pkg/sibling.py": "VALUE = 1\n",
+            "backend/utils/pkg/changed.py": "VALUE = 1\n",
             "app/lib/main.dart": "void main() {}\n",
         }
         for relative, content in files.items():
@@ -129,7 +144,8 @@ class SparseCheckoutTests(unittest.TestCase):
         git(origin, "commit", "-qm", "base")
         base = git(origin, "rev-parse", "HEAD").strip()
         (origin / "app/lib/main.dart").write_text("void main() { print(1); }\n", encoding="utf-8")
-        git(origin, "commit", "-qam", "change app")
+        (origin / "backend/utils/pkg/changed.py").write_text("VALUE = 2\n", encoding="utf-8")
+        git(origin, "commit", "-qam", "change app and a backend package")
         return origin, base
 
     def test_widens_a_cone_checkout_to_the_diff_and_support_paths_only(self) -> None:
@@ -153,6 +169,7 @@ class SparseCheckoutTests(unittest.TestCase):
             self.assertNotIn("whole-repo-scan (", result.stdout)
             self.assertTrue((clone / "app/lib/main.dart").is_file())
             self.assertTrue((clone / "config/policy.json").is_file())
+            self.assertTrue((clone / "backend/utils/pkg/sibling.py").is_file(), "a touched package is whole")
             self.assertFalse((clone / "backend/utils/big/blob.bin").exists(), "unrelated paths stay sparse")
 
     def test_a_missing_origin_base_is_fetched_once(self) -> None:
