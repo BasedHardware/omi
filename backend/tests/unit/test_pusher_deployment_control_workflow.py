@@ -568,11 +568,11 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
 def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
     jobs = yaml.safe_load(MANUAL)['jobs']
     verify = jobs['pusher-verify-only']
-    assert verify['if'] == "inputs.pusher_verify_helm_revision != ''"
-    assert all(
-        jobs[job]['if'].startswith("inputs.pusher_verify_helm_revision == '' &&")
-        for job in ('deploy', 'pusher-image-only')
-    )
+    dispatch = "github.event_name == 'workflow_dispatch' && "
+    assert verify['if'] == dispatch + "inputs.pusher_verify_helm_revision != ''"
+    assert jobs['deploy']['if'].startswith(dispatch + "inputs.pusher_verify_helm_revision == '' &&")
+    assert dispatch + "inputs.pusher_verify_helm_revision == '' &&" in jobs['pusher-image-only']['if']
+    assert "github.event.workflow_run.conclusion == 'success'" in jobs['pusher-image-only']['if']
     assert all(jobs['deploy']['permissions'][name] == access for name, access in verify['permissions'].items())
     assert verify['environment'] == 'prod'
     deploy_steps = {step.get('name'): step for step in jobs['deploy']['steps']}
