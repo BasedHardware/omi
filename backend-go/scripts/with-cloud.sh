@@ -51,5 +51,12 @@ if [[ $(id -u) -eq 0 && -z ${TEST_DATABASE_URL:-} && -x /usr/lib/postgresql/16/b
     export TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable"
 fi
 
+# A temp directory behind a symlink (macOS: /var is /private/var) fails tests that compare
+# a temp path with its resolved form. Hand every command the resolved directory.
+if [[ -d ${TMPDIR:-} ]]; then
+    TMPDIR=$(cd "$TMPDIR" && pwd -P)
+    export TMPDIR
+fi
+
 export TEST_FIRESTORE_REQUIRED=1 TEST_REDIS_REQUIRED=1
 exec "$@"
