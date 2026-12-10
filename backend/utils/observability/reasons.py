@@ -1238,6 +1238,23 @@ class BackgroundSttResumeOutcome(StrEnum):
     UNAVAILABLE = 'unavailable'
 
 
+class BatchRealtimeWebhookOutcome(StrEnum):
+    """``omi_batch_realtime_webhook_dispatch_total{outcome}``: batch-arrival realtime webhook/app dispatch (SCA-3363)."""
+
+    UNKNOWN = 'unknown'
+    DISPATCHED = 'dispatched'
+    SKIPPED_DISABLED = 'skipped_disabled'
+    SKIPPED_EMPTY = 'skipped_empty'
+    SKIPPED_LOCKED = 'skipped_locked'
+    SKIPPED_REDRIVE = 'skipped_redrive'
+    SKIPPED_LIVE_COVERED = 'skipped_live_covered'
+    SKIPPED_STALE = 'skipped_stale'
+    SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
+    SKIPPED_DEDUPE = 'skipped_dedupe'
+    DROPPED_FULL = 'dropped_full'
+    ERROR = 'error'
+
+
 def exception_class_name(value: object) -> str | None:
     """The value when it is shaped like an exception class name, else None (no message text ever passes)."""
     if isinstance(value, str) and _EXCEPTION_CLASS_NAME.fullmatch(value):

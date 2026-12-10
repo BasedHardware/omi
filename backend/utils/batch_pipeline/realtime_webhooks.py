@@ -36,6 +36,7 @@ from utils.app_integrations import trigger_realtime_integrations
 from utils.apps import get_available_apps
 from utils.executors import db_executor, run_blocking
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind
+from utils.observability.reasons import BatchRealtimeWebhookOutcome, ReasonFamily, reason_label
 from utils.webhooks import realtime_transcript_webhook
 
 logger = logging.getLogger(__name__)
@@ -65,12 +66,14 @@ def batch_realtime_webhook_max_age_seconds() -> float:
     return value if math.isfinite(value) and value >= 0 else DEFAULT_MAX_AGE_SECONDS
 
 
-def _record(outcome: str) -> str:
+def _record(outcome: BatchRealtimeWebhookOutcome) -> str:
     try:
-        OMI_BATCH_REALTIME_WEBHOOK_DISPATCH_TOTAL.labels(outcome=outcome).inc()
+        OMI_BATCH_REALTIME_WEBHOOK_DISPATCH_TOTAL.labels(
+            outcome=reason_label(ReasonFamily.BATCH_REALTIME_WEBHOOK, outcome, BatchRealtimeWebhookOutcome)
+        ).inc()
     except Exception:  # noqa: BLE001 - telemetry never interrupts projection
         pass
-    return outcome
+    return outcome.value
 
 
 def _has_realtime_app(uid: str) -> bool:
@@ -110,10 +113,10 @@ async def _deliver(
         except Exception as exc:  # noqa: BLE001 - an app lookup failure still lets the dev webhook go
             logger.warning('batch realtime app lookup failed type=%s', type(exc).__name__)
     if not has_dev_webhook and not has_realtime_app:
-        return _record('skipped_no_consumer')
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
     if not await run_blocking(db_executor, try_claim_batch_realtime_webhook_delivery, segment_id, part_index):
-        return _record('skipped_dedupe')
-    _record('dispatched')
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_DEDUPE)
+    _record(BatchRealtimeWebhookOutcome.DISPATCHED)
 
     async def run(sink: str, call: Awaitable[Any]) -> None:
         try:
@@ -217,19 +220,19 @@ def dispatch_batch_realtime_webhooks(
         conversation = assigned[0] if assigned and isinstance(assigned[0], Mapping) else None
         segments = assigned[2] if len(assigned) > 2 else None
         if not batch_realtime_webhook_dispatch_enabled():
-            return _record('skipped_disabled')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_DISABLED)
         if not uid or not segments:
-            return _record('skipped_empty')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
         if binding.is_locked or (conversation or {}).get('is_locked') is True:
-            return _record('skipped_locked')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_LOCKED)
         if (entry or {}).get('projection_redriven_at') or (receipt or {}).get('silent_redrive') is True:
-            return _record('skipped_redrive')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_REDRIVE)
         if binding.record_origin and not _server_batch_only(job, conversation):
-            return _record('skipped_live_covered')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_LIVE_COVERED)
         max_age = batch_realtime_webhook_max_age_seconds()
         capture_end = float(part.capture_at) + max(0.0, float(part.duration_seconds or 0.0))
         if max_age > 0 and float(now) - capture_end > max_age:
-            return _record('skipped_stale')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_STALE)
 
         has_dev_webhook = bool(user_webhook_status_db(uid, WebhookType.realtime_transcript)) and bool(
             webhook_url_from_setting(
@@ -238,11 +241,11 @@ def dispatch_batch_realtime_webhooks(
         )
         has_enabled_apps = bool(get_enabled_apps(uid))
         if not has_dev_webhook and not has_enabled_apps:
-            return _record('skipped_no_consumer')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
 
         client_segments = [transcript_segment_for_client(seg) for seg in segments if isinstance(seg, Mapping)]
         if not client_segments:
-            return _record('skipped_empty')
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
         conversation_id = (receipt or {}).get('conversation_id') or (conversation or {}).get('id')
         client_kind = resolve_client_kind(x_app_platform=binding.client_platform, user_agent=None)
 
@@ -260,8 +263,8 @@ def dispatch_batch_realtime_webhooks(
             )
 
         if not (submit_fn or _dispatcher.submit)(make):
-            return _record('dropped_full')
+            return _record(BatchRealtimeWebhookOutcome.DROPPED_FULL)
         return 'queued'
     except Exception as exc:  # noqa: BLE001 - projection correctness and progress always win
         logger.warning('batch realtime webhook dispatch skipped on error type=%s', type(exc).__name__)
-        return _record('error')
+        return _record(BatchRealtimeWebhookOutcome.ERROR)
