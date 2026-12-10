@@ -709,6 +709,7 @@ async def _reconcile_outlines(
     flex_owner_deadline,
     ownership: planner.Ownership | None = None,
     keep_stored=False,
+    preserve_open_cache=False,
     clock=None,
     end_watch=None,
 ):
@@ -817,7 +818,7 @@ async def _reconcile_outlines(
             keyed = {'lines_key': lines_key} if on_demand else {}
             cache.append({'fingerprint': fingerprint, 'entries': entries, **keyed, **preview_fields})
 
-    partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or keep_stored:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
     return outlines, cache
@@ -1422,6 +1423,7 @@ async def reconcile(
     *,
     on_open=False,
     promote_llm=False,
+    outline_retry=False,
     conversation_id=None,
     derive=False,
     since=None,
@@ -1512,6 +1514,8 @@ async def reconcile(
             return 'backoff'
     first_open_gating = v3_summary_first_open_gating_enabled()
     flex_enabled = background_outline_flex_enabled()
+    if outline_retry and not flex_enabled:
+        return 'stored'
     retry_failed_outlines = first_open_gating or flex_enabled
     flex_owner_deadline = (
         time.monotonic() + OUTLINE_BACKGROUND_BUDGET_SECONDS
@@ -1519,7 +1523,7 @@ async def reconcile(
         else None
     )
     promote_outline = on_open and promote_llm and flex_enabled and not derive
-    promote = {'promote_llm': True} if promote_outline else {}
+    promote = {'promote_llm': True} if promote_outline and not outline_retry else {}
     if not lean:
         token = await end_priority.first_claim(
             uid,
@@ -1672,7 +1676,7 @@ async def reconcile(
                     group['locked'] = True
         if on_open and conversation_id:
             target = existing.get(conversation_id)
-            if target is None:
+            if target is None or (outline_retry and not policy.outline_recovery_target(target)):
                 return 'stored'
             # An earlier open may have recovered the row before this pass acquired the lease.
             if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
@@ -1725,6 +1729,7 @@ async def reconcile(
             flex_owner_deadline=flex_owner_deadline,
             ownership=ownership,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
+            preserve_open_cache=promote_outline,
             end_watch=end_watch,
             **({'clock': clock} if lean else {}),
         )
