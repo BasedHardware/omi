@@ -16,6 +16,11 @@ Nothing wakes these rows when the live capture closes or the bridge lands. The p
 they resume, and the maintenance sweep re-wakes a row only once its `due_at` has passed. Custody,
 fences and the episode rule are unchanged.
 
+Activation: each ramp step is a reviewed PR that sets the value in
+`backend/deploy/runtime_env/prod.overlay.yaml` (backend-integration first, then backend-sync). A live
+env edit on a serving revision does not last: the next omi-deployer roll renders the candidate env
+from that manifest and drops anything else.
+
 Rollback: turning the switch off changes only future calculations. A row that is already scheduled
 keeps its persisted `due_at`, which is at most one hour out, the same as today's hourly poll, so no
 repair is needed. To check the effect, compare
