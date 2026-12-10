@@ -417,3 +417,26 @@ func TestAnAPIUnitShipsItsDesignNoteWithImplicitStateAndACrashTable(t *testing.T
 		t.Fatalf("unexpected problems:\n%s", strings.Join(found, "\n"))
 	}
 }
+
+func TestAPlatformPackageMayImportItsOwnRulesAndNoOthers(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	// The HTTP shell keeps its pure parts (policy validation, error mapping) in apix/rules.
+	files["internal/platform/apix/rules/rules.go"] = "package rules\n\nfunc Valid(name string) bool { return name != \"\" }\n"
+	files["internal/platform/apix/rules/rules_test.go"] = testFile("rules", "ShellRules")
+	files["internal/platform/apix/policy.go"] = "package apix\n\nimport \"" + module + "/internal/platform/apix/rules\"\n\nvar _ = rules.Valid\n"
+	if found := problems(t, files); len(found) != 0 {
+		t.Fatalf("a platform package importing its own rules was reported:\n%s", strings.Join(found, "\n"))
+	}
+	files["internal/platform/clock/borrow.go"] = "package clock\n\nimport (\n\t_ \"" + module + "/internal/billing/rules\"\n\t_ \"" + module +
+		"/internal/platform/apix/rules\"\n)\n"
+	files["internal/platform/apix/kit/kit.go"] = "package kit\n\nimport _ \"" + module + "/internal/platform/apix/rules\"\n"
+	files["internal/platform/apix/kit/kit_test.go"] = testFile("kit", "Kit")
+	found := problems(t, files)
+	expect(t, found, "internal/platform/clock/borrow.go", "internal/billing/rules", "platform packages are shared helpers")
+	expect(t, found, "internal/platform/clock/borrow.go", "internal/platform/apix/rules", "platform packages are shared helpers")
+	expect(t, found, "internal/platform/apix/kit/kit.go", "internal/platform/apix/rules", "platform packages are shared helpers")
+	if len(found) != 3 {
+		t.Fatalf("unexpected problems:\n%s", strings.Join(found, "\n"))
+	}
+}
