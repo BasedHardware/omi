@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import io
 import logging
-from typing import Optional, Callable
+from typing import Any, Optional, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ def _retry_owed(retry_on: Optional[Callable[[BaseException], bool]], error: Base
     return retry_on(error) or (error.__cause__ is not None and retry_on(error.__cause__))
 
 
-def _strict(retry_on) -> dict:
+def _strict(retry_on: Optional[Callable[[BaseException], bool]]) -> dict[str, Any]:
     """A strict caller's uploads never overwrite a differing chunk and surface verification-read failures."""
     return {'strict': True} if retry_on is not None else {}
 
@@ -166,7 +166,7 @@ def store_intake_audio(
     their own chunk timestamps against ``playback_clock_offset``.
     ``retry_on`` is threaded to the chosen store; the legacy caller omits it and stays best-effort.
     """
-    strict = {'retry_on': retry_on} if retry_on is not None else {}
+    strict: dict[str, Any] = {'retry_on': retry_on} if retry_on is not None else {}
     if private_cloud_sync_enabled and survivors:
         if len(survivors) == transcript_segment_count:
             (store_full or store_sync_audio_chunk)(

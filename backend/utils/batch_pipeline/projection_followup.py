@@ -1191,7 +1191,13 @@ class ProjectionFollowups:
                 error_type(error),
             )
             return True
-        await run_blocking(db_executor, projector._note_head_blocked, segment_id, error)
+        try:
+            await run_blocking(db_executor, projector.store.note_head_blocked, segment_id, now, error_type(error))
+        except Exception as note_error:  # The stamp only starts the bound; the retry stands without it.
+            logger.warning(
+                'event=batch_projection_followup action=head_block_note outcome=error exception_type=%s',
+                error_type(note_error),
+            )
         return False
 
     async def step(self, segment_id, phase_policy, phase, executor, function, *args, **kwargs):
@@ -1249,7 +1255,9 @@ class ProjectionFollowups:
                     except (ProjectionBlocked, BatchPrivacyBlocked):
                         raise
                     except Exception as error:
-                        if head is None or not await self.playback_retry_closed(item.segment_id, *head, error):
+                        if head is None or not await self.playback_retry_closed(
+                            item.segment_id, head[0], head[1], error
+                        ):
                             raise
                     if not binding.record_origin:
                         # A later assignment can bridge this target while audio is
