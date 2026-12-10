@@ -28,6 +28,7 @@ put a JDK on `PATH` or the Firestore tests skip.
 | Home rows: one user-day per owner and day, the sum grows by what exceeds the owner's peak | `utils/home_rows_metric.py` | `TestHomeRowsCountEachOwnersDailyPeakOnce` |
 | The product event is best effort and counted by outcome; with no sender it is `not_configured` | `routers/mobile_feedback.py` | `TestProductEventsCountEveryDeliveryOutcome` |
 | The unit built on these adapters serves a batch, its aggregates, feedback and the unsubscribe write end to end | — | `TestUnitServesFromTheRealStore` |
+| Built with no store and no reader, as `apid` builds it to print its routes, every operation reports the store unavailable and nothing panics | `cmd/apid/README.md` | `TestAStoreBuiltWithNothingOpenedReportsUnavailable` |
 
 ## Encoding
 
@@ -40,6 +41,9 @@ stored structs with `firestore` tags.
 ## Not here yet
 
 - A transaction on documents that belong to no tenant: `requests/docstore-global.md`.
+- A reader for those documents and the process metrics registry from apid's builder:
+  `requests/builder-dependencies.md`. `cmd/apid/mount_telemetry.go` passes no reader and
+  a registry of its own until then.
 - The PostHog sender for `ProductEvents`: `NewProductEvents(nil, …)` counts
   `not_configured`, which is what Python does without a key.
 - The maintenance notice rule: `NoNotices` until the flags unit exposes it

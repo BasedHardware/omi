@@ -23,7 +23,7 @@ const maxDocumentBytes = 900_000
 func (s *Store) Accept(ctx context.Context, call apix.Call, batch rules.Batch, now time.Time) (telemetry.BatchResult, error) {
 	owner := call.Tenant()
 	var plan rules.BatchPlan
-	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		state, err := readState(tx, owner, batch.Observations, now)
 		if err != nil {
 			return err
@@ -356,7 +356,7 @@ func (s *Store) Roster(ctx context.Context, _ apix.Call, actors []string) (rules
 	if len(actors) == 0 {
 		return roster, nil
 	}
-	enrolled, err := s.docs.ScanCollection(ctx, docstore.GroupScan{Collection: rosterCollection, Fields: []string{"channel"}, Limit: 1})
+	enrolled, err := s.collection(ctx, docstore.GroupScan{Collection: rosterCollection, Fields: []string{"channel"}, Limit: 1})
 	if err != nil {
 		return rules.Roster{}, fault(err)
 	}

@@ -62,11 +62,38 @@ type Store struct {
 
 // New returns the store. read serves the documents that belong to no tenant (aggregates,
 // the roster, the CSAT configuration, one announcement); c times the configuration cache.
+// docs and read may be nil, which is how apid builds the unit when it only prints its
+// routes: every operation that needs the missing one then reports the store unavailable.
 func New(docs *docstore.Store, read Lookup, c clock.Clock) (*Store, error) {
-	if docs == nil || read == nil || c == nil {
-		return nil, errors.New("telemetrystore: a store, a reader and a clock are required")
+	if c == nil {
+		return nil, errors.New("telemetrystore: a clock is required")
 	}
 	return &Store{docs: docs, read: read, clock: c}, nil
+}
+
+// errNotOpened is what an operation reports when the store was built without the
+// dependency it needs.
+var errNotOpened = fmt.Errorf("%w: the document store is not opened", telemetry.ErrUnavailable)
+
+func (s *Store) fenced(ctx context.Context, live docstore.Live, owner string, fn func(*docstore.Tx) error) error {
+	if s.docs == nil {
+		return errNotOpened
+	}
+	return s.docs.Fenced(ctx, live, owner, fn)
+}
+
+func (s *Store) fencedRead(ctx context.Context, live docstore.Live, owner string, fn func(*docstore.Tx) error) error {
+	if s.docs == nil {
+		return errNotOpened
+	}
+	return s.docs.FencedRead(ctx, live, owner, fn)
+}
+
+func (s *Store) collection(ctx context.Context, scan docstore.GroupScan) ([]docstore.ScanRow, error) {
+	if s.docs == nil {
+		return nil, errNotOpened
+	}
+	return s.docs.ScanCollection(ctx, scan)
 }
 
 // ErrNeedsGlobalWrites is returned by the six operations that write documents belonging to
@@ -140,6 +167,9 @@ func lastSegment(path string) string {
 
 // lookup reads documents in chunks of the reader's limit, in order.
 func (s *Store) lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.Snapshot, error) {
+	if s.read == nil {
+		return nil, errNotOpened
+	}
 	out := make([]docstore.Snapshot, 0, len(refs))
 	for start := 0; start < len(refs); start += 100 {
 		page, err := s.read.Lookup(ctx, refs[start:min(start+100, len(refs))])

@@ -52,18 +52,20 @@ type Limiter struct {
 	redis *redisx.Client
 }
 
-// NewLimiter returns the limiter.
-func NewLimiter(client *redisx.Client) (*Limiter, error) {
-	if client == nil {
-		return nil, errors.New("telemetrystore: the fleet limiter needs a Redis client")
-	}
-	return &Limiter{redis: client}, nil
+// NewLimiter returns the limiter. client may be nil, which is how apid builds the unit when
+// it only prints its routes: a reservation then reports the limiter unavailable, and the
+// route refuses.
+func NewLimiter(client *redisx.Client) *Limiter {
+	return &Limiter{redis: client}
 }
 
 // Reserve runs the reservation script for the call's tenant.
 func (l *Limiter) Reserve(ctx context.Context, call apix.Call) (telemetry.FleetAdmission, error) {
 	if err := call.Err(); err != nil {
 		return telemetry.FleetAdmission{}, err
+	}
+	if l.redis == nil {
+		return telemetry.FleetAdmission{}, fmt.Errorf("%w: the limiter has no Redis client", telemetry.ErrUnavailable)
 	}
 	reply, err := l.redis.Do(ctx, "EVAL", reserveScript, "1", fleetKeyPrefix+call.Tenant(), fleetWindow, fleetLimit)
 	if err != nil {

@@ -271,10 +271,7 @@ func TestProductEventsCountEveryDeliveryOutcome(t *testing.T) {
 func TestFleetLimiterAdmitsTwelveBeaconsAnHour(t *testing.T) {
 	t.Parallel()
 	client := redistest.Open(t, os.Getenv)
-	limiter, err := telemetrystore.NewLimiter(client)
-	if err != nil {
-		t.Fatalf("new limiter: %v", err)
-	}
+	limiter := telemetrystore.NewLimiter(client)
 	uid := redistest.Unique(t, "uid-test-")
 	for attempt := 1; attempt <= 12; attempt++ {
 		admission, err := limiter.Reserve(t.Context(), callFor(t, uid))
@@ -299,8 +296,9 @@ func TestFleetLimiterAdmitsTwelveBeaconsAnHour(t *testing.T) {
 	}
 }
 
-// TestFleetLimiterReportsRedisDownAsUnavailable is the fail-closed half: with no server the
-// reservation is an unavailable-store error, which the handler answers 503.
+// TestFleetLimiterReportsRedisDownAsUnavailable is the fail-closed half: with no server, or
+// built without a client, the reservation is an unavailable-store error, which the handler
+// answers 503. It never admits.
 func TestFleetLimiterReportsRedisDownAsUnavailable(t *testing.T) {
 	t.Parallel()
 	client, err := redisx.New(redisx.Config{Addr: "127.0.0.1:1", DialTimeout: 200 * time.Millisecond, CallTimeout: time.Second})
@@ -308,14 +306,11 @@ func TestFleetLimiterReportsRedisDownAsUnavailable(t *testing.T) {
 		t.Fatalf("client: %v", err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	limiter, err := telemetrystore.NewLimiter(client)
-	if err != nil {
-		t.Fatalf("new limiter: %v", err)
-	}
-	if _, err := limiter.Reserve(t.Context(), callFor(t, owner)); !errors.Is(err, telemetry.ErrUnavailable) {
-		t.Fatalf("got %v, want the unavailable error", err)
-	}
-	if _, err := telemetrystore.NewLimiter(nil); err == nil {
-		t.Error("a limiter was built without a client")
+	for name, limiter := range map[string]*telemetrystore.Limiter{
+		"server down": telemetrystore.NewLimiter(client), "no client": telemetrystore.NewLimiter(nil),
+	} {
+		if admission, err := limiter.Reserve(t.Context(), callFor(t, owner)); !errors.Is(err, telemetry.ErrUnavailable) || admission.Allowed {
+			t.Errorf("%s: got %+v, %v, want the unavailable error", name, admission, err)
+		}
 	}
 }

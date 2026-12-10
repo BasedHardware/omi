@@ -123,7 +123,7 @@ func (s *Store) Submit(ctx context.Context, call apix.Call, request rules.Feedba
 	eventID := rules.FeedbackEventID(owner, request.FeedbackID, telemetry.Digest)
 	var receipt telemetry.FeedbackReceipt
 	var refusal *rules.FeedbackRefusal
-	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		receipt, refusal = telemetry.FeedbackReceipt{}, nil
 		bound, err := binding(tx, owner, request)
 		if err != nil {
@@ -192,7 +192,7 @@ func (s *Store) Config(ctx context.Context, _ apix.Call) rules.CSATConfig {
 	if err != nil {
 		return rules.DefaultCSATConfig()
 	}
-	snapshots, err := s.read.Lookup(ctx, []docstore.Ref{ref})
+	snapshots, err := s.lookup(ctx, []docstore.Ref{ref})
 	if err != nil || len(snapshots) != 1 {
 		return rules.DefaultCSATConfig()
 	}
@@ -211,7 +211,7 @@ func (s *Store) Rate(ctx context.Context, call apix.Call, request rules.CSATRati
 	owner := call.Tenant()
 	rating := rules.BuildCSATRating(owner, request, s.Config(ctx, call))
 	created := false
-	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		existing, ref, err := get(tx, csatRatingCollection, rating.DocID())
 		if err != nil {
 			return err
@@ -237,7 +237,7 @@ func (s *Store) Rate(ctx context.Context, call apix.Call, request rules.CSATRati
 // route never says whether an account exists.
 func (s *Store) OptOut(ctx context.Context, call apix.Call, now time.Time) error {
 	owner := call.Tenant()
-	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		user, ref, err := get(tx, users, owner)
 		if err != nil || user == nil {
 			return err

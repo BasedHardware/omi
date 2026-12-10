@@ -34,7 +34,7 @@ func (s *Store) scan(ctx context.Context, filters ...docstore.Filter) ([]rules.A
 	var out []rules.Announcement
 	after := ""
 	for range scanPages {
-		rows, err := s.docs.ScanCollection(ctx, docstore.GroupScan{
+		rows, err := s.collection(ctx, docstore.GroupScan{
 			Collection: announcements, Filters: filters, Fields: announcementFields(), AfterPath: after, Limit: scanPage,
 		})
 		if err != nil {
@@ -73,7 +73,7 @@ func (s *Store) General(ctx context.Context, _ apix.Call) ([]rules.Announcement,
 func (s *Store) Pending(ctx context.Context, call apix.Call) ([]rules.Announcement, map[string]bool, error) {
 	owner := call.Tenant()
 	dismissed := map[string]bool{}
-	err := s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
+	err := s.fencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
 		clear(dismissed)
 		parent, err := docstore.Doc(users, owner)
 		if err != nil {
@@ -115,7 +115,7 @@ type storedDismissal struct {
 func (s *Store) Dismiss(ctx context.Context, call apix.Call, id string, ctaClicked, allowMissing bool, now time.Time) (bool, error) {
 	owner := call.Tenant()
 	found := false
-	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err := s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		found = allowMissing
 		if !allowMissing {
 			announcement, _, err := get(tx, announcements, id)
@@ -158,7 +158,7 @@ func (s *Store) Get(ctx context.Context, _ apix.Call, id string) (rules.Announce
 		// An id that cannot name a document names no announcement.
 		return rules.Announcement{}, false, nil
 	}
-	snapshots, err := s.read.Lookup(ctx, []docstore.Ref{ref})
+	snapshots, err := s.lookup(ctx, []docstore.Ref{ref})
 	if err != nil {
 		return rules.Announcement{}, false, fault(err)
 	}

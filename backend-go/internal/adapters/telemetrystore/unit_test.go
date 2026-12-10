@@ -26,10 +26,7 @@ type mounted struct {
 func mount(t *testing.T) mounted {
 	t.Helper()
 	b := open(t)
-	limiter, err := telemetrystore.NewLimiter(redistest.Open(t, os.Getenv))
-	if err != nil {
-		t.Fatalf("limiter: %v", err)
-	}
+	limiter := telemetrystore.NewLimiter(redistest.Open(t, os.Getenv))
 	metrics, _, _ := metricsFor(t)
 	events, err := telemetrystore.NewProductEvents(nil, metrics)
 	if err != nil {
@@ -176,5 +173,40 @@ func TestUnitLeavesADeletingOwnerToTheShell(t *testing.T) {
 		if _, _, err := m.handle(t, "POST", pattern, user, nil, body); !errors.Is(err, docstore.ErrOwnerDeleting) {
 			t.Errorf("%s: got %v, want the store's deletion refusal", pattern, err)
 		}
+	}
+}
+
+// TestAStoreBuiltWithNothingOpenedReportsUnavailable covers the unit as apid builds it to
+// print its routes, with no document store and no reader: nothing panics, every operation
+// reports the store unavailable, and the CSAT configuration is the default.
+func TestAStoreBuiltWithNothingOpenedReportsUnavailable(t *testing.T) {
+	t.Parallel()
+	store, err := telemetrystore.New(nil, nil, clock.Fixed{T: testNow()})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := telemetrystore.New(nil, nil, nil); err == nil {
+		t.Error("a store was built without a clock")
+	}
+	call := callFor(t, owner)
+	_, acceptErr := store.Accept(t.Context(), call, rules.Batch{}, testNow())
+	_, daysErr := store.Days(t.Context(), call, []string{"2026-12-10"})
+	_, rosterErr := store.Roster(t.Context(), call, []string{"uid-test-a"})
+	_, _, submitErr := store.Submit(t.Context(), call, summaryFeedback("fb-1", 1), rules.FeedbackClientHeaders{}, testNow())
+	_, _, rateErr := store.Rate(t.Context(), call, rules.CSATRatingRequest{Platform: "macos", Score: 4}, testNow())
+	_, listErr := store.General(t.Context(), call)
+	_, _, getErr := store.Get(t.Context(), call, "a-1")
+	_, _, pendingErr := store.Pending(t.Context(), call)
+	_, dismissErr := store.Dismiss(t.Context(), call, "a-1", false, false, testNow())
+	for name, err := range map[string]error{
+		"accept": acceptErr, "days": daysErr, "roster": rosterErr, "submit": submitErr, "rate": rateErr, "list": listErr,
+		"get": getErr, "pending": pendingErr, "dismiss": dismissErr, "opt-out": store.OptOut(t.Context(), call, testNow()),
+	} {
+		if !errors.Is(err, telemetry.ErrUnavailable) {
+			t.Errorf("%s: got %v, want the unavailable-store error", name, err)
+		}
+	}
+	if config := store.Config(t.Context(), call); config != rules.DefaultCSATConfig() {
+		t.Errorf("configuration without a reader: %+v", config)
 	}
 }
