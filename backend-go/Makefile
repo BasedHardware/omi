@@ -9,6 +9,7 @@ IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity
+.PHONY: cloud-doctor cloud-check
 build:
 	$(GO) build -o bin/jobd ./cmd/jobd
 
@@ -53,3 +54,13 @@ test-public: build
 test-transcript-parity:
 	cd ../backend && bash test.sh tests/unit/test_enrichment_route.py::test_wrong_key_transcript_keeps_ciphertext_and_retries
 	TEST_FIRESTORE_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./cmd/workerd
+
+# --- Go port swarm: the parity harness (docs/port-lane.md) -------------------------------
+# Is this machine worth driving? Read-only: tool versions, services, harness digest, scope.
+cloud-doctor:
+	@./scripts/cloud-doctor.sh
+
+# `make check` the way a credential-free sandbox must run it: the Firestore emulator and
+# Redis are required, so nothing skips silently, and root sessions use the system Postgres.
+cloud-check:
+	./scripts/with-cloud.sh $(MAKE) check
