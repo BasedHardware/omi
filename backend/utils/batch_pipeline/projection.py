@@ -84,6 +84,7 @@ from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
 from utils.batch_pipeline.projection_segments import projection_segments, projection_strict_spans
+from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -1062,6 +1063,16 @@ class Projector:
         self._note_head_blocked(segment_id, error)
         return False
 
+    def _observe_committed_part(self, item, entry, binding, index, part, assigned, receipt, job, session):
+        record_labels(assigned[2])
+        capture_latency.observe(item, binding.owner_id, self.clock(), job)
+        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
+        tail_priority_metrics.observe_text(item, self.clock, job, session)
+        # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
+        dispatch_batch_realtime_webhooks(
+            binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
+        )
+
     def assign_parts(self, item, entry, binding, *, finish=True, policy=None, hint=None, job=None):
         policy = policy or self.store.policy(item.segment_id)
         from database.conversations import get_closest_conversation_to_timestamps
@@ -1257,10 +1268,7 @@ class Projector:
                             survivors=assigned[2],
                         )
                         receipt = receipt_box[0]
-                        record_labels(assigned[2])
-                        capture_latency.observe(item, binding.owner_id, self.clock(), job)
-                        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
-                        tail_priority_metrics.observe_text(item, self.clock, job, session)
+                        self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the

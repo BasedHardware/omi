@@ -276,6 +276,10 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     project_env = {item['name']: item for item in container['env']}
     lever_manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     integration_levers = lever_manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']['explicit']
+    # SCA-6348: the late-erasure share is for reconciler hosts; the worker inherits its default 0.
+    integration_levers = {
+        lever: value for lever, value in integration_levers.items() if lever != 'bpp_late_erasure_execute'
+    }
     for candidate in deployments:
         for worker in candidate['spec']['template']['spec']['containers']:
             if worker['name'] != 'worker':
@@ -1132,8 +1136,12 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
     manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     worker = manifest['surfaces']['chart/prod/batch-pipeline-worker']
     integration = manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']
+    # SCA-6348: the late-erasure share is for reconciler hosts; the worker inherits its default 0.
+    integration_explicit = {
+        lever: value for lever, value in integration['explicit'].items() if lever != 'bpp_late_erasure_execute'
+    }
     assert worker['explicit'] == dict(
-        integration['explicit'],
+        integration_explicit,
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,
@@ -1147,6 +1155,7 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
         bpp_owner_memo_enforce=0,
+        bpp_late_erasure_execute=0,
     )
     assert 'inheritance' not in worker
 

@@ -6920,10 +6920,23 @@ in `omi_listen_local_preview_sessions_total{outcome}`.
 An admitted session sends `local_preview: true` with `mobile_standard_batch: true`
 on `ready` and every `mobile_batch_admission` renewal, without the cohort or
 integration checks of the Standard batch admission: realtime apps and webhooks
-degrade for these sessions by ruling (David, 2026-10-25). The client then
+get no live segments for these sessions (David, 2026-10-25); they receive each
+committed batch part on arrival instead (below). The client then
 journals every pendant frame, visible or not, through the mobile Standard batch
 route above (lossless WAL, `/v2/sync-local-files`, batch record), so the batch
 lane owns the transcript.
+
+**Batch-arrival realtime webhooks (SCA-3363).** After projection commits a unit
+part, `utils/batch_pipeline/realtime_webhooks.py` sends that assignment's
+survivors to the owner's `realtime_transcript` developer webhook and enabled
+realtime apps, the same sinks and payload as the live pusher path. Record-origin
+parts are sent only with the `server_batch_only` marker (no live stream covered
+them); locked rows, redrives and captures that ended more than
+two hours ago (fixed `MAX_AGE_SECONDS`) are not.
+Delivery is at most once per `(segment_id, part_index)` (Redis `SET NX`, TTL 1
+day) and best effort: a full in-flight cap (64) drops the part. Kill switch
+`BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on). Counted in
+`omi_batch_realtime_webhook_dispatch_total{outcome}`.
 
 Listen opens no cloud provider socket at session start. With
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` (default on), the first decoded audio that
