@@ -653,6 +653,66 @@ MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model c
 OUTLINE_REUSE = Counter(
     'omi_conversations_v3_outline_reuse_total', 'Stretches answered from the stored outline list', ['source']
 )
+# Outline model calls by why the pass asked (path) and why no stored outline answered (miss). It counts the same
+# calls as MODEL_CALLS{kind="outline"}, so the two sum to the same total. Labels come from the pass's in-memory
+# state only (service._outline_call_labels); bounded enums, never an account, conversation or content label.
+OUTLINE_CALL_PATHS = ('ready', 'on_open', 'retry')
+OUTLINE_CALL_MISSES = ('new', 'lines', 'background', 'preceding', 'failed', 'other')
+OUTLINE_CALLS = Counter(
+    'omi_conversations_v3_outline_calls_total',
+    'Outline model calls by path (ready, on_open, retry) and miss reason (new, lines, background, preceding, '
+    'failed, other)',
+    ['path', 'miss'],
+)
+# Initialize each reachable series so a later first occurrence has a zero baseline.
+OUTLINE_CALLS.labels('retry', 'failed')
+for _path in ('ready', 'on_open'):
+    for _miss in ('new', 'lines', 'background', 'preceding', 'other'):
+        OUTLINE_CALLS.labels(_path, _miss)
+
+
+def outline_miss(*, failed, lines_match, outlined_before, previous_derived, lines_decisive, earlier_derived):
+    """Why no stored outline answered a stretch the pass asks the model about. First match wins.
+
+    failed: the stretch's stored outline failed and was dropped so the pass retries it.
+    background: a stored outline has this stretch's lines key (same lines and preceding conversation), so only
+        the account background (profile, bound people, the day's earlier titles) changed; or, when the lines
+        key cannot decide, an earlier stretch of this same pass was just outlined, which changes the earlier
+        titles in this stretch's background.
+    new: no loaded conversation overlapping the stretch carries an outline (``outlined_before`` is False;
+        None means unknown and never answers new).
+    preceding: the stretch right before it was outlined in this pass, which changes the "Preceding
+        conversation" text in the key.
+    lines: every stored outline carries a lines key and none matches, so what was said changed.
+    other: outlined before, but stored outlines without a lines key cannot tell lines from background.
+    """
+    if failed:
+        return 'failed'
+    if lines_match:
+        return 'background'
+    if outlined_before is False:
+        return 'new'
+    if previous_derived:
+        return 'preceding'
+    if lines_decisive:
+        return 'lines'
+    if earlier_derived:
+        return 'background'
+    return 'other'
+
+
+def outline_path(miss, *, on_open, outline_ready):
+    """retry: a failed outline asked again. on_open: only the detail open asks (the stretch is not ready yet)."""
+    if miss == 'failed':
+        return 'retry'
+    return 'on_open' if on_open and not outline_ready else 'ready'
+
+
+def outline_called(labels):
+    path, miss = labels or ('ready', 'other')
+    safe_metric(lambda: OUTLINE_CALLS.labels(path, miss).inc())
+
+
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',

@@ -312,12 +312,14 @@ async def _derive_outline(
     flex_owner_deadline,
     end_watch=None,
     tz: tzinfo = timezone.utc,
+    call_labels=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
 
     def record_attempt():
         metrics.MODEL_CALLS.labels('outline').inc()
+        metrics.outline_called(call_labels)
         report['outline_calls'] = report.get('outline_calls', 0) + 1
 
     async def claim_background_attempt():
@@ -689,6 +691,54 @@ def _can_reuse_unpinned_outline(group, ownership: planner.Ownership) -> bool:
     )
 
 
+def _stretch_history(group, existing):
+    """What the loaded conversations say about a stretch's earlier outline, from rows already in memory.
+
+    ``failed`` when a conversation overlapping it recorded an outline failure, ``outlined`` when one carries an
+    overview, None when none does. A row overlaps when it names one of the stretch's recordings and its window
+    meets the stretch's."""
+    rids = {line['conversation_id'] for line in group['lines']}
+    start, end = group['lines'][0]['start'], group['end']
+    seen = None
+    for row in existing.values():
+        if row.get('deleted') or not rids.intersection(row.get('v3_recording_ids') or ()):
+            continue
+        began, finished = row.get('started_at'), row.get('finished_at')
+        if not isinstance(began, datetime) or not isinstance(finished, datetime) or began > end or finished < start:
+            continue
+        if row.get('v3_process_failure_reason') == 'outline':
+            return 'failed'
+        structured = row.get('structured')
+        if isinstance(structured, dict) and structured.get('overview'):
+            seen = 'outlined'
+    return seen
+
+
+def _outline_call_labels(group, evidence, *, fingerprint, lines_key, said, index, derived, on_open, existing):
+    """(path, miss) of an outline model call (metrics.OUTLINE_CALLS). In-memory pass state only: no reads.
+
+    ``said`` is the stretch's messages before the background block and its preceding conversation, the input of
+    ``context.lines_key`` when the pass did not compute it. Telemetry never fails the pass: anything unexpected
+    answers miss ``other``."""
+    failed_keys, stored_lines, lines_decisive, retry_failed_outlines = evidence
+    try:
+        lines_key = lines_key or context.lines_key(group, *said)
+        history = None if existing is None else _stretch_history(group, existing)
+        miss = metrics.outline_miss(
+            failed=fingerprint in failed_keys
+            or lines_key in failed_keys
+            or (retry_failed_outlines and history == 'failed'),
+            lines_match=lines_key in stored_lines,
+            outlined_before=None if existing is None else history is not None,
+            previous_derived=bool(index and derived[index - 1]),
+            lines_decisive=lines_decisive,
+            earlier_derived=any(derived[: max(index - 1, 0)]),
+        )
+    except Exception:
+        miss = 'other'
+    return metrics.outline_path(miss, on_open=on_open, outline_ready=group['outline_ready']), miss
+
+
 async def _reconcile_outlines(
     uid,
     key,
@@ -709,10 +759,22 @@ async def _reconcile_outlines(
     keep_stored=False,
     clock=None,
     end_watch=None,
+    existing=None,
 ):
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
+    dropped = []
     if retry_failed_outlines:
+        dropped = [row for row in cached if any(entry.get('_outline_failed') for entry in row['entries'])]
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
+    # Why a model call missed (metrics.OUTLINE_CALLS): the keys of dropped failures, and the stored lines keys.
+    stored_lines = {row['lines_key'] for row in cached if row.get('lines_key')}
+    evidence = (
+        {row['fingerprint'] for row in dropped} | {row['lines_key'] for row in dropped if row.get('lines_key')},
+        stored_lines,
+        bool(cached) and all(row.get('lines_key') for row in cached),
+        retry_failed_outlines,
+    )
+    derived = []  # per stretch of this pass: whether it went to the model rather than a stored outline
     saved = {row['fingerprint']: row for row in cached}
     preview_prefix = f'{silence_seconds}:'
     scoped_preview_keys = {f"{preview_prefix}{group['key']}" for group in groups} if custom_timing else set()
@@ -739,6 +801,7 @@ async def _reconcile_outlines(
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        base_messages = messages
         lines_key = context.lines_key(group, messages, preceding) if on_demand else None
         hit = by_lines.get(lines_key) if on_demand else None
         fingerprint = hit['fingerprint'] if hit else None
@@ -776,6 +839,17 @@ async def _reconcile_outlines(
             # the projection without paying for the outlines it already has.
             pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
             short = planner.word_count(group['lines']) < MIN_TASK_WORDS
+            call_labels = _outline_call_labels(
+                group,
+                evidence,
+                fingerprint=fingerprint,
+                lines_key=lines_key,
+                said=(base_messages, preceding),
+                index=len(outlines),
+                derived=derived,
+                on_open=on_open,
+                existing=existing,
+            )
             with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
                 entries, preview_fields = await _derive_outline(
                     uid,
@@ -791,6 +865,7 @@ async def _reconcile_outlines(
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
                     tz=tz,
+                    call_labels=call_labels,
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
@@ -805,6 +880,7 @@ async def _reconcile_outlines(
                     'emoji': '💬',
                 }
             ]
+        derived.append(not hit and preview is None and bool(group['outline_ready'] or on_open))
         outlines.append(entries)
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (group['outline_ready'] or on_open or preview is not None) and (
@@ -1715,6 +1791,7 @@ async def reconcile(
             ownership=ownership,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             end_watch=end_watch,
+            existing=existing,
             **({'clock': clock} if lean else {}),
         )
         pass_timing.mark('outline')
