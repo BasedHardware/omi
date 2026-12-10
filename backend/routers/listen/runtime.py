@@ -60,7 +60,11 @@ from utils.fair_use import (
     trigger_classifier_if_needed,
 )
 from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
-from utils.listen_session_bootstrap import finalize_listen_connect_context, load_listen_connect_base
+from utils.listen_session_bootstrap import (
+    finalize_listen_connect_context,
+    load_first_run_live_words,
+    load_listen_connect_base,
+)
 from utils.listen_reconnect_budget import listen_reconnect_budget
 from utils.metrics import BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
 from utils.notifications import send_credit_limit_notification, send_silent_user_notification
@@ -233,6 +237,7 @@ class ListenSessionRuntime:
         self.onboarding_handler: Optional[OnboardingHandler] = None
         self.onboarding_admitted = False
         self.onboarding_session_id: Optional[str] = None
+        self.first_run_live_words = False  # config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS
         self.onboarding_omi_speaker_id = OnboardingHandler.OMI_SPEAKER_ID
         self.receiver: Any = None
         self.speakers: Any = None
@@ -608,6 +613,9 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+        self.first_run_live_words = await load_first_run_live_words(
+            request, getattr(self, 'client_device_context', None)
+        )
         policy = await initialize_session_policy(self)
         current_listen_policy.set(policy)
         current_recovery_enabled.set(policy.failover_recovery_enabled)
