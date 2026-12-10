@@ -252,7 +252,9 @@ func forbiddenInternal(from role, dir, target string) string {
 	case roleRules:
 		return "a rules package imports nothing from the module, so it can be read and tested alone"
 	case rolePlatform:
-		if to != rolePlatform {
+		// A platform package may keep its own decisions in a rules subpackage, as the queue
+		// does: the rules role already holds that package to pure standard library.
+		if to != rolePlatform && (to != roleRules || !own) {
 			return "platform packages are shared helpers; they know nothing of the queue or any family"
 		}
 	case roleQueue:

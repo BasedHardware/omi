@@ -182,6 +182,13 @@ checker has never seen. No existing rule is relaxed.
    and `docs/ports/<unit>/DESIGN.md` containing Markdown headings `Implicit state` and
    `Crash and race table` (case-insensitive). `<unit>` matches `<dir>` ignoring hyphens.
 
+6. **A platform package may import its own `rules` subpackage** (`roles.go`). This is the one
+   widening of an existing rule, made when `gp-01-apix`'s stubs were merged: its brief puts the
+   shell's pure parts in `internal/platform/apix/rules`, and the platform rule refused every
+   `rules` import. The queue already has the same allowance; the `rules` role still holds that
+   package to pure standard library, and another platform package's rules stay refused.
+   Rollback: revert the commit and have `apix` inline its rules.
+
 `checkReaderUse` is **not** widened: `ReadGlobal` and `ScanGlobal` are methods of
 `docstore.Store`, not of the unfenced `Reader`, so no new package needs the reader.
 
