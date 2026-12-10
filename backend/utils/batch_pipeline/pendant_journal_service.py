@@ -8,6 +8,7 @@ the current paid period and private-recording consent on the live user row.
 import time
 
 from config.batch_pipeline_pendant_journal import batch_bucket_name, elected, stage_name
+from config.go_batch import session_cohort_contains
 from database.pendant_journal_intake import owners
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
@@ -59,6 +60,9 @@ def repository(uid, client=None, *, on_work=None):
 def capability(uid, source=None, *, client=None):
     if source is not None and not elected(uid):
         raise IntakeDenied('new enrollment disabled')
+    if source is not None and session_cohort_contains(uid):
+        # Go Batch owners cannot complete a journal claim's fenced batch receipt.
+        raise IntakeDenied('go batch owner')
     if source is not None:
         from database.pendant_journal_erasure import qualify_bucket
         from utils.other.storage import get_private_cloud_sync_bucket
@@ -87,7 +91,7 @@ def capability(uid, source=None, *, client=None):
             raise IntakeDenied('previous generation requires purge')
         result = {'owner': uid, 'version': 1, 'generation': generation, 'cloud_audio': True, 'release': False}
         if source is None:
-            return {**result, 'replay': owner.get('state') == 'open', 'enabled': elected(uid)}
+            return {**result, 'replay': owner.get('state') == 'open', 'enabled': elected(uid) and not session_cohort_contains(uid)}
         key = Key(owner_key, source, generation, 0)
         epoch = root.collection('epochs').document(identity(key.payload[:-1]))
         row = epoch.get(transaction=tx).to_dict()

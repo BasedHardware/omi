@@ -898,7 +898,9 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response()
-        if pin.admits_go and (byok_enabled or not session_log_configured()):
+        if pin.admits_go and (byok_enabled or not session_log_configured() or admission_store is not None):
+            # A journal claim completes only on its own fenced batch receipt, which Go
+            # cannot issue: keep the original in journal custody and retry later.
             return sync_unavailable_response()
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
@@ -967,6 +969,7 @@ async def accept_upload(
                 release,
                 _coalescing_group,
                 target.get('record_lane_owner'),
+                admission_store is not None,
             ),
         )
         if pin.admits_go and not previous:

@@ -769,3 +769,35 @@ def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_le
     assert route.stt_route == 'provider'
     assert route.provider_reason == 'unsupported_language'
     assert overflow is None
+
+
+@pytest.mark.asyncio
+async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
+    from database.batch_engine_pin import EnginePin
+    from utils.batch_pipeline import go_session_intake, intake
+
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'admit_session_upload', lambda *a, **kw: pytest.fail('journal submitted to Go'))
+    monkeypatch.setattr(
+        go_session_intake, 'enroll_external_owner', lambda *a, **kw: pytest.fail('journal enrolled owner in Go')
+    )
+    response = await intake.accept_upload(
+        uid='synthetic-owner',
+        job_id='journal',
+        content_id='journal-work',
+        paths=['retained.bin'],
+        lane='backfill',
+        recording_age_seconds=60,
+        source='omi',
+        should_lock=False,
+        conversation_id=None,
+        client_device_id=None,
+        client_platform=None,
+        admission_store=store,
+        routing_pin=EnginePin('go', 7),
+    )
+    # Retryable: the journal keeps the original until a Python batch receipt exists.
+    assert response is not None and response.status_code == 503
+    assert not any(table == 'jobs' for table, _ in store.rows)
