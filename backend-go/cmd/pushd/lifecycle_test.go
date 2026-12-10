@@ -134,8 +134,9 @@ func TestRunServesUntilSignalThenDrains(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	m := newMetrics()
 	go func() {
-		done <- run(ctx, cfg, newRecorder(pushd.Settings{}).sinks(), newMetrics(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		done <- run(ctx, cfg, newRecorder(pushd.Settings{}).sinks(), m, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 	url := "ws://" + cfg.addr + "/v1/trigger/listen?uid=u"
 	var ws *websocket.Conn
@@ -147,6 +148,9 @@ func TestRunServesUntilSignalThenDrains(t *testing.T) {
 		ws = c
 		return err == nil
 	})
+	// The upgrade returns before admission; a signal in between is a draining refusal (1001),
+	// not the restart close this test is about.
+	eventually(t, "admitted session", func() bool { return value(m.active) == 1 })
 	cancel()
 	if _, code := readUntilClose(t, ws); code != pushd.CloseServiceRestart {
 		t.Fatalf("close = %d, want 1012", code)
