@@ -974,10 +974,10 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         self.assertNotIn("xcodebuild -version | head -1", runner)
         self.assertIn("sed -n '1p'", runner)
 
-    # --- partial-clone checkout recovery -----------------------------------
+    # --- checkout recovery -------------------------------------------------
 
     def _checkout_recovery_gaps(self, job: str) -> list[str]:
-        """Reasons the blob:none checkout recovery can fail open."""
+        """Reasons the transient-checkout recovery can fail open."""
         gaps: list[str] = []
         checkout = job.split("\n      - name: Checkout code", 1)[-1].split("\n      - name: ", 1)[0]
         if "id: checkout" not in checkout:
@@ -1007,22 +1007,72 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         checkout's ``continue-on-error`` is only safe as one half of that pair:
         a recovery that is ungated, cannot fetch the SHA, or reads a failed
         ``git diff`` as a clean tree would let a partial tree reach the checks.
+
+        Both macOS lanes must carry the pair. Run 47612773600 kept this
+        workflow's required check red because only the verify lane had it: the
+        release-compile checkout died on a transient fetch error and nothing
+        retried it.
         """
-        self.assertEqual(self._checkout_recovery_gaps(self.jobs["desktop-swift-verify"]), [])
+        for job_id in MACOS_JOBS:
+            with self.subTest(job=job_id):
+                self.assertEqual(self._checkout_recovery_gaps(self.jobs[job_id]), [])
 
     def test_adversarial_partial_checkout_recovery_removal_detected(self):
-        """Dropping any half of the recovery pair must be caught."""
-        job = self.jobs["desktop-swift-verify"]
-        self.assertEqual(self._checkout_recovery_gaps(job), [])
-        for tamper, expected in (
-            ("continue-on-error: true", "continue-on-error: false"),
-            ("if: steps.checkout.outcome == 'failure'", "if: false"),
-            ('"$TARGET_SHA"', '"HEAD"'),
-            ("git diff --quiet HEAD --", "true"),
-            ("git checkout --progress --force", "git checkout --force"),
+        """Dropping any half of the recovery pair must be caught in either lane."""
+        for job_id in MACOS_JOBS:
+            job = self.jobs[job_id]
+            self.assertEqual(self._checkout_recovery_gaps(job), [], job_id)
+            for tamper, expected in (
+                ("continue-on-error: true", "continue-on-error: false"),
+                ("if: steps.checkout.outcome == 'failure'", "if: false"),
+                ('"$TARGET_SHA"', '"HEAD"'),
+                ("git diff --quiet HEAD --", "true"),
+                ("git checkout --progress --force", "git checkout --force"),
+            ):
+                with self.subTest(job=job_id, tamper=tamper):
+                    self.assertTrue(self._checkout_recovery_gaps(job.replace(tamper, expected)), tamper)
+
+    def test_gate_failure_names_the_lane_it_gated_on(self):
+        """A red required check must say which macOS lane failed.
+
+        Runs 46986079365 and 48284653489 filed as "Require static contracts and
+        Swift tests" failures with no test named: the gate printed nothing but
+        its own exit status, so the cause (a checkout stall, then a launcher
+        test) only existed in the other job's attempt log. Each verdict branch
+        must route through a helper that names the lane and its observed state,
+        and the gate must still fail closed on a non-matching verdict.
+        """
+        gate = self.jobs["desktop-swift"]
+        self.assertIn("gate_fail() {", gate)
+        for lane, verdict in (
+            ("Desktop Swift Static & Test Contracts", "VERIFY_RESULT"),
+            ("Desktop Swift Release Compile", "RELEASE_RESULT"),
         ):
-            with self.subTest(tamper=tamper):
-                self.assertTrue(self._checkout_recovery_gaps(job.replace(tamper, expected)), tamper)
+            with self.subTest(lane=lane):
+                self.assertIn(f'gate_fail "{lane}" "${verdict}"', gate)
+        script = gate.split("        run: |\n", 1)[1]
+        script = "\n".join(line[10:] for line in script.splitlines())
+        base = {
+            "FULL_CI": "true",
+            "CHANGES_RESULT": "success",
+            "SHOULD_RUN": "true",
+            "STATIC_REQUIRED": "true",
+            "TESTS_REQUIRED": "true",
+            "COMPILE_REQUIRED": "false",
+            "RELEASE_REQUIRED": "false",
+            "VERIFY_RESULT": "failure",
+            "RELEASE_RESULT": "skipped",
+        }
+        failed = subprocess.run(["bash", "-e", "-c", script], env=os.environ | base, capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Desktop Swift Static & Test Contracts ended 'failure'", failed.stderr)
+        passed = subprocess.run(
+            ["bash", "-e", "-c", script],
+            env=os.environ | base | {"VERIFY_RESULT": "success"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(passed.returncode, 0, passed.stderr)
 
     # --- adversarial: removing any guard must fail -------------------------
 

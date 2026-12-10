@@ -2017,13 +2017,13 @@ def update_daily_summary_settings(data: DailySummarySettingsUpdate, uid: str = D
     Note: Hour is stored as local time. The system determines when to send
     based on the user's timezone and will send the summary at the correct local time
     """
+    if data.hour is not None and not (0 <= data.hour <= 23):
+        raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
+
     if data.enabled is not None:
         notification_db.set_daily_summary_enabled(uid, data.enabled)
 
     if data.hour is not None:
-        if not (0 <= data.hour <= 23):
-            raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
-
         try:
             notification_db.set_daily_summary_hour_local(uid, data.hour)
         except ValueError as e:

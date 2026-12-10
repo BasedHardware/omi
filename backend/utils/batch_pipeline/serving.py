@@ -34,6 +34,7 @@ from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from database.batch_custody_lane import observe_stock_pass
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
 from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
@@ -870,7 +871,10 @@ def start_serving_from_env():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                await service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                # Publishes the custody rows this pass already read, by lane; reads nothing itself.
+                await observe_stock_pass(
+                    service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                )
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_serving outcome=retry exception_type=%s', type(error).__name__
