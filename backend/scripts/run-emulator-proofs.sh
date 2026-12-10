@@ -193,6 +193,9 @@ run_proof "allowance parking (migration, month rollover and closed-month idle dr
 run_proof "allowance-held recording release and transcript delivery" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_pipeline_live_firestore.py::test_allowance_held_recording_releases_and_publishes_one_transcript
+run_proof "sealed capture-end handoff (replay, concurrent edits and privacy)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_batch_pipeline_live_firestore.py::test_capture_end_hands_sealed_native_audio_to_batch_once
 
 # Daily parity: real claims/settlement on old Firestore and new Postgres.
 # CI requires sim + emulator; local/staging qualification must require all.

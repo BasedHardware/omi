@@ -15662,6 +15662,12 @@ class AppLocalizationsNl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestelling geplaatst. Je bevestiging staat in je e-mail.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Een vooruitbetaalde code inwisselen';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Hier kunnen alleen volledig vooruitbetaalde codes worden ingewisseld.';
+
+  @override
   String get prepaidCodeEntry => 'Heb je een code?';
 
   @override
@@ -17225,4 +17231,13 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
+
+  @override
+  String get captureCheckSttKey => 'API-sleutel controleren';
+
+  @override
+  String get captureSttAudioRefused => 'Deel van de audio niet getranscribeerd';
+
+  @override
+  String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
 }

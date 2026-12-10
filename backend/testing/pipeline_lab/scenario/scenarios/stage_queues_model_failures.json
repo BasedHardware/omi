@@ -115,7 +115,7 @@
     }
   ],
   "budget": {
-    "reads": 227,
+    "reads": 231,
     "writes": 60,
     "deletes": 1,
     "noop_writes": 4,
@@ -123,6 +123,6 @@
       "stt": 0,
       "llm": 7
     },
-    "note": "On 2026-12-08 base 36f50d1db159 and both owner/memory switch settings measured the same 226 reads, 59 writes, 1 delete, 4 no-op, 0 STT and 7 LLM. Cap reads at the measured base plus one: since 2026-12-09 the outline pass reads the owner's language preference (one projected users read, process-cached ten minutes) to pin titles to the output language. noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event). The LLM cap is exact on purpose: one more call would be a summary written twice."
+    "note": "On 2026-12-08 base 36f50d1db159 and both owner/memory switch settings measured the same 226 reads, 59 writes, 1 delete, 4 no-op, 0 STT and 7 LLM. Cap reads at the measured base plus one: since 2026-12-09 the outline pass reads the owner's language preference (one projected users read, process-cached ten minutes) to pin titles to the output language. noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event). The LLM cap is exact on purpose: one more call would be a summary written twice. On 2026-12-10 at base 58def153c040 both owner/memory switch settings measured 230 reads because owner-coalesced memory drains added three reads from pending_memory queries on users/conversations."
   }
 }

@@ -32,6 +32,7 @@ def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
         'soniox-alert',
         'sca-2116-page-alarms',
         'capture-retry-cap-shadow',
+        'batch-idle-backlog',
     ]
     assert inputs['alert_scope']['default'] == 'all'
     assert inputs['alert_operation']['options'] == ['apply', 'restore']
@@ -174,7 +175,34 @@ def test_page_alarms_use_the_protected_job_and_upload_before_any_write():
     assert 'backend/scripts/provision_page_alarms.py' not in workflow['on']['push']['paths']
 
 
-def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
+@pytest.mark.parametrize(
+    'scope,script,checkout_name,capture_name,preserve_name,apply_name,download_name,restore_name',
+    [
+        (
+            'capture-retry-cap-shadow',
+            'provision_retry_cap_alert.py',
+            'Check out the pinned retry-cap alert definitions',
+            'Capture the retry-cap alert preimage',
+            'Preserve the retry-cap preimage before any rule write',
+            'Apply only the retry-cap shadow alert',
+            'Download the selected retry-cap apply backup',
+            'Restore only the retry-cap shadow alert',
+        ),
+        (
+            'batch-idle-backlog',
+            'provision_batch_idle_backlog.py',
+            'Check out the pinned idle-backlog alert definitions',
+            'Capture the idle-backlog alert preimages',
+            'Preserve the idle-backlog preimages before any rule write',
+            'Apply only the two idle-backlog alerts',
+            'Download the selected idle-backlog apply backup',
+            'Restore only the two idle-backlog alerts',
+        ),
+    ],
+)
+def test_pinned_apply_and_restore_are_isolated_and_backup_bound(
+    scope, script, checkout_name, capture_name, preserve_name, apply_name, download_name, restore_name
+):
     workflow = load_workflow()
     job = workflow['jobs']['provision']
     assert job['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
@@ -182,16 +210,16 @@ def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
     assert job['environment'] == 'prod'
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
     steps = job['steps']
-    checkout = step_by_name(steps, 'Check out the pinned retry-cap alert definitions')
-    capture = step_by_name(steps, 'Capture the retry-cap alert preimage')
-    preserve = step_by_name(steps, 'Preserve the retry-cap preimage before any rule write')
-    apply = step_by_name(steps, 'Apply only the retry-cap shadow alert')
+    checkout = step_by_name(steps, checkout_name)
+    capture = step_by_name(steps, capture_name)
+    preserve = step_by_name(steps, preserve_name)
+    apply = step_by_name(steps, apply_name)
     origin = step_by_name(steps, 'Verify the backup came from a completed main dispatch')
-    download = step_by_name(steps, 'Download the selected retry-cap apply backup')
-    restore = step_by_name(steps, 'Restore only the retry-cap shadow alert')
+    download = step_by_name(steps, download_name)
+    restore = step_by_name(steps, restore_name)
     condition = (
         "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' "
-        "&& inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == "
+        f"&& inputs.alert_scope == '{scope}' && inputs.alert_operation == "
     )
     assert checkout['if'] == capture['if'] == preserve['if'] == apply['if'] == condition + "'apply'"
     assert checkout['uses'].startswith('actions/checkout@')
@@ -210,27 +238,32 @@ def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
         assert step['env']['SOURCE_SHA'] == '${{ inputs.source_sha }}'
         assert '--source-sha "$SOURCE_SHA"' in step['run']
     assert download['if'] == restore['if'] == condition + "'restore'"
-    assert "inputs.alert_scope == 'capture-retry-cap-shadow'" in origin['if']
+    assert f"inputs.alert_scope == '{scope}'" in origin['if']
     assert "inputs.alert_operation == 'restore'" in origin['if']
     assert steps.index(checkout) < steps.index(capture) < steps.index(preserve) < steps.index(apply)
     assert steps.index(origin) < steps.index(download) < steps.index(restore)
-    assert "provision_retry_cap_alert.py prepare" in capture['run']
-    assert "provision_retry_cap_alert.py apply" in apply['run']
-    assert "provision_retry_cap_alert.py restore" in restore['run']
+    assert f'backend/scripts/{script} prepare' in capture['run']
+    assert f'backend/scripts/{script} apply' in apply['run']
+    assert f'backend/scripts/{script} restore' in restore['run']
     assert preserve['uses'].startswith('actions/upload-artifact@')
     assert preserve['with']['if-no-files-found'] == 'error'
-    assert preserve['with']['name'] == 'capture-retry-cap-shadow-${{ github.run_id }}'
+    assert preserve['with']['retention-days'] == '15'
+    assert preserve['with']['name'] == scope + '-${{ github.run_id }}'
     assert download['uses'].startswith('actions/download-artifact@')
-    assert download['with']['name'] == 'capture-retry-cap-shadow-${{ inputs.source_run_id }}'
+    assert download['with']['name'] == scope + '-${{ inputs.source_run_id }}'
+    assert restore['env']['SOURCE_RUN_ID'] == '${{ inputs.source_run_id }}'
+    assert '--source-run-id "$SOURCE_RUN_ID"' in restore['run']
     assert download['with']['run-id'] == '${{ inputs.source_run_id }}'
-    assert 'backend/scripts/provision_retry_cap_alert.py' not in workflow['on']['push']['paths']
+    assert f'backend/scripts/{script}' not in workflow['on']['push']['paths']
 
 
-def test_code_that_holds_the_grafana_token_comes_from_the_dispatch_commit():
+@pytest.mark.parametrize(
+    'checkout_name',
+    ('Check out the pinned retry-cap alert definitions', 'Check out the pinned idle-backlog alert definitions'),
+)
+def test_code_that_holds_the_grafana_token_comes_from_the_dispatch_commit(checkout_name):
     workflow = load_workflow()
-    pinned_checkout = step_by_name(
-        workflow['jobs']['provision']['steps'], 'Check out the pinned retry-cap alert definitions'
-    )
+    pinned_checkout = step_by_name(workflow['jobs']['provision']['steps'], checkout_name)
     pinned_dir = pinned_checkout['with']['path']
     allowed_data_references = {
         f'mkdir {pinned_dir}',
@@ -258,11 +291,14 @@ def test_code_that_holds_the_grafana_token_comes_from_the_dispatch_commit():
         ('capture-retry-cap-shadow', 'b' * 40, 'main', 'completed', True),
         ('capture-retry-cap-shadow', 'b' * 40, 'feature', 'completed', False),
         ('capture-retry-cap-shadow', 'b' * 40, 'main', 'in_progress', False),
+        ('batch-idle-backlog', 'b' * 40, 'main', 'completed', True),
+        ('batch-idle-backlog', 'b' * 40, 'feature', 'completed', False),
+        ('batch-idle-backlog', 'b' * 40, 'main', 'in_progress', False),
         ('sca-2116-page-alarms', 'b' * 40, 'main', 'completed', False),
         ('sca-2116-page-alarms', 'a' * 40, 'main', 'completed', True),
     ],
 )
-def test_restore_provenance_binds_retry_cap_to_main_run_and_page_alarms_to_head(
+def test_restore_provenance_binds_pinned_scopes_to_main_run_and_page_alarms_to_head(
     scope, head_sha, branch, status, accepted
 ):
     steps = load_workflow()['jobs']['provision']['steps']
@@ -298,7 +334,7 @@ gh() {
     assert result.returncode == (0 if accepted else 1), result.stderr
 
 
-def run_retry_cap_validation(cwd, **overrides):
+def run_alert_validation(cwd, **overrides):
     validate = step_by_name(load_workflow()['jobs']['validate']['steps'], 'Validate alert scope and operation')
     env = {
         **os.environ,
@@ -327,8 +363,9 @@ def run_retry_cap_validation(cwd, **overrides):
         ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': '123', 'SOURCE_SHA': 'b' * 40}, ''),
     ],
 )
-def test_retry_cap_validation_runs_offline(overrides, expected):
-    result = run_retry_cap_validation(WORKFLOW.parents[2], **overrides)
+@pytest.mark.parametrize('scope', ('capture-retry-cap-shadow', 'batch-idle-backlog'))
+def test_pinned_scope_validation_runs_offline(overrides, expected, scope):
+    result = run_alert_validation(WORKFLOW.parents[2], ALERT_SCOPE=scope, **overrides)
     if expected == '':
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == expected
@@ -337,11 +374,19 @@ def test_retry_cap_validation_runs_offline(overrides, expected):
         assert expected in result.stderr
 
 
-RETRY_CAP_UID = 'omi-capture-retry-cap-shadow-7d'
+PINNED_SCOPES = [
+    ('capture-retry-cap-shadow', 'batch-queue-safety.json', 'retry-cap-source', ('omi-capture-retry-cap-shadow-7d',)),
+    (
+        'batch-idle-backlog',
+        'batch-idle-backlog.json',
+        'batch-idle-source',
+        ('omi-batch-idle-promoted', 'omi-batch-idle-50d'),
+    ),
+]
 
 
-def retry_cap_origin(tmp_path, isolated_git_env):
-    """Build an origin whose main tip changes and then restores the retry-cap definition."""
+def pinned_origin(tmp_path, uid, split_file):
+    """Build an origin whose main tip changes and then restores a reviewed definition."""
     origin = tmp_path / 'origin'
     origin.mkdir()
 
@@ -370,6 +415,7 @@ def retry_cap_origin(tmp_path, isolated_git_env):
     shutil.copytree(WORKFLOW.parents[2] / monitoring / 'alerts', origin / monitoring / 'alerts')
     for path in (
         'backend/scripts/provision_retry_cap_alert.py',
+        'backend/scripts/provision_batch_idle_backlog.py',
         'backend/scripts/provision_monitoring_alerts.py',
         'backend/scripts/census_age_retirement.py',
         'backend/scripts/monitoring_scope.py',
@@ -388,17 +434,17 @@ def retry_cap_origin(tmp_path, isolated_git_env):
 
     def retitle(title):
         # main keeps the combined export and the split source in step.
-        for relative in (rules_file, monitoring / 'alerts' / 'batch-queue-safety.json'):
+        for relative in (rules_file, monitoring / 'alerts' / split_file):
             path = origin / relative
             rules = json.loads(path.read_text())
-            next(rule for rule in rules if rule['uid'] == RETRY_CAP_UID)['title'] = title
+            next(rule for rule in rules if rule['uid'] == uid)['title'] = title
             path.write_text(json.dumps(rules, indent=2) + '\n')
             git(origin, 'add', str(relative))
-        git(origin, 'commit', '-qm', f'Retry-cap title: {title}')
+        git(origin, 'commit', '-qm', f'Alert title: {title}')
         return git(origin, 'rev-parse', 'HEAD')
 
     reviewed = json.loads((origin / rules_file).read_text())
-    original = next(rule for rule in reviewed if rule['uid'] == RETRY_CAP_UID)['title']
+    original = next(rule for rule in reviewed if rule['uid'] == uid)['title']
     changed = retitle('Changed on main after the pin')
     restored = retitle(original)
     return types.SimpleNamespace(
@@ -406,7 +452,7 @@ def retry_cap_origin(tmp_path, isolated_git_env):
     )
 
 
-def shallow_retry_cap_checkout(origin_state, tmp_path, name, dispatch):
+def shallow_dispatch_checkout(origin_state, tmp_path, name, dispatch):
     """Clone main's tip shallowly, then put the dispatch checkout on `dispatch` like actions/checkout."""
     checkout = tmp_path / name
     origin_state.git(
@@ -418,12 +464,16 @@ def shallow_retry_cap_checkout(origin_state, tmp_path, name, dispatch):
     return checkout
 
 
-def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path, isolated_git_env):
-    origin_state = retry_cap_origin(tmp_path, isolated_git_env)
+@pytest.mark.parametrize('scope,split_file,pinned_dir,uids', PINNED_SCOPES)
+def test_apply_uses_only_a_source_reachable_from_the_dispatch(
+    tmp_path, isolated_git_env, scope, split_file, pinned_dir, uids
+):
+    origin_state = pinned_origin(tmp_path, uids[0], split_file)
     rules_file = Path('backend/charts/monitoring/alert-rules.json')
 
-    refused = run_retry_cap_validation(
-        shallow_retry_cap_checkout(origin_state, tmp_path, 'unmerged', origin_state.restored),
+    refused = run_alert_validation(
+        shallow_dispatch_checkout(origin_state, tmp_path, 'unmerged', origin_state.restored),
+        ALERT_SCOPE=scope,
         GITHUB_SHA=origin_state.restored,
         SOURCE_SHA=origin_state.unmerged,
     )
@@ -432,24 +482,29 @@ def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path
     assert 'Selected alert UID:' not in refused.stdout
 
     # A fresh shallow checkout makes the accepted ancestor exercise the history fetch.
-    accepted_checkout = shallow_retry_cap_checkout(origin_state, tmp_path, 'accepted', origin_state.restored)
-    accepted = run_retry_cap_validation(
-        accepted_checkout, GITHUB_SHA=origin_state.restored, SOURCE_SHA=origin_state.pinned
+    accepted_checkout = shallow_dispatch_checkout(origin_state, tmp_path, 'accepted', origin_state.restored)
+    accepted = run_alert_validation(
+        accepted_checkout, ALERT_SCOPE=scope, GITHUB_SHA=origin_state.restored, SOURCE_SHA=origin_state.pinned
     )
     assert accepted.returncode == 0, accepted.stderr
-    assert accepted.stdout.strip() == 'Selected alert UID: omi-capture-retry-cap-shadow-7d'
+    assert accepted.stdout.splitlines() == [f'Selected alert UID: {uid}' for uid in uids]
     assert origin_state.git(accepted_checkout, 'rev-parse', 'HEAD') == origin_state.restored
-    assert (accepted_checkout / 'retry-cap-source' / rules_file).is_file()
+    assert (accepted_checkout / pinned_dir / rules_file).is_file()
 
 
-def test_retry_cap_apply_refuses_a_pinned_definition_the_dispatch_commit_changed(tmp_path, isolated_git_env):
-    origin_state = retry_cap_origin(tmp_path, isolated_git_env)
-    checkout = shallow_retry_cap_checkout(origin_state, tmp_path, 'changed', origin_state.changed)
+@pytest.mark.parametrize('scope,split_file,_pinned_dir,uids', PINNED_SCOPES)
+def test_apply_refuses_a_pinned_definition_the_dispatch_commit_changed(
+    tmp_path, isolated_git_env, scope, split_file, _pinned_dir, uids
+):
+    origin_state = pinned_origin(tmp_path, uids[0], split_file)
+    checkout = shallow_dispatch_checkout(origin_state, tmp_path, 'changed', origin_state.changed)
 
     # The pin still passes the merged definition gate; only the dispatch commit's copy moved.
-    refused = run_retry_cap_validation(checkout, GITHUB_SHA=origin_state.changed, SOURCE_SHA=origin_state.pinned)
+    refused = run_alert_validation(
+        checkout, ALERT_SCOPE=scope, GITHUB_SHA=origin_state.changed, SOURCE_SHA=origin_state.pinned
+    )
     assert refused.returncode != 0
-    assert f'{RETRY_CAP_UID}: pinned definition differs from the dispatch commit definition' in refused.stderr
+    assert f'{uids[0]}: pinned definition differs from the dispatch commit definition' in refused.stderr
     assert 'Selected alert UID:' not in refused.stdout
     assert origin_state.git(checkout, 'rev-parse', 'HEAD') == origin_state.changed
 

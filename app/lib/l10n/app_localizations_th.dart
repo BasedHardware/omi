@@ -15547,6 +15547,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'สั่งซื้อแล้ว ตรวจสอบอีเมลเพื่อดูการยืนยัน';
 
   @override
+  String get prepaidCodeOnlyEntry => 'แลกรหัสแบบชำระล่วงหน้า';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ที่นี่สามารถแลกได้เฉพาะรหัสที่ชำระเงินล่วงหน้าเต็มจำนวนแล้วเท่านั้น';
+
+  @override
   String get prepaidCodeEntry => 'มีโค้ดไหม?';
 
   @override
@@ -17087,4 +17093,13 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
+
+  @override
+  String get captureCheckSttKey => 'ตรวจสอบ API key';
+
+  @override
+  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
+
+  @override
+  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
 }
