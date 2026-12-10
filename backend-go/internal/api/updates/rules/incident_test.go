@@ -311,6 +311,7 @@ func TestEveryClosedSetListsEachOfItsValuesOnce(t *testing.T) {
 		"Transitions": {len(rules.Transitions()), 3}, "Admissions": {len(rules.Admissions()), 5},
 		"Operations": {len(rules.Operations()), 2}, "Fetches": {len(rules.Fetches()), 4},
 		"ListSources": {len(rules.ListSources()), 4}, "Misses": {len(rules.Misses()), 3},
+		"FetchCauses": {len(rules.FetchCauses()), 7},
 	}
 	for name, count := range counts {
 		if count[0] != count[1] {

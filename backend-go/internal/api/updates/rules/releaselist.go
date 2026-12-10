@@ -1,6 +1,9 @@
 package rules
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Cache lifetimes of a release list. The live copy is short; the last-known-good copy
 // outlives a day-long GitHub incident.
@@ -34,6 +37,46 @@ const (
 
 // Fetches lists every Fetch value.
 func Fetches() []Fetch { return []Fetch{FetchComplete, FetchCapped, FetchEmpty, FetchFailed} }
+
+// FetchCause says why a refresh failed. The set is closed; it is what an operator is alerted
+// with, so it carries nothing from the remote response.
+type FetchCause string
+
+// The fetch causes.
+const (
+	CauseNone FetchCause = ""
+	// CauseBreakerOpen: GitHub was not asked because recent calls failed.
+	CauseBreakerOpen FetchCause = "breaker_open"
+	// CauseTransport: no complete response arrived.
+	CauseTransport FetchCause = "transport"
+	// CauseRateLimited: GitHub answered 403 or 429.
+	CauseRateLimited FetchCause = "rate_limited"
+	// CauseStatus: GitHub answered another status that is not 200.
+	CauseStatus FetchCause = "status"
+	// CauseNotAList: GitHub answered 200 with a body that is not a list of releases.
+	CauseNotAList FetchCause = "not_a_list"
+	// CauseCancelled: the request the refresh was for ended first.
+	CauseCancelled FetchCause = "cancelled"
+)
+
+// FetchCauses lists every FetchCause value.
+func FetchCauses() []FetchCause {
+	return []FetchCause{
+		CauseNone, CauseBreakerOpen, CauseTransport, CauseRateLimited, CauseStatus, CauseNotAList, CauseCancelled,
+	}
+}
+
+// Refresh is the result of one refresh of a release list from GitHub.
+type Refresh struct {
+	Outcome Fetch
+	// Raw holds each kept release exactly as GitHub sent it, so a cache shared with another
+	// runtime keeps fields this module does not read. It is empty unless Outcome is
+	// FetchComplete or FetchCapped: a failed refresh carries nothing, so a partial list cannot
+	// leak.
+	Raw []json.RawMessage
+	// Cause is set when Outcome is FetchFailed.
+	Cause FetchCause
+}
 
 // ListSource says which release list a request is answered from. The set is closed.
 type ListSource uint8
