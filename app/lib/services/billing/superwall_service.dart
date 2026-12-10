@@ -225,8 +225,7 @@ abstract final class SuperwallPurchases {
     unawaited(report(transactionId).catchError((_) {}));
   }
 
-  /// A restore the SDK asked for: the shipped restore. A free answer is a restore that found
-  /// nothing (the SDK says so); a failed read is a failure, never "nothing found".
+  /// Only a paid plan completes the restore and lets the SDK dismiss the paywall.
   static Future<RestorationResult> restore() async {
     final handler = _handlers.lastOrNull;
     if (handler == null) return RestorationResult.failed('No Omi paywall is open');
@@ -242,7 +241,7 @@ abstract final class SuperwallPurchases {
         return RestorationResult.restored;
       case SuperwallRestoreOutcome.free:
         await SuperwallService.setPaid(false);
-        return RestorationResult.restored;
+        return RestorationResult.failed('Nothing to restore');
       case SuperwallRestoreOutcome.failed:
         return RestorationResult.failed('Restore failed');
     }

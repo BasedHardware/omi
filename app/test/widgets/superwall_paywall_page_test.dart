@@ -247,10 +247,16 @@ void main() {
 
   testWidgets('restore runs the shipped restore: nothing found, failed and found are told apart', (tester) async {
     final harness = await _pump(tester, _Checkout());
-    expect(await _sdk(tester, SuperwallPurchases.restore), isA<sw.RestorationResultRestored>(),
-        reason: 'nothing found is a finished restore; Superwall says so because the status stays inactive');
+    expect(
+      await _sdk(tester, SuperwallPurchases.restore),
+      isA<sw.RestorationResultFailed>().having((result) => result.error, 'error', 'Nothing to restore'),
+    );
+    expect(harness.popped, 'not popped');
     harness.restoreOutcome = RestoreOutcome.failed;
-    expect(await _sdk(tester, SuperwallPurchases.restore), isA<sw.RestorationResultFailed>());
+    expect(
+      await _sdk(tester, SuperwallPurchases.restore),
+      isA<sw.RestorationResultFailed>().having((result) => result.error, 'error', 'Restore failed'),
+    );
     expect(harness.popped, 'not popped');
     harness.restoreOutcome = RestoreOutcome.paid;
     expect(await _sdk(tester, SuperwallPurchases.restore), isA<sw.RestorationResultRestored>());
