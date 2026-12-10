@@ -87,14 +87,13 @@ def test_pair_cap_folds_new_pairs_into_other(monkeypatch):
     assert ee._pairs == {('a', 'E1'), ('b', 'E1')}
 
 
-def test_a_broken_record_never_breaks_logging(installed, caplog):
-    logger = logging.getLogger('test.exception_events.broken')
-    # Wrong arity: getMessage raises inside the hook; logging itself reports it as usual.
-    with caplog.at_level(logging.WARNING, logger='test.exception_events.broken'):
-        logger.warning('event=batch_cleanup exception_type=%s %s', 'KeyError')
+def test_a_broken_record_never_breaks_logging(installed):
+    # Wrong arity: getMessage raises inside the hook, which swallows it; the record is still returned
+    # for logging's own handler error path.
     factory = logging.getLogRecordFactory()
-    record = factory('n', logging.ERROR, __file__, 1, 'event=x exception_type=%s %s', ('KeyError',), None)
+    record = factory('n', logging.ERROR, __file__, 1, 'event=batch_cleanup exception_type=%s %s', ('KeyError',), None)
     assert isinstance(record, logging.LogRecord)
+    ee.observe(record)
 
 
 def test_install_is_idempotent_and_chains_the_previous_factory(installed):
@@ -128,6 +127,11 @@ def test_utils_metrics_installs_the_hook():
 def test_overflow_diverted_children_exist_from_import():
     from utils.batch_pipeline import vendor_route_metrics as metrics
 
+    from utils.batch_pipeline import vendor_route_contracts as contracts
+
+    # Declared by literal name so the alert emission gate sees it; it must stay the frozen contract name.
+    assert metrics.OVERFLOW_DIVERTED._name + '_total' == contracts.METRIC_OVERFLOW_DIVERTED
+    assert ee.EXCEPTION_EVENTS._name + '_total' == ee.METRIC_NAME
     keys = set(metrics.OVERFLOW_DIVERTED._metrics)
     assert {(p, q) for p in ('modulate', 'soniox') for q in ('fresh', 'recent', 'deep')} <= keys
 

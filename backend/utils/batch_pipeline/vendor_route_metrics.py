@@ -88,7 +88,7 @@ SHORT_SPEECH_SKIPPED_AUDIO = Counter(
     ['provider'],
 )
 OVERFLOW_DIVERTED = Counter(
-    contracts.METRIC_OVERFLOW_DIVERTED,
+    'omi_batch_pipeline_vendor_overflow_diverted_total',
     'GPU-ring units moved to a vendor slot after waiting past the overflow threshold',
     ['provider', 'priority'],
 )

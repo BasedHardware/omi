@@ -36,7 +36,7 @@ OVERFLOW_LABEL = '_other'
 MIN_LEVEL = logging.WARNING
 
 EXCEPTION_EVENTS = Counter(
-    METRIC_NAME,
+    'omi_log_exception_events_total',
     'Log records at WARNING or above whose format string names a literal event= and an exception_type=, '
     'by event and exception type (per process, at most 256 pairs, then _other)',
     ['event', 'exception_type'],
