@@ -1,0 +1,81 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {
+   "csat_ratings/macos_uid-test-owner": {
+    "fields": {
+     "app_version": {
+      "stringValue": "1.0.4"
+     },
+     "comment": {
+      "stringValue": ""
+     },
+     "created_at": {
+      "integerValue": "1796800000"
+     },
+     "platform": {
+      "stringValue": "macos"
+     },
+     "revision": {
+      "integerValue": "1"
+     },
+     "score": {
+      "integerValue": "5"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     }
+    }
+   },
+   "users/uid-test-owner": {
+    "fields": {
+     "email_preferences": {
+      "mapValue": {
+       "fields": {
+        "digest": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "name": {
+      "stringValue": "Test Owner"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-csat-rating-repeat-keeps-the-first",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "csat-rating"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ]
+  ],
+  "json": {
+   "app_version": " 1.0.5 ",
+   "comment": "too slow",
+   "platform": "macos",
+   "revision": 3,
+   "score": 1
+  },
+  "method": "POST",
+  "path": "/v1/csat/ratings",
+  "query": []
+ }
+}

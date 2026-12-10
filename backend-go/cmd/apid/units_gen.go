@@ -7,5 +7,6 @@ package main
 func mounts() []mount {
 	return []mount{
 		{name: "edge", build: mountEdge},
+		{name: "telemetry", build: mountTelemetry},
 	}
 }
