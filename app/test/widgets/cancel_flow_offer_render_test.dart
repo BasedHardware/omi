@@ -63,6 +63,7 @@ wire.GeneratedCancelFlowOfferResponse _priced(String offer, String group, DateTi
     wire.GeneratedCancelFlowOfferResponse(
       experiment: 'cancel-flow-offer',
       arm: 'offer',
+      quoteId: 'shown-quote',
       offer: offer,
       group: group,
       firstYearAmount: 19900,
@@ -102,7 +103,7 @@ void main() {
       CancelSubscriptionFlow(
         loadOffer: () async => null,
         loadTestOffer: (_) async => answer,
-        acceptTestOffer: (_) async => true,
+        acceptTestOffer: (_, __) async => true,
       ),
       brightness: brightness,
       includeDefaultProviders: false,
@@ -155,6 +156,7 @@ void main() {
       final answer = wire.GeneratedCancelFlowOfferResponse(
         experiment: 'cancel-flow-offer',
         arm: 'offer',
+        quoteId: 'shown-quote',
         offer: 'trial_extension',
         group: 'monthly_trial',
         extensionDays: 14,

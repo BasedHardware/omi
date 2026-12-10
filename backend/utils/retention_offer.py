@@ -4,13 +4,16 @@ Offered on the last step of the in-app cancel flow. Accepting applies the coupon
 live subscription and clears any scheduled cancellation, so the reader stays subscribed.
 """
 
+import hashlib
+import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import stripe
 
 from config import prepaid_code_redeem
+from database import users as users_db
 from utils import local_currency, offer_redemption
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,7 @@ class RetentionOffer:
     regular_amount: Optional[int] = None  # minor units
     discounted_amount: Optional[int] = None  # minor units
     currency: Optional[str] = None
+    resume_token: Optional[str] = None
 
 
 def _ineligible(reason: str) -> RetentionOffer:
@@ -87,6 +91,9 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     claimed_by = _get(metadata, offer_redemption.STAY_CLAIM)
     if claimed_by and claimed_by != _get(sub, 'id'):
         return _ineligible('already_used')
+    scheduled = bool(_get(sub, 'cancel_at_period_end') or _get(sub, 'cancel_at'))
+    if claimed_by and (_get(metadata, offer_redemption.STAY_RESUME) == '1') != scheduled:
+        return _ineligible('renewal_changed')
     items = _get(_get(sub, 'items'), 'data') or []
     if len(items) != 1:
         return _ineligible('items')
@@ -116,13 +123,24 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     )
 
 
-def get_offer(subscription_id: Optional[str]) -> RetentionOffer:
+def _resume_token(sub, revision: Optional[str]) -> str:
+    snapshot = [sub['id'], revision, sub.get('cancel_at'), sub.get('canceled_at')]
+    return hashlib.sha256(json.dumps(snapshot).encode()).hexdigest()
+
+
+def get_offer(subscription_id: Optional[str], *, uid: Optional[str] = None, quoted: bool = False) -> RetentionOffer:
     """Never raises: a Stripe failure hides the offer instead of breaking the cancel flow."""
     if not subscription_id:
         return _ineligible('no_subscription')
     try:
         sub, customer = offer_redemption.retrieve_subscription(subscription_id)
-        return evaluate(sub, customer)
+        offer = evaluate(sub, customer)
+        if offer.eligible and (sub.get('cancel_at_period_end') or sub.get('cancel_at')):
+            if not quoted or uid is None:
+                return _ineligible('quote_required')
+            revision = users_db.stripe_renewal_state(uid).get('revision')
+            return replace(offer, resume_token=_resume_token(sub, revision))
+        return offer
     except Exception as exc:  # noqa: BLE001 - offer is optional
         logger.warning('retention offer lookup failed: %s', type(exc).__name__)
         return _ineligible('unavailable')
@@ -141,7 +159,7 @@ def _ensure_coupon() -> None:
         )
 
 
-def accept(subscription_id: str) -> RetentionOffer:
+def accept(subscription_id: str, *, uid: str, resume_token: Optional[str] = None) -> RetentionOffer:
     """Claim the offer for this customer, then discount the subscription and keep it renewing.
 
     One redemption per Stripe customer, ever:
@@ -149,10 +167,9 @@ def accept(subscription_id: str) -> RetentionOffer:
     - the claim (customer metadata naming this subscription) uses a per-customer Stripe
       idempotency key, so even a worker that outlived its lease cannot claim for a second
       subscription (Stripe rejects the same key with different parameters);
-    - the discount write uses a fixed per-subscription idempotency key, so a worker that
-      resumes after its lease replays the earlier result instead of writing again (and cannot
-      undo a cancellation made since); it also stamps the subscription as applied, so the
-      offer never returns after the 3 discounted months end.
+    - a scheduled resume is registered against the displayed renewal revision. A cancellation
+      seals that exact Stripe idempotency key before acknowledging. A discount without a resume
+      never changes renewal and uses the original fixed subscription key.
     A retry after any partial failure finishes the same redemption. Raises ValueError(reason).
     """
     _, customer = offer_redemption.retrieve_subscription(subscription_id)
@@ -184,33 +201,50 @@ def accept(subscription_id: str) -> RetentionOffer:
         offer = evaluate(sub, customer)
         if not offer.eligible:
             raise ValueError(offer.reason)
+        if sub.get('cancel_at_period_end') or sub.get('cancel_at'):
+            revision = users_db.stripe_renewal_state(uid).get('revision')
+            if resume_token != _resume_token(sub, revision):
+                raise ValueError('renewal_changed')
+        elif resume_token:
+            raise ValueError('renewal_changed')
         if not claimed_by:
             offer_redemption.hold_lock(customer_id, token)
-            offer_redemption.claim(customer_id, subscription_id, offer_redemption.STAY_CLAIM)
+            offer_redemption.claim(
+                customer_id, subscription_id, offer_redemption.STAY_CLAIM, scheduled_resume=bool(resume_token)
+            )
         _ensure_coupon()
         offer_redemption.hold_lock(customer_id, token)
-        _apply(subscription_id)
+        if resume_token:
+            current = stripe.Subscription.retrieve(subscription_id)
+            if (
+                not (current.get('cancel_at_period_end') or current.get('cancel_at'))
+                or _resume_token(current, revision) != resume_token
+            ):
+                # Another worker may already have applied this exact stay.
+                if not _get(current.get('metadata'), offer_redemption.STAY_APPLIED):
+                    raise ValueError('renewal_changed')
+                return offer
+            if not users_db.reserve_stay_resume(uid, subscription_id, revision, resume_token):
+                raise ValueError('renewal_changed')
+        _apply(subscription_id, resume_key=f'stay-resume-{resume_token}' if resume_token else None)
         return offer
     finally:
         offer_redemption.release_lock(customer_id, token)
 
 
-def _apply(subscription_id: str) -> None:
+def _apply(subscription_id: str, *, resume_key: Optional[str]) -> None:
     """Discount the subscription and keep it renewing, at most once per subscription.
 
-    The key is fixed per subscription, so a worker that resumes after its lease expired sends
-    the same key and parameters as the request that already redeemed: Stripe replays that
-    result instead of executing again, and a cancellation made since then stays intact. A
-    failure is never retried blind: the subscription is re-read, and a discount that landed
+    All workers acting on the same confirmation use its key. After a failure, the subscription is re-read, and a discount that landed
     counts as success. A cached failure leaves nothing applied; the reader can retry later.
     """
     try:
         stripe.Subscription.modify(
             subscription_id,
             discounts=[{'coupon': COUPON_ID}],
-            cancel_at_period_end=False,
+            **({'cancel_at_period_end': False} if resume_key else {}),
             metadata={offer_redemption.STAY_APPLIED: '1'},
-            idempotency_key=f'retention-apply-{subscription_id}',
+            idempotency_key=resume_key or f'retention-apply-{subscription_id}',
         )
         return
     except stripe.StripeError:

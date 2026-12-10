@@ -1057,6 +1057,7 @@ export interface CampaignSnapshotResponse {
 }
 
 export interface CancelFlowOfferRequest {
+  quote_id?: string | null;
   reason?: string | null;
 }
 
@@ -1070,6 +1071,7 @@ export interface CancelFlowOfferResponse {
   group?: string | null;
   monthly_equivalent_amount?: number | null;
   offer?: string | null;
+  quote_id?: string | null;
   renewal_amount?: number | null;
   trial_end?: number | null;
 }
@@ -5078,6 +5080,7 @@ export interface RetentionOfferResponse {
   eligible: boolean;
   percent_off: number;
   regular_amount?: number | null;
+  resume_token?: string | null;
 }
 
 export interface RetryAllRequest {
@@ -13331,11 +13334,31 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v2/payments/cancel-flow-offer": {
+    post: {
+      operationId: "accept_cancel_flow_offer_endpoint_v2_payments_cancel_flow_offer_post";
+      responses: {
+        "200": CancelFlowOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v2/payments/plans": {
     get: {
       operationId: "get_storefront_v2_payments_plans_get";
       responses: {
         "200": StorefrontResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v2/payments/retention-offer": {
+    post: {
+      operationId: "accept_retention_offer_endpoint_v2_payments_retention_offer_post";
+      responses: {
+        "200": RetentionOfferResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -19990,7 +20013,7 @@ export async function get_available_plans_endpoint_v1_payments_available_plans_g
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_get(query: { reason?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<CancelFlowOfferResponse> {
+export async function get_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_get(query: { reason?: string | null, quoted?: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<CancelFlowOfferResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/cancel-flow-offer`;
   const _params = query ? Object.entries(query)
@@ -20239,10 +20262,13 @@ export async function redeem_code_endpoint_v1_payments_redeem_code_post(header: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_retention_offer_endpoint_v1_payments_retention_offer_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
+export async function get_retention_offer_endpoint_v1_payments_retention_offer_get(query: { quoted?: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/retention-offer`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "GET",
     headers: {
@@ -20258,10 +20284,13 @@ export async function get_retention_offer_endpoint_v1_payments_retention_offer_g
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function accept_retention_offer_endpoint_v1_payments_retention_offer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
+export async function accept_retention_offer_endpoint_v1_payments_retention_offer_post(query: { resume_token?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/retention-offer`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "POST",
     headers: {
@@ -24326,6 +24355,27 @@ export async function report_message_v2_messages__message_id__report_post(path: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function accept_cancel_flow_offer_endpoint_v2_payments_cancel_flow_offer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CancelFlowOfferRequest, init?: OmiApiClientInit): Promise<CancelFlowOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/payments/cancel-flow-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_storefront_v2_payments_plans_get(query: { source?: string | null, trigger?: "proactive_agent" | "screen_context" | "usage_budget" | "mcp_daily_cap" | null, locale?: string | null }, header: { X_App_Platform?: string, X_App_Version?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<StorefrontResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/payments/plans`;
@@ -24343,6 +24393,28 @@ export async function get_storefront_v2_payments_plans_get(query: { source?: str
       ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function accept_retention_offer_endpoint_v2_payments_retention_offer_post(query: { resume_token?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/payments/retention-offer`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
@@ -25117,4 +25189,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 570 client methods generated.
+// Total: 572 client methods generated.

@@ -14,7 +14,7 @@ trial 142) and paid yearly 89 get no offer today; paid monthly (160) gets the li
 expensive".
 
 **Enrollment.** Omi flag store rule `cancel-flow-offer`, read only by the backend at
-`GET /v1/payments/cancel-flow-offer?reason=…`, which the app calls when the last cancel step opens. The
+`GET /v1/payments/cancel-flow-offer?quoted=true&reason=…`, which the app calls when the last cancel step opens. The
 rollout percentage is the share of eligible readers enrolled. The payload must name the tests to stay out of,
 `{"exclusive_with": ["<test 1 key>", …]}`; a rule without it enrolls nobody. An account with a stored
 test 1 arm (`users/{uid}.paywall_tests.trial_terms.arm`, any value) is never enrolled either; an absent or
@@ -45,6 +45,11 @@ A paid yearly subscription whose reason is not "too expensive" is not in the tes
 **Money safety.** Once per Stripe customer, ever, across this test and the stay offer (customer metadata
 `omi_cancel_offer_subscription`, idempotent per customer). Writes are serialized per customer (Redis lease)
 and carry a fixed per-subscription idempotency key; the subscription is stamped `omi_cancel_offer_applied`.
+The app sends the quote ID from the displayed sheet. Acceptance compares it with the live subscription,
+cohort, offer, amounts, currency, billing interval and dates before claiming. Stripe stores the matching receipt
+with the mutation. A stale sheet or unbound replay returns 409. Older clients receive the ordinary cancellation
+screen. The live monthly offer can resume an earlier cancellation only with its displayed renewal revision.
+If cancellation overlaps the resume, the ordinary DELETE seals the pending Stripe write before acknowledging.
 No write charges now; each change bills at the next invoice. Checked in the Stripe sandbox on 2026-12-09: a
 monthly trial switched to yearly stays trialing with a US$0 update invoice and a US$199 next invoice; a yearly
 trial's next invoice is US$199; a 14-day extension moves `trial_end` by 1,209,600 s with no invoice; a paid

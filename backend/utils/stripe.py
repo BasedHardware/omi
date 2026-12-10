@@ -1,4 +1,6 @@
 import os
+import time
+import uuid
 import re
 from collections.abc import Mapping
 from typing import Any, Dict, Optional, cast
@@ -349,12 +351,44 @@ def cancellation_confirmed(subscription) -> bool:
     )
 
 
-def cancel_subscription(subscription_id: str) -> stripe.Subscription:
+def fence_stay_resume(subscription_id: str, token: str):
+    """Cancel with the pending resume's Stripe key before confirming a new cancellation.
+
+    If the resume already consumed the key, scheduling cancellation normally wins. After
+    a transport failure the caller can retry: a different receipt also fences a cached 500.
+    This is needed only when a worker registered a scheduled resume in Firestore.
+    """
+    for attempt in range(5):
+        receipt = uuid.uuid4().hex
+        try:
+            return cancel_subscription(
+                subscription_id, idempotency_key=f'stay-resume-{token}', metadata={'omi_stay_cancel_receipt': receipt}
+            )
+        except stripe.StripeError as exc:
+            if exc.http_status == 409 or exc.code == 'idempotency_key_in_use':
+                if attempt < 4:
+                    time.sleep(0.1 * (2**attempt))
+                continue
+            if isinstance(exc, stripe.IdempotencyError):
+                return cancel_subscription(subscription_id)
+            current = stripe.Subscription.retrieve(subscription_id)
+            if (current.get('metadata') or {}).get('omi_stay_cancel_receipt') == receipt and cancellation_confirmed(
+                current
+            ):
+                return current
+            if attempt == 0 and (isinstance(exc, stripe.APIConnectionError) or (exc.http_status or 0) >= 500):
+                continue
+            raise
+    raise CancellationUnconfirmed
+
+
+def cancel_subscription(subscription_id: str, **params) -> stripe.Subscription:
     """Schedule cancellation or reread Stripe when the subscription ends during the update."""
     try:
         subscription = stripe.Subscription.modify(
             subscription_id,
             cancel_at_period_end=True,
+            **params,
         )
     except stripe.InvalidRequestError as error:
         if (error.user_message or '').rstrip('.') == (
