@@ -12,6 +12,10 @@
 //     with no queue job, so it may not import the queue. Its ports that take a context take
 //     the Session type its root package declares instead, and only that root package may
 //     make a Session or keep one in a struct. Everything else a family obeys, it obeys.
+//   - api.go: an API unit (internal/api/<unit>) is one HTTP unit's routes, wire types and
+//     ports. It imports only its own subtree, the shell (internal/platform/apix), clock and
+//     crypt; not the queue, not a job or stream family, not another unit. Everything else a
+//     family obeys, it obeys.
 //   - docs.go: tests exist beside code, READMEs name tests that exist, files and AGENTS.md
 //     stay small, migrations are numbered, and no comment silences a check.
 package main
