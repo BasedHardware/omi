@@ -110,8 +110,10 @@ type Output struct {
 	// Header is added to the response.
 	Header map[string]string
 	// Stream writes a streamed response (SSE or chunked) after the headers; nil for a
-	// plain response. Body is ignored when Stream is set.
-	Stream func(ctx context.Context, w StreamWriter) error
+	// plain response. Body is ignored when Stream is set. The shell passes it a Call that is
+	// valid for the stream's lifetime: the handler's own Call ends when the handler returns,
+	// and a returned function may not capture it.
+	Stream func(ctx context.Context, call Call, w StreamWriter) error
 }
 
 // StreamWriter is what a streamed response writes to.

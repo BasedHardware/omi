@@ -28,7 +28,7 @@ func TestGateMatchesPythonForEveryRecordedMarker(t *testing.T) {
 			if response.Status != tc.Python.Status || response.Reason != rules.ReasonAccountDeleting {
 				t.Fatalf("status %d reason %s, want %d", response.Status, response.Reason, tc.Python.Status)
 			}
-			if !sameJSON(t, response.Body, map[string]any{"detail": tc.Python.Detail}) {
+			if !sameJSON(t, response.Body(), map[string]any{"detail": tc.Python.Detail}) {
 				t.Fatal("the 403 body differs from Python's")
 			}
 		})
@@ -43,7 +43,7 @@ func TestGateUnavailableIsPythons503(t *testing.T) {
 	if response.Status != v.Gate.Unreadable.Status || response.Reason != rules.ReasonGateUnavailable {
 		t.Fatalf("status %d reason %s", response.Status, response.Reason)
 	}
-	if !sameJSON(t, response.Body, map[string]any{"detail": v.Gate.Unreadable.Detail}) {
+	if !sameJSON(t, response.Body(), map[string]any{"detail": v.Gate.Unreadable.Detail}) {
 		t.Fatal("the 503 body differs from Python's")
 	}
 }

@@ -8,16 +8,32 @@ import (
 )
 
 // Response is a response the shell gives without the unit: status, the closed reason, the
-// whole JSON body (nil for none) and headers.
+// body and headers.
 type Response struct {
 	Status int
 	Reason string
-	Body   any
+	// Detail is sent as {"detail": Detail}, FastAPI's envelope. HasDetail is false for a
+	// response with no envelope.
+	Detail    any
+	HasDetail bool
+	// Raw is the whole body of a response that is not an envelope (the clock-skew refusal).
+	Raw    any
 	Header map[string]string
 }
 
+// Body is the whole JSON body, or nil for a response with none.
+func (r Response) Body() any {
+	switch {
+	case r.Raw != nil:
+		return r.Raw
+	case r.HasDetail:
+		return map[string]any{"detail": r.Detail}
+	}
+	return nil
+}
+
 func detail(status int, reason string, value any) Response {
-	return Response{Status: status, Reason: reason, Body: map[string]any{"detail": value}}
+	return Response{Status: status, Reason: reason, Detail: value, HasDetail: true}
 }
 
 // Reasons the shell's fixed responses carry, as apix spells them.
@@ -166,7 +182,7 @@ func ClockSkew(header string, now, maxAge, allowance float64) (Response, bool) {
 	if err != nil {
 		return Response{}, false
 	}
-	return Response{Status: 408, Reason: ReasonClockSkew, Body: map[string]any{
+	return Response{Status: 408, Reason: ReasonClockSkew, Raw: map[string]any{
 		"error":        "clock_skew",
 		"message":      "Request rejected — your device clock may be out of sync",
 		"server_time":  now,
@@ -265,8 +281,24 @@ func hostOf(addr string) string {
 		}
 		return addr
 	}
-	if strings.Count(addr, ":") == 1 {
-		return addr[:strings.Index(addr, ":")]
+	if host, _, found := strings.Cut(addr, ":"); found && strings.Count(addr, ":") == 1 {
+		return host
 	}
 	return addr
+}
+
+// ReasonShutdown is the reason of a request cut off by the end of the shutdown grace.
+const ReasonShutdown = "shutdown"
+
+// ShuttingDown is the retryable 503 for a request still running when the shutdown grace
+// ended. The words are Python's for a retryable overload (backend/utils/other/endpoints.py:78-88).
+func ShuttingDown() Response {
+	r := detail(503, ReasonShutdown, "Service temporarily unavailable. Try again shortly.")
+	r.Header = map[string]string{"Retry-After": "1"}
+	return r
+}
+
+// BodyUnreadable is FastAPI's 400 for a request body that could not be read.
+func BodyUnreadable() Response {
+	return detail(400, "invalid_request", "There was an error parsing the body")
 }

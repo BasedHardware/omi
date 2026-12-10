@@ -37,7 +37,7 @@ func TestWindowAndDecideMatchPythonForEveryRecordedSequence(t *testing.T) {
 					continue
 				}
 				response := rules.RateLimited(decision.RetryAfter, seq.Max)
-				if response.Status != step.Python.Status || !sameJSON(t, response.Body, map[string]any{"detail": step.Python.Detail}) {
+				if response.Status != step.Python.Status || !sameJSON(t, response.Body(), map[string]any{"detail": step.Python.Detail}) {
 					t.Fatalf("step %d: the 429 differs from Python's", i)
 				}
 				if !sameJSON(t, response.Header, step.Python.Headers) {
@@ -100,7 +100,7 @@ func TestLimiterOutageAndMissingSubjectMatchPython(t *testing.T) {
 		t.Fatal("Python no longer allows a fail-open route during an outage: OutageAllow must change with it")
 	}
 	closed := rules.LimiterUnavailable()
-	if closed.Status != v.RateLimit.Outage.FailClosed.Status || !sameJSON(t, closed.Body, map[string]any{"detail": v.RateLimit.Outage.FailClosed.Detail}) {
+	if closed.Status != v.RateLimit.Outage.FailClosed.Status || !sameJSON(t, closed.Body(), map[string]any{"detail": v.RateLimit.Outage.FailClosed.Detail}) {
 		t.Fatal("the fail-closed 503 differs from Python's")
 	}
 	for _, tc := range v.RateLimit.Subjects {
@@ -112,7 +112,7 @@ func TestLimiterOutageAndMissingSubjectMatchPython(t *testing.T) {
 			subject = rules.SubjectUID
 		}
 		response := rules.SubjectMissing(subject)
-		if response.Status != tc.Python.Status || !sameJSON(t, response.Body, map[string]any{"detail": tc.Python.Detail}) {
+		if response.Status != tc.Python.Status || !sameJSON(t, response.Body(), map[string]any{"detail": tc.Python.Detail}) {
 			t.Fatalf("missing subject for %+v differs from Python's %d", tc.Context, tc.Python.Status)
 		}
 	}

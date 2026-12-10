@@ -500,6 +500,48 @@ def cors_vectors():
     return {'allowed_origins': allowed, 'main_py_kwargs': kwargs, 'cases': out}
 
 
+# --- 9. the policy manifest and the rate table, as Python reads them ---------------------
+
+def _sha256(data):
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def manifest_vectors():
+    """PyYAML's reading of the manifest, as a digest the Go subset reader must reproduce."""
+    import yaml
+
+    with open('route_policy_manifest.yaml', 'rb') as handle:
+        raw = handle.read()
+
+    def canon(value):
+        if isinstance(value, dict):
+            return {str(k): canon(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [canon(v) for v in value]
+        if isinstance(value, bool):
+            return 'true' if value else 'false'
+        return None if value is None else str(value)
+
+    document = yaml.safe_load(raw)
+    canonical = json.dumps(canon(document), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    return {
+        'sha256': _sha256(raw),
+        'canonical_sha256': _sha256(canonical.encode('utf-8')),
+        'routes': len(document['routes']),
+    }
+
+
+def rate_policy_vectors():
+    with open('utils/rate_limit_config.py', 'rb') as handle:
+        raw = handle.read()
+    return {
+        'sha256': _sha256(raw),
+        'policies': {name: list(limit) for name, limit in rate_limit_config.RATE_POLICIES.items()},
+    }
+
+
 def main():
     commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
     vectors = {
@@ -519,6 +561,8 @@ def main():
         'timeout': timeout_vectors(),
         'fastapi': fastapi_vectors(),
         'cors': cors_vectors(),
+        'manifest': manifest_vectors(),
+        'rate_policies': rate_policy_vectors(),
     }
     json.dump(vectors, sys.stdout, indent=1, sort_keys=True, ensure_ascii=False)
     sys.stdout.write('\n')

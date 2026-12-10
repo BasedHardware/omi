@@ -37,6 +37,8 @@ const (
 	ReasonNoRoute          Reason = "no_route"
 	ReasonMethodNotAllowed Reason = "method_not_allowed"
 	ReasonCORSRefused      Reason = "cors_refused"
+	// ReasonShutdown is a request still running when the server's shutdown grace ended.
+	ReasonShutdown Reason = "shutdown"
 	// ReasonPanic is a handler that panicked.
 	ReasonPanic Reason = "panic"
 	// ReasonUnknown is an error nobody classified, or a reason nobody declared. Above zero
@@ -51,7 +53,7 @@ func ShellReasons() []Reason {
 		ReasonAccountDeleting, ReasonAccountErased, ReasonGateUnavailable, ReasonRateLimited,
 		ReasonLimiterUnavailable, ReasonBodyTooLarge, ReasonBadJSON, ReasonInvalidRequest, ReasonDeadline,
 		ReasonClockSkew, ReasonClientClosed, ReasonNoRoute, ReasonMethodNotAllowed, ReasonCORSRefused,
-		ReasonPanic, ReasonUnknown,
+		ReasonShutdown, ReasonPanic, ReasonUnknown,
 	}
 }
 

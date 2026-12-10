@@ -1,5 +1,7 @@
 package rules
 
+import "slices"
+
 // LogFacts is everything the one request log line may say.
 type LogFacts struct {
 	RequestID, Unit, Route, Method string
@@ -12,6 +14,8 @@ type LogFacts struct {
 	Auth string
 	// Undeclared is true when the unit emitted a reason it did not declare.
 	Undeclared bool
+	// Stack is a handler panic's stack: frames and addresses, never the panic value.
+	Stack string
 }
 
 // Field is one key and value of the log line.
@@ -42,18 +46,17 @@ func LogFields(f LogFacts) []Field {
 	if f.Undeclared {
 		fields = append(fields, Field{"undeclared_reason", true})
 	}
+	if f.Stack != "" {
+		fields = append(fields, Field{"stack", f.Stack})
+	}
 	return fields
 }
 
-// MethodLabel bounds the method label: a method a route may declare, OPTIONS, or "other".
+// MethodLabel bounds the method label: a method a route may declare, the preflight method,
+// or "other".
 func MethodLabel(method string) string {
-	if method == "OPTIONS" {
+	if slices.Contains(append(RouteMethods(), preflightMethod), method) {
 		return method
-	}
-	for _, known := range routeMethods {
-		if method == known {
-			return method
-		}
 	}
 	return "other"
 }
