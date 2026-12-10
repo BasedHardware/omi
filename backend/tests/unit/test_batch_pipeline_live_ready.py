@@ -12,6 +12,8 @@ def test_live_ready_query(monkeypatch):
     now = 3_000_000
     monkeypatch.setenv('LIVE_WINDOW_SECONDS', '900')
     monkeypatch.setattr(live_ready, 'transactional', lambda read: read)
+    clock = iter((0, 1, 2, 3, 4))
+    monkeypatch.setattr(live_ready.time, 'monotonic', lambda: next(clock))
     client = Mock()
     transaction = client.transaction.return_value
 
@@ -58,6 +60,10 @@ def test_live_ready_query(monkeypatch):
 
     assert live_ready.sample_live_ready(client, 'batch_pipeline_test_live', now) == live_ready.LiveReady(2, 900, 3)
     client.transaction.assert_called_once_with(read_only=True, max_attempts=1)
+    timeouts = [query.count.return_value.get.call_args.kwargs['timeout'] for query in (untrusted, due, measured)]
+    timeouts.append(candidates.stream.call_args.kwargs['timeout'])
+    assert timeouts == [7, 6, 5, 4]
+    assert all(0 < timeout <= live_ready.READ_DEADLINE_SECONDS for timeout in timeouts)
     client.collection.assert_called_once_with('batch_pipeline_test_live_jobs')
     bound = measured.where.call_args.kwargs['filter']
     assert (bound.field_path, bound.op_string, bound.value) == ('capture_at', '>=', now - 900 - 7200)

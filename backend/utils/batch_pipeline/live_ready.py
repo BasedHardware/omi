@@ -1,6 +1,7 @@
 """Capture-clock queue sample for the worker's Firestore jobs collection."""
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Iterable, cast
 
@@ -10,7 +11,14 @@ from config.batch_pipeline import live_window_seconds
 from database.batch_pipeline_store import is_admissible_ready
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS
 
-QUERY_TIMEOUT_SECONDS = 10
+READ_DEADLINE_SECONDS = 8.0
+
+
+def _remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('live-ready read deadline exceeded')
+    return remaining
 
 
 @dataclass(frozen=True)
@@ -44,6 +52,7 @@ def summarize(jobs: Iterable[dict], now: float, window: int, unmeasured: int) ->
 
 
 def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
+    deadline = time.monotonic() + READ_DEADLINE_SECONDS
     window = live_window_seconds()
     due = (
         client.collection(f'{namespace}_jobs')
@@ -56,7 +65,9 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
     @transactional
     def read(transaction):
         def count(query):
-            value = query.count().get(transaction=transaction, retry=None, timeout=QUERY_TIMEOUT_SECONDS)[0][0].value
+            value = (
+                query.count().get(transaction=transaction, retry=None, timeout=_remaining_timeout(deadline))[0][0].value
+            )
             # The pinned SDK may decode an integer zero as a double zero.
             if type(value) not in (int, float) or (type(value) is float and value != 0) or value < 0:
                 raise ValueError('invalid ready count')
@@ -90,7 +101,7 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
                 ]
             )
         )
-        docs = candidates.stream(transaction=transaction, retry=None, timeout=QUERY_TIMEOUT_SECONDS)
+        docs = candidates.stream(transaction=transaction, retry=None, timeout=_remaining_timeout(deadline))
         return summarize((doc.to_dict() for doc in docs), now, window, unmeasured)
 
     return read(client.transaction(read_only=True, max_attempts=1))
