@@ -7,7 +7,7 @@ import time
 
 from config.batch_pipeline import scan_parking_enabled
 from database.batch_pipeline_projection_followup_clock import MAX_DELAY_SECONDS, defer_unchanged
-from database.batch_pipeline_scan_parking import park_followup
+from database.batch_pipeline_scan_parking import count as count_parking, park_followup
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -62,9 +62,13 @@ class FollowupClock:
             if scan_parking_enabled():
                 # BATCH_SCAN_PARKING: the first park waits today's bounded delay; each further
                 # unchanged park doubles it, up to the parking bound. Dependency events unpark.
-                return park_followup(self.projector.store, segment, entry, now, delay)
+                parked = park_followup(self.projector.store, segment, entry, now, delay)
+                count_parking('followup', 'parked' if parked else 'unchanged')
+                return parked
             return defer_unchanged(self.projector.store, segment, entry, now, delay)
         except Exception:
+            if scan_parking_enabled():
+                count_parking('followup', 'error')
             # A scheduling optimization failure must leave the obligation due.
             record_fallback(
                 component='firestore_read',

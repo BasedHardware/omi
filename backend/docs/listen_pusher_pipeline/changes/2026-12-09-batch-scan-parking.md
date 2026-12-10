@@ -36,8 +36,6 @@ coalescing poll every 2 s for about a dozen groups a day. See
   - A lost wake costs at most one timer.
 - **Leader-only sweep.** A periodic serving pass runs `Projector.sweep()` only on the instance that holds the
   maintenance lease. Explicit `/reconcile` requests, commit wakes and owner drains still run everywhere.
-- **Coalescing drain.** The upload-coalescing loop polls every 60 s while its last scan found nothing due. It
-  keeps 2 s while groups are due.
 
 ## Rollout and readback
 

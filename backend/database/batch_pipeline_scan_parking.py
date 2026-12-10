@@ -44,7 +44,7 @@ PARKED_STEP_FIELD = 'parked_step'
 BASE_SECONDS = 60.0
 MAX_SECONDS = 3600.0
 # Dependency events name a content's units; a binding never needs more ids than this.
-MAX_UNPARK_IDS = 32
+MAX_UNPARK_IDS = 33
 
 PARKING_EVENTS = Counter(
     'omi_batch_pipeline_scan_parking_total',

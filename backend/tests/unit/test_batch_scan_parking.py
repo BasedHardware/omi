@@ -289,10 +289,10 @@ def serving_with(lease):
 
 def test_a_periodic_pass_sweeps_only_on_the_maintenance_leader():
     service, projector = serving_with(Lease(False))
+    projector.has_async_followups = False
     service.reconcile(periodic=True)
     projector.sweep.assert_not_called()
-    # Follow-up discovery stays scheduled on the instance that did not sweep.
-    assert projector.has_async_followups is True
+    assert projector.has_async_followups is False
     service, projector = serving_with(Lease(True))
     service.reconcile(periodic=True)
     projector.sweep.assert_called_once()
@@ -307,17 +307,6 @@ def test_explicit_reconcile_and_parking_off_sweep_everywhere(monkeypatch):
     assert projector.sweep.call_count == 2
 
 
-# --- coalescing drain cadence ------------------------------------------------------------------------
-
-
-def test_coalescing_poll_backs_off_while_nothing_is_due(monkeypatch):
-    assert serving.coalescing_drain_interval(0) == 60.0
-    assert serving.coalescing_drain_interval(None) == 60.0
-    assert serving.coalescing_drain_interval(3) == 2.0
-    monkeypatch.setenv('BATCH_SCAN_PARKING', 'off')
-    assert {serving.coalescing_drain_interval(found) for found in (None, 0, 3)} == {2.0}
-
-
 @pytest.mark.parametrize('value,enabled', [(None, True), ('on', True), ('false', True), (' OFF ', False)])
 def test_only_off_disables_parking(monkeypatch, value, enabled):
     from config.batch_pipeline import scan_parking_enabled
@@ -329,16 +318,31 @@ def test_only_off_disables_parking(monkeypatch, value, enabled):
     assert scan_parking_enabled() is enabled
 
 
-def test_drain_reports_due_groups_and_none_off_lease(monkeypatch):
-    from utils.batch_pipeline import upload_coalescing
+def test_unpark_covers_recovered_unit_plus_all_32_siblings():
+    ids = [f'seg_{i}' for i in range(33)]
+    store = row_store(
+        **{
+            sid: {
+                **followup_row(due=5000.0),
+                parking.PARKED_UNTIL_FIELD: 5000.0,
+                parking.PARKED_STEP_FIELD: 2,
+            }
+            for sid in ids
+        }
+    )
+    assert parking.unpark(store, ids, 100.0) == 33
+    assert stored(store, 'seg_32')[FOLLOWUP_DUE] == 100.0
 
-    async def run_blocking(_executor, fn, *args, **kwargs):
-        return fn(*args, **kwargs)
 
-    monkeypatch.setattr(upload_coalescing, 'run_blocking', run_blocking)
-    monkeypatch.setattr(upload_coalescing, '_drain_scan', AsyncMock(return_value=2))
-    leader = Mock()
-    leader.acquire.return_value = False
-    assert asyncio.run(upload_coalescing.drain(Mock(), leader=leader)) is None
-    leader.acquire.return_value = True
-    assert asyncio.run(upload_coalescing.drain(Mock(), leader=leader)) == 2
+def test_followup_settle_increments_followup_parking_counter():
+    from utils.batch_pipeline import projection_followup_clock
+
+    store = row_store(s_metric=followup_row(due=50.0))
+    projector = SimpleNamespace(store=store, clock=lambda: 100.0)
+    clock = projection_followup_clock.FollowupClock(projector)
+    clock.complete = True
+    clock.active = True
+    clock.observe('s_metric', deepcopy(stored(store, 's_metric')))
+    before = parking.PARKING_EVENTS.labels('followup', 'parked')._value.get()
+    assert clock.settle('s_metric', 'incomplete', 60.0) is True
+    assert parking.PARKING_EVENTS.labels('followup', 'parked')._value.get() == before + 1

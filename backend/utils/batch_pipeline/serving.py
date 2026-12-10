@@ -87,10 +87,6 @@ HELD_PARTIAL_WINDOW_SECONDS = 3600.0
 RELEASE_HELD_INTERVAL_SECONDS = 60.0
 # Count keys of one held-partial pass, summed across its budget-resumed segments.
 HELD_PASS_COUNT_KEYS = ('pages', 'units', 'partial', 'waiting', 'error', 'reads')
-# BATCH_SCAN_PARKING: the coalescing drain polls this often while its last scan found nothing due
-# (live volume is about a dozen groups a day). A scan that found work keeps today's 2 s cadence.
-COALESCING_BUSY_SECONDS = 2.0
-COALESCING_IDLE_SECONDS = 60.0
 SERVING_SWEEPS = Counter(
     'omi_batch_pipeline_serving_sweep_total',
     'Periodic serving projection sweeps: run on this instance, or skipped because another instance leads',
@@ -98,17 +94,6 @@ SERVING_SWEEPS = Counter(
 )
 for _outcome in ('run', 'skipped_not_leader'):
     SERVING_SWEEPS.labels(_outcome)
-
-
-def coalescing_drain_interval(found: int | None) -> float:
-    """Seconds until the next upload-coalescing drain tick.
-
-    ``found`` is the number of due groups the last scan read (``None``: not the scan leader, or
-    the scan failed). Parking off keeps the 2 s poll everywhere.
-    """
-    if not scan_parking_enabled():
-        return COALESCING_BUSY_SECONDS
-    return COALESCING_BUSY_SECONDS if found else COALESCING_IDLE_SECONDS
 
 
 class Serving:
@@ -441,8 +426,6 @@ class Serving:
             SERVING_SWEEPS.labels('run').inc()
             return True
         SERVING_SWEEPS.labels('skipped_not_leader').inc()
-        if self.projector is not None:
-            self.projector.has_async_followups = True
         return False
 
     def reconcile(
@@ -1037,18 +1020,17 @@ def start_serving_from_env():
             pass
 
         while not stop.is_set():
-            found = None
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
                 if leader is None:
                     leader = LeaderLease(service.store, UPLOAD_COALESCING_SCAN, ttl_seconds=UPLOAD_COALESCING_SCAN_TTL)
-                found = await drain_uploads(service.store, leader=leader)
+                await drain_uploads(service.store, leader=leader)
             except Exception as error:
                 logging.getLogger(__name__).warning(
                     'event=batch_coalescing outcome=scan_retry exception_type=%s', type(error).__name__
                 )
             try:
-                await asyncio.wait_for(stop.wait(), timeout=coalescing_drain_interval(found))
+                await asyncio.wait_for(stop.wait(), timeout=2)
             except asyncio.TimeoutError:
                 pass
 

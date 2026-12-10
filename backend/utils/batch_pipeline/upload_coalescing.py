@@ -350,18 +350,16 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
         await run_blocking(storage_executor, directory.cleanup)
 
 
-async def drain(store, *, leader) -> int | None:
-    """One leader-only scan. Returns the due groups it read; ``None`` when not the leader or lost."""
+async def drain(store, *, leader):
     # Election remains active OFF: accepted holds still require compatible draining.
     if not await run_blocking(db_executor, leader.acquire):
-        return None
+        return
     scan = leader.guard()
     started = time.monotonic()
     try:
-        return await _drain_scan(store, scan)
+        await _drain_scan(store, scan)
     except LeaseLost:
         SCAN_EVENTS.labels(outcome='ownership_lost').inc()
-        return None
     except Exception:
         SCAN_EVENTS.labels(outcome='failed').inc()
         raise
@@ -369,7 +367,7 @@ async def drain(store, *, leader) -> int | None:
         SCAN_SECONDS.observe(time.monotonic() - started)
 
 
-async def _drain_scan(store, scan) -> int:
+async def _drain_scan(store, scan):
     from utils.batch_pipeline.artifact_policy import artifacts_for
 
     enabled = config.enabled()
@@ -399,8 +397,7 @@ async def _drain_scan(store, scan) -> int:
                 )
         if failed:
             SCAN_EVENTS.labels(outcome='group_retry').inc()
-            return len(page)
+            return
     await run_blocking(db_executor, rows.note_scan, store, producer_enabled=enabled, scan=scan)
     SCAN_EVENTS.labels(outcome='success').inc()
     SCAN_SUCCESS.set(time.time())
-    return len(page)
