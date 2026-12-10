@@ -16028,7 +16028,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại';
+  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';
@@ -16431,6 +16431,18 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Đang chờ xử lý';
+
+  @override
+  String get heldAudioWaitingStatus => 'Đang chờ xử lý';
+
+  @override
+  String get heldAudioKeptNotice => 'Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nâng cấp để xử lý ngay';
+
+  @override
   String get cloudHeldAudioBody => 'Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.';
 
   @override
@@ -16453,16 +16465,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Đang chờ gia hạn số phút';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Được xử lý miễn phí sau $date';
   }
 
   @override

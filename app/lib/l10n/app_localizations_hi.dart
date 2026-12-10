@@ -16009,7 +16009,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get homeLockedSubtitle => 'सुरक्षित रखी गई · पढ़ने के लिए अनलॉक करें';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'आपकी सीमा रीसेट होने तक सुरक्षित रखी गई';
+  String get homeLockedSubtitleNoPlans => 'सुरक्षित रखी गईं · प्रोसेस करने के लिए अपग्रेड करें';
 
   @override
   String get homeTakingLonger => 'सामान्य से ज़्यादा समय लग रहा है';
@@ -16411,6 +16411,18 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'प्रोसेसिंग की प्रतीक्षा में';
+
+  @override
+  String get heldAudioWaitingStatus => 'प्रोसेसिंग की प्रतीक्षा में';
+
+  @override
+  String get heldAudioKeptNotice => 'आपके फ़ोन पर सहेजा गया। हमारे सर्वर इसे 60 दिनों तक रखते हैं।';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'अभी प्रोसेस करने के लिए अपग्रेड करें';
+
+  @override
   String get cloudHeldAudioBody => 'अभी प्रोसेस करने पर इस महीने के मिनट इस्तेमाल होंगे, सबसे नई रिकॉर्डिंग पहले।';
 
   @override
@@ -16433,16 +16445,8 @@ class AppLocalizationsHi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'प्रोसेस करने के लिए कुछ भी इंतज़ार में नहीं है';
 
   @override
-  String get onTheWayCloudHeldTitle => 'आपके मिनट रीसेट होने का इंतज़ार है';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date को आपके मिनट रीसेट होने के बाद मुफ़्त में प्रोसेस होगा';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date के बाद मुफ़्त में प्रोसेस होगा';
   }
 
   @override

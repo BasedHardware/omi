@@ -40,6 +40,8 @@ func preflightFullEnv() map[string]string {
 		"GO_BATCH_SESSION_EDGE_KEY":        preflightEdgeKey,
 		"GO_BATCH_SESSION_BUCKET":          "synthetic-staging",
 		"GO_BATCH_SESSION_NAMESPACE":       "batch_pipeline_dev",
+		"GO_BATCH_COMPUTE_AUDIENCE":        "https://workerd-intake.example.test",
+		"GO_BATCH_COMPUTE_SUBJECT":         "123456",
 		"GO_BATCH_SESSION_SUMMARY_QUEUE":   "projects/demo/locations/us-central1/queues/session-summary",
 		"GO_BATCH_SESSION_SUMMARY_HANDLER": "https://summary.example.test/handler",
 		"GO_BATCH_SESSION_SUMMARY_INVOKER": "invoker@demo.iam.gserviceaccount.com",
@@ -287,6 +289,47 @@ func TestPreflightRejectsMalformedSessionWiringWithoutCalls(t *testing.T) {
 	}
 }
 
+func TestPreflightAppliesTheSessionRuntimePredicate(t *testing.T) {
+	t.Parallel()
+	sessionChecks := []checkName{checkSessionSchema, checkSessionMarker, checkSessionStaging, checkSummaryQueue}
+	for _, tc := range []struct{ name, key, value string }{
+		{"short edge key", "GO_BATCH_SESSION_EDGE_KEY", strings.Repeat("k", 31)},
+		{"no compute audience", "GO_BATCH_COMPUTE_AUDIENCE", ""},
+		{"no compute subject", "GO_BATCH_COMPUTE_SUBJECT", ""},
+		{"bucket not opaque", "GO_BATCH_SESSION_BUCKET", "staging/bucket"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := preflightFullEnv()
+			// Without the intake listener, readConfig leaves the edge key to the session
+			// runtime (outside prod), so only the runtime's own predicate can refuse it.
+			for _, key := range []string{"INTAKE_PORT", "INTAKE_TLS_CERT", "INTAKE_TLS_KEY"} {
+				delete(env, key)
+			}
+			env[tc.key] = tc.value
+			if sessionWiringValid(env["GO_BATCH_SESSION_EDGE_KEY"], env["GO_BATCH_SESSION_BUCKET"],
+				env["GO_BATCH_SESSION_NAMESPACE"], env["GO_BATCH_COMPUTE_AUDIENCE"], env["GO_BATCH_COMPUTE_SUBJECT"]) {
+				t.Fatal("fixture does not break the session runtime predicate")
+			}
+			fake := &fakeProbes{}
+			report, _, err := runFakePreflight(t, env, fake)
+			for _, name := range sessionChecks {
+				if got := checkOf(t, report, name); got.Status != statusFailed || got.Cause != causeInvalid {
+					t.Fatalf("%s = %+v", name, got)
+				}
+			}
+			for _, probe := range []string{"session", "marker:demo-workerd", "staging", "tasks"} {
+				if calls := fake.called(probe); len(calls) != 0 {
+					t.Fatalf("invalid session wiring reached %s: %+v", probe, calls)
+				}
+			}
+			if report.Verdict != verdictFail || err == nil {
+				t.Fatalf("verdict %s, err %v", report.Verdict, err)
+			}
+		})
+	}
+}
+
 func TestPreflightBoundsEachProbe(t *testing.T) {
 	t.Parallel()
 	fake := &fakeProbes{blocks: map[string]bool{"session": true}}
@@ -355,7 +398,7 @@ func TestPreflightOutputLeaksNoSecretsOrRemoteText(t *testing.T) {
 	}
 	statuses := []checkStatus{statusOK, statusFailed, statusUnverified, statusSkipped}
 	causes := []checkCause{causeNone, causeDisabled, causeMissing, causeInvalid, causeExpired, causeSchema, causeConnect,
-		causePermissionDenied, causeMissingCredentials, causeNotFound, causeTimeout, causeUnavailable, causeRejected, causeUnknown}
+		causePermissionDenied, causeNoGrant, causeMissingCredentials, causeNotFound, causeTimeout, causeUnavailable, causeRejected, causeUnknown}
 	for _, check := range report.Checks {
 		if !slices.Contains(statuses, check.Status) || !slices.Contains(causes, check.Cause) {
 			t.Fatalf("check %+v is outside the closed vocabulary", check)

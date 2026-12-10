@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Saglabāto sarunu dublējumkopijas",
     "homeLockedTitle": "{count, plural, =1{1 ieraksts gaida} other{{count} ieraksti gaida}}",
     "homeLockedSubtitle": "Uzglabātas drošībā · atbloķēt lasīšanai",
-    "homeLockedSubtitleNoPlans": "Uzglabātas drošībā, līdz tiek atjaunots jūsu limits",
+    "homeLockedSubtitleNoPlans": "Droši saglabāti · jauniniet, lai apstrādātu",
     "homeTakingLonger": "Aizņem vairāk laika nekā parasti",
     "homeFinishingOpensWhenReady": "Tiks atvērta, tiklīdz būs gatava",
     "activityOnThisPhone": "Šajā tālrunī",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Apstrādā {processed}. {left} neietilpa šī mēneša minūtēs.",
     "heldProcessNoMinutes": "Šajā mēnesī minūtes ir beigušās",
     "heldProcessNothingWaiting": "Nav ierakstu, kas gaidītu apstrādi",
-    "onTheWayCloudHeldTitle": "Gaida minūšu atjaunošanu",
     "cloudHeldAudioStatus": "Bezmaksas apstrāde pēc minūšu atjaunošanas {date}",
-    "heldProcessesFreeAfter": "Bezmaksas apstrāde pēc {date}",
     "heldConversationBody": "Bezmaksas apstrāde pēc minūšu atjaunošanas {date}. Apstrādājiet tagad, izmantojot šī mēneša minūtes, vai jauniniet plānu.",
     "onTheWayCloudHeldSubtitle": "Bezmaksas apstrāde pēc {date}, vai jauniniet plānu, lai apstrādātu tagad",
     "onDeviceChargingOnly": "Lejupielādēt tikai uzlādes laikā",
@@ -5140,5 +5138,9 @@
     "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
     "captureCheckSttKey": "Pārbaudiet API atslēgu",
     "captureSttAudioRefused": "Daļa audio netranskribēta",
-    "capturePhoneWarm": "Tālrunis sakarsts, pauzē"
+    "capturePhoneWarm": "Tālrunis sakarsts, pauzē",
+    "heldAudioWaitingTitle": "Gaida apstrādi",
+    "heldAudioWaitingStatus": "Gaida apstrādi",
+    "heldAudioKeptNotice": "Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.",
+    "heldAudioUpgradeToProcess": "Jauniniet, lai apstrādātu tūlīt"
 }

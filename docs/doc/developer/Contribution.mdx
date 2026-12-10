@@ -114,8 +114,11 @@ behavior.
 
 **PR metadata contract check**: draft the body, then run `scripts/pr-preflight --pr-body-file /path/to/draft-pr-body.md`.
 Use `scripts/pr-preflight --suggest` when you need the paste-ready invariant section. Once the branch has a PR,
-`scripts/pr-preflight` reads its current body automatically with `gh` (or set `OMI_PR_BODY_FILE`). Pre-push runs these
-same contracts. When editing only the PR body, use
+`scripts/pr-preflight` reads its current body automatically with `gh` (or set `OMI_PR_BODY_FILE`). The default
+pre-push runs the manifest's `local: fast` tier (diff-scoped checks with a recorded CI p90 of 3 s or less), changed-file
+formatters, actionlint on changed workflows and up to 10 changed backend test files, and aims to finish in under 60 s;
+`OMI_PREPUSH_FULL=1 git push` runs the full local gate. The first job of the heavy PR workflows runs the same fast tier
+before their expensive jobs start (repository variable `OMI_CI_PREFLIGHT_GATE=off` disables that stage). When editing only the PR body, use
 `scripts/pr-preflight --metadata-only --pr-body-file /path/to/draft-pr-body.md`.
 This runs every applicable metadata-dependent check and reports all failures together.
 CI uses this mode for title, body, and label edits; code updates still run the full preflight.

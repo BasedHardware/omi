@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Резервные копии сохранённых разговоров",
     "homeLockedTitle": "{count, plural, =1{1 ожидающая запись} other{Ожидающие записи: {count}}}",
     "homeLockedSubtitle": "Надёжно сохранено · разблокируйте, чтобы прочитать",
-    "homeLockedSubtitleNoPlans": "Надёжно сохранено до обновления лимита",
+    "homeLockedSubtitleNoPlans": "Надёжно сохранены · перейдите на тариф выше для обработки",
     "homeTakingLonger": "Занимает больше времени, чем обычно",
     "homeFinishingOpensWhenReady": "Откроется, как только будет готов",
     "activityOnThisPhone": "На этом телефоне",
@@ -4982,9 +4982,7 @@
     "heldProcessPartial": "Обрабатывается {processed}. Для {left} не хватило минут этого месяца.",
     "heldProcessNoMinutes": "В этом месяце минут не осталось",
     "heldProcessNothingWaiting": "Нет ожидающих записей для обработки",
-    "onTheWayCloudHeldTitle": "Ожидание обновления минут",
     "cloudHeldAudioStatus": "Бесплатная обработка после обновления минут {date}",
-    "heldProcessesFreeAfter": "Бесплатная обработка после {date}",
     "heldConversationBody": "Бесплатная обработка после обновления минут {date}. Обработайте запись сейчас за минуты этого месяца или перейдите на платный план.",
     "onTheWayCloudHeldSubtitle": "Бесплатная обработка после {date} или перейдите на платный план, чтобы обработать сейчас",
     "onDeviceChargingOnly": "Скачивать только во время зарядки",
@@ -5175,5 +5173,9 @@
     "homeSampleConversationLine3": "Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.",
     "captureCheckSttKey": "Проверьте API-ключ",
     "captureSttAudioRefused": "Часть аудио не расшифрована",
-    "capturePhoneWarm": "Телефон нагрелся, пауза"
+    "capturePhoneWarm": "Телефон нагрелся, пауза",
+    "heldAudioWaitingTitle": "Ожидает обработки",
+    "heldAudioWaitingStatus": "Ожидает обработки",
+    "heldAudioKeptNotice": "Сохранено на вашем телефоне. Наши серверы хранят его 60 дней.",
+    "heldAudioUpgradeToProcess": "Улучшите план, чтобы обработать сейчас"
 }

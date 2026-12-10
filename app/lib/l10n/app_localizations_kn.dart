@@ -16078,7 +16078,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get homeLockedSubtitle => 'ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ · ಓದಲು ಅನ್‌ಲಾಕ್ ಮಾಡಿ';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ನಿಮ್ಮ ಮಿತಿ ಮರುಹೊಂದಿಸುವವರೆಗೆ ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ';
+  String get homeLockedSubtitleNoPlans => 'ಸುರಕ್ಷಿತವಾಗಿದೆ · ಪ್ರಕ್ರಿಯೆಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
 
   @override
   String get homeTakingLonger => 'ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ';
@@ -16482,6 +16482,19 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಕಾಯಲಾಗುತ್ತಿದೆ';
+
+  @override
+  String get heldAudioWaitingStatus => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಕಾಯಲಾಗುತ್ತಿದೆ';
+
+  @override
+  String get heldAudioKeptNotice =>
+      'ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ನಮ್ಮ ಸರ್ವರ್‌ಗಳು ಇದನ್ನು 60 ದಿನಗಳವರೆಗೆ ಇಟ್ಟುಕೊಳ್ಳುತ್ತವೆ.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'ಈಗ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
+
+  @override
   String get cloudHeldAudioBody => 'ಈಗ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿದರೆ ಈ ತಿಂಗಳ ನಿಮಿಷಗಳು ಬಳಕೆಯಾಗುತ್ತವೆ; ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಂದ ಮೊದಲು.';
 
   @override
@@ -16504,16 +16517,8 @@ class AppLocalizationsKn extends AppLocalizations {
   String get heldProcessNothingWaiting => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಯಾವುದೂ ಕಾಯುತ್ತಿಲ್ಲ';
 
   @override
-  String get onTheWayCloudHeldTitle => 'ನಿಮಿಷಗಳು ನವೀಕರಣಗೊಳ್ಳುವವರೆಗೆ ಕಾಯುತ್ತಿದೆ';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ';
   }
 
   @override

@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Резервні копії збережених розмов",
     "homeLockedTitle": "{count, plural, =1{1 запис очікує} other{{count} записів очікують}}",
     "homeLockedSubtitle": "Надійно збережено · розблокуйте, щоб прочитати",
-    "homeLockedSubtitleNoPlans": "Надійно збережено до відновлення вашої квоти",
+    "homeLockedSubtitleNoPlans": "Надійно збережені · перейдіть на вищий тариф для обробки",
     "homeTakingLonger": "Триває довше, ніж зазвичай",
     "homeFinishingOpensWhenReady": "Відкриється одразу, як буде готово",
     "activityOnThisPhone": "На цьому телефоні",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Обробляється {processed}. {left} не вмістилося у хвилини цього місяця.",
     "heldProcessNoMinutes": "На цей місяць хвилин не залишилося",
     "heldProcessNothingWaiting": "Немає записів, що очікують обробки",
-    "onTheWayCloudHeldTitle": "Очікування поновлення хвилин",
     "cloudHeldAudioStatus": "Буде оброблено безкоштовно після поновлення хвилин {date}",
-    "heldProcessesFreeAfter": "Буде оброблено безкоштовно після {date}",
     "heldConversationBody": "Буде оброблено безкоштовно після поновлення хвилин {date}. Обробіть зараз за хвилини цього місяця або оновіть план.",
     "onTheWayCloudHeldSubtitle": "Безкоштовна обробка після {date} або оновіть план, щоб обробити зараз",
     "onDeviceChargingOnly": "Завантажувати лише під час заряджання",
@@ -5140,5 +5138,9 @@
     "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.",
     "captureCheckSttKey": "Перевірте API-ключ",
     "captureSttAudioRefused": "Частину аудіо не транскрибовано",
-    "capturePhoneWarm": "Телефон нагрівається, пауза"
+    "capturePhoneWarm": "Телефон нагрівається, пауза",
+    "heldAudioWaitingTitle": "Очікує обробки",
+    "heldAudioWaitingStatus": "Очікує обробки",
+    "heldAudioKeptNotice": "Збережено на вашому телефоні. Наші сервери зберігають його 60 днів.",
+    "heldAudioUpgradeToProcess": "Оновіть план, щоб обробити зараз"
 }

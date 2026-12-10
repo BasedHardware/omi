@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Kopie zapasowe zapisanych rozmów",
     "homeLockedTitle": "{count, plural, =1{1 oczekujące nagranie} other{Oczekujące nagrania: {count}}}",
     "homeLockedSubtitle": "Bezpiecznie przechowywane · odblokuj, aby przeczytać",
-    "homeLockedSubtitleNoPlans": "Bezpiecznie przechowywane do odnowienia limitu",
+    "homeLockedSubtitleNoPlans": "Bezpiecznie zapisane · przejdź na wyższy plan, aby przetworzyć",
     "homeTakingLonger": "Trwa to dłużej niż zwykle",
     "homeFinishingOpensWhenReady": "Otworzy się, gdy tylko będzie gotowa",
     "activityOnThisPhone": "Na tym telefonie",
@@ -4982,9 +4982,7 @@
     "heldProcessPartial": "Przetwarzanie {processed}. {left} nie mieści się w limicie minut na ten miesiąc.",
     "heldProcessNoMinutes": "Brak minut na ten miesiąc",
     "heldProcessNothingWaiting": "Nie ma nic do przetworzenia",
-    "onTheWayCloudHeldTitle": "Oczekiwanie na odnowienie minut",
     "cloudHeldAudioStatus": "Bezpłatne przetwarzanie po odnowieniu minut {date}",
-    "heldProcessesFreeAfter": "Bezpłatne przetwarzanie po {date}",
     "heldConversationBody": "Bezpłatne przetwarzanie po odnowieniu minut {date}. Przetwórz teraz, używając minut z tego miesiąca, lub zmień plan.",
     "onTheWayCloudHeldSubtitle": "Bezpłatne przetwarzanie po {date} lub zmień plan, aby przetworzyć teraz",
     "onDeviceChargingOnly": "Pobieraj tylko podczas ładowania",
@@ -5175,5 +5173,9 @@
     "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
     "captureCheckSttKey": "Sprawdź klucz API",
     "captureSttAudioRefused": "Część audio bez transkrypcji",
-    "capturePhoneWarm": "Telefon się grzeje, pauza"
+    "capturePhoneWarm": "Telefon się grzeje, pauza",
+    "heldAudioWaitingTitle": "Oczekuje na przetworzenie",
+    "heldAudioWaitingStatus": "Oczekuje na przetworzenie",
+    "heldAudioKeptNotice": "Zapisane na Twoim telefonie. Nasze serwery przechowują je przez 60 dni.",
+    "heldAudioUpgradeToProcess": "Ulepsz, aby przetworzyć teraz"
 }

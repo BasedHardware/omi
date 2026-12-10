@@ -15951,7 +15951,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeLockedSubtitle => 'เก็บไว้อย่างปลอดภัย · ปลดล็อกเพื่ออ่าน';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัยจนกว่าโควตาของคุณจะรีเซ็ต';
+  String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัย · อัปเกรดเพื่อประมวลผล';
 
   @override
   String get homeTakingLonger => 'ใช้เวลานานกว่าปกติ';
@@ -16349,6 +16349,18 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'รอการประมวลผล';
+
+  @override
+  String get heldAudioWaitingStatus => 'รอการประมวลผล';
+
+  @override
+  String get heldAudioKeptNotice => 'เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'อัปเกรดเพื่อประมวลผลทันที';
+
+  @override
   String get cloudHeldAudioBody => 'ประมวลผลตอนนี้จะใช้นาทีของเดือนนี้ โดยเริ่มจากรายการใหม่ที่สุด';
 
   @override
@@ -16371,16 +16383,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
 
   @override
-  String get onTheWayCloudHeldTitle => 'รอนาทีของคุณต่ออายุ';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'ประมวลผลฟรีหลัง $date';
   }
 
   @override

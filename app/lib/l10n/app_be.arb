@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Рэзервовыя копіі захаваных размоў",
     "homeLockedTitle": "{count, plural, =1{1 запіс чакае} other{{count} запісаў чакаюць}}",
     "homeLockedSubtitle": "Надзейна захавана · разблакуйце, каб прачытаць",
-    "homeLockedSubtitleNoPlans": "Надзейна захавана, пакуль не абновіцца ваш ліміт",
+    "homeLockedSubtitleNoPlans": "Захавана бяспечна · абнавіце для апрацоўкі",
     "homeTakingLonger": "Займае больш часу, чым звычайна",
     "homeFinishingOpensWhenReady": "Адкрыецца, як толькі будзе гатовая",
     "activityOnThisPhone": "На гэтым тэлефоне",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "Апрацоўваецца {processed}. На {left} не хапіла хвілін гэтага месяца.",
     "heldProcessNoMinutes": "На гэты месяц хвілін не засталося",
     "heldProcessNothingWaiting": "Няма запісаў, якія чакаюць апрацоўкі",
-    "onTheWayCloudHeldTitle": "Чакае абнаўлення вашых хвілін",
     "cloudHeldAudioStatus": "Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін {date}",
-    "heldProcessesFreeAfter": "Бясплатная апрацоўка пачнецца пасля {date}",
     "heldConversationBody": "Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін {date}. Апрацуйце зараз за хвіліны гэтага месяца або абнавіце план.",
     "onTheWayCloudHeldSubtitle": "Бясплатная апрацоўка пачнецца пасля {date}, або абнавіце план, каб апрацаваць зараз",
     "onDeviceChargingOnly": "Спампоўваць толькі падчас зарадкі",
@@ -12646,5 +12644,9 @@
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
     "captureCheckSttKey": "Праверка API-ключа",
     "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",
-    "capturePhoneWarm": "Тэлефон нагрэўся, паўза"
+    "capturePhoneWarm": "Тэлефон нагрэўся, паўза",
+    "heldAudioWaitingTitle": "Чакае апрацоўкі",
+    "heldAudioWaitingStatus": "Чакае апрацоўкі",
+    "heldAudioKeptNotice": "Захавана на вашым тэлефоне. Нашы серверы трымаюць яго 60 дзён.",
+    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз"
 }

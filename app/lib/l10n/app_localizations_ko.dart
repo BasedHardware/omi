@@ -15794,7 +15794,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '한도가 초기화될 때까지 안전하게 보관됩니다';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
@@ -16189,6 +16189,18 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '처리 대기 중';
+
+  @override
+  String get heldAudioWaitingStatus => '처리 대기 중';
+
+  @override
+  String get heldAudioKeptNotice => '휴대전화에 저장되어 있습니다. 저희 서버에는 60일간 보관됩니다.';
+
+  @override
+  String get heldAudioUpgradeToProcess => '지금 처리하려면 업그레이드';
+
+  @override
   String get cloudHeldAudioBody => '지금 처리하면 이번 달 분량을 사용하며, 최신 녹음부터 처리합니다.';
 
   @override
@@ -16211,16 +16223,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
 
   @override
-  String get onTheWayCloudHeldTitle => '분량 갱신 대기 중';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date에 분량이 갱신된 후 무료로 처리됩니다';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 이후 무료로 처리됩니다';
   }
 
   @override
