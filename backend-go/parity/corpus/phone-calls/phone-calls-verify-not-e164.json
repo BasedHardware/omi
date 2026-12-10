@@ -1,0 +1,56 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-verify-not-e164",
+ "rules": [
+  "phone-calls.verify",
+  "phone-calls.number"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "unlimited"
+        },
+        "status": {
+         "stringValue": "active"
+        },
+        "current_period_end": {
+         "integerValue": "1799530729"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/numbers/verify",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "phone_number": "5550100001"
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
