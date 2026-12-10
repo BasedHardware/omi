@@ -2352,6 +2352,15 @@ def get_user_onboarding_state(uid: str) -> dict:
     return {}
 
 
+def get_user_onboarding_field(uid: str, *, firestore_client: Any = None) -> Any:
+    """Only ``users/{uid}.onboarding`` (projected read); ``{}`` when the user or field is missing."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshot = client.collection('users').document(uid).get(field_paths=['onboarding'])
+    if not getattr(snapshot, 'exists', False):
+        return {}
+    return (snapshot.to_dict() or {}).get('onboarding', {})
+
+
 def ensure_backend_onboarding_admission(uid: str, *, firestore_client: Any = None) -> bool:
     """Issue a short-lived server-owned admission for pending onboarding.
 

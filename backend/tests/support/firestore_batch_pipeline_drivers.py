@@ -223,7 +223,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.aged_ready',
-            domains={'namespace': namespaces},
+            domains={'namespace': namespaces, 'after': [None, (0.0, 'synthetic-cursor')]},
             neutrals={
                 'now': (1.0, 'due-clock bound operand only'),
                 'limit': (100, 'bounded page size only'),
@@ -232,9 +232,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.aged_ready',
             covered_by=('database.batch_pipeline_store.aged_ready',),
-            reason='thin adapter forwards the client, namespace, cutoff and page bound',
+            reason='thin adapter forwards the client, namespace, cutoff, page bound and page cursor',
             expect_observed=False,
-            body_digest='62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
+            body_digest='6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
         ),
         DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',

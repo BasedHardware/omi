@@ -183,7 +183,6 @@ tests/unit/test_backend_test_runner.py	3.7
 tests/unit/test_backend_unit_ci_runner.py	4.7
 tests/unit/test_backfill_conversation_owner_uid.py	2.7
 tests/unit/test_backfill_daily_summary_schedule_fields.py	2.7
-tests/unit/test_backfill_developer_api_key_memory_grants.py	2.7
 tests/unit/test_backfill_legacy_memories_cli.py	3.7
 tests/unit/test_backfill_summary_vectors.py	2.7
 tests/unit/test_backfill_sync_donor_tombstone_discarded.py	2.7
