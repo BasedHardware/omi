@@ -63,7 +63,7 @@ func TestLimiterOutageIsAllowedOrRefusedByPolicy(t *testing.T) {
 	if got := open.do(t, request{method: "POST", path: "/v1/things/7", uid: testUID}); got.Code != http.StatusOK {
 		t.Fatalf("a fail-open route answered %d", got.Code)
 	}
-	if n := open.fallbacks(t, "things", "outage_allowed"); n != 1 {
+	if n := open.fallbacks(t, "outage_allowed"); n != 1 {
 		t.Fatalf("the fail-open request was counted %v times", n)
 	}
 
@@ -77,7 +77,7 @@ func TestLimiterOutageIsAllowedOrRefusedByPolicy(t *testing.T) {
 	if n := closed.requests(t, "things", "/v1/things/{id}", "POST", "5xx", apix.ReasonLimiterUnavailable); n != 1 {
 		t.Fatalf("limiter_unavailable counted %v times", n)
 	}
-	if n := closed.fallbacks(t, "things", "outage_allowed"); n != 0 {
+	if n := closed.fallbacks(t, "outage_allowed"); n != 0 {
 		t.Fatalf("a refused request was counted as a fallback (%v)", n)
 	}
 }
@@ -94,8 +94,8 @@ func TestLimiterShadowModeCountsAndAllows(t *testing.T) {
 			t.Fatalf("request %d: Go %d, Python status %d", i+1, got.Code, python.Status)
 		}
 	}
-	if want := float64(len(v.RateLimit.Shadow) - 5); b.fallbacks(t, "things", "shadow_refusal") != want {
-		t.Fatalf("shadow refusals counted %v, want %v", b.fallbacks(t, "things", "shadow_refusal"), want)
+	if want := float64(len(v.RateLimit.Shadow) - 5); b.fallbacks(t, "shadow_refusal") != want {
+		t.Fatalf("shadow refusals counted %v, want %v", b.fallbacks(t, "shadow_refusal"), want)
 	}
 }
 

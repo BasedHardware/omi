@@ -87,7 +87,8 @@ func TestD9MountRefusesATimeoutClassWithNoDuration(t *testing.T) {
 	policy := userPolicy()
 	policy.Timeout = apix.TimeoutSyncJob
 	dropSyncJob := withConfig(func(cfg *apix.Config) {
-		cfg.Timeouts = map[apix.TimeoutClass]time.Duration{apix.TimeoutDefault: time.Minute}
+		cfg.Timeouts = make(map[apix.TimeoutClass]time.Duration)
+		cfg.Timeouts[apix.TimeoutDefault] = time.Minute
 	})
 	wantOneProblem(t, mountProblems(t, unitOf(route("POST", "/v1/things", policy, echo)), dropSyncJob), "no positive duration")
 }
@@ -209,12 +210,12 @@ func TestNewRefusesAnUnsafeConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := apix.Config{Timeouts: apix.DefaultTimeouts(), MaxSeries: 100, LogSalt: []byte("0123456789abcdef")}
-			log := slog.New(slog.DiscardHandler)
-			if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, &stubLimiter{}, prometheus.NewRegistry(), clock.System{}, log); err != nil {
+			log, noAuth := slog.New(slog.DiscardHandler), make(apix.Authenticators)
+			if _, err := apix.New(cfg, noAuth, &stubGate{}, &stubLimiter{}, prometheus.NewRegistry(), clock.System{}, log); err != nil {
 				t.Fatalf("the unedited config is refused: %v", err)
 			}
 			tc.edit(&cfg)
-			if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, &stubLimiter{}, prometheus.NewRegistry(), clock.System{}, log); err == nil {
+			if _, err := apix.New(cfg, noAuth, &stubGate{}, &stubLimiter{}, prometheus.NewRegistry(), clock.System{}, log); err == nil {
 				t.Fatal("New accepted the config")
 			}
 		})
@@ -224,24 +225,24 @@ func TestNewRefusesAnUnsafeConfig(t *testing.T) {
 func TestNewRefusesAMissingDependency(t *testing.T) {
 	t.Parallel()
 	cfg := apix.Config{Timeouts: apix.DefaultTimeouts(), MaxSeries: 100, LogSalt: []byte("0123456789abcdef")}
-	log, reg := slog.New(slog.DiscardHandler), prometheus.NewRegistry()
-	if _, err := apix.New(cfg, apix.Authenticators{}, nil, &stubLimiter{}, reg, clock.System{}, log); err == nil {
+	log, reg, noAuth := slog.New(slog.DiscardHandler), prometheus.NewRegistry(), make(apix.Authenticators)
+	if _, err := apix.New(cfg, noAuth, nil, &stubLimiter{}, reg, clock.System{}, log); err == nil {
 		t.Error("New accepted a nil gate: every tenant request would be served ungated")
 	}
-	if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, nil, reg, clock.System{}, log); err == nil {
+	if _, err := apix.New(cfg, noAuth, &stubGate{}, nil, reg, clock.System{}, log); err == nil {
 		t.Error("New accepted a nil limiter")
 	}
-	if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, &stubLimiter{}, reg, nil, log); err == nil {
+	if _, err := apix.New(cfg, noAuth, &stubGate{}, &stubLimiter{}, reg, nil, log); err == nil {
 		t.Error("New accepted a nil clock")
 	}
-	if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, &stubLimiter{}, reg, clock.System{}, nil); err == nil {
+	if _, err := apix.New(cfg, noAuth, &stubGate{}, &stubLimiter{}, reg, clock.System{}, nil); err == nil {
 		t.Error("New accepted a nil logger")
 	}
 	// One registry holds one set of request metrics.
-	if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, &stubLimiter{}, reg, clock.System{}, log); err != nil {
+	if _, err := apix.New(cfg, noAuth, &stubGate{}, &stubLimiter{}, reg, clock.System{}, log); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := apix.New(cfg, apix.Authenticators{}, &stubGate{}, &stubLimiter{}, reg, clock.System{}, log); err == nil {
+	if _, err := apix.New(cfg, noAuth, &stubGate{}, &stubLimiter{}, reg, clock.System{}, log); err == nil {
 		t.Error("New registered the request metrics twice on one registry")
 	}
 }

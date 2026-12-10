@@ -119,8 +119,8 @@ func TestStatusReturnsAnErrorWhenTheMarkerCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Error(err)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	gate, err := apigate.New(store)
@@ -179,11 +179,11 @@ func TestGateReadThenDeletionStartsFencedWriteIsRefused(t *testing.T) {
 			// The gate has already let this request through.
 			bench.Mark(t, call.Tenant(), map[string]any{"wipe_status": "in_progress"})
 		}
-		err := bench.Store.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+		writeErr := bench.Store.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
 			return tx.Create(ref, map[string]any{"name": "synthetic"})
 		})
-		if err != nil {
-			return apix.Output{}, fmt.Errorf("create thing: %w", err)
+		if writeErr != nil {
+			return apix.Output{}, fmt.Errorf("create thing: %w", writeErr)
 		}
 		return apix.Output{Status: http.StatusCreated}, nil
 	}

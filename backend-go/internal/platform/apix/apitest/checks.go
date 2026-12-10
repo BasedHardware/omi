@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -143,12 +144,13 @@ func departureRows(design string) []departureRow {
 // corpusRules collects the rule ids named by the parity cases in dir.
 func corpusRules(dir string) (map[string]bool, error) {
 	covered := map[string]bool{}
-	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	cases := os.DirFS(dir)
+	names, err := fs.Glob(cases, "*.json")
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
+	for _, name := range names {
+		data, err := fs.ReadFile(cases, name)
 		if err != nil {
 			return nil, err
 		}

@@ -111,8 +111,11 @@ func TestManifestParsesLikePyYAML(t *testing.T) {
 	if got := digest(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))); got != v.Manifest.Canonical {
 		t.Fatalf("the subset reader and PyYAML read the manifest differently (canonical digest %s, PyYAML %s)", got, v.Manifest.Canonical)
 	}
-	top, _ := doc.(map[string]any)
-	if routes, _ := top["routes"].([]any); len(routes) != v.Manifest.Routes {
+	top, isMap := doc.(map[string]any)
+	if !isMap {
+		t.Fatalf("the manifest's top level is %T", doc)
+	}
+	if routes, isList := top["routes"].([]any); !isList || len(routes) != v.Manifest.Routes {
 		t.Fatalf("%d routes, PyYAML read %d", len(routes), v.Manifest.Routes)
 	}
 }

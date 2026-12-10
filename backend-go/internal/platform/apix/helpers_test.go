@@ -163,7 +163,8 @@ func newServer(t *testing.T, options ...benchOption) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := apix.Authenticators{apix.AuthFirebaseUser: firebaseStub{}, apix.AuthAdminKeyUID: admin, apix.AuthAdminKey: admin}
+	auth := make(apix.Authenticators)
+	auth[apix.AuthFirebaseUser], auth[apix.AuthAdminKeyUID], auth[apix.AuthAdminKey] = firebaseStub{}, admin, admin
 	cfg := apix.Config{Timeouts: apix.DefaultTimeouts(), MaxSeries: 10_000, LogSalt: []byte("0123456789abcdef-test-salt")}
 	var c clock.Clock = clock.System{}
 	for _, option := range options {
@@ -193,8 +194,8 @@ func newBench(t *testing.T, unit apix.Unit, options ...benchOption) *bench {
 type firebaseStub struct{}
 
 func (firebaseStub) Authenticate(_ context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	switch header := in.Header("Authorization"); {
-	case header == "":
+	switch in.Header("Authorization") {
+	case "":
 		return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
 	default:
 		return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Invalid authorization token"}
@@ -305,9 +306,9 @@ func (b *bench) inflight(t *testing.T) float64 {
 	return total
 }
 
-func (b *bench) fallbacks(t *testing.T, unit, outcome string) float64 {
+func (b *bench) fallbacks(t *testing.T, outcome string) float64 {
 	t.Helper()
-	return b.counter(t, "omi_api_limiter_fallback_total", map[string]string{"unit": unit, "outcome": outcome})
+	return b.counter(t, "omi_api_limiter_fallback_total", map[string]string{"unit": "things", "outcome": outcome})
 }
 
 // lockedBuffer is a log sink safe for the server's goroutines.

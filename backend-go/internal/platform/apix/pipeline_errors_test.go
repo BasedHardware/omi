@@ -125,8 +125,7 @@ func TestPanicIs500ReportedOnceWithoutItsValue(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("the panic was reported %d times", len(lines))
 	}
-	stack, _ := lines[0]["stack"].(string)
-	if !strings.Contains(stack, "goroutine") {
+	if stack, isText := lines[0]["stack"].(string); !isText || !strings.Contains(stack, "goroutine") {
 		t.Fatalf("the line carries no stack: %v", lines[0])
 	}
 	if strings.Contains(b.logs.String(), "private words") || strings.Contains(b.logs.String(), testUID) {
@@ -208,9 +207,12 @@ func TestA9BadJSONIsFastAPIs422WithoutTheDecoderText(t *testing.T) {
 	if !ok {
 		t.Fatalf("recorded body is %T", python.Body)
 	}
-	issues, _ := want["detail"].([]any)
-	issue, _ := issues[0].(map[string]any)
-	if issue["ctx"] == nil {
+	issues, isList := want["detail"].([]any)
+	if !isList || len(issues) != 1 {
+		t.Fatalf("recorded detail is %v", want["detail"])
+	}
+	issue, isMap := issues[0].(map[string]any)
+	if !isMap || issue["ctx"] == nil {
 		t.Fatal("Python no longer sends ctx: A9 is no longer a departure, delete it")
 	}
 	delete(issue, "ctx")

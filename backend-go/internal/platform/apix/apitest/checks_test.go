@@ -102,7 +102,7 @@ func TestKitMountsWithTestAuthenticatorsAndRefusesWithoutAGateOrLimiter(t *testi
 		}
 	})
 	kit := Open(t, service, Deps{Gate: OpenGate{}, Limiter: Unlimited{}})
-	for token, want := range map[string]int{TestOIDCToken: http.StatusOK, "another-token": http.StatusForbidden} {
+	for token, want := range map[string]int{TestOIDCIdentity: http.StatusOK, "another-token": http.StatusForbidden} {
 		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/conversations/with-tasks/page", nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()

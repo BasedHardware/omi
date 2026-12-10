@@ -274,8 +274,8 @@ func TestTakeAndReadyReturnAnErrorWhenRedisIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := client.Close(); err != nil {
-			t.Error(err)
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	limiter, err := apiratelimit.New(client, apiratelimit.Config{Boost: 1})

@@ -32,8 +32,8 @@ const (
 	// form the Python app accepts (backend/utils/other/endpoints.py:170-188), so one parity
 	// case drives both runtimes.
 	TestAdminKey = "apitest-admin-key-0123456789abcdef"
-	// TestOIDCToken is the bearer token the kit's internal-OIDC authenticator accepts.
-	TestOIDCToken = "apitest-oidc-token"
+	// TestOIDCIdentity is the bearer value the kit's internal-OIDC authenticator accepts.
+	TestOIDCIdentity = "apitest-oidc-token"
 	// TestOIDCAudience and TestOIDCInvoker are that authenticator's configuration.
 	TestOIDCAudience = "https://apitest.invalid/internal"
 	TestOIDCInvoker  = "apitest-invoker@apitest.invalid"
@@ -131,7 +131,7 @@ func Mount(unit apix.Unit, deps Deps) (*Kit, error) {
 	}
 	oidc, err := apix.NewInternalOIDC(apix.OIDCConfig{Audience: TestOIDCAudience, Invoker: TestOIDCInvoker},
 		func(_ context.Context, token, _ string) (*idtoken.Payload, error) {
-			if token != TestOIDCToken {
+			if token != TestOIDCIdentity {
 				return nil, errors.New("apitest: not the test token")
 			}
 			return &idtoken.Payload{Claims: map[string]any{"email": TestOIDCInvoker, "email_verified": true}}, nil
@@ -140,14 +140,13 @@ func Mount(unit apix.Unit, deps Deps) (*Kit, error) {
 		return nil, err
 	}
 	watch := &watcher{out: deps.Log}
-	auth := apix.Authenticators{
-		// A test cannot mint a Firebase token, so the user class accepts the admin form too:
-		// the same request then authenticates on both runtimes.
-		apix.AuthFirebaseUser: recording{inner: as{admin, apix.AuthAdminKeyUID}, watch: watch},
-		apix.AuthAdminKeyUID:  recording{inner: admin, watch: watch},
-		apix.AuthAdminKey:     admin,
-		apix.AuthInternalOIDC: oidc,
-	}
+	auth := make(apix.Authenticators)
+	// A test cannot mint a Firebase token, so the user class accepts the admin form too:
+	// the same request then authenticates on both runtimes.
+	auth[apix.AuthFirebaseUser] = recording{inner: as{admin, apix.AuthAdminKeyUID}, watch: watch}
+	auth[apix.AuthAdminKeyUID] = recording{inner: admin, watch: watch}
+	auth[apix.AuthAdminKey] = admin
+	auth[apix.AuthInternalOIDC] = oidc
 	for class, authenticator := range deps.Auth {
 		auth[class] = recording{inner: authenticator, watch: watch}
 	}

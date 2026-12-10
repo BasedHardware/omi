@@ -3,6 +3,7 @@ package apitest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,7 +57,7 @@ func repoRoot() (string, error) {
 
 // loadManifest reads the manifest into entries keyed "METHOD path".
 func loadManifest(root string) (map[string]manifestPolicy, error) {
-	src, err := os.ReadFile(filepath.Join(root, manifestPath))
+	src, err := fs.ReadFile(os.DirFS(root), manifestPath)
 	if err != nil {
 		return nil, err
 	}
@@ -95,8 +96,10 @@ func loadManifest(root string) (map[string]manifestPolicy, error) {
 }
 
 func text(value any) string {
-	s, _ := value.(string)
-	return s
+	if s, isText := value.(string); isText {
+		return s
+	}
+	return ""
 }
 
 // authClassOf maps a manifest mechanism to the Go class that verifies it. ok is false for
@@ -187,7 +190,7 @@ type pythonLimit struct {
 // backend/utils/rate_limit_config.py: lines of the form `"name": (max, window),`. An entry
 // whose numbers are an expression is not returned; TestRatePoliciesParseLikePython names them.
 func loadRatePolicies(root string) (map[string]pythonLimit, error) {
-	src, err := os.ReadFile(filepath.Join(root, ratePolicyPath))
+	src, err := fs.ReadFile(os.DirFS(root), ratePolicyPath)
 	if err != nil {
 		return nil, err
 	}

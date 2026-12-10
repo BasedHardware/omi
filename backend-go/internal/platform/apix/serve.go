@@ -38,8 +38,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	// get the grace. Their base context is cancelled only when the grace is over.
 	base, cutOff := context.WithCancel(context.WithoutCancel(ctx))
 	defer cutOff()
-	api := s.httpServer(s.Handler(), base)
-	ops := s.httpServer(s.OpsHandler(), base)
+	api := s.httpServer(base, s.Handler())
+	ops := s.httpServer(base, s.OpsHandler())
 	ended := make(chan error, 2)
 	go serveOn(api, apiListener, "API", ended)
 	go serveOn(ops, opsListener, "ops", ended)
@@ -74,7 +74,7 @@ func (s *Server) shutdown(ctx context.Context, api, ops *http.Server, cutOff con
 	return err
 }
 
-func (s *Server) httpServer(handler http.Handler, base context.Context) *http.Server {
+func (s *Server) httpServer(base context.Context, handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 3 * time.Second,

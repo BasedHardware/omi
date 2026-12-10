@@ -107,22 +107,9 @@ func (p *yamlParser) mapping(indent int) (any, error) {
 	var merges []map[string]any
 	for p.pos < len(p.lines) && p.lines[p.pos].indent == indent && !dash(p.lines[p.pos].text) {
 		line := p.lines[p.pos]
-		key, text, ok := splitKey(line.text)
-		if !ok {
-			return nil, fmt.Errorf("line %d: expected \"key: value\"", line.number)
-		}
-		p.pos++
-		anchor := ""
-		if strings.HasPrefix(text, "&") {
-			name, rest, _ := strings.Cut(text, " ")
-			anchor, text = name[1:], strings.TrimLeft(rest, " ")
-		}
-		value, err := p.entryValue(indent, text, line.number)
+		key, value, err := p.entry(indent, line)
 		if err != nil {
 			return nil, err
-		}
-		if anchor != "" {
-			p.anchors[anchor] = value
 		}
 		if key == "<<" {
 			merged, isMap := value.(map[string]any)
@@ -137,6 +124,7 @@ func (p *yamlParser) mapping(indent int) (any, error) {
 		}
 		out[key] = value
 	}
+	// A merged mapping fills in only the keys the mapping does not state itself.
 	for _, merged := range merges {
 		for key, value := range merged {
 			if _, explicit := out[key]; !explicit {
@@ -147,13 +135,37 @@ func (p *yamlParser) mapping(indent int) (any, error) {
 	return out, nil
 }
 
+// entry reads one "key: value" line and the nested block below it, and records the value
+// under its anchor when it has one.
+func (p *yamlParser) entry(indent int, line yamlLine) (key string, value any, err error) {
+	key, text, ok := splitKey(line.text)
+	if !ok {
+		return "", nil, fmt.Errorf("line %d: expected \"key: value\"", line.number)
+	}
+	p.pos++
+	anchor := ""
+	if strings.HasPrefix(text, "&") {
+		name, rest, _ := strings.Cut(text, " ")
+		anchor, text = name[1:], strings.TrimLeft(rest, " ")
+	}
+	value, err = p.entryValue(indent, text, line.number)
+	if err != nil {
+		return "", nil, err
+	}
+	if anchor != "" {
+		p.anchors[anchor] = value
+	}
+	return key, value, nil
+}
+
 // entryValue reads a mapping entry's value: on the same line, or the nested block below.
+// An entry with neither is YAML's null, returned as the empty text like every other scalar.
 func (p *yamlParser) entryValue(indent int, text string, number int) (any, error) {
 	if text != "" {
 		return p.value(text, number)
 	}
 	if p.pos >= len(p.lines) {
-		return nil, nil
+		return "", nil
 	}
 	next := p.lines[p.pos]
 	switch {
@@ -162,7 +174,7 @@ func (p *yamlParser) entryValue(indent int, text string, number int) (any, error
 	case next.indent == indent && dash(next.text):
 		return p.sequence(indent)
 	}
-	return nil, nil
+	return "", nil
 }
 
 func splitKey(text string) (key, value string, ok bool) {

@@ -85,7 +85,7 @@ func TestD6LogLineCarriesNoUID(t *testing.T) {
 	other := newBench(t, unitOf(route("POST", "/v1/things/{id}", userPolicy(), echo)),
 		withConfig(func(c *apix.Config) { c.LogSalt = []byte("another-salt-0123456789") }))
 	other.do(t, request{method: "POST", path: "/v1/things/7", uid: "uid-test-2"})
-	if salted, _ := other.logs.lines(t)[0]["tenant"].(string); tenants[salted] != 0 || !hash.MatchString(salted) {
+	if salted, isText := other.logs.lines(t)[0]["tenant"].(string); !isText || tenants[salted] != 0 || !hash.MatchString(salted) {
 		t.Fatalf("the tenant hash does not depend on the salt (%q)", salted)
 	}
 }

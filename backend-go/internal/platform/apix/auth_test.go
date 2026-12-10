@@ -3,6 +3,7 @@ package apix_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,7 +31,11 @@ func TestUserAuthMatchesPythonForEveryRecordedHeader(t *testing.T) {
 			t.Parallel()
 			got := b.do(t, request{method: "GET", path: "/v1/things/7", headers: headers})
 			if tc.Python.Status == 0 {
-				if got.Code != http.StatusOK || !sameBody(t, got.Body.Bytes(), echoed{Tenant: tc.Python.Returned.(string), Class: "admin_key_uid", ID: "7"}) {
+				uid, isText := tc.Python.Returned.(string)
+				if !isText {
+					t.Fatalf("Python returned %v, not a uid", tc.Python.Returned)
+				}
+				if got.Code != http.StatusOK || !sameBody(t, got.Body.Bytes(), echoed{Tenant: uid, Class: "admin_key_uid", ID: "7"}) {
 					t.Fatalf("Python accepted uid %v; Go answered %d %s", tc.Python.Returned, got.Code, got.Body)
 				}
 				return
@@ -159,10 +164,7 @@ func TestInternalOIDCMatchesPythonForEveryRecordedCase(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := newBench(t, unitOf(route("POST", "/internal/things", policy, echo)), withAuth(apix.AuthInternalOIDC, oidc))
-			headers := map[string]string{}
-			for name, value := range tc.Headers {
-				headers[name] = value
-			}
+			headers := maps.Clone(tc.Headers)
 			got := b.do(t, request{method: "POST", path: "/internal/things", headers: headers})
 			if tc.Python.Status == 0 {
 				if got.Code != http.StatusOK || sawAudience != tc.Audience {
