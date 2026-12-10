@@ -16932,6 +16932,18 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API 키 확인';
+
+  @override
+  String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
+
+  @override
+  String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
+
+  @override
   String get deviceCalendarTitle => '기기 캘린더';
 
   @override
@@ -16948,13 +16960,4 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '캘린더 동기화 완료';
-
-  @override
-  String get captureCheckSttKey => 'API 키 확인';
-
-  @override
-  String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
-
-  @override
-  String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
 }

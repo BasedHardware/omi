@@ -17207,6 +17207,18 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Preverite ključ API';
+
+  @override
+  String get captureSttAudioRefused => 'Del zvoka ni prepisan';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se segreva, premor';
+
+  @override
   String get deviceCalendarTitle => 'Koledar naprave';
 
   @override
@@ -17223,13 +17235,4 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Koledar je sinhroniziran';
-
-  @override
-  String get captureCheckSttKey => 'Preverite ključ API';
-
-  @override
-  String get captureSttAudioRefused => 'Del zvoka ni prepisan';
-
-  @override
-  String get capturePhoneWarm => 'Telefon se segreva, premor';
 }

@@ -17195,6 +17195,18 @@ class AppLocalizationsUr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API کی چیک کریں';
+
+  @override
+  String get captureSttAudioRefused => 'کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی';
+
+  @override
+  String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
+
+  @override
   String get deviceCalendarTitle => 'ڈیوائس کیلنڈر';
 
   @override
@@ -17211,13 +17223,4 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'کیلنڈر کی ہم وقت سازی مکمل ہو گئی';
-
-  @override
-  String get captureCheckSttKey => 'API کی چیک کریں';
-
-  @override
-  String get captureSttAudioRefused => 'کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی';
-
-  @override
-  String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
 }

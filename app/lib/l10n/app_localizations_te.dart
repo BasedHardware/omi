@@ -17245,6 +17245,18 @@ class AppLocalizationsTe extends AppLocalizations {
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
+
+  @override
+  String get captureSttAudioRefused => 'కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు';
+
+  @override
+  String get capturePhoneWarm => 'ఫోన్ వేడెక్కింది, పాజ్ అవుతోంది';
+
+  @override
   String get deviceCalendarTitle => 'డివైస్ క్యాలెండర్';
 
   @override
@@ -17262,13 +17274,4 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'క్యాలెండర్ సమకాలీకరించబడింది';
-
-  @override
-  String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
-
-  @override
-  String get captureSttAudioRefused => 'కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు';
-
-  @override
-  String get capturePhoneWarm => 'ఫోన్ వేడెక్కింది, పాజ్ అవుతోంది';
 }

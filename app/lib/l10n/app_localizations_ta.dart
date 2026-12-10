@@ -17324,6 +17324,18 @@ class AppLocalizationsTa extends AppLocalizations {
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';
+
+  @override
+  String get captureSttAudioRefused => 'சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை';
+
+  @override
+  String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
+
+  @override
   String get deviceCalendarTitle => 'சாதன நாட்காட்டி';
 
   @override
@@ -17341,13 +17353,4 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது';
-
-  @override
-  String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';
-
-  @override
-  String get captureSttAudioRefused => 'சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை';
-
-  @override
-  String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
 }

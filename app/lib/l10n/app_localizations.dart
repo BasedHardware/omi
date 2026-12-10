@@ -30069,6 +30069,30 @@ abstract class AppLocalizations {
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
 
+  /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Download all'**
+  String get phoneOnlyDownloadAll;
+
+  /// Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept.
+  ///
+  /// In en, this message translates to:
+  /// **'Check API key'**
+  String get captureCheckSttKey;
+
+  /// Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues.
+  ///
+  /// In en, this message translates to:
+  /// **'Some audio not transcribed'**
+  String get captureSttAudioRefused;
+
+  /// Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone warm, pausing'**
+  String get capturePhoneWarm;
+
   /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
   ///
   /// In en, this message translates to:
@@ -30104,24 +30128,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Calendar synced'**
   String get deviceCalendarSynced;
-
-  /// Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept.
-  ///
-  /// In en, this message translates to:
-  /// **'Check API key'**
-  String get captureCheckSttKey;
-
-  /// Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues.
-  ///
-  /// In en, this message translates to:
-  /// **'Some audio not transcribed'**
-  String get captureSttAudioRefused;
-
-  /// Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept.
-  ///
-  /// In en, this message translates to:
-  /// **'Phone warm, pausing'**
-  String get capturePhoneWarm;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

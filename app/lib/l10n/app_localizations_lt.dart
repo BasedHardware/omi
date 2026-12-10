@@ -17207,6 +17207,18 @@ class AppLocalizationsLt extends AppLocalizations {
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Patikrinkite API raktą';
+
+  @override
+  String get captureSttAudioRefused => 'Dalis įrašo netranskribuota';
+
+  @override
+  String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
+
+  @override
   String get deviceCalendarTitle => 'Įrenginio kalendorius';
 
   @override
@@ -17224,13 +17236,4 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendorius sinchronizuotas';
-
-  @override
-  String get captureCheckSttKey => 'Patikrinkite API raktą';
-
-  @override
-  String get captureSttAudioRefused => 'Dalis įrašo netranskribuota';
-
-  @override
-  String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
 }

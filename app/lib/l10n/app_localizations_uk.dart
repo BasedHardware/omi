@@ -17220,6 +17220,18 @@ class AppLocalizationsUk extends AppLocalizations {
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Перевірте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Частину аудіо не транскрибовано';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрівається, пауза';
+
+  @override
   String get deviceCalendarTitle => 'Календар пристрою';
 
   @override
@@ -17236,13 +17248,4 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Календар синхронізовано';
-
-  @override
-  String get captureCheckSttKey => 'Перевірте API-ключ';
-
-  @override
-  String get captureSttAudioRefused => 'Частину аудіо не транскрибовано';
-
-  @override
-  String get capturePhoneWarm => 'Телефон нагрівається, пауза';
 }

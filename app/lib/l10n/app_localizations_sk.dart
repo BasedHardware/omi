@@ -17178,6 +17178,18 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Skontrolujte kľúč API';
+
+  @override
+  String get captureSttAudioRefused => 'Časť zvuku nebola prepísaná';
+
+  @override
+  String get capturePhoneWarm => 'Telefón sa zahrieva, pauza';
+
+  @override
   String get deviceCalendarTitle => 'Kalendár zariadenia';
 
   @override
@@ -17194,13 +17206,4 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendár bol synchronizovaný';
-
-  @override
-  String get captureCheckSttKey => 'Skontrolujte kľúč API';
-
-  @override
-  String get captureSttAudioRefused => 'Časť zvuku nebola prepísaná';
-
-  @override
-  String get capturePhoneWarm => 'Telefón sa zahrieva, pauza';
 }

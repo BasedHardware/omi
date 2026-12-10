@@ -17048,6 +17048,18 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'בדוק מפתח API';
+
+  @override
+  String get captureSttAudioRefused => 'חלק מהאודיו לא מתומלל';
+
+  @override
+  String get capturePhoneWarm => 'הטלפון חם, מושהה';
+
+  @override
   String get deviceCalendarTitle => 'יומן המכשיר';
 
   @override
@@ -17064,13 +17076,4 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'היומן סונכרן';
-
-  @override
-  String get captureCheckSttKey => 'בדוק מפתח API';
-
-  @override
-  String get captureSttAudioRefused => 'חלק מהאודיו לא מתומלל';
-
-  @override
-  String get capturePhoneWarm => 'הטלפון חם, מושהה';
 }

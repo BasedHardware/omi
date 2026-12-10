@@ -17182,6 +17182,18 @@ class AppLocalizationsVi extends AppLocalizations {
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
+
+  @override
   String get deviceCalendarTitle => 'Lịch trên thiết bị';
 
   @override
@@ -17198,13 +17210,4 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Đã đồng bộ lịch';
-
-  @override
-  String get captureCheckSttKey => 'Kiểm tra khóa API';
-
-  @override
-  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
-
-  @override
-  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }

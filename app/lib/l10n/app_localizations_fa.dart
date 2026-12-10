@@ -17175,6 +17175,18 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'بررسی کلید API';
+
+  @override
+  String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
+
+  @override
+  String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
+
+  @override
   String get deviceCalendarTitle => 'تقویم دستگاه';
 
   @override
@@ -17191,13 +17203,4 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'تقویم همگام‌سازی شد';
-
-  @override
-  String get captureCheckSttKey => 'بررسی کلید API';
-
-  @override
-  String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
-
-  @override
-  String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
 }

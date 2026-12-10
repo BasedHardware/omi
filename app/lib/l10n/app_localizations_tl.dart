@@ -17327,6 +17327,18 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Suriin ang API key';
+
+  @override
+  String get captureSttAudioRefused => 'May audio na hindi na-transcribe';
+
+  @override
+  String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
+
+  @override
   String get deviceCalendarTitle => 'Calendar sa Device';
 
   @override
@@ -17344,13 +17356,4 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Na-sync na ang calendar';
-
-  @override
-  String get captureCheckSttKey => 'Suriin ang API key';
-
-  @override
-  String get captureSttAudioRefused => 'May audio na hindi na-transcribe';
-
-  @override
-  String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
 }

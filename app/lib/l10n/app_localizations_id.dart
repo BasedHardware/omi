@@ -17203,6 +17203,18 @@ class AppLocalizationsId extends AppLocalizations {
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Periksa kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebagian audio tidak ditranskripsi';
+
+  @override
+  String get capturePhoneWarm => 'Ponsel hangat, dijeda';
+
+  @override
   String get deviceCalendarTitle => 'Kalender Perangkat';
 
   @override
@@ -17219,13 +17231,4 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalender tersinkronisasi';
-
-  @override
-  String get captureCheckSttKey => 'Periksa kunci API';
-
-  @override
-  String get captureSttAudioRefused => 'Sebagian audio tidak ditranskripsi';
-
-  @override
-  String get capturePhoneWarm => 'Ponsel hangat, dijeda';
 }

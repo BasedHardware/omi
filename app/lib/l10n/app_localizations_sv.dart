@@ -17193,6 +17193,18 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kontrollera API-nyckeln';
+
+  @override
+  String get captureSttAudioRefused => 'En del ljud har inte transkriberats';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen är varm, pausar';
+
+  @override
   String get deviceCalendarTitle => 'Enhetens kalender';
 
   @override
@@ -17210,13 +17222,4 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendern är synkroniserad';
-
-  @override
-  String get captureCheckSttKey => 'Kontrollera API-nyckeln';
-
-  @override
-  String get captureSttAudioRefused => 'En del ljud har inte transkriberats';
-
-  @override
-  String get capturePhoneWarm => 'Telefonen är varm, pausar';
 }

@@ -17095,6 +17095,18 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'ตรวจสอบ API key';
+
+  @override
+  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
+
+  @override
+  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
+
+  @override
   String get deviceCalendarTitle => 'ปฏิทินอุปกรณ์';
 
   @override
@@ -17111,13 +17123,4 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ซิงค์ปฏิทินแล้ว';
-
-  @override
-  String get captureCheckSttKey => 'ตรวจสอบ API key';
-
-  @override
-  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
-
-  @override
-  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
 }

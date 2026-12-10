@@ -17243,6 +17243,18 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Проверка на API ключа';
+
+  @override
+  String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
+
+  @override
+  String get capturePhoneWarm => 'Телефонът е топъл, пауза';
+
+  @override
   String get deviceCalendarTitle => 'Календар на устройството';
 
   @override
@@ -17259,13 +17271,4 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Календарът е синхронизиран';
-
-  @override
-  String get captureCheckSttKey => 'Проверка на API ключа';
-
-  @override
-  String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
-
-  @override
-  String get capturePhoneWarm => 'Телефонът е топъл, пауза';
 }

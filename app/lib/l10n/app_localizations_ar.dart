@@ -17075,6 +17075,18 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'تحقّق من مفتاح API';
+
+  @override
+  String get captureSttAudioRefused => 'بعض الصوت بلا نص مكتوب';
+
+  @override
+  String get capturePhoneWarm => 'الهاتف دافئ، إيقاف مؤقت';
+
+  @override
   String get deviceCalendarTitle => 'تقويم الجهاز';
 
   @override
@@ -17091,13 +17103,4 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'تمت مزامنة التقويم';
-
-  @override
-  String get captureCheckSttKey => 'تحقّق من مفتاح API';
-
-  @override
-  String get captureSttAudioRefused => 'بعض الصوت بلا نص مكتوب';
-
-  @override
-  String get capturePhoneWarm => 'الهاتف دافئ، إيقاف مؤقت';
 }

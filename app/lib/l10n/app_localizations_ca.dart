@@ -17275,6 +17275,18 @@ class AppLocalizationsCa extends AppLocalizations {
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Comproveu la clau API';
+
+  @override
+  String get captureSttAudioRefused => 'Part de l\'àudio sense transcriure';
+
+  @override
+  String get capturePhoneWarm => 'Telèfon calent, en pausa';
+
+  @override
   String get deviceCalendarTitle => 'Calendari del dispositiu';
 
   @override
@@ -17292,13 +17304,4 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendari sincronitzat';
-
-  @override
-  String get captureCheckSttKey => 'Comproveu la clau API';
-
-  @override
-  String get captureSttAudioRefused => 'Part de l\'àudio sense transcriure';
-
-  @override
-  String get capturePhoneWarm => 'Telèfon calent, en pausa';
 }

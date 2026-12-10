@@ -17309,6 +17309,18 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
+
+  @override
+  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
+
+  @override
+  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
+
+  @override
   String get deviceCalendarTitle => 'Ημερολόγιο συσκευής';
 
   @override
@@ -17327,13 +17339,4 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
-
-  @override
-  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
-
-  @override
-  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
-
-  @override
-  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
 }

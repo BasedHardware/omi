@@ -17216,6 +17216,18 @@ class AppLocalizationsLv extends AppLocalizations {
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
+
+  @override
+  String get captureSttAudioRefused => 'Daļa audio netranskribēta';
+
+  @override
+  String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
+
+  @override
   String get deviceCalendarTitle => 'Ierīces kalendārs';
 
   @override
@@ -17232,13 +17244,4 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendārs sinhronizēts';
-
-  @override
-  String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
-
-  @override
-  String get captureSttAudioRefused => 'Daļa audio netranskribēta';
-
-  @override
-  String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
 }

@@ -17222,6 +17222,18 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Verificar chave de API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte do áudio não transcrita';
+
+  @override
+  String get capturePhoneWarm => 'Telefone quente, pausando';
+
+  @override
   String get deviceCalendarTitle => 'Calendário do dispositivo';
 
   @override
@@ -17239,13 +17251,4 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendário sincronizado';
-
-  @override
-  String get captureCheckSttKey => 'Verificar chave de API';
-
-  @override
-  String get captureSttAudioRefused => 'Parte do áudio não transcrita';
-
-  @override
-  String get capturePhoneWarm => 'Telefone quente, pausando';
 }

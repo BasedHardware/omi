@@ -17176,6 +17176,18 @@ class AppLocalizationsEt extends AppLocalizations {
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kontrolli API-võtit';
+
+  @override
+  String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
+
+  @override
+  String get capturePhoneWarm => 'Telefon on soe, paus';
+
+  @override
   String get deviceCalendarTitle => 'Seadme kalender';
 
   @override
@@ -17192,13 +17204,4 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalender sünkronitud';
-
-  @override
-  String get captureCheckSttKey => 'Kontrolli API-võtit';
-
-  @override
-  String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
-
-  @override
-  String get capturePhoneWarm => 'Telefon on soe, paus';
 }
