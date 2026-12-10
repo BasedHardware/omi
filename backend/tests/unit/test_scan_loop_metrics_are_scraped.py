@@ -30,7 +30,14 @@ def _keep_regex(profile):
 
 
 @pytest.mark.parametrize(
-    'profile', ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml')
+    'profile',
+    (
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_backend_integration.yaml',
+        'cloud_run_gmp_projection_pump.yaml',
+    ),
 )
 @pytest.mark.parametrize('name', FAMILIES)
 def test_scan_loop_families_survive_the_keep_rule(profile, name):
