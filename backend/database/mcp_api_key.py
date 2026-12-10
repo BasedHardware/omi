@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional, Sequence, Tuple, cast
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
+from google.cloud.firestore_v1.field_path import FieldPath
 
 import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
@@ -169,9 +170,14 @@ def _delete_mcp_memory_grant(
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
     try:
+        # The default app id is "mcp-api" and key ids are UUIDs, so both segments
+        # contain hyphens. Unquoted, Firestore rejects the dotted path
+        # ("Non-alphanum char in element with leading alpha: mcp-api") and the
+        # revoked key's grant was never removed.
+        grant_field = FieldPath("grants", "mcp", "apps", app_id, "keys", key_id).to_api_repr()
         grant_ref.update(
             {
-                f"grants.mcp.apps.{app_id}.keys.{key_id}": firestore.DELETE_FIELD,
+                grant_field: firestore.DELETE_FIELD,
                 "updated_at": datetime.now(timezone.utc),
             }
         )
