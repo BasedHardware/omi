@@ -51,6 +51,9 @@ GATE_STALE_AFTER_SECONDS = 6 * 60 * 60
 # a lingering "running" row of this kind is always an abandoned artifact.
 _OBSOLETE_WRITER_GATE_KIND = "external_data_write"
 _ACTIVE_GATE: ContextVar[tuple[str, str, str] | None] = ContextVar("active_legal_hold_deletion_gate", default=None)
+# The account wipe's acquired gate, visible only to journal erasure (``journal_erasure_unit``) so
+# every other ``_ACTIVE_GATE`` consumer keeps its behaviour inside the wipe.
+_ACCOUNT_WIPE_GATE: ContextVar[tuple[str, str] | None] = ContextVar("account_wipe_deletion_gate", default=None)
 # Backoff between acquisition attempts while a same-kind peer holds the gate.
 _GATE_WAIT_BACKOFF_SECONDS = (0.1, 0.2, 0.4, 0.5)
 # Bounded destructive units (background purges): body RPC deadline, total hold incl.
@@ -782,8 +785,13 @@ def mark_remote_erasure(
     )
 
 
-def stuck_remote_erasure(uid: str, *, kind: str, firestore_client: Any) -> tuple[str, str] | None:
-    """(token, target) of a unit gate left held by a remote erasure whose outcome stayed unknown."""
+def stuck_remote_erasure(
+    uid: str, *, kind: str, firestore_client: Any, stuck_after: float = UNIT_REMOTE_STUCK_SECONDS
+) -> tuple[str, str] | None:
+    """(token, target) of a unit gate left held by a remote erasure whose outcome stayed unknown.
+
+    ``stuck_after`` must exceed the longest a live unit can keep its mark set (body plus resolve).
+    """
     gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
     if gate is None or gate["state"] != "running" or gate["kind"] != kind or not gate.get("remote_inflight"):
         return None
@@ -791,7 +799,7 @@ def stuck_remote_erasure(uid: str, *, kind: str, firestore_client: Any) -> tuple
     target = gate.get("remote_target")
     if not isinstance(since, datetime) or not isinstance(target, str) or not target:
         return None
-    if (datetime.now(timezone.utc) - since).total_seconds() < UNIT_REMOTE_STUCK_SECONDS:
+    if (datetime.now(timezone.utc) - since).total_seconds() < stuck_after:
         return None
     return gate["token"], target
 
@@ -873,12 +881,16 @@ class UnitAuthority:
         at = rpc_deadline.now() + seconds
         return rpc_deadline.override(at if self._ceiling is None else min(at, self._ceiling))
 
-    def remote(self, call: Callable[[], Any], *, target: str | None = None) -> Any:
+    def remote(
+        self, call: Callable[[], Any], *, target: str | None = None, prove: Callable[[], Any] | None = None
+    ) -> Any:
         """Run one irreversible remote erasure without letting the gate change hands until its outcome is known.
 
         The in-flight mark commits before the request is sent and keeps the gate
         blocking (expiry ignored) until a definitive outcome clears it. An outcome
-        that stays unknown leaves the gate held: fail closed.
+        that stays unknown leaves the gate held: fail closed. ``prove`` (default:
+        ``call``) is what settles an unknown outcome; a multi-step erasure passes one
+        that returns only when the whole target is gone.
         """
         mark_remote_erasure(
             self.uid, kind=self.kind, token=self.token, inflight=True, firestore_client=self.client, target=target
@@ -886,7 +898,7 @@ class UnitAuthority:
         try:
             result = call()
         except BaseException as error:
-            if not remote_outcome_known(error) and not self._resolve(call):
+            if not remote_outcome_known(error) and not self._resolve(call if prove is None else prove):
                 self.unresolved = True
                 logger.error("remote erasure outcome unknown; account gate stays held: %s", type(error).__name__)
                 raise
@@ -923,15 +935,37 @@ class UnitAuthority:
 @contextmanager
 def journal_erasure_unit(uid: str, *, firestore_client: Any) -> Iterator[UnitAuthority]:
     """Reuse the account wipe's authority, or acquire a bounded unit for standalone recovery."""
-    active = _ACTIVE_GATE.get()
+    active = bound_journal_authority(uid)
     if active is None:
         with bounded_destructive_unit(uid, kind='pendant_original_erasure', firestore_client=firestore_client) as unit:
             yield unit
         return
+    kind, token = active
+    yield UnitAuthority(uid, kind, token, firestore_client, rpc_deadline.current())
+
+
+def bound_journal_authority(uid: str) -> tuple[str, str] | None:
+    """(kind, token) of the gate this context already holds for ``uid``, which journal erasure reuses."""
+    active = _ACTIVE_GATE.get()
+    if active is None:
+        wipe = _ACCOUNT_WIPE_GATE.get()
+        active = None if wipe is None else (wipe[0], "account_deletion", wipe[1])
+    if active is None:
+        return None
     owner, kind, token = active
     if owner != uid:
         raise DestructiveOperationInProgress("journal erasure changed account")
-    yield UnitAuthority(uid, kind, token, firestore_client, rpc_deadline.current())
+    return kind, token
+
+
+@contextmanager
+def account_wipe_gate(uid: str, token: str) -> Iterator[None]:
+    """Expose an acquired ``account_deletion`` gate to journal erasure for the rest of the wipe."""
+    reset = _ACCOUNT_WIPE_GATE.set((uid, token))
+    try:
+        yield
+    finally:
+        _ACCOUNT_WIPE_GATE.reset(reset)
 
 
 @contextmanager

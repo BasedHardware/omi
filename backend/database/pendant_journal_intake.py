@@ -53,9 +53,10 @@ def check_journal_generation(client, transaction, owner_id, generation):
 
 def artifact_owner(store, transaction, item):
     """Admitted batch items carry their original generation through worker reads and writes."""
-    return check_journal_generation(
-        store.client, transaction, item.owner_id, getattr(item, 'journal_generation', None)
-    )
+    generation = getattr(item, 'journal_generation', None)
+    if generation is None:
+        return None
+    return check_journal_generation(store.client, transaction, item.owner_id, generation)
 
 
 class Intake:

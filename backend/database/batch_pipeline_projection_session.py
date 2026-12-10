@@ -310,11 +310,6 @@ class ProjectionSession:
                 raise BatchPrivacyBlocked('conversation_fence_budget')
 
     def _prepare_privacy(self, transaction, *, privacy_deleted=False, precheck=False):
-        # A revoked journal generation settles as RECORDING_PRIVACY_CHANGED, a hold reason.
-        if self.job.get('journal_generation') is not None:
-            from database.pendant_journal_intake import check_journal_generation
-
-            check_journal_generation(self.client, transaction, self.binding.owner_id, self.job['journal_generation'])
         ids = _input_privacy_ids(
             self.binding, self.job, detach_source_alias=getattr(self, 'detach_source_alias', False)
         )
@@ -395,6 +390,12 @@ class ProjectionSession:
         else:
             if settling_deletion:
                 raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+        # After the account guard, so an account-level reason still wins: a revoked journal
+        # generation settles as RECORDING_PRIVACY_CHANGED, a hold reason.
+        if self.job.get('journal_generation') is not None:
+            from database.pendant_journal_intake import check_journal_generation
+
+            check_journal_generation(self.client, transaction, self.binding.owner_id, self.job['journal_generation'])
         for output in sorted(outputs):
             try:
                 self.guard(transaction, [output])

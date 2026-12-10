@@ -6,6 +6,7 @@ from database.directory.wipe import purge_owner_planes
 from database.messaging import MessagingStore
 
 import asyncio
+from contextlib import ExitStack
 import logging
 from threading import Event
 import time
@@ -18,6 +19,7 @@ from database import speaker_evidence_verification, vector_db
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
+    account_wipe_gate,
     acquire_destructive_operation,
     assert_account_deletion_permitted,
     assert_destructive_gate_still_ours,
@@ -422,6 +424,7 @@ def background_wipe_user_data(
     deletion_gate_acquired = False
     preserve_erase_gate = False
     marker_args = (True,) if erase_claim is not None else ()
+    wipe_gate_scope = ExitStack()
 
     def heartbeat() -> None:
         if lease_lost is not None and lease_lost.is_set():
@@ -440,6 +443,8 @@ def background_wipe_user_data(
             token=deletion_gate_token,
         )
         deletion_gate_acquired = True
+        # Journal erasure inside the wipe reuses this gate instead of colliding with it.
+        wipe_gate_scope.enter_context(account_wipe_gate(uid, deletion_gate_token))
         # Transition to ``running`` so the reconciler can distinguish a
         # genuinely orphaned ``pending`` marker (queued but never started)
         # from a wipe that is actively executing. Without this, a slow wipe
@@ -679,6 +684,8 @@ def background_wipe_user_data(
             },
         )
         return True
+    finally:
+        wipe_gate_scope.close()
 
 
 def enqueue_deletion_wipe(uid: str, wipe_job_id: str):
