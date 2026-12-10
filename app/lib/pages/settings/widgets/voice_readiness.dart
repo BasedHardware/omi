@@ -328,6 +328,8 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
     final blocker = widget.blocker;
     final (title, detail) = blockerCopy(context, blocker, widget.name);
     final step = stepFor(blocker);
+    final cloudAudioSaving =
+        step == VoiceSetupStep.cloudAudio && (_maybeWatch<UserProvider>(context)?.privateCloudSyncSaving ?? false);
     return VoiceStatusLine(
       key: Key('voice_blocker_${blocker.name}'),
       leading: blockerMark(blocker),
@@ -341,11 +343,13 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
               label: setupActionLabel(context, step),
               size: OmiButtonSize.compact,
               pill: true,
-              isLoading: _busy,
+              isLoading: _busy || cloudAudioSaving,
               // Synchronous on purpose: the button spins for the write only, not behind the question.
-              onPressed: () {
-                _fix(step);
-              },
+              onPressed: cloudAudioSaving
+                  ? null
+                  : () {
+                      _fix(step);
+                    },
             ),
     );
   }
