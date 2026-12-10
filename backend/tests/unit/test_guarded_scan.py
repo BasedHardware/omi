@@ -114,6 +114,22 @@ def test_held_rows_are_offered_first_on_the_next_pass():
     assert rows.fetches[-1] == (0, 'done') and rows.rows == [(1, 'held')]
 
 
+def test_a_held_row_on_the_last_page_is_where_the_next_pass_starts():
+    rows = Rows([*[(n, f'stay-{n:02}') for n in range(15)], (15, 'held'), *[(n, f'tail-{n}') for n in range(16, 20)]])
+    scan = GuardedScan('test_held_last_page', page_size=10, max_pages=2)
+    scan.run(rows.fetch, lambda row: Outcome.HELD if row[1] == 'held' else Outcome.STAYED, key)
+    assert scan.cursor == (14, 'stay-14')  # Read every page, but the held row is past where the pass started.
+
+
+def test_held_rows_that_fill_every_page_from_the_start_are_moved_past():
+    rows = Rows([(n, f'held-{n:02}') for n in range(25)])
+    scan = GuardedScan('test_held_full', page_size=10, max_pages=2)
+    scan.run(rows.fetch, lambda row: Outcome.HELD, key)
+    assert scan.cursor == (19, 'held-19')
+    scan.run(rows.fetch, lambda row: Outcome.HELD, key)
+    assert rows.fetches[-1] == (19, 'held-19') and scan.cursor is None  # Held from its start to the end: wrap.
+
+
 def test_a_stop_ends_the_pass_before_the_next_row_and_resumes_there():
     rows = Rows([(n, f'row-{n}') for n in range(5)])
     handled = []

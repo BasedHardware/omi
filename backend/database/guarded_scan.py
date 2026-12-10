@@ -17,7 +17,8 @@ pass stopped there (BasedHardware/omi#27881; the staging reaper and artifact cle
   row's ``key`` until ``progress_budget`` rows progressed, ``max_pages`` pages were read, the deadline
   passed or ``stop()`` is true. A pass whose rows progress reads one page, as before.
 - Across passes a process-local cursor resumes where the last pass ended (just before its first held
-  row, if any, unless the pass read every page it may); a short page means the scan reached the end of the due rows and the next pass starts at
+  row, if any, unless that row is where the pass started and the pass read every page it may or
+  reached the end); a short page means the scan reached the end of the due rows and the next pass starts at
   the head again. So rows that stay never block the rows behind them on later passes either. The cursor
   is only a starting point: it is lost on restart (the next pass starts at the head), each replica keeps
   its own, and every handler re-reads and re-checks its row before writing.
@@ -226,9 +227,11 @@ class GuardedScan(Generic[Row]):
         finally:
             if not is_legacy:
                 with self._lock:
-                    if held and result.pages < self.max_pages:
-                        # Held rows go first next pass, unless they alone filled every page this pass
-                        # could read: then the scan moves past them like any other rows that stayed.
+                    if held and (hold != start or (result.pages < self.max_pages and not result.complete)):
+                        # Held rows go first next pass: at a row past this pass's start (the scan still
+                        # advances), or at the start when the pass stopped early. When the first held row
+                        # is this pass's start and the pass read every page it may, or reached the end,
+                        # resuming there would re-read the same rows forever: move on or wrap instead.
                         self._cursor = hold
                     elif result.complete and not ended_early:
                         self._cursor = None
