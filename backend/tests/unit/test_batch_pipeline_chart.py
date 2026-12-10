@@ -76,6 +76,25 @@ def test_shadow_settings_render_for_the_leads_activation(percent, cap):
     assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR'] == str(cap)
 
 
+def test_privacy_redis_username_is_an_optional_key_of_the_same_secret():
+    def bindings(*extra):
+        result = render(*enabled_arguments(), *extra)
+        assert result.returncode == 0, result.stderr
+        deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get('kind') == 'Deployment')
+        return {
+            entry['name']: entry['valueFrom']['secretKeyRef']
+            for entry in deployment['spec']['template']['spec']['containers'][0]['env']
+            if entry['name'].startswith('BPP_WRITE_REDIS_')
+        }
+
+    # No secret named: the worker gets no dedicated-store binding at all.
+    assert bindings() == {}
+    assert bindings('--set', 'privacyDecisionRedisSecret=synthetic-redis') == {
+        f'BPP_WRITE_REDIS_{suffix}': {'name': 'synthetic-redis', 'key': f'REDIS_DB_{suffix}', 'optional': True}
+        for suffix in ('HOST', 'PORT', 'USERNAME', 'PASSWORD')
+    }
+
+
 def test_default_chart_has_no_resources_or_admission():
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
