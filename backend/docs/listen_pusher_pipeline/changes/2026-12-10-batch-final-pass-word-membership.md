@@ -1,0 +1,1 @@
+Batch final-pass identity evidence uses the segment that grouped each word. Overlapping segment clocks can now decode. A source word split across segments or lacking a speaker contributes no identity evidence. [Decoder regression tests](../../../tests/unit/test_batch_final_pass.py).
