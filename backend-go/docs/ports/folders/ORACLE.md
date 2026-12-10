@@ -1,7 +1,7 @@
 # folders: oracle
 
 Status when this was written (2026-12-10, lane `gp-19-folders`): **the corpus is unrecorded.**
-`origin/go-port/integration` held only `parity/units.json`; there was no harness
+`origin/go-port/integration` (at `24cf205c307`) held `parity/units.json` and the captain's archcheck changes; there was no harness
 (`make parity`, `parity-record`, `parity-selftest`, `parity-mutate` do not exist on that
 branch), no `backend/testing/port_goldens`, and no `apix`/`apitest`. No `PARITY` line exists
 for this unit. Nothing below claims a comparison with Python.
@@ -12,7 +12,7 @@ for this unit. Nothing below claims a comparison with Python.
 | --- | --- | --- |
 | Compiled | `go build ./...`, `go vet` on both packages | clean |
 | Lint | `make lint` (whole module) | 0 issues |
-| Structure | `make arch` | 12 findings, all in `internal/api/folders`, all "context without a queue capability": needs the captain's API-family role (`requests/apix-and-registration.md`) |
+| Structure | `make arch`, after merging `origin/go-port/integration` at `24cf205c307` (the captain's API-unit role, `Reasons()` and DESIGN-note checks) | 12 findings, all in `internal/api/folders`, all "takes a context but no apix.Call" (11 port methods and the route handler field): the type cannot be named until `internal/platform/apix` exists (`requests/apix-and-registration.md`). The role, `Reasons()` and DESIGN-note checks pass |
 | Unit | `internal/api/folders/rules` (19 tests), `internal/api/folders` (10 tests on scripted ports) | pass, `-race` |
 | Emulator | `internal/adapters/folderstore` (26 tests on the Firestore emulator, `-race`), including the routes driven over the real adapter | pass |
 | Oracle | none | not run: no harness |

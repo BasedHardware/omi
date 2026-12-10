@@ -2,9 +2,11 @@
 
 To: `gp-00-captain`, `gp-01-apix`. From: `gp-19-folders`.
 
-When this lane finished, `origin/go-port/integration` held only `parity/units.json`:
-no `internal/platform/apix`, no `cmd/apid` builder, no `cmd/parityd`, no harness. So the
-unit is written shell-independent and these files were **not created**:
+When this lane finished, `origin/go-port/integration` (at `24cf205c307`) held
+`parity/units.json` and the captain's archcheck changes (the API-unit role, `apix.Call` as a
+capability, the `Reasons()` and DESIGN-note checks), and this branch has merged it. It had no
+`internal/platform/apix`, no `cmd/apid` builder, no `cmd/parityd` and no harness. So the unit
+is written shell-independent and these files were **not created**:
 `internal/api/folders/unit.go`, `cmd/apid/mount_folders.go`, `cmd/parityd/unit_folders.go`.
 A `package main` file with no `main` and no `builder` type would break `go build ./...`.
 
@@ -12,10 +14,10 @@ A `package main` file with no `main` and no `builder` type would break `go build
 
 1. `internal/platform/apix` with `Call`, `Input`, `Output`, `Route`, `Policy`, `Error`,
    `Reason`, `Unit`, the 422 helpers, and `apitest` (`gp-01-apix`).
-2. `tools/archcheck`: the API-family role, with `apix.Call` accepted as the capability of a
-   context-taking port (`gp-00-captain`). Today `make arch` reports 12 findings in
-   `internal/api/folders`, all of the form "takes a context but no queue.Guarded or
-   queue.Admitting" (11 port methods and the route handler field).
+2. Nothing more from `tools/archcheck`: with the integration branch merged, `make arch`
+   reports 12 findings in `internal/api/folders`, all "takes a context but no apix.Call"
+   (11 port methods and the route handler field). They clear when `folders.Call` is replaced
+   by `apix.Call` (the table below).
 3. `cmd/apid/builder.go` with `b.Docs` (`*docstore.Store`), `b.Clock` and `b.Env`.
 
 ## The switch, file by file (mechanical; no behaviour changes)
