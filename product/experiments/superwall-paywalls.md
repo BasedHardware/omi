@@ -46,8 +46,8 @@ amount stays the most prominent price (App Review 3.1.2).
 
 **Android.** The Flutter plugin (2.9.0) refuses custom store products in its Android bridge before
 the purchase reaches the app. Android paywalls therefore use the custom actions `omi_buy_yearly` /
-`omi_buy_monthly`, which open the same checkout. iOS ignores those actions. Android was compiled,
-not run on a device: keep Android out of the rule's platforms until it is.
+`omi_buy_monthly`, which open the same checkout. iOS ignores those actions. Android has not been
+run on a device: keep Android out of the rule's platforms (`--platforms ios`) until it is.
 
 **Mutual exclusion.** The decline-moment paywall test refuses every account this rule reserves
 (`in_superwall_paywall_layer`). The rollout percentage is the share reserved for Superwall; the
@@ -83,11 +83,21 @@ embedded paywall, before `transaction_complete`. A close followed by a transacti
 not an abandoned paywall. Superwall's revenue for these products comes from our backend's events,
 not from a store receipt.
 
-**Rollback.** Set the rule inactive (no app release). A running app shows today's paywall at the
-next paywall open at most about 50 s later: an enrolled answer is reused for 30 s, the backend
-notices a rule change within 15 s, and one flag read is capped at 2.5 s (a failed or slow read
-means today's paywall). The next launch reads the flag before it configures anything, so the SDK
-stays off. Nothing is stored on the phone.
+**Turning it on.** From `backend/`, with the flag store environment:
+`python scripts/omi_flags.py set superwall-paywalls --active --rollout <share> --boolean --platforms ios --reason "<why>"`.
+Start with `--allow <uid>` and `--rollout 0`.
+
+**Rollback.** `python scripts/omi_flags.py set superwall-paywalls --inactive --reason "<why>"` (no
+app release). A running app shows today's paywall at the next paywall open at most about 50 s
+later: an enrolled answer is reused for 30 s, the backend notices a rule change within 15 s, and
+one flag read is capped at 2.5 s (a failed or slow read means today's paywall). The next launch
+reads the flag before it configures anything, so the SDK stays off. Nothing is stored on the phone.
+Measured on the iOS simulator against a local backend on Dec 10 2026, opening a paywall every 8 s:
+39.7 s and 40.7 s from the rule write to the first paywall of today's design, and the launch after
+that did not configure the SDK.
+
+**A reader Superwall has nothing for** (another app language, a holdout) is answered on the phone
+before any page opens: 8 to 49 ms in the same run, then today's paywall.
 
 **Never give `onboarding-superwall-paywall` a rule.** That key belonged to the first build
 (#27921). Its paywall buttons were custom actions; paywalls 303754 and 303755 now use Purchase
