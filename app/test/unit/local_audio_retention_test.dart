@@ -57,6 +57,29 @@ void main() {
     const policy = LocalAudioRetention(capBytes: 100 * _mb);
     int size(Wal _) => 10 * _mb;
 
+    test('speech verdict keeps old audio until 60 days after confirmation', () {
+      final ordinary = _wal(80, confirmedDaysAgo: 59);
+      final protected = _wal(81, confirmedDaysAgo: 59)..markSpeechDetectedNoText();
+      final expired = _wal(82, confirmedDaysAgo: 60)..markSpeechDetectedNoText();
+      expect(policy.select([ordinary, protected, expired], nowSeconds: _now, sizeOf: size), [expired, ordinary]);
+    });
+
+    test('storage pressure evicts other eligible audio first', () {
+      final protected = _wal(45)..markSpeechDetectedNoText();
+      final other = _wal(2);
+      const capped = LocalAudioRetention(capBytes: 10 * _mb);
+      expect(capped.select([protected, other], nowSeconds: _now, sizeOf: size), [other]);
+      expect(
+        policy.select(
+          [protected, other],
+          nowSeconds: _now,
+          sizeOf: size,
+          freeBytes: LocalAudioRetention.lowDiskFloorBytes - 1,
+        ),
+        [other, protected],
+      );
+    });
+
     test('recordings older than 7 days go once confirmed for a day', () {
       final old = _wal(8);
       final fresh = _wal(6);

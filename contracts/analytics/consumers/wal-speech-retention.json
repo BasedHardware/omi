@@ -1,0 +1,16 @@
+{
+  "id": "wal-speech-retention",
+  "kind": "question",
+  "owner": "Goal: Pipeline",
+  "question": "How many flagged phone WALs and estimated retained bytes does each sampled retention pass observe, and were any flagged rows removed by age before day 60?",
+  "query": "contracts/analytics/consumers/wal-speech-retention.sql",
+  "events": [
+    "walSpeechRetentionObserved"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "build_number"
+  ],
+  "zero_policy": "Zero events means no eligible flagged audio was observed by this build among delivered samples. Check flagged_early_age_removals on delivered events. Storage-pressure evictions are excluded from that field.",
+  "outcomes_query": "contracts/analytics/consumers/wal-speech-retention-outcomes.sql"
+}

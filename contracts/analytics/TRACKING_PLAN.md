@@ -4,6 +4,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 
 | API | Wire name | Properties | Status | Consumers |
 | --- | --- | --- | --- | --- |
+| walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals | active | wal-speech-retention |
 | onDeviceTranscriptionUsed | On Device Transcription Used | route, audio_ms, segment_count | active | on-device-transcription-usage |
 | walWriteReceipt | WAL Write Receipt | result, recovered, withheld | active | wal-write-receipt |
 | savedPendantReconnectObserved | Saved Pendant Reconnect | trigger, attempt, result, disconnected_ms | active | saved-pendant-reconnect |

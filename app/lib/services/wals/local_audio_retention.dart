@@ -22,6 +22,10 @@ class LocalAudioRetention {
   });
 
   static const defaultDays = 7;
+  static const speechRetentionSeconds = 60 * Duration.secondsPerDay;
+
+  static bool speechAgeProtected(Wal wal, int nowSeconds) =>
+      wal.speechDetectedNoText && wal.syncedAt > nowSeconds - speechRetentionSeconds;
   static const defaultCapBytes = 2 * 1024 * 1024 * 1024;
 
   /// Below this much free space, retained audio is freed oldest first until [lowDiskTargetBytes].
@@ -111,13 +115,10 @@ class LocalAudioRetention {
   }) {
     final candidates = rows.where((wal) => deletable(wal) && !protectedIds.contains(wal.id)).toList()
       ..sort(_oldestFirst);
-    final cutoff = nowSeconds - days * 86400;
     final chosen = <Wal>[];
     final kept = <Wal>[];
     for (final wal in candidates) {
-      final recordedEnd = wal.timerStart + wal.seconds;
-      final confirmedLongEnough = wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds;
-      if (recordedEnd <= cutoff && confirmedLongEnough) {
+      if (expiresByAge(wal, nowSeconds)) {
         chosen.add(wal);
       } else {
         kept.add(wal);
@@ -127,7 +128,10 @@ class LocalAudioRetention {
     final byAge = [
       for (final wal in kept)
         if (!wal.onDeviceOnly || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) wal,
-    ]..sort(_oldestFirst);
+    ]..sort((a, b) {
+        if (a.speechDetectedNoText != b.speechDetectedNoText) return a.speechDetectedNoText ? 1 : -1;
+        return _oldestFirst(a, b);
+      });
     var index = 0;
     while (retained > capBytes && index < byAge.length) {
       final wal = byAge[index++];
@@ -144,6 +148,11 @@ class LocalAudioRetention {
     }
     return chosen;
   }
+
+  bool expiresByAge(Wal wal, int nowSeconds) =>
+      wal.timerStart + wal.seconds <= nowSeconds - days * Duration.secondsPerDay &&
+      (wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) &&
+      !speechAgeProtected(wal, nowSeconds);
 
   /// Playback copies before confirmed audio, then the oldest recording first.
   static int _oldestFirst(Wal a, Wal b) {

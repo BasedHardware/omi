@@ -1,0 +1,7 @@
+SELECT COUNT(*) AS samples,
+       AVG(flagged_count) AS mean_flagged_wals_per_sample,
+       AVG(flagged_estimated_bytes) AS mean_flagged_bytes_per_sample,
+       SUM(flagged_early_age_removals) AS early_age_removals
+FROM events
+WHERE app_namespace = :app_namespace AND build_number = :build_number
+  AND event = 'WAL Speech Retention Observed';

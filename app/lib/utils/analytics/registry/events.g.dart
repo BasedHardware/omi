@@ -6,6 +6,17 @@ sealed class RegisteredEvent {
   Map<String, Object> get properties;
 }
 
+final class WalSpeechRetentionObserved extends RegisteredEvent {
+  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals});
+  final int flaggedCount;
+  final int flaggedEstimatedBytes;
+  final int flaggedEarlyAgeRemovals;
+  @override
+  String get wireName => "WAL Speech Retention Observed";
+  @override
+  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals};
+}
+
 enum OnDeviceTranscriptionUsedRoute {
   allowance("allowance"),
   custom("custom"),
