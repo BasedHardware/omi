@@ -287,6 +287,7 @@ def test_prometheus_replayed_handoffs_and_sustained_leadership(tmp_path):
                 ('omi_batch_timeliness_backlog_units', 'assignment_held', 10000),
                 ('omi_batch_held_oldest_age_seconds', 'quarantine_held', 90000),
                 ('omi_batch_held_oldest_age_seconds', 'staged_input', 900000),
+                ('omi_batch_held_oldest_age_seconds', 'idle_backlog', 50 * 86400),
                 ('omi_batch_projection_drain_oldest_age_seconds', None, 90000),
             ]:
                 inputs.append(series(metric, f'{breach}x30' if outdated else '_ 0x29', source, leg))

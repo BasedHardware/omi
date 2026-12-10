@@ -14,7 +14,7 @@ from typing import Any
 
 from config.policy.batch import parse_percent
 from config.refactor_switches import default_on
-from config.rollout_cohorts import runtime_percent, valid_uid
+from config.rollout_cohorts import runtime_percent
 from utils.batch_pipeline.vendor_route_contracts import VENDOR_ROUTING_COHORT
 
 # A payload that is set but is not JSON: the ladder rejects it (last valid, else builtin).
@@ -36,17 +36,6 @@ def vendor_routing_percent(batch_percent: float) -> float:
     if math.isfinite(ramped):
         percent = parse_percent(str(ramped))
     return min(percent, parse_percent(str(batch_percent)))
-
-
-def vendor_routing_shadow_percent() -> float:
-    """Owners whose decision is computed and logged while their routing stays builtin."""
-    return parse_percent(os.getenv('BATCH_VENDOR_ROUTING_SHADOW_PERCENT', '0'))
-
-
-def vendor_routing_allowlisted(uid: str) -> bool:
-    """Explicit env owners (a ramp step, never an end state); no cohort-document membership."""
-    members = {value.strip() for value in os.getenv('BATCH_VENDOR_ROUTING_UID_ALLOWLIST', '').split(',')}
-    return valid_uid(uid) and uid in members
 
 
 def route_table_raw() -> str | None:

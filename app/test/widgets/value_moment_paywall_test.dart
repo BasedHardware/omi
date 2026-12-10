@@ -422,6 +422,8 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(430, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     PlatformManager.initializeForLocalHarness();
+    // A past subscriber: a trial-eligible reader gets the trial page (held_audio_unlock_routing_test).
+    usage.debugSetSubscription(_response(trialEligible: false));
     usage.debugSetAvailablePlans({
       'plans': <dynamic>[
         for (final (interval, amount) in [('month', 2999), ('year', 26991)])

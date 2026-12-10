@@ -30,6 +30,9 @@ import 'package:omi/ui/components/omi_live_indicators.dart';
 class _Device extends ChangeNotifier implements DeviceProvider {
   final device = BtDevice(id: 'omi-perf', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
+  bool get supportsInteractiveTutorial => true;
+
+  @override
   BtDevice? get connectedDevice => device;
   @override
   BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.

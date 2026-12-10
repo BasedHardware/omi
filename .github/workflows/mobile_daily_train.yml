@@ -1,46 +1,63 @@
 name: Mobile daily train
+run-name: "Mobile train mode=${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
-# Codemagic schedules live only in its UI, so the daily store train is dispatched
-# from here: one Codemagic `mobile-daily-train` run per day on main. The train
-# self-drives the release once the stores approve: iOS submissions use
-# AFTER_APPROVAL with the automatic phased rollout (pausable in App Store
-# Connect), Android starts a staged production rollout at 1% (haltable in Play
-# Console) and promotes it one ladder hop per 4-hour observation window via
-# mobile_rollout_watch.yml. Store review and the console brakes still gate
-# everything; it never bypasses them.
-# See .github/agent-docs/mobile-release-process.md.
-#
-# Dispatch is owned by the operator-side release gate (Hermes cron
-# `Omi mobile daily release gate`, collector
-# ~/.hermes/scripts/omi-mobile-daily-release-check.py): the gate audits the
-# candidate against the live store baseline (PostHog guardrail rates, jank and
-# relaunch proxies, health endpoints, release-notes preflight) and only a green
-# verdict dispatches this workflow. The fixed 14:00 UTC schedule was removed
-# 2026-10-14 so an ungated train can no longer fire on a bad candidate.
-# Manual dispatch (workflow_dispatch, with optional dry_run) remains available.
+# Linear mobile release conveyor (SCA-6956):
+# - Daily (14:00 UTC): `promote-beta` auto-promotes the exact newest processed
+#   iOS internal build to the public TestFlight group (`Everyone`) and
+#   syncs PostHog `canaryBuilds` for 100% canary telemetry.
+# - Twice weekly (Tue/Thu 13:30 UTC): `train` independently evaluates iOS and
+#   Android candidates through the unified deterministic health gate
+#   (Play Vitals crash/ANR + Crashlytics BQ hook + reweighted capture health
+#   with thin-sample admission) and submits clean candidates to App Store
+#   (`AFTER_APPROVAL` + phased release) and Play Production (10% staged rollout).
+# - Every 4 hours: `mobile_rollout_watch.yml` evaluates live rollouts directly,
+#   auto-halting/auto-pausing on confirmed regression or advancing the ladder.
+# Manual dispatch (`workflow_dispatch`, with optional `dry_run` / `mode`)
+# remains available for both modes.
 
 on:
+  schedule:
+    # Twice-weekly production release train (Tue & Thu 13:30 UTC, BEFORE daily
+    # 14:00 beta promotion so the train evaluates the prior day's beta first)
+    - cron: "30 13 * * 2,4"
+    # Daily public beta promotion (iOS TestFlight Everyone)
+    - cron: "0 14 * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "train (prod release) or promote-beta (daily iOS TestFlight Everyone)"
+        type: choice
+        options:
+          - train
+          - promote-beta
+        default: train
+      platform:
+        description: "Optional platform scope (ios, android, or both; empty = self-gated both)"
+        type: string
+        default: ""
       dry_run:
         description: Read store state and print the plan without submitting or drafting
         type: boolean
         default: false
       pin_ios:
-        description: "Audited iOS candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin"
+        description: "Optional audited iOS candidate (X.Y.Z/build, or none); empty = self-gated"
         type: string
         default: ""
       pin_android:
-        description: "Audited Android candidate (X.Y.Z/build, or none = audited no-candidate) from the operator release gate; empty = no pin"
+        description: "Optional audited Android candidate (X.Y.Z/build, or none); empty = self-gated"
+        type: string
+        default: ""
+      ios_replacement_reason:
+        description: "Release-blocking regression or fix reference required to replace an already attached iOS build"
         type: string
         default: ""
       capture_health_override:
-        description: "Reason to let THIS run's rollout hops past a capture-health HOLD (mobile_capture_health.py); empty = no override"
+        description: "Reason to let THIS run past a health HOLD; empty = no override"
         type: string
         default: ""
 
 concurrency:
-  group: mobile-daily-train
+  group: mobile-release-control-plane
   cancel-in-progress: false
 
 permissions:
@@ -54,43 +71,150 @@ env:
 
 jobs:
   dispatch:
+    if: ${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}
     # Dispatched on main only; CODEMAGIC_API_TOKEN lives in the release
     # environment, not at repo level.
     environment: release
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
 
-      - name: Start the Codemagic train
+      - name: Run the Codemagic train
         env:
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
+          TRAIN_MODE: ${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }}
           TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          TRAIN_PLATFORM: ${{ inputs.platform }}
           TRAIN_PIN_IOS: ${{ inputs.pin_ios }}
           TRAIN_PIN_ANDROID: ${{ inputs.pin_android }}
+          TRAIN_IOS_REPLACEMENT_REASON: ${{ inputs.ios_replacement_reason }}
           TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
         run: |
-          set -euo pipefail
-          PIN_IOS_FLAG=""
-          if [ -n "$TRAIN_PIN_IOS" ]; then
-            PIN_IOS_FLAG="--pin-ios $TRAIN_PIN_IOS"
-          fi
-          PIN_ANDROID_FLAG=""
-          if [ -n "$TRAIN_PIN_ANDROID" ]; then
-            PIN_ANDROID_FLAG="--pin-android $TRAIN_PIN_ANDROID"
-          fi
+          set -uo pipefail
           python3 .github/scripts/dispatch_mobile_daily_train.py \
             --app-id "$CODEMAGIC_APP_ID" \
+            --mode "$TRAIN_MODE" \
             --dry-run "$TRAIN_DRY_RUN" \
-            $PIN_IOS_FLAG \
-            $PIN_ANDROID_FLAG \
-            --capture-health-override "$TRAIN_CAPTURE_HEALTH_OVERRIDE" | tee "$RUNNER_TEMP/dispatch.txt"
+            --platform "$TRAIN_PLATFORM" \
+            --pin-ios "$TRAIN_PIN_IOS" \
+            --pin-android "$TRAIN_PIN_ANDROID" \
+            --ios-replacement-reason "$TRAIN_IOS_REPLACEMENT_REASON" \
+            --capture-health-override "$TRAIN_CAPTURE_HEALTH_OVERRIDE" 2>&1 | tee "$RUNNER_TEMP/dispatch.txt"
+          status=${PIPESTATUS[0]}
           {
-            echo "### Mobile daily train"
+            echo "### Mobile train ($TRAIN_MODE)"
             echo
             echo '```'
             cat "$RUNNER_TEMP/dispatch.txt"
             echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  run-direct:
+    if: ${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Google Play API client
+        if: ${{ github.event.schedule != '0 14 * * *' && inputs.mode != 'promote-beta' && inputs.platform != 'ios' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mobile-python"
+          "$RUNNER_TEMP/mobile-python/bin/python3" -m pip install 'google-api-python-client==2.139.0'
+          echo "$RUNNER_TEMP/mobile-python/bin" >> "$GITHUB_PATH"
+      - name: Run the mobile train
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+          CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
+          TRAIN_ANDROID_AUTO_SUBMIT: ${{ vars.TRAIN_ANDROID_AUTO_SUBMIT || 'true' }}
+          TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
+          TRAIN_MODE: ${{ github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }}
+          TRAIN_PLATFORM: ${{ inputs.platform }}
+          TRAIN_PIN_IOS: ${{ inputs.pin_ios }}
+          TRAIN_PIN_ANDROID: ${{ inputs.pin_android }}
+          TRAIN_IOS_REPLACEMENT_REASON: ${{ inputs.ios_replacement_reason }}
+          APP_REVIEW_CONFIG_SUBMISSION_TOKEN: ${{ secrets.APP_REVIEW_CONFIG_SUBMISSION_TOKEN }}
+          APP_REVIEW_CONFIG_ENDPOINT: ${{ vars.APP_REVIEW_CONFIG_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$TRAIN_DRY_RUN" == true ]]; then args+=(--dry-run); fi
+          if [[ "$TRAIN_MODE" == promote-beta ]]; then
+            args+=(--promote-beta)
+            unset TRAIN_PLATFORM TRAIN_PIN_IOS TRAIN_PIN_ANDROID TRAIN_CAPTURE_HEALTH_OVERRIDE TRAIN_IOS_REPLACEMENT_REASON
+          else
+            # Use the fallback dispatcher's input validation without making a Codemagic request.
+            PYTHONPATH=.github/scripts python3 - <<'PYTHON'
+          import os
+          from dispatch_mobile_daily_train import DispatchError, build_payload
+
+          try:
+              build_payload(
+                  "validation",
+                  dry_run=os.environ["TRAIN_DRY_RUN"] == "true",
+                  platform=os.environ["TRAIN_PLATFORM"],
+                  pin_ios=os.environ["TRAIN_PIN_IOS"],
+                  pin_android=os.environ["TRAIN_PIN_ANDROID"],
+                  ios_replacement_reason=os.environ["TRAIN_IOS_REPLACEMENT_REASON"],
+                  capture_health_override=os.environ["TRAIN_CAPTURE_HEALTH_OVERRIDE"],
+              )
+          except DispatchError as exc:
+              raise SystemExit(str(exc))
+          PYTHON
+            APP_REVIEW_CONFIG_SUBMISSION_RECEIPT="$(mktemp)"
+            export APP_REVIEW_CONFIG_SUBMISSION_RECEIPT
+            trap 'rm -f "$APP_REVIEW_CONFIG_SUBMISSION_RECEIPT"' EXIT
+          fi
+          set +e
+          python3 app/scripts/mobile_daily_train.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/mobile-train.log"
+          status=$?
+          set -e
+          if [[ "$TRAIN_MODE" == train ]]; then
+            PYTHONPATH=app/scripts python3 -c '
+          from pathlib import Path
+          from sys import argv
+          from mobile_daily_train import post_direct_review_receipts
+
+          raise SystemExit(post_direct_review_receipts(Path(argv[1])))
+          ' "$APP_REVIEW_CONFIG_SUBMISSION_RECEIPT"
+          fi
+          exit "$status"
+      - name: Write the release summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Mobile train'
+            echo
+            if [[ -f "$RUNNER_TEMP/mobile-train.log" ]]; then
+              PYTHONPATH=.github/scripts python3 - "$RUNNER_TEMP/mobile-train.log" <<'PYTHON'
+          from pathlib import Path
+          from sys import argv
+          from dispatch_mobile_daily_train import ANSI_RE, LOG_CREDENTIAL_RE
+
+          lines = [ANSI_RE.sub("", line) for line in Path(argv[1]).read_text(errors="replace").splitlines()]
+          if any("PRIVATE KEY-----" in line for line in lines):
+              print("Train log withheld because it contains key material.")
+          else:
+              print("```text")
+              for line in lines[-25:]:
+                  cleaned = LOG_CREDENTIAL_RE.sub(r"\1<redacted>", line)
+                  print(f"| {cleaned.replace('##[', '## [')[:2000]}")
+              print("```")
+          PYTHON
+            else
+              echo 'The release script did not start. See the failed step.'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

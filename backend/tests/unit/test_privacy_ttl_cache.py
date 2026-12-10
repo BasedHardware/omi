@@ -278,7 +278,7 @@ def test_compare_never_excuses_a_stale_allow_based_on_age(age):
     assert metrics.DECISION_MISMATCH.labels('external', 'stale_allow')._value.get() == before + 1
 
 
-def test_batch_generation_is_reused_across_attempts_with_one_token_read(world, monkeypatch):
+def test_batch_generation_is_reused_across_attempts_with_live_token_and_marker(world, monkeypatch):
     db, reads, _, _ = world
     enable(monkeypatch, 'bpp_generation_memo', 'bpp_decision_cache')
     with batch_privacy_attempt():
@@ -287,7 +287,7 @@ def test_batch_generation_is_reused_across_attempts_with_one_token_read(world, m
     reads.clear()
     with batch_privacy_attempt():
         assert check(db) == 7
-    assert reads == [TOKEN]
+    assert reads == [TOKEN, MARKER]
 
 
 def test_batch_reuse_misses_after_any_token_rotation(world, monkeypatch):
@@ -674,7 +674,7 @@ def test_no_attempt_transactional_cold_walk_then_certified_warm_reuse(world, mon
     assert len(privacy.PROCESS_DECISIONS) == 1
     reads.clear()
     assert check(db) == 7
-    assert reads == [TOKEN]  # certified by this transaction's fresh token read
+    assert reads == [TOKEN, MARKER]
     assert current_attempt() is None
 
 
@@ -813,7 +813,7 @@ def test_no_attempt_concurrent_revoke_aborts_then_retries_into_live_block(world,
         store.run(lambda view: view.check_privacy(UID, ['source'], 7))
     assert len(commits) == 1
     assert len(db.transactions) - transactions_before == 2  # fresh transaction on retry
-    assert reads == [TOKEN, TOKEN, MARKER]  # warm hit aborted, retry walks live
+    assert reads == [TOKEN, MARKER, TOKEN, MARKER]
     assert current_attempt() is None
 
 
@@ -845,11 +845,11 @@ def test_owner_memo_serves_repeat_checks_and_verifies_only_new_ids(world, monkey
         assert len(reads) == 5  # token plus the full live walk
         reads.clear()
         assert check(db) == 7
-        assert reads == [TOKEN]  # certified by this transaction's fresh token read
+        assert reads == [TOKEN, MARKER]
         reads.clear()
         assert check(db, ids=('source', 'other')) == 7
         # The certified id is not walked again; the new id pays its own two reads.
-        assert reads == [TOKEN, ('users', UID, 'deleted_conversations', 'other'), OTHER]
+        assert reads == [TOKEN, MARKER, ('users', UID, 'deleted_conversations', 'other'), OTHER]
 
 
 def test_owner_memo_never_serves_a_block(world, monkeypatch):
@@ -907,7 +907,7 @@ def test_owner_memo_serves_a_snapshots_call_without_exporting_rows(world, monkey
             privacy.assert_batch_write_allowed(db, db.transaction(), UID, conversation_ids=['source'], snapshots=output)
             == 7
         )
-    assert reads == [TOKEN]
+    assert reads == [TOKEN, MARKER]
     assert output == {}  # the caller reads the rows it needs itself
 
 
@@ -927,7 +927,7 @@ def test_owner_memo_repeat_check_reads_only_the_token(world, monkeypatch):
     assert reads == [TOKEN, MARKER, ('users', UID), TOMBSTONE, SOURCE]
     reads.clear()
     assert check(db) == 7
-    assert reads == [TOKEN]  # certified by this transaction's fresh token read
+    assert reads == [TOKEN, MARKER]
 
 
 def test_owner_memo_new_id_sets_verify_only_the_new_ids(world, monkeypatch):
@@ -937,10 +937,10 @@ def test_owner_memo_new_id_sets_verify_only_the_new_ids(world, monkeypatch):
     reads.clear()
     OTHER_TOMB = ('users', UID, 'deleted_conversations', 'other')
     assert check(db, ids=('other',)) == 7
-    assert reads == [TOKEN, OTHER_TOMB, OTHER]
+    assert reads == [TOKEN, MARKER, OTHER_TOMB, OTHER]
     reads.clear()
     assert check(db, ids=('source', 'other')) == 7
-    assert reads == [TOKEN]  # the certified union now covers both sets
+    assert reads == [TOKEN, MARKER]
 
 
 def test_owner_memo_revoke_rotates_token_and_blocks_live(world, monkeypatch):
@@ -968,7 +968,7 @@ def test_owner_memo_tombstone_on_a_new_id_blocks_and_forgets(world, monkeypatch)
     reads.clear()
     with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
         check(db, ids=('other',))
-    assert reads == [TOKEN, ('users', UID, 'deleted_conversations', 'other')]
+    assert reads == [TOKEN, MARKER, ('users', UID, 'deleted_conversations', 'other')]
     assert len(privacy.PROCESS_OWNERS) == 0
     reads.clear()
     assert check(db, ids=('source',)) == 7  # the certified union died with the refusal
@@ -991,7 +991,7 @@ def test_owner_memo_serves_snapshots_calls_with_an_empty_export(world, monkeypat
         == 7
     )
     assert second == {}  # a served decision exports no rows; the caller reads what it needs
-    assert reads == [TOKEN]
+    assert reads == [TOKEN, MARKER]
 
 
 def test_owner_memo_kill_switch_returns_to_live_reads(world, monkeypatch):
@@ -1028,10 +1028,10 @@ def test_owner_memo_attempt_scope_reuses_across_id_sets_and_survives_it(world, m
         assert check(db, ids=('source',)) == 7
         reads.clear()
         assert check(db, ids=('other',)) == 7
-        assert reads == [TOKEN, ('users', UID, 'deleted_conversations', 'other'), OTHER]
+        assert reads == [TOKEN, MARKER, ('users', UID, 'deleted_conversations', 'other'), OTHER]
     reads.clear()
     assert check(db, ids=('source', 'other')) == 7
-    assert reads == [TOKEN]  # the process entry outlives the attempt, still token-certified
+    assert reads == [TOKEN, MARKER]
 
 
 def test_owner_memo_lane_check_uses_the_certified_user_sync_default(world, monkeypatch):
@@ -1043,7 +1043,7 @@ def test_owner_memo_lane_check_uses_the_certified_user_sync_default(world, monke
     reads.clear()
     with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed'):
         check(db, ids=('source',))
-    assert reads == [TOKEN, TOMBSTONE, SOURCE]
+    assert reads == [TOKEN, MARKER, TOMBSTONE, SOURCE]
 
 
 def test_owner_memo_follows_redirect_chains_when_verifying_new_ids(world, monkeypatch):
@@ -1057,7 +1057,7 @@ def test_owner_memo_follows_redirect_chains_when_verifying_new_ids(world, monkey
     reads.clear()
     assert check(db, ids=('donor',)) == 7
     DONOR_TOMB = ('users', UID, 'deleted_conversations', 'donor')
-    assert reads == [TOKEN, DONOR_TOMB, ('users', UID, 'conversations', 'donor'), TOMBSTONE, SOURCE]
+    assert reads == [TOKEN, MARKER, DONOR_TOMB, ('users', UID, 'conversations', 'donor'), TOMBSTONE, SOURCE]
 
 
 def test_owner_memo_snapshot_export_is_filled_when_the_walk_runs_live(world, monkeypatch):
@@ -1087,7 +1087,7 @@ def test_owner_memo_shadow_comparison_labels_the_owner_source(world, monkeypatch
     from database.batch_privacy_attempt import batch_privacy_attempt
 
     before = metrics.COMPARISONS.labels(
-        'batch', 'match', 'owner_hit', 'unknown', 'same', 'same', 'unknown', 'matched'
+        'batch', 'match', 'owner_hit', 'unknown', 'same', 'same', 'false', 'matched'
     )._value.get()
     with batch_privacy_attempt():
         assert check(db) == 7
@@ -1095,9 +1095,9 @@ def test_owner_memo_shadow_comparison_labels_the_owner_source(world, monkeypatch
         assert check(db) == 7
         # Live decides (observation token, marker, user, privacy, tombstone,
         # source); the shadow candidate then serves its owner-memo hit.
-        assert reads == [TOKEN, MARKER, ('users', UID), TOKEN, TOMBSTONE, SOURCE, TOKEN]
+        assert reads == [TOKEN, MARKER, ('users', UID), TOKEN, TOMBSTONE, SOURCE, TOKEN, MARKER]
     after = metrics.COMPARISONS.labels(
-        'batch', 'match', 'owner_hit', 'unknown', 'same', 'same', 'unknown', 'matched'
+        'batch', 'match', 'owner_hit', 'unknown', 'same', 'same', 'false', 'matched'
     )._value.get()
     assert after > before
 
@@ -1108,9 +1108,7 @@ def test_owner_memo_shadow_covers_the_no_attempt_store_and_retention_paths(world
     db, reads, _, _ = world
     owner_enable(monkeypatch, 'privacy_checks_shadow')
     matches = metrics.SHADOW_CHECKS.labels('batch', 'match')
-    owner_hits = metrics.COMPARISONS.labels(
-        'batch', 'match', 'owner_hit', 'lt_1s', 'same', 'same', 'unknown', 'matched'
-    )
+    owner_hits = metrics.COMPARISONS.labels('batch', 'match', 'owner_hit', 'lt_1s', 'same', 'same', 'false', 'matched')
     matches_before, owner_before = matches._value.get(), owner_hits._value.get()
     # No batch_privacy_attempt: the no_attempt mass must never enforce unshadowed.
     assert check(db) == 7
@@ -1118,8 +1116,8 @@ def test_owner_memo_shadow_covers_the_no_attempt_store_and_retention_paths(world
     assert matches._value.get() == matches_before + 2
     assert owner_hits._value.get() == owner_before + 1
     # Both calls served live (full walk each time); the second compared a
-    # process owner-memo candidate that read only the token.
-    assert reads[-1] == TOKEN
+    # process owner-memo candidate that read the token and deletion marker.
+    assert reads[-2:] == [TOKEN, MARKER]
 
 
 def test_owner_memo_shadow_compares_snapshot_callers_with_a_throwaway_export(world, monkeypatch):
@@ -1194,7 +1192,7 @@ def test_owner_memo_growth_cannot_extend_the_sixty_second_bound(world, monkeypat
     clock.now += 40
     reads.clear()
     assert check(db, ids=('other',)) == 7  # partial verify at 40s: union grows, bound does not
-    assert reads == [TOKEN, ('users', UID, 'deleted_conversations', 'other'), OTHER]
+    assert reads == [TOKEN, MARKER, ('users', UID, 'deleted_conversations', 'other'), OTHER]
     clock.now += 30  # 70s after the authority walk that certified the owner
     reads.clear()
     assert check(db, ids=('source',)) == 7
@@ -1222,8 +1220,8 @@ def test_retention_authorize_fills_rows_when_the_owner_memo_serves_the_check(wor
     assert context.level == 'standard' and context.generation == 7
     assert output['user'] == {'data_protection_level': 'standard'}
     assert output['conversations']['source']['record_lane_owner'] == 'batch_live_v1'
-    # Served decision: token read, then the two rows the callback needs.
-    assert reads == [TOKEN, ('users', UID), SOURCE]
+    # Served decision: token and marker reads, then the two rows the callback needs.
+    assert reads == [TOKEN, MARKER, ('users', UID), SOURCE]
 
 
 @pytest.mark.parametrize(
@@ -1313,9 +1311,9 @@ def test_reland_comparison_only_packet_emits_positive_owner_hit_on_each_shape(wo
             if output is not None:
                 assert output['conversations']['source']['record_lane_owner'] == 'batch_live_v1'
             if index == 1:
-                # Live walk + observation token, followed by ONE candidate token
-                # read; the throwaway evidence/export cannot change the memo key.
-                assert reads == [TOKEN, MARKER, ('users', UID), TOKEN, TOMBSTONE, SOURCE, TOKEN]
+                # Live walk + observation token, followed by the candidate token and
+                # deletion-marker reads; the throwaway evidence/export cannot change the memo key.
+                assert reads == [TOKEN, MARKER, ('users', UID), TOKEN, TOMBSTONE, SOURCE, TOKEN, MARKER]
     assert (
         sum(
             sample.value
@@ -1327,7 +1325,7 @@ def test_reland_comparison_only_packet_emits_positive_owner_hit_on_each_shape(wo
     )
     assert comparisons == ['fresh_read', 'owner_hit']
     assert owner_counter._value.get() == owner_before + 1
-    assert reads.count(MARKER) == 1  # live authority still decides the warm call
+    assert reads.count(MARKER) == 2  # Both live and candidate enroll the marker.
 
 
 def test_owner_comparison_metric_rejects_identifier_labels():
@@ -1367,13 +1365,13 @@ def test_production_owner_shadow_reports_unrotated_revoke_and_serves_live_block(
         reads.clear()
         with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
             authorize()
-        assert reads[-1] == TOKEN  # Candidate serves the warm owner decision.
+        assert reads[-2:] == [TOKEN, MARKER]  # Candidate serves the warm owner decision.
     assert stale._value.get() == before + 1
     assert owner._value.get() == owner_before + 1
 
 
 @pytest.mark.parametrize('shape', ['attempt', 'no_attempt', 'snapshots'])
-def test_production_levers_enforcement_reads_one_token_for_warm_owner(world, monkeypatch, shape):
+def test_production_levers_enforcement_reads_token_and_marker_for_warm_owner(world, monkeypatch, shape):
 
     db, reads, _, _ = world
     enable(monkeypatch, 'bpp_owner_memo', 'bpp_owner_memo_enforce', 'bpp_decision_cache', 'bpp_generation_memo')
@@ -1393,7 +1391,7 @@ def test_production_levers_enforcement_reads_one_token_for_warm_owner(world, mon
                 == 7
             )
             if index == 1:
-                assert reads == [TOKEN]
+                assert reads == [TOKEN, MARKER]
                 if output is not None:
                     assert output == {}  # Payload consumers still read the rows they need.
 

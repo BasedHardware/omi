@@ -94,7 +94,7 @@ def _validate_production_python_runtime(text: str, *, workflow: str) -> list[str
         "REDIS_DB_PASSWORD=DESKTOP_REDIS_DB_PASSWORD:latest",
         "REDIS_DB_HOST=DESKTOP_REDIS_DB_HOST:latest",
         "REDIS_DB_PORT=DESKTOP_REDIS_DB_PORT:latest",
-        "--remove-secrets=PINECONE_API_KEY,PINECONE_HOST,/secrets/firebase/service-account.json",
+        "--remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json",
         "--remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,",
     ):
         if fragment not in text:
@@ -117,6 +117,11 @@ def _validate_production_python_runtime(text: str, *, workflow: str) -> list[str
         "PROACTIVITY_REDIS_",
         "PINECONE_API_KEY=",
         "PINECONE_HOST=",
+        # Retired Agent VM keys (SCA-7071): leaked publicly, revoked; never bind them again.
+        "AGENT_ANTHROPIC_API_KEY=",
+        "AGENT_GEMINI_API_KEY=",
+        # Retired desktop client-config key; never bind it again.
+        "DESKTOP_LEGACY_ANTHROPIC_KEY=",
     ):
         if forbidden in text:
             errors.append(f"{workflow}: forbidden production runtime configuration {forbidden!r}")
@@ -342,7 +347,7 @@ def validate_deploy_workflow(text: str, *, production: bool) -> list[str]:
             "DEVELOPMENT_DESKTOP_BACKEND_URL: https://desktop-backend-dt5lrfkkoa-uc.a.run.app",
             'revision_suffix="${image_tag}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
             "--service-account=dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com",
-            "--remove-secrets=/secrets/firebase/service-account.json",
+            "--remove-secrets=AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json",
             "FIREBASE_AUTH_PROJECT_ID=${{ env.FIREBASE_AUTH_PROJECT_ID }}",
             "FIREBASE_PROJECT_ID=${{ env.FIREBASE_AUTH_PROJECT_ID }}",
             "GOOGLE_CLOUD_PROJECT=${{ vars.GCP_PROJECT_ID }}",
@@ -364,6 +369,8 @@ def validate_deploy_workflow(text: str, *, production: bool) -> list[str]:
                     "--remove-env-vars" in line and credential_env in line for line in desktop_block.splitlines()
                 ):
                     errors.append(f"{workflow}: candidate must remove inherited {credential_env} for dev ADC")
+        if "DESKTOP_LEGACY_ANTHROPIC_KEY=" in text:
+            errors.append(f"{workflow}: retired desktop client-config key must not be bound")
         if "GCP_SERVICE_ACCOUNT:latest" in text or "GCP_SERVICE_ACCOUNT=GCP_SERVICE_ACCOUNT" in text:
             errors.append(
                 f"{workflow}: the Firebase probe signer must never become desktop-backend runtime configuration"

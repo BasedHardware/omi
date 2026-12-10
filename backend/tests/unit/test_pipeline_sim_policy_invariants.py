@@ -34,8 +34,8 @@ def test_policy_pairwise_generator_covers_every_feasible_pair(policy_array):
     assert array.factor_count == len(FACTOR_DOMAINS)
     assert array.candidate_count > 0
     assert array.feasible_pair_count == array.covered_pair_count
-    assert array.feasible_pair_count == 5_045
-    assert len(array.rows) == 33
+    assert array.feasible_pair_count == 3_999
+    assert len(array.rows) == 32
     assert len(generate_policy_cases(PR_SEED)) == len(array.rows)
     assert (
         pairwise_covering_array(
@@ -64,7 +64,7 @@ def test_covering_array_proves_feasibility_for_rare_constrained_pairs():
 def test_full_pairwise_generated_policies_preserve_pipeline_and_listen_invariants(generated_runs):
     cases = [case for case, _ in generated_runs]
     results = [result for _, result in generated_runs]
-    assert len(cases) == 33
+    assert len(cases) == 32
     assert any(case.batch_policy.batch_enabled for case in cases)
     assert any(not case.batch_policy.batch_enabled for case in cases)
     assert any(result.records for result in results)

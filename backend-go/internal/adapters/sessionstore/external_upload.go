@@ -1,0 +1,121 @@
+package sessionstore
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// Staged units carry object references and the metadata needed to recheck privacy.
+type stagedChunk struct {
+	UID              string                 `json:"uid"`
+	Key              session.IdempotencyKey `json:"key"`
+	CaptureStart     float64                `json:"capture_start"`
+	CaptureEnd       float64                `json:"capture_end"`
+	State            session.State          `json:"state"`
+	Route            session.Route          `json:"route"`
+	Metadata         json.RawMessage        `json:"metadata"`
+	ObjectURI        string                 `json:"object_uri"`
+	ObjectGeneration int64                  `json:"object_generation"`
+}
+
+func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, error) {
+	details.Keys = slices.Compact(slices.Sorted(slices.Values(details.Keys)))
+	if err := registerReceipt(ctx, tx, uid, handle, details); err != nil {
+		return nil, err
+	}
+	var committed, cancelled bool
+	if err := tx.QueryRow(ctx, `SELECT committed,cancelled FROM session_external_receipts
+		WHERE uid=$1 AND content_id=$2 AND epoch=$3`, uid, details.ContentID, details.EngineEpoch).Scan(&committed, &cancelled); err != nil {
+		return nil, err
+	}
+	if cancelled {
+		return nil, session.ErrDeleted
+	}
+	if committed {
+		return chunks, nil
+	}
+	for _, c := range chunks {
+		if !slices.Contains(details.Keys, c.Key) {
+			return nil, session.ErrInvalid
+		}
+		payload, err := json.Marshal(stagedChunk{
+			UID: uid, Key: c.Key, CaptureStart: c.CaptureStart, CaptureEnd: c.CaptureEnd,
+			State: c.State, Route: c.Route, Metadata: c.Metadata, ObjectURI: c.Object.URI, ObjectGeneration: c.Object.Generation,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO session_external_parts (uid,content_id,epoch,chunk_key,payload)
+			VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, uid, details.ContentID, details.EngineEpoch, c.Key, payload); err != nil {
+			return nil, err
+		}
+	}
+	all, err := stagedManifest(ctx, tx, uid, details.ContentID, details.EngineEpoch)
+	if err != nil || len(all) < len(details.Keys) {
+		return nil, err // durable staging, still no session custody
+	}
+	if err := validateManifestFences(ctx, tx, uid, all); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET committed=true
+		WHERE uid=$1 AND content_id=$2 AND epoch=$3`, uid, details.ContentID, details.EngineEpoch); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM session_external_parts
+		WHERE uid=$1 AND content_id=$2 AND epoch=$3`, uid, details.ContentID, details.EngineEpoch); err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+func stagedManifest(ctx context.Context, tx pgx.Tx, uid, contentID string, epoch int64) ([]session.Chunk, error) {
+	rows, err := tx.Query(ctx, `SELECT payload FROM session_external_parts
+		WHERE uid=$1 AND content_id=$2 AND epoch=$3 ORDER BY
+		(payload->>'capture_start')::double precision,chunk_key`, uid, contentID, epoch)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (session.Chunk, error) {
+		var chunk stagedChunk
+		err := row.Scan(&chunk)
+		return session.Chunk{
+			UID: chunk.UID, Key: chunk.Key, CaptureStart: chunk.CaptureStart, CaptureEnd: chunk.CaptureEnd,
+			State: chunk.State, Route: chunk.Route, Metadata: chunk.Metadata,
+			Object: session.ObjectRef{URI: chunk.ObjectURI, Generation: chunk.ObjectGeneration},
+		}, err
+	})
+}
+
+func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []session.Chunk) error {
+	var locked bool
+	if lockErr := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&locked); lockErr != nil {
+		return lockErr
+	}
+	if !locked {
+		return queue.ErrState
+	}
+	spans := make([]pg.SessionCapture, 0, len(all))
+	for _, c := range all {
+		var meta session.Metadata
+		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+			return session.ErrInvalid
+		}
+		span := pg.SessionCapture{Start: c.CaptureStart, End: c.CaptureEnd}
+		if !meta.UntrustedCapture {
+			span.Target = meta.ConversationID
+		}
+		spans = append(spans, span)
+	}
+	blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, session.CaptureGap.Seconds())
+	if err == nil && blocked {
+		return queue.ErrErased
+	}
+	return err
+}

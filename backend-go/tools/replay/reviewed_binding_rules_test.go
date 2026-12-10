@@ -159,3 +159,51 @@ func hasKindPath(diffs []difference, kind, path string) bool {
 	}
 	return false
 }
+
+func TestCompletedFoldedStatusExplainsOnlyGoJobBinding(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{name: "completed"},
+		{name: "dead letter", field: "status", value: "dead_letter"},
+		{name: "leased", field: "status", value: "leased"},
+		{name: "wrong job", field: "job_id", value: "other-job"},
+		{name: "wrong owner", field: "uid", value: "other-owner"},
+		{name: "wrong conversation", field: "conversation_id", value: "other-conversation"},
+		{name: "wrong epoch", field: "finalization_owner_epoch", value: 3},
+		{name: "wrong revision", field: "finalization_revision", value: 2},
+		{name: "wrong generation", field: "generation", value: "job_v1"},
+		{name: "wrong trigger", field: "processing_trigger", value: "server_recovery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			custody := map[string]any{
+				"job_id": "job", "uid": "owner", "conversation_id": "conversation",
+				"generation": "conversation_v1", "processing_trigger": "sync_update",
+				"finalization_engine": "go", "finalization_owner_epoch": 2, "finalization_revision": 1,
+				"status": "completed",
+			}
+			if tc.field != "" {
+				custody[tc.field] = tc.value
+			}
+			python := &observation{Document: map[string]any{"status": "completed"}}
+			goRun := &observation{OwnerID: "owner", ConversationID: "conversation", Document: map[string]any{
+				"status": "completed", "finalization_job_id": "job", "finalization_engine": "go",
+				"finalization_owner_epoch": 2, "finalization_revision": 1, "go_finalization_custody": custody,
+			}}
+			const path = "/conversation/finalization_job_id"
+			diffs := compareObservations(python, goRun)
+			if !hasKindPath(diffs, "missing_in_python", path) || hasUnexplainedAt(diffs, path) != (tc.field != "") {
+				t.Fatalf("unexpected disposition for job pointer: %+v", diffs)
+			}
+
+			mustMap(python.Document)["finalization_job_id"] = "python-job"
+			if diffs := compareObservations(python, goRun); !hasUnexplainedAt(diffs, path) {
+				t.Fatalf("a conflicting Python binding must remain unexplained: %+v", diffs)
+			}
+		})
+	}
+}

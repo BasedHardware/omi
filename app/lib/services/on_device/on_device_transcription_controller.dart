@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
+import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
@@ -126,6 +127,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   bool _atCap = false;
   bool _paid = false;
+  bool _overflowActive = false;
   void updateEntitlement({required bool atCap, required bool paid}) {
     if (_atCap == atCap && _paid == paid) return;
     _atCap = atCap;
@@ -143,8 +145,13 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         'onDeviceOverflowConfigured',
         _runnerOn &&
             ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
-    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
-    if (shouldKeepAudioLocal) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
+    final active = shouldKeepAudioLocal;
+    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', active);
+    if (active && !_overflowActive) {
+      invalidateOnDeviceOverflowIntake();
+    }
+    _overflowActive = active;
+    if (active) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
     if (Platform.isAndroid) {
       try {
         await AppleBatchEngine.channel.invokeMethod<void>('scheduleBackground', {
@@ -245,6 +252,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       now: _clock(),
       transcribeNowRequested: transcribeNow,
       isForeground: foreground,
+      isHot: power.isHot,
     ));
     if (decision != _decision) {
       _decision = decision;
@@ -252,6 +260,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     }
     return decision;
   }
+
+  /// Whether the phone reports serious thermal pressure right now. A run asks between recordings
+  /// so a long queue stops once the phone gets hot, not only before it starts.
+  Future<bool> phoneIsHot() async => (await _power.read()).isHot;
 
   void _onModelChanged() => unawaited(_syncPhoneFirstCapability());
 
@@ -277,11 +289,23 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     if (!isActive && !phoneFirstActive) return null;
     final known = _provenance[conversationId];
     if (known != null) return known;
-    for (final row in SharedPreferencesUtil().cachedConversations) {
-      if (row.id == conversationId) return OnDeviceProvenance.fromConversation(row);
+    // Every Home row asks during build; decode the cached list once per change, not once per row.
+    final prefs = SharedPreferencesUtil();
+    final revision = prefs.cachedConversationsRevision;
+    if (_cachedProvenance == null || revision != _cachedProvenanceRevision) {
+      final byId = <String, OnDeviceProvenance?>{};
+      for (final row in prefs.cachedConversations) {
+        byId.putIfAbsent(row.id, () => OnDeviceProvenance.fromConversation(row));
+      }
+      _cachedProvenance = byId;
+      // A read can migrate legacy rows, which is a write: key the cache by the revision after it.
+      _cachedProvenanceRevision = prefs.cachedConversationsRevision;
     }
-    return null;
+    return _cachedProvenance![conversationId];
   }
+
+  Object? _cachedProvenanceRevision;
+  Map<String, OnDeviceProvenance?>? _cachedProvenance;
 
   /// Called by the on-device pipeline when it finishes a conversation.
   void recordProvenance(String conversationId, OnDeviceProvenance provenance) {
@@ -290,8 +314,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   /// Called by the on-device runner around a batch.
-  void markRun({required bool running}) {
-    if (!running) _lastRunAt = _clock();
+  /// [completed] is false for a run cut short by heat: it must not start the "Every few hours"
+  /// interval, or the rest of the queue would wait hours after the phone cools.
+  void markRun({required bool running, bool completed = true}) {
+    if (!running && completed) _lastRunAt = _clock();
     if (_isTranscribing == running) return;
     _isTranscribing = running;
     notifyListeners();

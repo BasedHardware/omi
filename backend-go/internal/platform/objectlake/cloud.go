@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -30,7 +31,7 @@ func (r Reader) spaceKey(ctx context.Context, wrapped string) ([]byte, error) {
 				return nil, ErrShredded
 			}
 		}
-		return nil, ErrUnavailable
+		return nil, unavailable(err)
 	}
 	key, err := base64.StdEncoding.Strict().DecodeString(response.Plaintext)
 	if err != nil || len(key) != 32 {
@@ -49,7 +50,7 @@ func (r Reader) download(ctx context.Context, ref objectRef) (payload []byte, er
 		if api, ok := errors.AsType[*googleapi.Error](err); ok && api.Code == http.StatusNotFound {
 			return nil, ErrAbsent
 		}
-		return nil, ErrUnavailable
+		return nil, unavailable(err)
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
@@ -59,10 +60,32 @@ func (r Reader) download(ctx context.Context, ref objectRef) (payload []byte, er
 	}()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, ref.size+1))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, ErrUnavailable
 	}
 	if int64(len(data)) != ref.size {
 		return nil, ErrCorrupt
 	}
 	return data, nil
+}
+
+// statusError is a provider failure that retries as ErrUnavailable. It carries
+// the HTTP status only. Message and body can echo object names.
+type statusError struct{ status int }
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("objectlake: unavailable (status %d)", e.status)
+}
+
+func (e *statusError) Unwrap() error { return ErrUnavailable }
+
+func (e *statusError) Status() int { return e.status }
+
+func unavailable(err error) error {
+	if api, ok := errors.AsType[*googleapi.Error](err); ok {
+		return &statusError{status: api.Code}
+	}
+	return ErrUnavailable
 }

@@ -7,6 +7,7 @@ import pytest
 import resource
 
 from diarizer import batch_pipeline_startup
+from utils.batch_pipeline.session_objects import fetch_session_audio
 
 
 def test_model_batch_size_override(monkeypatch):
@@ -126,18 +127,23 @@ def test_load_worker(
     mock_create.return_value = mock_worker
 
     artifacts = MagicMock()
-    artifacts.fetch_audio = "fetch"
+    artifacts.fetch_audio.return_value = "audio"
     artifacts.persist_result = "persist"
 
     worker = batch_pipeline_startup.load_worker(artifacts)
     assert worker == mock_worker
+    fetch_audio = mock_create.call_args.kwargs['fetch_audio']
     mock_create.assert_called_once_with(
-        fetch_audio="fetch",
+        fetch_audio=fetch_audio,
         persist_result="persist",
         vad_model=mock_vad_model,
         parakeet_model=mock_asr,
         pyannote_model=mock_diarizer,
     )
+    assert fetch_audio.func is fetch_session_audio and fetch_audio.args == (artifacts,)
+    legacy_item = object()
+    assert fetch_audio(legacy_item) == 'audio'
+    artifacts.fetch_audio.assert_called_once_with(legacy_item)
 
 
 def test_load_worker_missing_deps(monkeypatch):

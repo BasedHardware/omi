@@ -36,9 +36,10 @@ from utils.usage_provenance import live_usage_metadata
 from utils.apps import is_audio_bytes_app_enabled, get_enabled_apps
 from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobile_standard_batch_rollout_enabled
 from config.server_batch import owned as server_batch_owned
-from config import listen_reconnect, reliability_experiments
+from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
-from routers.listen.local_preview import renew_local_preview, renewal_session_mode, restore_non_preview_path
+from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
+from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
@@ -59,7 +60,11 @@ from utils.fair_use import (
     trigger_classifier_if_needed,
 )
 from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
-from utils.listen_session_bootstrap import finalize_listen_connect_context, load_listen_connect_base
+from utils.listen_session_bootstrap import (
+    finalize_listen_connect_context,
+    load_first_run_live_words,
+    load_listen_connect_base,
+)
 from utils.listen_reconnect_budget import listen_reconnect_budget
 from utils.metrics import BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
 from utils.notifications import send_credit_limit_notification, send_silent_user_notification
@@ -67,6 +72,7 @@ from utils.onboarding import OnboardingHandler
 from utils.observability.journeys import ClientJourneyAttempt
 from utils.observability.listen_close import CLOSE_FRAME_DRAIN_SECONDS, note_ws_close, record_listen_ws_close
 from utils.observability.listen_loop import ensure_loop_lag_probe
+from utils.observability.listen_rollout import socket_for as rollout_socket_for
 from utils.observability.live_speaker_ordinals import LiveSpeakerOrdinalTracker, record_live_speaker_ordinals
 from utils.observability.routing_cohort import RoutingCohort, current_routing_cohort
 from utils.observability.transcription import (
@@ -186,6 +192,9 @@ class ListenSessionRuntime:
         self.allowance_operation = Operation(request.uid, 'live_open', operation=f'live:{self.session_id}', live=True)
         self.allowance_operation.clock = self._allowance_billable_clock
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
+        self.rollout_socket = rollout_socket_for(request.websocket)
+        if self.rollout_socket is not None:
+            self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
         self.client_device_context = request.client_device_context or resolve_client_device_from_headers(
@@ -228,6 +237,7 @@ class ListenSessionRuntime:
         self.onboarding_handler: Optional[OnboardingHandler] = None
         self.onboarding_admitted = False
         self.onboarding_session_id: Optional[str] = None
+        self.first_run_live_words = False  # config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS
         self.onboarding_omi_speaker_id = OnboardingHandler.OMI_SPEAKER_ID
         self.receiver: Any = None
         self.speakers: Any = None
@@ -460,6 +470,11 @@ class ListenSessionRuntime:
             return
         try:
             outcome = self._session_transcript_outcome()
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                if rollout.terminal == 'other' and self.state.stt_terminal_failure:
+                    rollout.terminal = 'explicit_stt_terminal'
+                rollout.session_outcome(outcome)
             record_live_session_transcript_outcome(
                 outcome=outcome,
                 demand_cohort=host_cohort(self),
@@ -598,6 +613,9 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+        self.first_run_live_words = await load_first_run_live_words(
+            request, getattr(self, 'client_device_context', None)
+        )
         policy = await initialize_session_policy(self)
         current_listen_policy.set(policy)
         current_recovery_enabled.set(policy.failover_recovery_enabled)
@@ -1037,25 +1055,16 @@ class ListenSessionRuntime:
             restore_non_preview_path(self.receiver)
         if mobile_standard_batch_rollout_enabled():
             await warm_rollout_cohorts(self.request.uid)
-        standard_enabled = mobile_standard_batch_enabled(self.request.uid)
-        if standard_enabled:
-            # A Standard-only client need not have requested preview or warmed its flag.
-            await reliability_experiments.warm(self.request.uid, reliability_experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY)
-            if renewal_session_mode(self) is False:
-                self.mobile_standard_batch = False
-                # The mode may change before the next inventory refresh is due.
-                self._mobile_batch_checked_at = -float('inf')
-                return
         # Keep live delivery for any enabled integration; inventory errors retain live.
         checked = getattr(self, '_mobile_batch_checked_at', -float('inf'))
         now = time.monotonic()
         if now - checked < 30:
-            if not standard_enabled:
+            if not mobile_standard_batch_enabled(self.request.uid):
                 self.mobile_standard_batch = False
             return
         self._mobile_batch_checked_at = now
         self.mobile_standard_batch = False
-        if standard_enabled and self.private_cloud_sync_enabled:
+        if mobile_standard_batch_enabled(self.request.uid) and self.private_cloud_sync_enabled:
             try:
                 private_enabled = bool(
                     await self.persistence.call(user_db.get_user_private_cloud_sync_enabled, self.request.uid)
@@ -1194,6 +1203,8 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
+            unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
             current_routing_cohort.reset(cohort_token)
@@ -1230,8 +1241,13 @@ class ListenSessionRuntime:
             # initialization failures and fail-open sessions in the on arm.
             self._capture_cost_routing_arm()
             current_routing_cohort.set(self._routing_cohort)
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                rollout.terminal = 'initializing'
             if not await self.receiver.initialize_stt():
                 return
+            if rollout is not None:
+                rollout.terminal = 'other'
             demand_task = self.receiver.ensure_live_demand_routing()
             if demand_task is not None:
                 background.append(demand_task)
@@ -1398,6 +1414,10 @@ class ListenSessionRuntime:
             await self._teardown_components()
         finally:
             record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            try:
+                record_background_transport_teardown(self, ended_at=teardown_started_at)
+            except Exception as error:
+                logger.warning('Background transport telemetry failed type=%s', type(error).__name__)
             # Receiver finish/drain can settle an exhausted leg or admit a
             # pending paid onset. Count the complete socket after those seams.
             cohort = getattr(self, '_routing_cohort', None)

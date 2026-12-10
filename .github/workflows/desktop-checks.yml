@@ -30,6 +30,7 @@ on:
       - '.github/actions/detect-changes/**'
       - '.github/workflows/desktop-checks.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: main
 
 concurrency:
@@ -39,6 +40,11 @@ concurrency:
   # the pending run in the group, so the running SHA finishes and the newest
   # pending SHA runs next — main always gets a complete run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -59,6 +65,16 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
+          # Detection reads the commit graph, the scripts below, and changed files from HEAD.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /scripts/pre_push_ci_prediction.py
+            /.github/scripts/plan-desktop-release.py
+            /desktop/macos/scripts/desktop_flow_contract.py
+          sparse-checkout-cone-mode: false
 
       - name: Detect changed paths
         id: changes
@@ -68,13 +84,16 @@ jobs:
     name: Agent Runtime
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_desktop_agent_runtime == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.changes.outputs.has_desktop_agent_runtime == 'true')
+      }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Setup Node.js for desktop agent runtime
         uses: actions/setup-node@v7

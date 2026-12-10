@@ -184,16 +184,16 @@ _TOKEN_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)*|'(?:re|s|m|ve|ll|d)\b", re.UNICODE
 _ELONGATED_FILLER_RE = re.compile(r'^(?:m+|h+m+|m+h+m+|u+h+|u+m+|a+h+|o+h+|e+h+|h?(?:a+h+)+a*|(?:ha)+h?|(?:he)+h?)$')
 _SENTENCE_BREAK_RE = re.compile(r'[.!?。！？…]+')
 
+# The CJK ranges are matched by the regex engine so a long transcript costs a
+# bounded C-level scan per pass instead of a Python call per character.
+_CJK_CHAR_RE = re.compile(
+    '[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\uf900-\ufaff]'  # ext-A, Han, kana, hangul, compat
+)
 
-def _is_cjk(ch: str) -> bool:
-    cp = ord(ch)
-    return (
-        0x4E00 <= cp <= 0x9FFF
-        or 0x3400 <= cp <= 0x4DBF
-        or 0x3040 <= cp <= 0x30FF  # hiragana + katakana
-        or 0xAC00 <= cp <= 0xD7AF  # hangul syllables
-        or 0xF900 <= cp <= 0xFAFF
-    )
+
+def _has_digit(text: str) -> bool:
+    """``str.isdigit`` over the text, scanned with ``map`` so long transcripts stay at C speed."""
+    return any(map(str.isdigit, text))
 
 
 def normalize_relevance_text(text: str) -> str:
@@ -235,8 +235,8 @@ def _tokenise(texts: Sequence[str]) -> Tuple[List[str], List[str], List[str]]:
     cjk: List[str] = []
     for raw in texts:
         text = normalize_relevance_text(raw)
-        cjk.extend(ch for ch in text if _is_cjk(ch))
-        stripped = ''.join(' ' if _is_cjk(ch) else ch for ch in text).casefold()
+        cjk.extend(_CJK_CHAR_RE.findall(text))
+        stripped = _CJK_CHAR_RE.sub(' ', text).casefold()
         for token in _TOKEN_RE.findall(stripped):
             (latin if token.isascii() else foreign).append(token)
     return latin, foreign, cjk
@@ -286,7 +286,6 @@ def deterministic_relevance(texts: Sequence[str], speech_seconds: Optional[float
     word_equivalents = len(latin) + len(foreign) + len(cjk) / CJK_CHARS_PER_WORD
 
     joined = ' '.join(normalize_relevance_text(t) for t in texts)
-    has_digit = any(ch.isdigit() for ch in joined)
     unreadable = bool(cjk_content) or any(not _is_filler(t) for t in foreign)
 
     # 1. Explicit reminder phrasing is always worth keeping, whatever else is said.
@@ -307,6 +306,10 @@ def deterministic_relevance(texts: Sequence[str], speech_seconds: Optional[float
         return None, 'non_latin_content'
 
     # 5. Short content-free utterances. Digits and likely names always protect.
+    #    The digit scan walks the whole transcript, so it only runs on the branch
+    #    that uses it: every earlier rule already returned, including the
+    #    substantial-length fast path that long transcripts hit.
+    has_digit = _has_digit(joined)
     if has_digit and not _is_mic_check(latin):
         return None, 'ambiguous'
     protected = _has_mid_sentence_capital(texts)
@@ -357,7 +360,7 @@ def deterministic_tiebreak(texts: Sequence[str]) -> Verdict:
         return verdict
     latin, foreign, cjk = _tokenise(texts)
     joined = ' '.join(normalize_relevance_text(t) for t in texts)
-    if (not latin) or foreign or cjk or any(ch.isdigit() for ch in joined) or _has_mid_sentence_capital(texts):
+    if (not latin) or foreign or cjk or _has_digit(joined) or _has_mid_sentence_capital(texts):
         return 'keep'
     filler_ratio = sum(_is_filler(t) for t in latin) / len(latin)
     content_density = sum(not _is_filler(t) and t not in FUNCTION_WORDS for t in latin) / len(latin)

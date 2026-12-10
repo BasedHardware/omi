@@ -220,8 +220,12 @@ def create_subscription_checkout_session(
     trial_period_days: Optional[int] = None,
     promotion_attribution: Optional[Mapping[str, str]] = None,
     local_currency_code: Optional[str] = None,
+    coupon_id: Optional[str] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
+
+    `coupon_id` applies a server-chosen coupon (the new-owner price) and, like a promotion code,
+    hides Checkout's promotion-code field.
 
     `trial_period_days` starts the subscription with a free trial; Checkout still collects the
     card, and Stripe charges the first period when the trial ends unless the subscriber cancels.
@@ -306,7 +310,9 @@ def create_subscription_checkout_session(
         if submit_lines:
             session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
 
-        if promotion_code_id:
+        if coupon_id:
+            session_params['discounts'] = [{'coupon': coupon_id}]
+        elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
         else:
             session_params['allow_promotion_codes'] = True
@@ -332,10 +338,21 @@ def create_subscription_checkout_session(
         return None
 
 
-def cancel_subscription(subscription_id: str) -> stripe.Subscription | None:
-    """Schedule cancellation, returning None if Stripe reports it already canceled."""
+class CancellationUnconfirmed(Exception):
+    """Stripe did not prove that this subscription has stopped renewing."""
+
+
+def cancellation_confirmed(subscription) -> bool:
+    status = subscription.get('status')
+    return bool(status) and (
+        status in TERMINAL_SUBSCRIPTION_STATUSES or subscription.get('cancel_at_period_end') is True
+    )
+
+
+def cancel_subscription(subscription_id: str) -> stripe.Subscription:
+    """Schedule cancellation or reread Stripe when the subscription ends during the update."""
     try:
-        return stripe.Subscription.modify(
+        subscription = stripe.Subscription.modify(
             subscription_id,
             cancel_at_period_end=True,
         )
@@ -343,8 +360,12 @@ def cancel_subscription(subscription_id: str) -> stripe.Subscription | None:
         if (error.user_message or '').rstrip('.') == (
             'A canceled subscription can only update its cancellation_details and metadata'
         ):
-            return None
-        raise
+            subscription = stripe.Subscription.retrieve(subscription_id)
+        else:
+            raise
+    if not cancellation_confirmed(subscription):
+        raise CancellationUnconfirmed
+    return subscription
 
 
 # Stripe statuses in which a subscription can no longer bill the customer. Stripe rejects

@@ -233,6 +233,71 @@ def test_units_outside_the_rule_never_move(store, case):
         assert 'overflow_due_at' not in job and 'overflow_language' not in job
 
 
+# --- the merge class of a moved unit -------------------------------------------------------------------
+
+HOUR = 3600.0
+# The suite's clock starts at 10,000 s, so the vendor route's bar (a day by default) is set to an hour.
+PROVIDER_BAR = 'BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS'
+
+
+def late_unit(store, segment_id, lag):
+    # Admitted ``lag`` after its capture ended, then waited for the GPU past the threshold.
+    enqueued_at = NOW - ENTER - 100
+    return gpu_unit(
+        store,
+        segment_id,
+        OWNERS[0],
+        enqueued_at=enqueued_at,
+        priority=Priority.RECENT,
+        capture_at=enqueued_at - 30.0 - lag,
+    )
+
+
+def test_a_moved_unit_carries_the_vendor_routes_merge_class(store):
+    """2026-12-06: every sampled moved unit uploaded over ten minutes after capture (6,864) kept the
+    GPU class, was transcribed by the vendor and held with the provider backlog; none merged."""
+    from utils.batch_pipeline.merge import _backlog_held
+
+    assert late_unit(store, 'hour-late', HOUR)['fresh_capture'] is False  # the GPU lane's ten-minute bar
+    gpu_unit(store, 'on-time', OWNERS[1], enqueued_at=NOW - ENTER - 50)
+    assert run(store, Outbox(), health()).moved == 2
+    late, on_time = store.get('jobs', 'hour-late'), store.get('jobs', 'on-time')
+    # What provider admission stamps for the same upload: fresh for the merge, backfill for conflicts.
+    assert late['state'] == PENDING and late['fresh_capture'] is True and late['late_upload'] is True
+    assert on_time['fresh_capture'] is True and 'late_upload' not in on_time
+    assert not _backlog_held(late) and not _backlog_held(on_time)
+
+
+def test_a_unit_the_merge_would_hold_stays_on_the_gpu(store, monkeypatch):
+    monkeypatch.setenv(PROVIDER_BAR, '3600')
+    late_unit(store, 'past-the-bar', 2 * HOUR)
+    h, outbox = health(), Outbox()
+    result = run(store, outbox, h)
+    assert (result.moved, result.settled) == (0, 1) and outbox.enqueued == []
+    job = store.get('jobs', 'past-the-bar')
+    # Out of the scan and still the GPU's, where its result is not held.
+    assert job['state'] == 'ready' and 'overflow_language' not in job and job['fresh_capture'] is False
+    assert h.free_slots('modulate') == health_config.DEFAULT_MAX_IN_FLIGHT['modulate']  # no slot leaked
+    assert [lease.item.segment_id for lease in Scheduler(store).pull(NOW, limit=1)] == ['past-the-bar']
+
+
+def test_without_merge_membership_the_gpu_class_decides(store, monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'false')
+    late_unit(store, 'hour-late', HOUR)
+    assert run(store, Outbox(), health()).moved == 0
+    assert store.get('jobs', 'hour-late')['fresh_capture'] is False
+
+
+def test_with_the_backlog_released_a_late_unit_moves_as_catch_up(store, monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
+    monkeypatch.setenv(PROVIDER_BAR, '3600')
+    late_unit(store, 'past-the-bar', 2 * HOUR)
+    assert run(store, Outbox(), health()).moved == 1
+    job = store.get('jobs', 'past-the-bar')
+    assert job['state'] == PENDING and job['fresh_capture'] is False and 'late_upload' not in job
+
+
 def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     # After a ramp-down, a prefix of stamped rows now outside the cohort must not starve the
     # included row behind it: each pass takes the rows it could not move out of the scan.
@@ -248,6 +313,55 @@ def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     assert store.get('jobs', 'included')['state'] == PENDING
     assert run(store, Outbox(), h, in_cohort=in_cohort).scanned == 0  # nothing left to re-read
     assert store.get('jobs', 'excluded-0')['state'] == 'ready'  # still the GPU's
+
+
+def test_rows_whose_move_raises_never_hold_the_scan_prefix(store):
+    # 2026-12-09 (#27881): the privacy fence refuses every write to a blocked owner's row, so the
+    # move raises and no settle can take the row out. A page of them must not hide the units behind.
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    h = health(limits={'modulate': 4})
+    first = run(store, Outbox(), h, vendors=('modulate',))
+    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT + 21, 0, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    blocked = store.get('jobs', 'blocked-000')
+    assert blocked['state'] == 'ready' and 'overflow_due_at' in blocked  # untouched, still the GPU's
+    assert h.free_slots('modulate') == 3  # every failed move gave its slot back
+
+
+def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'unit-{index:03d}', OWNERS[index % 3], enqueued_at=NOW - ENTER - 5000 + index)
+    pages = []
+    real = store.aged_ready
+    monkeypatch.setattr(
+        store, 'aged_ready', lambda now, limit, **cursor: pages.append(cursor) or real(now, limit, **cursor)
+    )
+    # Slots run out first: the rows left behind wait for a slot, they are not stuck.
+    assert run(store, Outbox(), health(limits={'modulate': 2}), vendors=('modulate',)).moved == 2
+    assert pages == [{}]
+
+
+def test_the_stuck_scan_is_bounded(store, monkeypatch):
+    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)
+    for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
+        gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    result = run(store, Outbox(), health())
+    assert (result.scanned, result.moved) == (2 * AGED_READY_SCAN_LIMIT, 0)
+
+
+def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):
+    # One upload's units share a due time; the cursor is (due, segment id), so no page skips or repeats one.
+    for index in range(5):
+        gpu_unit(store, f'same-{index}', OWNERS[0], enqueued_at=NOW - ENTER - 100, capture_at=float(index))
+    first = store.aged_ready(NOW, 2)
+    second = store.aged_ready(NOW, 2, after=(first[-1]['overflow_due_at'], first[-1]['segment_id']))
+    third = store.aged_ready(NOW, 2, after=(second[-1]['overflow_due_at'], second[-1]['segment_id']))
+    assert [row['segment_id'] for row in first + second + third] == [f'same-{index}' for index in range(5)]
 
 
 def test_the_move_rechecks_the_cohort_on_its_own_read(store):
@@ -494,7 +608,7 @@ class Audio:
     def fetch_audio(self, item):
         return b'synthetic'
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         return None
 
 
@@ -759,3 +873,22 @@ def test_per_audio_minute_bounds_are_validated():
         health_config.parse_settings({'latency_open_per_audio_min_s': 1.0, 'latency_degraded_per_audio_min_s': 2.0})
     settings = health_config.parse_settings({'vendors': {'modulate': {'latency_degraded_per_audio_min_s': 20}}})
     assert settings.for_vendor('modulate').latency_degraded_per_audio_min_s == 20.0
+
+
+@pytest.mark.parametrize('priority', [Priority.BACKLOG, Priority.DEEP])
+def test_idle_release_never_buys_an_overflow_slot(store, priority):
+    gpu_unit(store, 'idle', OWNERS[0], enqueued_at=NOW - ENTER - 100, priority=Priority.DEEP)
+
+    def stage_idle_job(tx):
+        job = tx.get('jobs', 'idle')
+        job['priority'] = priority
+        if priority == Priority.DEEP:
+            job['idle_backlog'] = {'period': '2026-11'}
+        tx.put('jobs', 'idle', job)
+
+    store.run(stage_idle_job)
+    outbox = Outbox()
+    result = run(store, outbox, health(), in_cohort=lambda _: pytest.fail('idle job reached vendor selection'))
+    assert result.settled == 1 and result.moved == 0
+    assert not outbox.enqueued
+    assert 'overflow_due_at' not in store.get('jobs', 'idle')

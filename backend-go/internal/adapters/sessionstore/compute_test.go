@@ -1,0 +1,139 @@
+package sessionstore
+
+import (
+	"crypto/sha256"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func TestPackedClaimAndOnePaidGrantAfterLostResponse(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	setupErr := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		for _, capture := range []float64{103, 100, 3000} {
+			key := session.Key("owner", capture, sha256.Sum256([]byte("clip")))
+			c := session.Chunk{UID: "owner", Key: key, CaptureStart: capture, CaptureEnd: capture + 1,
+				State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}}
+			if _, _, err := s.Admit(ctx, sc.Admitting(), c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	claims, setupErr := s.Claim(ctx, session.GPU, 4, 10, time.Minute)
+	if setupErr != nil || len(claims) != 2 || claims[0].Chunk.CaptureStart != 100 || claims[1].Chunk.CaptureStart != 103 {
+		t.Fatalf("packed claims: %+v %v", claims, setupErr)
+	}
+	setupErr = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		claim := claims[1]
+		a, key, token := sc.Admitting(), claim.Chunk.Key, claim.Reservation()
+		if granted, err := s.Authorize(ctx, a, key, token); err != nil || !granted {
+			t.Fatalf("initial grant: %t %v", granted, err)
+		}
+		if granted, err := s.Authorize(ctx, a, key, token); err != nil || granted {
+			t.Fatalf("lost response retried: %t %v", granted, err)
+		}
+		if released, err := s.Release(ctx, a, key, token, 0); err != nil || released {
+			t.Fatalf("release after paid boundary: %t %v", released, err)
+		}
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=clock_timestamp() WHERE chunk_key=$1", key); err != nil {
+			return err
+		}
+		more, err := s.Claim(ctx, session.GPU, 4, 10, time.Minute)
+		if err != nil || len(more) != 1 || more[0].Chunk.CaptureStart != 3000 {
+			t.Fatalf("expired grant claimed again: %+v %v", more, err)
+		}
+		result := session.Result{SpeechSeconds: .75, Paid: true, Payload: []byte(`{"speech_seconds":0.75}`)}
+		for i := range 2 {
+			changed, err := s.Settle(ctx, a, key, token, result)
+			if err != nil || changed != (i == 0) {
+				t.Fatalf("settle %d: %t %v", i, changed, err)
+			}
+		}
+		return nil
+	})
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	var seconds float64
+	var calls, revision int
+	setupErr = s.pool.QueryRow(ctx, `SELECT u.speech_seconds,u.paid_calls,s.revision FROM owner_usage u
+		JOIN sessions s USING(uid) WHERE u.uid='owner' AND s.session_id=$1`, claims[0].Chunk.SessionID).
+		Scan(&seconds, &calls, &revision)
+	if setupErr != nil || seconds != .75 || calls != 1 || revision != 1 {
+		t.Fatalf("usage and revision: %v %d %d %v", seconds, calls, revision, setupErr)
+	}
+}
+
+func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := addComputeChunk(t, s, a, 100, session.GPU)
+		claims, claimErr := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+		if claimErr != nil || len(claims) != 1 {
+			t.Fatalf("claim = %+v, %v", claims, claimErr)
+		}
+		token := claims[0].Reservation()
+		if granted, err := s.Authorize(ctx, a, c.Key, token); err != nil || !granted {
+			t.Fatalf("authorize = %t, %v", granted, err)
+		}
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=clock_timestamp() WHERE chunk_key=$1", c.Key); err != nil {
+			return err
+		}
+		for range 2 {
+			if err := s.ExpireAuthorized(ctx); err != nil {
+				return err
+			}
+		}
+		if changed, err := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true}); err != nil || changed {
+			t.Fatalf("late settlement = %t, %v", changed, err)
+		}
+		row, err := s.Lookup(ctx, a, c.Key)
+		if err != nil || row.State != session.Failed || !row.Paid {
+			t.Fatalf("expired row = %+v, %v", row, err)
+		}
+		status, err := s.Status(ctx, a, c.Key.UploadID())
+		if err != nil || status.Status != "failed" || status.Processed != 1 {
+			t.Fatalf("expired upload status = %+v, %v", status, err)
+		}
+		rowSession, _, err := readSession(ctx, s.pool, a.Tenant(), c.SessionID, false)
+		if err != nil || !rowSession.DrainedEmpty {
+			t.Fatalf("session remains blocked = %+v, %v", rowSession, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPaidCalls(t, s, 1)
+}
+
+func addComputeChunk(t *testing.T, s *Store, a queue.Admitting, capture float64, route session.Route) session.Chunk {
+	t.Helper()
+	uid := a.Tenant()
+	key := session.Key(uid, capture, sha256.Sum256([]byte("clip")))
+	c, _, err := s.Admit(t.Context(), a, session.Chunk{UID: uid, Key: key, CaptureStart: capture, CaptureEnd: capture + 1,
+		State: session.Pending, Route: route, Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func assertPaidCalls(t *testing.T, s *Store, want int) {
+	t.Helper()
+	var calls int
+	var seconds float64
+	err := s.pool.QueryRow(t.Context(), "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
+	if err != nil || calls != want || seconds != 0 {
+		t.Fatalf("paid usage = %d calls and %v seconds, %v", calls, seconds, err)
+	}
+}

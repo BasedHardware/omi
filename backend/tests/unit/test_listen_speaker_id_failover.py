@@ -374,6 +374,8 @@ class FailoverStack:
                 return {}
             if fn is continuity_cache.authority_snapshot:
                 return fn(*args, **kwargs, firestore_client=self.store)
+            if fn is conversations_db.sync_conversation_search_index_public:
+                return True
             if fn is conversations_db.update_conversation_finished_at:
                 _uid, conversation_id, finished_at = args
                 self.store.rows[('users', UID, 'conversations', conversation_id)]['finished_at'] = finished_at

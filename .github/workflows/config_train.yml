@@ -29,6 +29,10 @@ on:
         description: 'Source: main or a full SHA on main (prod); any branch or SHA (staging)'
         required: true
         default: 'main'
+      queue:
+        description: 'Optional enabled Cloud Tasks queue name. Leave empty for the full ops file.'
+        required: false
+        type: string
       break_glass_lock:
         description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)'
         required: false
@@ -62,6 +66,7 @@ jobs:
     env:
       OPS_ENV: ${{ github.event.inputs.environment }}
       OPS_MODE: ${{ github.event.inputs.mode }}
+      OPS_QUEUE: ${{ github.event.inputs.queue }}
       OPS_REF: ${{ github.event.inputs.ref }}
       BREAK_GLASS: ${{ github.event.inputs.break_glass_lock }}
     steps:
@@ -138,7 +143,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          python3 backend/scripts/ops_train.py plan --env "$OPS_ENV" --report artifacts/config-train-plan.json
+          python3 backend/scripts/ops_train.py plan --env "$OPS_ENV" ${OPS_QUEUE:+"--queue=$OPS_QUEUE"} --report artifacts/config-train-plan.json
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           case "$rc" in
@@ -155,7 +160,7 @@ jobs:
           REVISION_SUFFIX: ${{ steps.source.outputs.suffix }}
         run: |
           set -euo pipefail
-          python3 backend/scripts/ops_train.py apply --env "$OPS_ENV" \
+          python3 backend/scripts/ops_train.py apply --env "$OPS_ENV" ${OPS_QUEUE:+"--queue=$OPS_QUEUE"} \
             --revision-suffix "$REVISION_SUFFIX" --report artifacts/config-train-apply.json
           echo "- applied and verified (revision suffix \`$REVISION_SUFFIX\`)" >> "$GITHUB_STEP_SUMMARY"
 

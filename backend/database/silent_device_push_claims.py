@@ -1,7 +1,7 @@
-"""Redis claims of the 48 h silent-device push (utils/other/silent_device_push.py).
+"""Redis claims of the silent-device push (utils/other/silent_device_push.py).
 
   users:{uid}:silent_device_push       the one push an account may get per gap; SET NX, TTL = gap
-  silent_device_push:day:{YYYY-MM-DD}  pushes taken that UTC day, all accounts; INCR, TTL 2 days
+  silent_device_push:day:{YYYY-MM-DD}  accounts pushed that UTC day; INCR, TTL 2 days
 
 Unlike most of ``database/redis_db.py`` nothing here fails open: a Redis error propagates, so
 no confirmed claim means no push. The client is read off ``redis_db`` at call time, so importing

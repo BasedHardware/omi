@@ -24,10 +24,10 @@ import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 /// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
 ///
 /// There is no scan list behind it: on iOS 18+ the sheet is the only way the app may find a new
-/// device. Closing the sheet offers Try again. A pick that does not connect offers Choose a different
-/// device first (a house can hold several pendants) and Try again for the same one; a connect that
-/// runs long says so and offers the same switch. Back returns to the wake screen; Not now and Having
-/// trouble stay available throughout.
+/// device. Closing the sheet lists what to check (light, charge, distance) and offers Try again. A
+/// pick that does not connect offers Choose a different device first (a house can hold several
+/// pendants) and Try again for the same one; a connect that runs long says so and offers the same
+/// switch. Back returns to the wake screen; Not now and Having trouble stay available throughout.
 class AccessoryPairingStep extends StatefulWidget {
   const AccessoryPairingStep({
     super.key,
@@ -67,10 +67,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     remove: widget.pick == null
         ? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>())
         : null,
-    // Choose a Different Device on a slow listed connect: stop it (and its reconnect) but keep it set up.
+    // Stop on a slow listed connect, or a connect past its deadline: the attempt stops and its link is
+    // dropped, the device stays set up (and the current device keeps reconnecting on its own).
     stop: (device) async {
       if (widget.connect != null) return;
-      await ServiceManager.instance().device.disconnectDevice(device.id, userInitiated: true);
+      await context.read<OnboardingProvider>().cancelConnect(device);
     },
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
@@ -78,11 +79,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>
         widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
-    onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {
-      'outcome': pick.outcome.name,
-      if (pick.device != null) 'device_type': pick.device!.type.name,
-      'known': pick.known,
-    }),
+    onPick: (pick) => PlatformManager.instance.analytics
+        .track('Onboarding Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   bool _left = false;
 
@@ -135,12 +133,21 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.idle when empty => l10n.pairingAddDeviceHint,
       AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
       AccessoryPairingPhase.connecting when _flow.switching => l10n.pairingSwitchingDevice,
+      // A listed device's row shows its connect, slow connect and failure: one indicator, no jump.
+      AccessoryPairingPhase.connecting when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
       AccessoryPairingPhase.connecting => l10n.pairingConnecting,
       AccessoryPairingPhase.connected => l10n.pairingConnected,
       AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
+      AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
+    final closedChecks = [
+      (icon: Icons.touch_app_rounded, text: l10n.pairingClosedCheckLight),
+      (icon: Icons.battery_charging_full_rounded, text: l10n.pairingClosedCheckCharge),
+      (icon: Icons.phone_iphone_rounded, text: l10n.pairingClosedCheckNear),
+    ];
+    final pickerClosed = phase == AccessoryPairingPhase.cancelled;
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -160,20 +167,38 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           if (status != null)
             Semantics(
               liveRegion: true,
-              child: Row(
+              container: true,
+              excludeSemantics: pickerClosed,
+              label: pickerClosed ? [status, for (final check in closedChecks) check.text].join('\n') : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
-                    const OmiSpinner(size: OmiSpinnerSize.small),
-                    const SizedBox(width: OmiSpacing.xs),
-                  ],
-                  if (connected) ...[
-                    Icon(Icons.check_circle, size: 18, color: OmiColors.success),
-                    const SizedBox(width: OmiSpacing.xs),
-                  ],
-                  Expanded(
-                    key: const Key('pairing_accessory_status'),
-                    child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  Row(
+                    children: [
+                      if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
+                        const OmiSpinner(size: OmiSpinnerSize.small),
+                        const SizedBox(width: OmiSpacing.xs),
+                      ],
+                      if (connected) ...[
+                        Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                        const SizedBox(width: OmiSpacing.xs),
+                      ],
+                      Expanded(
+                        key: const Key('pairing_accessory_status'),
+                        child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                      ),
+                    ],
                   ),
+                  if (pickerClosed) ...[
+                    const SizedBox(height: OmiSpacing.md),
+                    Column(
+                      key: const Key('pairing_accessory_closed_checklist'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final check in closedChecks) _CheckRow(icon: check.icon, text: check.text),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -198,7 +223,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
               OmiButton.secondary(
                 key: const Key('pairing_accessory_choose_different'),
-                label: l10n.pairingChooseDifferentDevice,
+                // A listed device just stops (back to the list); a fresh pick reopens the picker.
+                label: _flow.onListedDevice ? l10n.pairingStopConnecting : l10n.pairingChooseDifferentDevice,
                 expand: true,
                 onPressed: () => unawaited(_flow.chooseDifferent()),
               ),
@@ -260,6 +286,29 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               onPressed: () => _leave(widget.onSkip),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One line of the checklist under a closed picker.
+class _CheckRow extends StatelessWidget {
+  const _CheckRow({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: OmiColors.textTertiary),
+          const SizedBox(width: OmiSpacing.xs),
+          Expanded(child: Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
         ],
       ),
     );

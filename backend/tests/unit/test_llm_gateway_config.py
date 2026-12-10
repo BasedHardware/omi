@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from llm_gateway.gateway.config_loader import ConfigValidationError, load_gateway_config
+from llm_gateway.gateway.resolver import resolve_chat_completion_route
 from llm_gateway.gateway.schemas import Capabilities, StructuredOutputMode, Surface
 from utils.llm.model_config import LUNA_MODEL, get_all_configured_features, get_model, get_provider
 
@@ -66,6 +67,17 @@ def test_memory_l2_gateway_lane_resolves_to_luna():
     assert lane.surface == Surface.OPENAI_CHAT_COMPLETIONS
     assert route.primary.model == LUNA_MODEL
     assert route.primary.provider == 'openai'
+
+
+def test_open_loop_daily_fallback_resolves_to_a_distinct_model():
+    config = load_gateway_config(prod_mode=True)
+    messages = [{'role': 'user', 'content': 'synthetic'}]
+    primary = resolve_chat_completion_route(config, {'model': 'omi:auto:open-loop-daily', 'messages': messages})
+    fallback = resolve_chat_completion_route(
+        config, {'model': 'omi:auto:open-loop-daily-fallback', 'messages': messages}
+    )
+
+    assert fallback.active_route.primary.model != primary.active_route.primary.model
 
 
 def test_retired_desktop_proactive_lanes_are_absent():

@@ -703,6 +703,52 @@ class TestDownloadAudioChunksMergeBatchAware:
 class TestCopyAudioChunksForMergeBatchAware:
     """Tests for _copy_audio_chunks_for_merge preserving batch blob filenames."""
 
+    @pytest.mark.parametrize('complete', [True, False])
+    def test_merge_projects_pinned_regional_raw_into_normal_chunks(self, merge, monkeypatch, complete):
+        regional = 'canonical-test-bucket'
+        monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional)
+        client = MagicMock()
+        monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
+        conv_db = MagicMock()
+        monkeypatch.setattr(merge, 'conversations_db', conv_db)
+        chunk = {
+            'bucket': regional,
+            'generation': 321,
+            'path': 'raw-live/uid/conv-old/capture-hash.bin',
+            'timestamp': 1000.25,
+            'span': {'start': 1000.25, 'samples': 2, 'sample_rate': 16000},
+        }
+        monkeypatch.setattr(merge, 'list_audio_chunks', MagicMock(return_value=[chunk]))
+        pcm = b'\x01\x00' * (2 if complete else 1)
+        read = MagicMock(return_value=pcm)
+        write = MagicMock()
+        monkeypatch.setattr(storage_mod, 'download_audio_chunks_and_merge', read)
+        monkeypatch.setattr(storage_mod, 'upload_audio_chunks_batch', write)
+
+        with stub_modules({"utils.other.storage": storage_mod}):
+            if complete:
+                merge._copy_audio_chunks_for_merge('uid', [{'id': 'conv-old'}], 'conv-new')
+                write.assert_called_once_with(
+                    [{'timestamp': chunk['timestamp'], 'data': pcm, 'span': chunk['span']}], 'uid', 'conv-new'
+                )
+                conv_db.create_audio_files_from_chunks.assert_called_once_with('uid', 'conv-new')
+            else:
+                with pytest.raises(ValueError, match='complete span'):
+                    merge._copy_audio_chunks_for_merge('uid', [{'id': 'conv-old'}], 'conv-new')
+                write.assert_not_called()
+                conv_db.create_audio_files_from_chunks.assert_not_called()
+        read.assert_called_once_with(
+            'uid',
+            'conv-old',
+            [chunk['timestamp']],
+            fill_gaps=False,
+            sample_rate=16000,
+            listed_chunks=[chunk],
+            strict_sources=True,
+        )
+        client.bucket.return_value.copy_blob.assert_not_called()
+        client.bucket.return_value.list_blobs.assert_not_called()
+
     def test_copy_preserves_batch_filename(self, merge, monkeypatch):
         """Batch blob filenames are preserved during copy (not renamed to single-timestamp)."""
         mock_storage_client = MagicMock()

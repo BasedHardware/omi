@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from database.operator_firestore import operator_firestore_database
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 from utils.billing_reconciliation import reconcile
 
@@ -33,7 +34,7 @@ def read_live(project: str) -> tuple[list[dict], list[dict]]:
     subscriptions = [
         s.to_dict() for s in stripe.Subscription.list(status='all', limit=100, api_key=key).auto_paging_iter()
     ]
-    client = firestore.Client(project=project)
+    client = firestore.Client(project=project, database=operator_firestore_database(project))
     try:
         users = [
             dict(doc.to_dict(), uid=doc.id)

@@ -222,7 +222,9 @@ void main() {
     });
 
     expect(find.textContaining('Processing Failed'), findsOneWidget);
-    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    // Processing history is quiet: a failed row carries a neutral glyph, not a warning.
+    expect(find.byIcon(Icons.history_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     expect(find.byIcon(Icons.hourglass_empty), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     await tester.tap(find.text('Try Again'));

@@ -1,12 +1,15 @@
-from typing import Any, List
+import secrets
+from typing import Annotated, Any, List
 
-from fastapi import HTTPException, Request, APIRouter, Form
+from fastapi import HTTPException, Request, APIRouter, Depends, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from redis.exceptions import RedisError
+from requests.exceptions import RequestException
 
 from db import (
     get_zapier_user_status,
-    store_zapier_user_status,
+    store_zapier_connection,
     store_zapier_subscribes,
     get_zapier_subscribes,
     remove_zapier_subscribes,
@@ -16,77 +19,131 @@ from models import Conversation, ExternalIntegrationCreateConversation, Endpoint
 try:
     from .client import get_zapier, get_omi
     from .models import ZapierSubcribeModel, ZapierCreateConversation, ZapierActionCreateConversation
+    from .security import (
+        CONNECTION_PREFIX, CSRF_COOKIE, connection_digest, connection_slot, connection_uid,
+        consume_setup_nonce, delivery_uid, launch_uid, setup_form_binding, setup_form_claims,
+        transport_health, zapier_api_uid,
+    )
 except (ImportError, ValueError):
     from zapier.client import get_zapier, get_omi
     from zapier.models import ZapierSubcribeModel, ZapierCreateConversation, ZapierActionCreateConversation
+    from zapier.security import (
+        CONNECTION_PREFIX, CSRF_COOKIE, connection_digest, connection_slot, connection_uid,
+        consume_setup_nonce, delivery_uid, launch_uid, setup_form_binding, setup_form_claims,
+        transport_health, zapier_api_uid,
+    )
 
 router = APIRouter()
 # noinspection PyRedeclaration
 templates = Jinja2Templates(directory="templates")
 
 
-def response_setup_page(request: Request, uid: str, status: str):
+def response_setup_page(
+    request: Request,
+    uid: str,
+    status: str,
+    omi_token: str,
+    connection_token: str = '',
+    *,
+    csrf: str = '',
+    error_message: str = '',
+    status_code: int = 200,
+):
     return templates.TemplateResponse(
-        "setup_zapier.html", {"request": request, "uid": uid, "status": status if status is not None else ""}
+        request=request,
+        name="setup_zapier.html",
+        context={
+            "uid": uid,
+            "status": status or "",
+            "omi_token": omi_token,
+            "connection_token": connection_token,
+            "csrf": csrf,
+            "error_message": error_message,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
 
+def _setup_link_error(request: Request, exc: HTTPException):
+    return response_setup_page(
+        request,
+        uid='',
+        status='',
+        omi_token='',
+        error_message='This setup link expired. Open Zapier setup again from the Omi app.',
+        status_code=exc.status_code,
+    )
+
+
+router.add_api_route('/zapier/health', transport_health, include_in_schema=False)
+
+
 @router.get('/setup-zapier', response_class=HTMLResponse, tags=['zapier'])
-async def setup_zapier_workflow(request: Request, uid: str):
-    """
-    Simple setup page Form page for Zapier Workflow plugin.
-    """
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
+def setup_zapier_workflow(request: Request, uid: str = '', omi_token: str = ''):
+    try:
+        uid = launch_uid(request, uid, omi_token)
+    except HTTPException as exc:
+        return _setup_link_error(request, exc)
     status = get_zapier_user_status(uid)
-    return response_setup_page(request, uid, status)
+    csrf = secrets.token_urlsafe(32)
+    response = response_setup_page(request, uid, status, omi_token, csrf=csrf)
+    response.set_cookie(
+        CSRF_COOKIE, setup_form_binding(omi_token, csrf), max_age=600,
+        path='/', secure=True, httponly=True, samesite='strict',
+    )
+    return response
+
+
+def _change_connection(request: Request, uid: str, omi_token: str, csrf: str, *, enable: bool):
+    try:
+        claims = setup_form_claims(request, uid, omi_token, csrf)
+        uid = claims['sub']
+    except HTTPException as exc:
+        return _setup_link_error(request, exc)
+    current = connection_slot(uid)
+    token = ''
+    if enable:
+        try:
+            token = get_omi().issue_zapier_connection(omi_token)
+            if connection_uid(token) != uid:
+                raise ValueError('Exchange returned the wrong account')
+        except (ValueError, RequestException, HTTPException):
+            raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
+    try:
+        consume_setup_nonce(claims)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return _setup_link_error(request, exc)
+        raise
+    status = 'enabled' if enable else 'disabled'
+    slot = connection_digest(token) if enable else CONNECTION_PREFIX + 'revoked:' + secrets.token_urlsafe(16)
+    try:
+        saved = store_zapier_connection(uid, status, slot, current)
+    except RedisError:
+        raise HTTPException(status_code=503, detail='Zapier connection storage is unavailable') from None
+    if not saved:
+        raise HTTPException(status_code=409, detail='Connection changed. Reopen setup from Omi.')
+    response = response_setup_page(request, uid, status, '', token if enable else '')
+    response.delete_cookie(CSRF_COOKIE, path='/', secure=True, httponly=True, samesite='strict')
+    return response
 
 
 @router.post('/zapier/connect', tags=['zapier'], response_model=EndpointResponse)
-async def connect(request: Request, uid: str = Form(...)):
-    """
-    Enable Zapier App
-    """
-
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
-
-    status = "enabled"
-
-    print({'uid': uid, 'status': status})
-    # Should validate uid is valid user on Omi backend before insert
-    store_zapier_user_status(uid, status)
-
-    return response_setup_page(request, uid, status)
+def connect(request: Request, uid: str = Form(''), omi_token: str = Form(''), csrf: str = Form('')):
+    return _change_connection(request, uid, omi_token, csrf, enable=True)
 
 
 @router.post('/zapier/disconnect', tags=['zapier'], response_model=EndpointResponse)
-async def disconnect(request: Request, uid: str = Form(...)):
-    """
-    Disable Zapier App
-    """
-
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
-
-    status = "disabled"
-
-    print({'uid': uid, 'status': status})
-
-    # Should validate uid is valid user on Omi backend before insert
-    store_zapier_user_status(uid, status)
-
-    return response_setup_page(request, uid, status)
+def disconnect(request: Request, uid: str = Form(''), omi_token: str = Form(''), csrf: str = Form('')):
+    return _change_connection(request, uid, omi_token, csrf, enable=False)
 
 
 @router.post('/zapier/trigger/subscribe', tags=['zapier'], response_model=EndpointResponse)
-async def subscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: str):
+async def subscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: Annotated[str, Depends(zapier_api_uid)]):
     """
     Subcribe a zapier trigger
     """
-
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
 
     if not subscriber or not subscriber.target_url or not subscriber.target_url.strip():
         raise HTTPException(status_code=400, detail='Target url is invalid.')
@@ -105,13 +162,10 @@ async def subscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: str):
 
 
 @router.delete('/zapier/trigger/subscribe', tags=['zapier'], response_model=EndpointResponse)
-async def unsubscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: str):
+async def unsubscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: Annotated[str, Depends(zapier_api_uid)]):
     """
     Unsubcribe a zapier trigger
     """
-
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
 
     if not subscriber or not subscriber.target_url or not subscriber.target_url.strip():
         raise HTTPException(status_code=400, detail='Target url is invalid.')
@@ -204,13 +258,10 @@ def _build_zapier_conversation_payload(conversation: Any) -> ZapierCreateConvers
 
 
 @router.get('/zapier/trigger/memory/sample', tags=['zapier'], response_model=List[ZapierCreateConversation])
-async def get_trigger_conversation_sample(request: Request, uid: str):
+async def get_trigger_conversation_sample(uid: Annotated[str, Depends(zapier_api_uid)]):
     """
     Get the latest conversation or a sample to fullfill the triggers On conversation created
     """
-
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
 
     # Default sample
     sample = ZapierCreateConversation(
@@ -250,16 +301,11 @@ async def get_trigger_conversation_sample(request: Request, uid: str):
 
 
 @router.get('/zapier/me', tags=['zapier'], response_model=EndpointResponse)
-async def auth_zapier_me(request: Request, uid: str):
+async def auth_zapier_me(uid: Annotated[str, Depends(zapier_api_uid)]):
     """
     User - Zapier authentication status.
     """
 
-    print(
-        {
-            'uid': uid,
-        }
-    )
     status = get_zapier_user_status(uid)
     if status != "enabled":
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -268,16 +314,16 @@ async def auth_zapier_me(request: Request, uid: str):
 
 
 @router.get('/setup/zapier', tags=['zapier'])
-def is_setup_completed(uid: str):
+def is_setup_completed(request: Request, uid: str = '', omi_token: str = ''):
     """
     Check if the user has setup the Zapier plugin.
     """
-    status = get_zapier_user_status(uid)
+    status = get_zapier_user_status(launch_uid(request, uid, omi_token, 'status'))
     return {'is_setup_completed': status == "enabled"}
 
 
 @router.post('/zapier/memories', tags=['zapier'], response_model=EndpointResponse)
-def zapier_conversations(conversation: Conversation, uid: str):
+def zapier_conversations(conversation: Conversation, uid: Annotated[str, Depends(delivery_uid)]):
     """
     The actual plugin that gets triggered when a conversation gets created, and adds the conversation to the Zapier.
     """
@@ -296,7 +342,9 @@ def zapier_conversations(conversation: Conversation, uid: str):
 
 
 @router.post('/zapier/action/memories', tags=['zapier'], response_model=EndpointResponse)
-def zapier_action_conversations(create_conversation: ZapierActionCreateConversation, uid: str):
+def zapier_action_conversations(
+    create_conversation: ZapierActionCreateConversation, uid: Annotated[str, Depends(zapier_api_uid)]
+):
     """
     Create new conversation by action from Zapier.
     """

@@ -49,9 +49,7 @@ export const FINANCIAL_ROUTES: Record<string, FinancialWall> = {
   "GET /api/omi/stats/wall": { policy: "finance:read" },
   "GET /api/omi/stats/wall/series/[name]": { policy: "finance:read" },
   "GET /api/omi/subscriptions": { policy: "finance:read" },
-  "GET /api/omi/payouts": { policy: "finance:read" },
   "GET /api/omi/all-payouts": { policy: "finance:read" },
-  "GET /api/omi/users-with-stripe": { policy: "finance:read" },
   "GET /api/omi/affiliates": { policy: "finance:read" },
   "GET /api/omi/affiliate-payouts": { policy: "finance:read" },
   "POST /api/omi/affiliate-payouts": { policy: "finance:write" },
@@ -117,9 +115,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/omi/stats/wall": "finance:read",
   "GET /api/omi/stats/wall/series/[name]": "finance:read",
   "GET /api/omi/subscriptions": "finance:read",
-  "GET /api/omi/payouts": "finance:read",
   "GET /api/omi/all-payouts": "finance:read",
-  "GET /api/omi/users-with-stripe": "finance:read",
   "GET /api/omi/affiliates": "finance:read",
   "GET /api/omi/affiliate-payouts": "finance:read",
   "POST /api/omi/affiliate-payouts": "finance:write",
@@ -131,7 +127,6 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/omi/fair-use/user/[uid]/reset": "users:write",
   "POST /api/omi/fair-use/user/[uid]/set-stage": "users:write",
   "POST /api/omi/fair-use/user/[uid]/resolve-event/[eventId]": "users:write",
-  "GET /api/omi/feedback/reports": "users:read",
   "GET /api/omi/feedback/reports/[reportDate]": "users:read",
   "POST /api/omi/feedback/reports/[reportDate]": "users:write",
   "GET /api/omi/feedback/events/[eventId]/context": "users:read",
@@ -189,6 +184,11 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   // spawn is additionally 404 outside local development (lib/local-agent.ts).
   "GET /api/omi/agent/customize": "dev:agent",
   "POST /api/omi/agent/customize": "dev:agent",
+
+  // Scheduled jobs (Control Tower proxy, lib/ops-jobs.ts)
+  "GET /api/omi/ops/jobs": "ops:read",
+  "PATCH /api/omi/ops/jobs": "ops:write",
+  "GET /api/omi/ops/jobs/history": "ops:read",
 
   // Team
   "GET /api/omi/team-members": "team:read",

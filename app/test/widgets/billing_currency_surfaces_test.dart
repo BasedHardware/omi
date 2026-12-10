@@ -391,7 +391,7 @@ void main() {
       final l10n = AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
       await _tap(tester, find.text(l10n.cancelReasonTooExpensive));
       await _tap(tester, find.text(l10n.continueButton));
-      await _tap(tester, find.text(l10n.continueButton));
+      await _tap(tester, find.text(l10n.skipForNow));
       expect(find.textContaining(r'US$15.00'), findsOneWidget);
       await _capture(tester, '${tag}_retention');
     });
