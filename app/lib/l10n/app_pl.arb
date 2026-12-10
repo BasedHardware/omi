@@ -5178,6 +5178,7 @@
     "homeSampleConversationLine1": "Dzień dobry, tu gabinet stomatologiczny. Musimy przełożyć pana czyszczenie zębów z czwartku.",
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
     "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "Sprawdź klucz API",
     "captureSttAudioRefused": "Część audio bez transkrypcji",
     "capturePhoneWarm": "Telefon się grzeje, pauza",

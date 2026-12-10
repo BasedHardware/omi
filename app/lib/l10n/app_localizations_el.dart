@@ -17309,6 +17309,18 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
+
+  @override
+  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
+
+  @override
+  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Πάρτε $days επιπλέον ημέρες δωρεάν. Η δοκιμή σας διαρκεί τώρα έως τις $date.';
   }
@@ -17370,13 +17382,4 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Διατήρηση του προγράμματός μου';
-
-  @override
-  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
-
-  @override
-  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
-
-  @override
-  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
 }

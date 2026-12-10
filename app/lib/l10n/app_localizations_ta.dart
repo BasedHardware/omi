@@ -17324,6 +17324,18 @@ class AppLocalizationsTa extends AppLocalizations {
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';
+
+  @override
+  String get captureSttAudioRefused => 'சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை';
+
+  @override
+  String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'மேலும் $days நாட்கள் இலவசமாகப் பெறுங்கள். உங்கள் சோதனை இப்போது $date வரை நீடிக்கும்.';
   }
@@ -17385,13 +17397,4 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'என் திட்டத்தைத் தொடரவும்';
-
-  @override
-  String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';
-
-  @override
-  String get captureSttAudioRefused => 'சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை';
-
-  @override
-  String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
 }

@@ -17207,6 +17207,18 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Preverite ključ API';
+
+  @override
+  String get captureSttAudioRefused => 'Del zvoka ni prepisan';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se segreva, premor';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Pridobite še $days dni brezplačno. Vaše preizkusno obdobje zdaj traja do $date.';
   }
@@ -17268,13 +17280,4 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Obdrži moj načrt';
-
-  @override
-  String get captureCheckSttKey => 'Preverite ključ API';
-
-  @override
-  String get captureSttAudioRefused => 'Del zvoka ni prepisan';
-
-  @override
-  String get capturePhoneWarm => 'Telefon se segreva, premor';
 }

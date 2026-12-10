@@ -17207,6 +17207,18 @@ class AppLocalizationsLt extends AppLocalizations {
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Patikrinkite API raktą';
+
+  @override
+  String get captureSttAudioRefused => 'Dalis įrašo netranskribuota';
+
+  @override
+  String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Gaukite dar $days dienų nemokamai. Jūsų bandomasis laikotarpis dabar tęsiasi iki $date.';
   }
@@ -17268,13 +17280,4 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Palikti mano planą';
-
-  @override
-  String get captureCheckSttKey => 'Patikrinkite API raktą';
-
-  @override
-  String get captureSttAudioRefused => 'Dalis įrašo netranskribuota';
-
-  @override
-  String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
 }

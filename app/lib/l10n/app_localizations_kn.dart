@@ -17237,6 +17237,18 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
+
+  @override
+  String get captureSttAudioRefused => 'ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ';
+
+  @override
+  String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'ಇನ್ನೂ $days ದಿನಗಳನ್ನು ಉಚಿತವಾಗಿ ಪಡೆಯಿರಿ. ನಿಮ್ಮ ಪ್ರಯೋಗ ಈಗ $date ವರೆಗೆ ಇರುತ್ತದೆ.';
   }
@@ -17298,13 +17310,4 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'ನನ್ನ ಯೋಜನೆಯನ್ನು ಉಳಿಸಿಕೊಳ್ಳಿ';
-
-  @override
-  String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
-
-  @override
-  String get captureSttAudioRefused => 'ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ';
-
-  @override
-  String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
 }

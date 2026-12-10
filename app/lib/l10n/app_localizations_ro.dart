@@ -17256,6 +17256,18 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Verifică cheia API';
+
+  @override
+  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
+
+  @override
+  String get capturePhoneWarm => 'Telefon cald, pauză';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Primește încă $days zile gratuite. Perioada ta de probă durează acum până pe $date.';
   }
@@ -17317,13 +17329,4 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Păstrează planul meu';
-
-  @override
-  String get captureCheckSttKey => 'Verifică cheia API';
-
-  @override
-  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
-
-  @override
-  String get capturePhoneWarm => 'Telefon cald, pauză';
 }

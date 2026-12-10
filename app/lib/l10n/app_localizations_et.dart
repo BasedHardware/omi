@@ -17176,6 +17176,18 @@ class AppLocalizationsEt extends AppLocalizations {
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kontrolli API-võtit';
+
+  @override
+  String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
+
+  @override
+  String get capturePhoneWarm => 'Telefon on soe, paus';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Saa $days päeva juurde tasuta. Sinu prooviperiood kestab nüüd kuni $date.';
   }
@@ -17237,13 +17249,4 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Säilita minu plaan';
-
-  @override
-  String get captureCheckSttKey => 'Kontrolli API-võtit';
-
-  @override
-  String get captureSttAudioRefused => 'Osa helist jäi transkriptsioonita';
-
-  @override
-  String get capturePhoneWarm => 'Telefon on soe, paus';
 }

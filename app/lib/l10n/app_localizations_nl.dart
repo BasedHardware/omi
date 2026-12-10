@@ -17233,6 +17233,18 @@ class AppLocalizationsNl extends AppLocalizations {
       'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API-sleutel controleren';
+
+  @override
+  String get captureSttAudioRefused => 'Deel van de audio niet getranscribeerd';
+
+  @override
+  String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Krijg $days extra dagen gratis. Je proefperiode loopt nu tot $date.';
   }
@@ -17294,13 +17306,4 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Mijn abonnement behouden';
-
-  @override
-  String get captureCheckSttKey => 'API-sleutel controleren';
-
-  @override
-  String get captureSttAudioRefused => 'Deel van de audio niet getranscribeerd';
-
-  @override
-  String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
 }

@@ -17225,6 +17225,18 @@ class AppLocalizationsMs extends AppLocalizations {
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Semak kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebahagian audio tidak ditranskrip';
+
+  @override
+  String get capturePhoneWarm => 'Telefon panas, dijeda';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Dapatkan $days hari lagi secara percuma. Percubaan anda kini berlangsung hingga $date.';
   }
@@ -17286,13 +17298,4 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Kekalkan pelan saya';
-
-  @override
-  String get captureCheckSttKey => 'Semak kunci API';
-
-  @override
-  String get captureSttAudioRefused => 'Sebahagian audio tidak ditranskrip';
-
-  @override
-  String get capturePhoneWarm => 'Telefon panas, dijeda';
 }

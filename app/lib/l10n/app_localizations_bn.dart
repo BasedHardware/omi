@@ -17169,6 +17169,18 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API কী পরীক্ষা করুন';
+
+  @override
+  String get captureSttAudioRefused => 'কিছু অডিও প্রতিলিপি হয়নি';
+
+  @override
+  String get capturePhoneWarm => 'ফোন গরম, বিরতি';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'আরও $days দিন বিনামূল্যে নিন। আপনার ট্রায়াল এখন $date পর্যন্ত চলবে।';
   }
@@ -17230,13 +17242,4 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'আমার প্ল্যান রাখুন';
-
-  @override
-  String get captureCheckSttKey => 'API কী পরীক্ষা করুন';
-
-  @override
-  String get captureSttAudioRefused => 'কিছু অডিও প্রতিলিপি হয়নি';
-
-  @override
-  String get capturePhoneWarm => 'ফোন গরম, বিরতি';
 }

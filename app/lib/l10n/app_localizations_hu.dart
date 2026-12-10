@@ -17242,6 +17242,18 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
+
+  @override
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
+
+  @override
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Kérj még $days ingyenes napot. A próbaidőszakod most $date-ig tart.';
   }
@@ -17303,13 +17315,4 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Megtartom az előfizetésem';
-
-  @override
-  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
-
-  @override
-  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
-
-  @override
-  String get capturePhoneWarm => 'Telefon meleg, szünet';
 }

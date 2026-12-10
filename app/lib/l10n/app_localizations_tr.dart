@@ -17196,6 +17196,18 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API anahtarını kontrol edin';
+
+  @override
+  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
+
+  @override
+  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return '$days gün daha ücretsiz kullan. Deneme süren artık $date tarihine kadar sürüyor.';
   }
@@ -17257,13 +17269,4 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Planımı koru';
-
-  @override
-  String get captureCheckSttKey => 'API anahtarını kontrol edin';
-
-  @override
-  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
-
-  @override
-  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
 }

@@ -5143,6 +5143,7 @@
     "homeSampleConversationLine1": "こんにちは、歯科医院です。木曜日のクリーニングの予約を変更させていただけますか。",
     "homeSampleConversationLine2": "金曜日なら大丈夫かもしれません。確認して折り返します。",
     "homeSampleConversationLine3": "わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "APIキーを確認してください",
     "captureSttAudioRefused": "一部の音声が文字起こしされていません",
     "capturePhoneWarm": "端末が高温のため一時停止中",

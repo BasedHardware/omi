@@ -17234,6 +17234,18 @@ class AppLocalizationsPl extends AppLocalizations {
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Sprawdź klucz API';
+
+  @override
+  String get captureSttAudioRefused => 'Część audio bez transkrypcji';
+
+  @override
+  String get capturePhoneWarm => 'Telefon się grzeje, pauza';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Zyskaj $days dni więcej za darmo. Twój okres próbny trwa teraz do $date.';
   }
@@ -17295,13 +17307,4 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Zachowaj mój plan';
-
-  @override
-  String get captureCheckSttKey => 'Sprawdź klucz API';
-
-  @override
-  String get captureSttAudioRefused => 'Część audio bez transkrypcji';
-
-  @override
-  String get capturePhoneWarm => 'Telefon się grzeje, pauza';
 }

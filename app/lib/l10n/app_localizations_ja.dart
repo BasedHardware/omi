@@ -16922,6 +16922,18 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'APIキーを確認してください';
+
+  @override
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
+
+  @override
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'あと$days日間、無料で使えます。トライアルは$dateまで続きます。';
   }
@@ -16983,13 +16995,4 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'プランを継続する';
-
-  @override
-  String get captureCheckSttKey => 'APIキーを確認してください';
-
-  @override
-  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
-
-  @override
-  String get capturePhoneWarm => '端末が高温のため一時停止中';
 }

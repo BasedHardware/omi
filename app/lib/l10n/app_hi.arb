@@ -5143,6 +5143,7 @@
     "homeSampleConversationLine1": "नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।",
     "homeSampleConversationLine2": "शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।",
     "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "API कुंजी जांचें",
     "captureSttAudioRefused": "कुछ ऑडियो का प्रतिलेख नहीं बना",
     "capturePhoneWarm": "फ़ोन गर्म, रुका हुआ",

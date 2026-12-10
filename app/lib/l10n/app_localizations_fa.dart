@@ -17175,6 +17175,18 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'بررسی کلید API';
+
+  @override
+  String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
+
+  @override
+  String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return '$days روز دیگر رایگان بگیرید. دوره آزمایشی شما اکنون تا $date ادامه دارد.';
   }
@@ -17236,13 +17248,4 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'حفظ طرح من';
-
-  @override
-  String get captureCheckSttKey => 'بررسی کلید API';
-
-  @override
-  String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
-
-  @override
-  String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
 }

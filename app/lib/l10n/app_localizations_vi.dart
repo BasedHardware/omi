@@ -17182,6 +17182,18 @@ class AppLocalizationsVi extends AppLocalizations {
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Nhận thêm $days ngày miễn phí. Bản dùng thử của bạn giờ kéo dài đến $date.';
   }
@@ -17243,13 +17255,4 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Giữ gói của tôi';
-
-  @override
-  String get captureCheckSttKey => 'Kiểm tra khóa API';
-
-  @override
-  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
-
-  @override
-  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }

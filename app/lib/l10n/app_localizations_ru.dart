@@ -17233,6 +17233,18 @@ class AppLocalizationsRu extends AppLocalizations {
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Проверьте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Часть аудио не расшифрована';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрелся, пауза';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'Получите ещё $days дней бесплатно. Теперь ваш пробный период длится до $date.';
   }
@@ -17294,13 +17306,4 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Сохранить мой тариф';
-
-  @override
-  String get captureCheckSttKey => 'Проверьте API-ключ';
-
-  @override
-  String get captureSttAudioRefused => 'Часть аудио не расшифрована';
-
-  @override
-  String get capturePhoneWarm => 'Телефон нагрелся, пауза';
 }

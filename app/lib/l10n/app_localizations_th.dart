@@ -17095,6 +17095,18 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'ตรวจสอบ API key';
+
+  @override
+  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
+
+  @override
+  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
+
+  @override
   String cancelOfferMoreDaysBody(int days, String date) {
     return 'รับฟรีเพิ่มอีก $days วัน ช่วงทดลองใช้ของคุณจะมีถึง $date';
   }
@@ -17156,13 +17168,4 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'คงแผนของฉันไว้';
-
-  @override
-  String get captureCheckSttKey => 'ตรวจสอบ API key';
-
-  @override
-  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
-
-  @override
-  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
 }

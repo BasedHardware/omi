@@ -5143,6 +5143,7 @@
     "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
     "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
     "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "API-Schlüssel prüfen",
     "captureSttAudioRefused": "Einige Audiodaten nicht transkribiert",
     "capturePhoneWarm": "Telefon warm, pausiert",
