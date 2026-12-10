@@ -170,7 +170,8 @@ def update_goal(
     if max_value is not None:
         body["max_value"] = max_value
     if clear_unit:
-        body["unit"] = None
+        # The API ignores a null unit on PATCH and keeps the stored label; an empty string clears it.
+        body["unit"] = ""
     elif unit is not None:
         body["unit"] = unit
     if min_value is not None and max_value is not None and min_value > max_value:

@@ -182,9 +182,9 @@ def test_goal_delete(authed_profile, respx_mock, cli_runner) -> None:
     [
         (["--unit", "liters"], {"unit": "liters"}),
         (["--unit", ""], {"unit": ""}),
-        (["--clear-unit"], {"unit": None}),
+        (["--clear-unit"], {"unit": ""}),
         (["--title", "drink water"], {"title": "drink water"}),
-        (["--clear-unit", "--current", "2"], {"unit": None, "current_value": 2.0}),
+        (["--clear-unit", "--current", "2"], {"unit": "", "current_value": 2.0}),
     ],
 )
 def test_goal_update_unit_patch(authed_profile, respx_mock, cli_runner, options, expected) -> None:
