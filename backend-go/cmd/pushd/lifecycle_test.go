@@ -201,3 +201,19 @@ func TestHundredsOfSessionsFitTheMemoryBudget(t *testing.T) {
 		t.Fatal("active gauge leaked")
 	}
 }
+
+func TestRegisterRejectsLateSocketAfterBeginDrain(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.maxSessions = 4
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	h.srv.beginDrain()
+	c := &connection{srv: h.srv}
+	code, reason, metricReason := h.srv.register(c)
+	if code != pushd.CloseGoingAway || reason != "Server draining" || metricReason != reasonDraining {
+		t.Fatalf("late register after beginDrain = (%d, %q, %q), want (1001, Server draining, %q)", code, reason, metricReason, reasonDraining)
+	}
+	if h.srv.sessions() != 0 {
+		t.Fatalf("late socket entered conns during drain: %d", h.srv.sessions())
+	}
+}

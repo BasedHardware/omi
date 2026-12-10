@@ -45,7 +45,7 @@ func ParseParams(query map[string][]string) (Params, error) {
 	}
 	p := Params{UID: uid, SampleRate: DefaultSampleRate, ClientKind: "unknown"}
 	if kind, ok := last("client_kind"); ok {
-		p.ClientKind = kind
+		p.ClientKind = BoundedClientKind(kind)
 	}
 	if raw, ok := last("sample_rate"); ok {
 		rate, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -73,6 +73,24 @@ func ParseParams(query map[string][]string) (Params, error) {
 
 func parseInt(raw string) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+}
+
+// BoundedClientKind normalizes and allowlists client_kind to Python's closed
+// CLIENT_KINDS set (utils/journey_metrics_contract.py:92-148), falling back to
+// "unknown" so untrusted query strings never cross downstream ports or metrics.
+func BoundedClientKind(raw string) string {
+	normalized := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), " ", "_"), "-", "_")
+	if len(normalized) > 128 {
+		normalized = normalized[:128]
+	}
+	switch normalized {
+	case "mobile_android", "mobile_ios", "desktop_macos", "desktop_windows",
+		"desktop_linux", "desktop_unknown_os", "web", "dart_mobile_unknown_os",
+		"pi_mono_unknown_os", "unknown":
+		return normalized
+	default:
+		return "unknown"
+	}
 }
 
 // Admission is the post-accept decision for a valid query. Python accepts the socket first

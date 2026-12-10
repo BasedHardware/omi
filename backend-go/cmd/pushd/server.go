@@ -84,7 +84,10 @@ func loopback(remote string) bool {
 }
 
 func (s *server) beginDrain() {
-	if !s.draining.Swap(true) {
+	s.mu.Lock()
+	already := s.draining.Swap(true)
+	s.mu.Unlock()
+	if !already {
 		s.log.Info("pushd drain started")
 	}
 }
@@ -117,9 +120,9 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 	c := &connection{srv: s, ws: ws, params: params, timelineV2: admission.TimelineV2}
-	if !s.register(c) {
-		s.m.sessions.WithLabelValues("refused", reasonCapacity).Inc()
-		s.closeSocket(ws, pushd.CloseTryAgainLater, "")
+	if code, reason, metricReason := s.register(c); code != 0 {
+		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
+		s.closeSocket(ws, code, reason)
 		return
 	}
 	defer s.unregister(c)
@@ -147,15 +150,18 @@ func (s *server) closeNow(ws *websocket.Conn) {
 	}
 }
 
-func (s *server) register(c *connection) bool {
+func (s *server) register(c *connection) (int, string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.draining.Load() {
+		return pushd.CloseGoingAway, "Server draining", reasonDraining
+	}
 	if len(s.conns) >= s.cfg.maxSessions {
-		return false
+		return pushd.CloseTryAgainLater, "", reasonCapacity
 	}
 	s.conns[c] = struct{}{}
 	s.m.active.Inc()
-	return true
+	return 0, "", ""
 }
 
 func (s *server) unregister(c *connection) {
