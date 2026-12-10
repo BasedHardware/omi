@@ -1,0 +1,31 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-flags-missing-surface",
+  "normalize": [],
+  "rules": [
+    "edge.flags.surface"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/flags",
+    "query": []
+  }
+}

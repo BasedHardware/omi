@@ -1,0 +1,69 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [
+      {
+        "fault": "transient",
+        "nth": 1,
+        "port": "edge.trends.topics"
+      }
+    ],
+    "firestore": {
+      "trends/cat-a": {
+        "fields": {
+          "category": {
+            "stringValue": "ceo"
+          },
+          "created_at": {
+            "timestampValue": "2024-05-01T12:00:00.250000Z"
+          },
+          "id": {
+            "stringValue": "cat-a"
+          },
+          "type": {
+            "stringValue": "best"
+          }
+        }
+      },
+      "trends/cat-a/topics/t1": {
+        "fields": {
+          "id": {
+            "stringValue": "t1"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memory-test-0"
+                }
+              ]
+            }
+          },
+          "topic": {
+            "stringValue": "Tim Cook"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-trends-topics-unreadable",
+  "normalize": [],
+  "note": "Departure E5: Python answers 200 without the category; Go answers 500.",
+  "rules": [
+    "E5"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/trends",
+    "query": []
+  }
+}

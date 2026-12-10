@@ -1,0 +1,38 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-proactivity-outcome-body-not-json",
+  "normalize": [],
+  "note": "Needs a request body that is not JSON. Departure E8: the offset in loc is the decoder's own; status, type and loc[0] are the contract.",
+  "rules": [
+    "edge.outcome.body",
+    "E8"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ],
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-1/outcomes",
+    "query": [],
+    "text": "{\"event_id\":"
+  }
+}

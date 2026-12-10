@@ -1,0 +1,283 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "config": {
+      "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD": "100",
+      "OMI_FLAGS_FIRESTORE_PROJECT": "<emulator project>"
+    },
+    "faults": [],
+    "firestore": {
+      "omi_flags/a-on": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                },
+                {
+                  "stringValue": "macos"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/b-variant": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "payload": {
+            "stringValue": "{\"n\":1}"
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "variant": {
+            "stringValue": "test"
+          }
+        }
+      },
+      "omi_flags/c-allow": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "allow_uids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "uid-test-edge-1"
+                }
+              ]
+            }
+          },
+          "rollout_percentage": {
+            "integerValue": "0"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/d-deny": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "deny_uids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "uid-test-edge-1"
+                }
+              ]
+            }
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/e-ios": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "platforms": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "ios"
+                }
+              ]
+            }
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/f-half": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "rollout_percentage": {
+            "doubleValue": 50.0
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                },
+                {
+                  "stringValue": "web-app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/g-bad-platforms": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "platforms": {
+            "stringValue": "ios"
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/mobile-batch-upload-hold": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/receipt_finished_note": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags/receipt_long_poll": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                },
+                {
+                  "stringValue": "macos"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags_meta/state": {
+        "fields": {
+          "version": {
+            "integerValue": "7"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-flags-populated-macos",
+  "normalize": [],
+  "rules": [
+    "edge.flags.resolve"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/flags",
+    "query": [
+      [
+        "surface",
+        "macos"
+      ]
+    ]
+  }
+}

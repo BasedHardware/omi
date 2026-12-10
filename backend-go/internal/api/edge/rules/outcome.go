@@ -20,17 +20,18 @@ func ValidateOutcome(contentType string, body []byte) []FieldError {
 		return []FieldError{{Loc: []any{"body"}, Type: "missing", Msg: msgMissing}}
 	}
 	if !jsonContentType(contentType) {
-		return []FieldError{notAnObject()}
+		return []FieldError{notAnObject(string(body))}
 	}
 	keys, fields, failure := topLevelObject(body)
 	if failure != nil {
 		return []FieldError{*failure}
 	}
+	whole := json.RawMessage(body)
 	errs := Collect(
-		checkUUID(fields, "event_id"),
-		checkLiteral(fields, "action", outcomeActions()),
-		checkLiteral(fields, "surface", []string{"ios", "android", "macos", "windows"}),
-		checkLiteral(fields, "channel", []string{"feed", "push"}),
+		checkUUID(fields, "event_id", whole),
+		checkLiteral(fields, "action", outcomeActions(), whole),
+		checkLiteral(fields, "surface", []string{"ios", "android", "macos", "windows"}, whole),
+		checkLiteral(fields, "channel", []string{"feed", "push"}, whole),
 	)
 	for _, key := range keys {
 		switch key {
@@ -38,6 +39,7 @@ func ValidateOutcome(contentType string, body []byte) []FieldError {
 		default:
 			errs = append(errs, FieldError{
 				Loc: []any{"body", key}, Type: "extra_forbidden", Msg: "Extra inputs are not permitted",
+				Input: fields[key],
 			})
 		}
 	}
@@ -51,9 +53,9 @@ func outcomeActions() []string {
 	}
 }
 
-func notAnObject() FieldError {
+func notAnObject(input any) FieldError {
 	return FieldError{
-		Loc: []any{"body"}, Type: "model_attributes_type",
+		Loc: []any{"body"}, Type: "model_attributes_type", Input: input,
 		Msg: "Input should be a valid dictionary or object to extract fields from",
 	}
 }
@@ -78,19 +80,20 @@ func topLevelObject(body []byte) ([]string, map[string]json.RawMessage, *FieldEr
 			offset = syntax.Offset
 		}
 		// The offset is encoding/json's, not Python's (departure E8).
-		return nil, nil, &FieldError{Loc: []any{"body", int(offset)}, Type: "json_invalid", Msg: "JSON decode error"}
+		return nil, nil, &FieldError{
+			Loc: []any{"body", int(offset)}, Type: "json_invalid", Msg: "JSON decode error", Input: struct{}{},
+		}
 	}
 	trimmed := bytes.TrimLeft(body, " \t\r\n")
 	if bytes.HasPrefix(trimmed, []byte("null")) {
 		return nil, nil, &FieldError{Loc: []any{"body"}, Type: "missing", Msg: msgMissing}
 	}
+	failure := notAnObject(json.RawMessage(body))
 	if !bytes.HasPrefix(trimmed, []byte("{")) {
-		failure := notAnObject()
 		return nil, nil, &failure
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if _, err := dec.Token(); err != nil {
-		failure := notAnObject()
 		return nil, nil, &failure
 	}
 	var keys []string
@@ -100,7 +103,6 @@ func topLevelObject(body []byte) ([]string, map[string]json.RawMessage, *FieldEr
 		key, isKey := token.(string)
 		var value json.RawMessage
 		if err != nil || !isKey || dec.Decode(&value) != nil {
-			failure := notAnObject()
 			return nil, nil, &failure
 		}
 		if _, seen := fields[key]; !seen {
@@ -122,28 +124,31 @@ func stringField(fields map[string]json.RawMessage, name string) (value string, 
 	return value, true, true
 }
 
-func checkLiteral(fields map[string]json.RawMessage, name string, allowed []string) *FieldError {
+func checkLiteral(fields map[string]json.RawMessage, name string, allowed []string, whole json.RawMessage) *FieldError {
 	value, present, isString := stringField(fields, name)
 	switch {
 	case !present:
-		return &FieldError{Loc: []any{"body", name}, Type: "missing", Msg: msgMissing}
+		return &FieldError{Loc: []any{"body", name}, Type: "missing", Msg: msgMissing, Input: whole}
 	case !isString || !contains(allowed, value):
-		return literalError([]any{"body", name}, allowed)
+		return literalError([]any{"body", name}, allowed, fields[name])
 	}
 	return nil
 }
 
-func checkUUID(fields map[string]json.RawMessage, name string) *FieldError {
+func checkUUID(fields map[string]json.RawMessage, name string, whole json.RawMessage) *FieldError {
 	value, present, isString := stringField(fields, name)
 	switch {
 	case !present:
-		return &FieldError{Loc: []any{"body", name}, Type: "missing", Msg: msgMissing}
+		return &FieldError{Loc: []any{"body", name}, Type: "missing", Msg: msgMissing, Input: whole}
 	case !isString:
 		return &FieldError{
-			Loc: []any{"body", name}, Type: "uuid_type", Msg: "UUID input should be a string, bytes or UUID object",
+			Loc: []any{"body", name}, Type: "uuid_type", Input: fields[name],
+			Msg: "UUID input should be a string, bytes or UUID object",
 		}
 	case !IsUUID(value):
-		return &FieldError{Loc: []any{"body", name}, Type: "uuid_parsing", Msg: "Input should be a valid UUID"}
+		return &FieldError{
+			Loc: []any{"body", name}, Type: "uuid_parsing", Msg: "Input should be a valid UUID", Input: fields[name],
+		}
 	}
 	return nil
 }

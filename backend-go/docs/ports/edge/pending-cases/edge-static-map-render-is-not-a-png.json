@@ -1,0 +1,62 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "config": {
+      "GOOGLE_MAPS_API_KEY": "test-maps-key"
+    },
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "maps.static",
+        "match": {
+          "path": "/maps/api/staticmap"
+        },
+        "respond": {
+          "body_base64": "R0lGODdhgACAAIEAAAMDAwAAAAAAAAAAACwAAAAAgACAAEAIzgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bt3Djyp1Lt67du3jz6t3Lt6/fv4ADCx5MuLDhw4gTK17MuLHjx5AjS55MubLly5gza97MubPnz6BDix5NurTp06hTq17NurXr17Bjy55N22tAADs=",
+          "headers": {
+            "content-type": "image/gif"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "edge-static-map-render-is-not-a-png",
+  "normalize": [],
+  "note": "Departure E9: the provider is asked for a PNG. Python draws on any image Pillow can open and answers 200; Go answers 502 for a render that is not a PNG.",
+  "rules": [
+    "E9"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/static-map",
+    "query": [
+      [
+        "pins",
+        "37.7749,-122.4194"
+      ],
+      [
+        "width",
+        "64"
+      ],
+      [
+        "height",
+        "64"
+      ]
+    ]
+  }
+}

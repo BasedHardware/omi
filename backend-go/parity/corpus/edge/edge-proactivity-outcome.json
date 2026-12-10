@@ -1,0 +1,37 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-proactivity-outcome",
+  "normalize": [],
+  "rules": [
+    "edge.outcome.ack"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "json": {
+      "action": "shown",
+      "channel": "feed",
+      "event_id": "6f1c2a54-3f0e-4a57-9a3e-2b1f0c9d8e7a",
+      "surface": "ios"
+    },
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-1/outcomes",
+    "query": []
+  }
+}

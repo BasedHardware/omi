@@ -2,6 +2,8 @@ DESIGN: Port the seven smallest Python routers (health, static map, metrics, eig
 
 Lane `gp-12-edge`, 2026-12-10. Product code read at `origin/main` `e9e08bd04a0830f85bf77a0f7e02686989cde551`. Every `path:line` below is at that commit. Contracts: knowledge base `projects/backend-target-architecture/go-port-swarm/contracts.md` (§ numbers and `D1`–`D10` refer to it).
 
+Revised 2026-12-10 after the code was written against the merged `apix` types and `cmd/apid` builder: the policy notes, the Reads table, departures E8 and E9, the case ids and the requests list changed. `ORACLE.md` holds the cases; `README.md` in each package holds the rules and their tests.
+
 Not read: production configuration, production data and request counts (this lane has no production access). Where a flag or environment value decides behaviour, the note says which value and that it was not read.
 
 ## Python behaviour being replaced
@@ -15,7 +17,7 @@ Authentication for "Firebase user" rows is the dependency `get_current_user_uid`
 | 1 | `GET /v1/health` | `backend/routers/other.py:8-13` | none | **first stated in Go** (legacy list, `route_policy_legacy_missing_routes.txt:138`) | `200 {"status":"ok"}` |
 | 2 | `HEAD /v1/health` | same decorator | none | **first stated in Go** (legacy list `:263`) | `200`, no body |
 | 3 | `GET /v1/static-map` | `backend/routers/static_map.py:31-77`, `backend/utils/static_map.py` | Firebase user | manifest (`route_policy_manifest.yaml:3612`): rate limit `static_map:get` per uid, fail open | `200 image/png` with `Cache-Control: private, max-age=86400`; 422; `400 {"detail":"Invalid static map pin coordinates"}`; `502 {"detail":"Static map is temporarily unavailable"}` |
-| 4 | `GET /metrics` | `backend/routers/metrics.py:12-18` | bearer equal to `METRICS_SECRET` | **first stated in Go** (legacy list `:63`) | `200` Prometheus text; `401 {"detail":"Unauthorized"}` |
+| 4 | `GET /metrics` | `backend/routers/metrics.py:12-18` | bearer equal to `METRICS_SECRET` (Go: `AuthSignedToken`, verified by the unit) | **first stated in Go** (legacy list `:63`) | `200` Prometheus text; `401 {"detail":"Unauthorized"}` |
 | 5 | `GET /v1/jit/knowledge-ledger/prompt-snapshot` | `backend/routers/retired_app_client_contracts.py:33-38` | Firebase user | manifest `:4921` | `410 {"detail":{"error":"feature_retired"}}`, `Cache-Control: no-store` (`:25-30`) |
 | 6 | `GET /v1/jit/knowledge-ledger/mirror-snapshot` | `:41-48` (`cursor`, `page_size` int default 50) | Firebase user | manifest `:4922` | same 410; 422 when `page_size` is not an integer |
 | 7 | `GET /v1/jit/rollout-decision` | `:51-56` | Firebase user | manifest `:4923` | same 410 |
@@ -32,8 +34,11 @@ Authentication for "Firebase user" rows is the dependency `get_current_user_uid`
 Policy notes the captain should see:
 
 - The manifest lists a rate limit on four retired routes (`memories:modify` on rows 9 and 11, `agent:execute_tool` on row 10, `frame_requests:read` on row 12). The Python handlers declare only `Depends(get_current_user_uid)` (`retired_app_client_contracts.py:36,46,54,62,75,88,102,112`), so no limit runs today. Go states `RateLimit` none for all eight, because the 410 is the contract and a limiter would add a 429 that Python never sends. `apitest.CheckPolicies` will report those four until the manifest is corrected; request `requests/retired-route-manifest-rate-limits.md`.
-- The manifest lists `firebase_id_token` alone for the eight retired routes and `firebase_id_token` plus `admin_key_uid_prefix` for static map, proactivity and flags. All eleven use the same dependency. Go follows the manifest per route; the same request file names the mismatch.
-- Rows 1, 2, 4 and 16 are **policy first stated in Go**: `AuthNone`, no rate limit, `TimeoutDefault`, `MaxBodyBytes` 1 KiB (no body is read), surfaces `public` (health, trends) and `internal` (metrics).
+- The manifest lists `firebase_id_token` alone for the eight retired routes and `firebase_id_token` plus `admin_key_uid_prefix` for static map, proactivity and flags. All eleven use the same dependency, which accepts both forms (`endpoints.py:157`). Go states `AuthFirebaseUser` and `AuthAdminKeyUID` for all eleven: that is what Python serves, and the parity principal is the admin-key form. The same request file names the mismatch.
+- The manifest gives `GET /v1/jit/rollout-decision` `data_domain: unknown` (`:4923`). `apix` has no such domain; Go states `DomainUserProfile`.
+- Rows 1, 2, 4 and 16 are **policy first stated in Go**: no rate limit, no deletion gate (no tenant), `TimeoutDefault`, `BodyNone`. Health and trends are `AuthNone`. Metrics is `AuthSignedToken`: a handler cannot read a credential header, so the secret compare is the route's `Verify` (`internal/api/edge/hash.go`), constant time, and an unset `METRICS_SECRET` refuses every request as Python does. Surfaces and domains: `SurfaceMonitoring` / `DomainMetrics` for health and metrics, `SurfaceSharedPublic` / `DomainMemories` for trends (topics count memories).
+- Python's `/metrics` is on the API listener. `apid` also serves the registry on its operations listener (`/metrics`, no secret, loopback by default); the two do not collide because they are different listeners. Whether the API-listener route should survive is request `requests/apid-metrics-registry.md`.
+- Every route but row 14 is `BodyNone`: the shell does not read a body sent to it, which is what the three retired POST routes do in Python (they declare no body parameter).
 
 Which released clients still call the retired routes: `contracts/client-compat/catalog.json` has no captured release (its README says so) and no path of this unit appears in it. At this commit no caller of rows 5–12 exists in `app/lib`, `desktop/macos` or `web`; the only callers are released builds. The proactivity stubs (rows 13, 14) carry `DELETE-AFTER` one release (`proactivity.py:3-8`); `desktop/macos/docs/proactivity-v2-consumers.md` names the consumers. `GET /v1/flags` is called by mobile (`app/lib/backend/http/api/flags.dart:14`, `surface=mobile`) and macOS (`desktop/macos/Desktop/Sources/APIClient+Flags.swift:7`). `GET /v1/static-map` is called by mobile (`app/lib/widgets/omi_map_preview.dart:61`) and web (`web/app/src/components/ui/StaticMapPreview.tsx`). No first-party caller of `GET /v1/trends` exists at this commit.
 
@@ -64,16 +69,17 @@ Which released clients still call the retired routes: `contracts/client-compat/c
 
 | System | Path or key | Route | Through |
 | --- | --- | --- | --- |
-| Firestore (flag database) | `omi_flags_meta/state`, collection `omi_flags` | 15 | `docstore.ReadGlobal` / `ScanGlobal` on a `Store` opened for the flag database (request `requests/docstore-global-reads.md`) |
-| Firestore (main database) | collection `trends`, collections `trends/{id}/topics` | 16 | the same two methods on the main `Store` |
-| Redis | `omi_flags:version` | 15 | `redisx.Client.Get` |
-| Redis | `staticmap:<sha256>` | 3 | `redisx.Client.Do("GET", …)` |
-| External | `GET https://maps.googleapis.com/maps/api/staticmap?…&key=…` (paid) | 3 | `httpx` (request `requests/httpx-raw-response.md`: the client returns JSON only today) |
-| Process | the Prometheus registry | 4 | a port filled in the mount file (request `requests/apix-metrics-route.md`) |
+| Firestore (flag database) | `omi_flags_meta/state`, collection `omi_flags` | 15 | `docstore.Store.ScanCollection` on a store opened for the flag database. The builder has no such store yet (request `requests/apid-flag-store.md`); until it does the unit mounts only where no flag project is configured |
+| Firestore (main database) | collection `trends` | 16 | `docstore.Store.ScanCollection` |
+| Firestore (main database) | collections `trends/{id}/topics` | 16 | no `docstore` read exists for a child of a non-tenant document (request `requests/docstore-global-reads.md`); until it does a response with any category is a 500 |
+| Redis | `omi_flags:version` | 15 | `redisx`, bounded at 250 ms |
+| Redis | `staticmap:<sha256>` | 3 | `redisx` |
+| External | `GET https://maps.googleapis.com/maps/api/staticmap?…&key=…` (paid) | 3 | an `http.Client` the adapter owns (10 s, no redirects, 16 MiB bound), as `internal/adapters/speech` and `integrations` do |
+| Process | the Prometheus registry | 4 | a port the mount file fills; the builder has no registry yet (request `requests/apid-metrics-registry.md`) |
 
 No tenant document is read. No bucket, queue or Postgres table is touched.
 
-The flag reader accepts what `FlagRule.from_doc` accepts for scalars and lists: a list element that is a string, integer, float, boolean or null is converted as Python's `str()` does. See departure E6 for the remainder.
+The three root scans use `ScanCollection` because it is the only root-collection read on the integration branch; they move to `ScanGlobal` when it lands. The flag reader accepts what `FlagRule.from_doc` accepts for scalars and lists: a list element that is a string, integer, float, boolean or null is converted as Python's `str()` does. See departure E6 for the remainder.
 
 ## Writes
 
@@ -91,6 +97,7 @@ No Firestore write, no tenant data, no object, no job. `POST /v1/proactivity/ite
 | 1, 2 | nothing | nothing |
 | 3, cache hit | 1 Redis GET | the same |
 | 3, cache miss | Redis GET, SET NX, GET, SET, DEL and **one paid Static Maps request**; a waiter adds up to 60 Redis GETs and, after 15 s, one more paid request | the same; the semaphore of 8 and the 10 s provider timeout are kept |
+| 3, pins that do not fit | Redis GET, SET NX, GET, DEL, then the 502 | nothing: the fit is checked before the cache is asked, because no render can exist for such pins. Same response |
 | 4 | nothing outside the process | the same |
 | 5–14 | nothing in the handler | the same |
 | 15 | per process, not per request: one Redis GET every 15 s and one Firestore read (`omi_flags_meta/state`) every 60 s; `1 + N` reads (N = number of rules) on a cold process and after each version change | the same cadence and the same reads |
@@ -110,7 +117,7 @@ No Firestore write, no tenant data, no object, no job. `POST /v1/proactivity/ite
 | --- | --- | --- |
 | The flags snapshot, its two check times and its lock | module global `_cache` (`utils/omi_flags.py:191`), monotonic clock, refreshed on the request path | Explicit: one `edgestore.Flags` value built in `mount_edge.go`, holding `{version, rules, redisCheckedAt, storeCheckedAt, confirmedAt}` under a mutex, with an injected `clock.Clock`. Same cadence (15 s, 60 s), same reads, still refreshed by the request that finds it due, so no goroutine outlives a request. The port returns the snapshot **with its age** (`now − confirmedAt`, the last time the store answered); the rule `rules.ServeSnapshot` refuses a snapshot older than `FlagsMaxAge` = 10 min (departure E1). Owner: the process. Epoch: the store version. |
 | What staleness clients observe | Python: up to 15 s behind a write when the Redis hint is published, up to 60 s otherwise, per process, so two requests to different replicas can see version N then N−1. During a store outage a warm process serves its last snapshot with no bound while a process started during the outage serves `version: null, flags: []`; the fleet gives both answers at once. | Go: the same 15 s / 60 s lag. During an outage every process converges on the same answer within `FlagsMaxAge`: `version: null, flags: []`, which the contract defines as "store unreadable; keep your previous source". |
-| The flag store client per (project, database) | `lru_cache` (`database/omi_flags.py:59`) | one `docstore.Store` opened in `mount_edge.go`; none when unconfigured |
+| The flag store client per (project, database) | `lru_cache` (`database/omi_flags.py:59`) | a second `docstore.Store` the builder must carry (request `requests/apid-flag-store.md`); none when unconfigured. Until the builder has it, `mount_edge.go` refuses to mount where a flag project is set rather than serve "no flags" |
 | `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD`, `GOOGLE_MAPS_API_KEY`, `METRICS_SECRET`, the two flag-store variables | `os.getenv` on every call (`utils/omi_flags.py:252`, `utils/static_map.py:343`, `routers/metrics.py:14`, `database/omi_flags.py:52-55`) | read once through `b.Env` (D10). A changed value needs a restart; Python needs one too in practice because Cloud Run sets the environment per revision. |
 | The static-map render lock | Redis key with a 30 s TTL; holder identity is not recorded, so any process may delete it | unchanged: the lock only reduces duplicate paid calls. Losing it, or deleting another holder's, costs at most one extra render and never a wrong response. |
 | The static-map cache | Redis, 7 days, shared across users, keyed by place, size and theme (no uid) | unchanged key and TTL. It holds a map tile with a dot, no account identifier, so account deletion has nothing to find in it. |
@@ -142,19 +149,44 @@ No route in this unit owns custody, money or deletion; nothing is durable except
 
 ## Departures from Python
 
-Shared departures that this unit instantiates: **D1** (a POST for an account being deleted gets the gate response and nothing is written: case `edge.proactivity_outcome.deleting_owner`), **D3** (closed reasons: the 502 and the degraded 200s below each have one), **D4** (rows 1, 2, 4, 16 gain a policy), **D9** (bounded bodies on rows 9, 10, 11, 14: 64 KiB), **D10** (configuration read once). **D7**: the paid Static Maps request has no provider-side idempotency key, so "paid once" is the content-addressed cache and the lock, not `call.Operation`; case `edge.static_map.repeat_is_cache_hit` asserts one outbound effect for two identical requests.
+Shared departures that this unit instantiates: **D1** (a POST for an account being deleted gets the gate response and nothing is written: case `edge-proactivity-outcome-deleting-owner`), **D3** (closed reasons: the 502 and the degraded 200s below each have one), **D4** (rows 1, 2, 4, 16 gain a policy), **D9** (row 14's body is bounded at 64 KiB; no other route reads one), **D10** (configuration read once). **D7**: the paid Static Maps request has no provider-side idempotency key, so "paid once" is the content-addressed cache and the lock, not `call.Operation`; case `edge-static-map-repeat-is-cache-hit` asserts no outbound effect when the render is cached, and `TestStaticMapRendersOnceCachesTheResultAndReleasesTheLock` asserts one for two identical requests.
 
-Unit departures. Each has a parity case with `"then": null` and `expect_go` left null for the captain.
+Unit departures. Each but E1 has a parity case with `"then": null` and `expect_go` left null for the captain; a case marked *pending* is under `pending-cases/` because `parity-case/v1` cannot express it yet (`ORACLE.md`).
 
 | Id | Python | Go | Why it is healthier | Case |
 | --- | --- | --- | --- | --- |
-| E1 flags-bounded-staleness | A warm process serves its last snapshot for as long as the store is unreadable (`utils/omi_flags.py:163-172`); a cold one serves `version: null` | A snapshot the store has not confirmed for more than 10 min is not served; the response is `version: null, flags: []` | One answer from the whole fleet during an outage, an alertable reason, and a stated bound on how old a kill switch's value can be. The response is the contract's existing "unreadable" form, so no client changes. | `edge.flags.stale_snapshot_refused` |
-| E2 trends-closed-shape | Whatever fields a `trends` or topic document holds are returned (`response_model=List`, `routers/trends.py:10`) | Category: `id`, `category`, `type`, `created_at`, `topics`; topic: `id`, `topic`, `memories_count`. Other stored fields are not returned. | A public route cannot leak a field someone later adds to the document. These are the only fields any writer in the tree ever set (`database/trends.py:73-85`). | `edge.trends.extra_fields_not_returned` |
-| E3 metrics-non-ascii-token | A bearer token with a non-ASCII character makes `hmac.compare_digest` raise, which is a 500 (`routers/metrics.py:16`) | 401, the same as any other wrong token | A wrong credential is never a server error. | `edge.metrics.non_ascii_token` |
-| E4 pins-ascii-numbers | `float()` also accepts non-ASCII digits and Unicode whitespace (`utils/static_map.py:149-150`) | ASCII decimal numbers (sign, digits with `_` separators, fraction, exponent) with ASCII whitespace trimmed; anything else is the same 400 | The accepted grammar is written down and tested instead of inherited from an interpreter. | `edge.static_map.pins_non_ascii_digits` |
-| E5 trends-no-partial-success | A category whose topic read fails is dropped from a 200 (`database/trends.py:56-58`) | A store failure is a 500 with reason `trends_unreadable`. A category with no `id` field is still skipped: that is data, not a failure. | A reader can tell "no data" from "could not read". | `edge.trends.topics_unreadable` |
-| E6 flags-list-elements | A list element of any type is passed through `str()` (`utils/omi_flags.py:66-68`) | Strings, integers, floats, booleans and null convert as Python does; a map or list inside `allow_uids`, `deny_uids` or `surfaces` fails the refresh and the held snapshot is kept | No rule can match a uid that is the printed form of a container. | `edge.flags.nested_list_element` |
-| E7 static-map-png-bytes | The body is Pillow's PNG encoding | The body is Go's `image/png` encoding of the same pixels | Not a behaviour change: no client depends on the compressed bytes. Declared so the oracle compares decoded pixels (request `requests/harness-binary-bodies.md`) instead of an allowlist. | `edge.static_map.one_pin_dark` |
+| E1 flags-bounded-staleness | A warm process serves its last snapshot for as long as the store is unreadable (`utils/omi_flags.py:163-172`); a cold one serves `version: null` | A snapshot the store has not confirmed for more than 10 min is not served; the response is `version: null, flags: []` | One answer from the whole fleet during an outage, an alertable reason, and a stated bound on how old a kill switch's value can be. The response is the contract's existing "unreadable" form, so no client changes. | none: one request cannot hold a snapshot for ten minutes. Asserted by `TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows` (emulator) and `TestFlagsAnswersNullVersionAndNoFlagsWhenTheSnapshotMayNotBeServed` |
+| E2 trends-closed-shape | Whatever fields a `trends` or topic document holds are returned (`response_model=List`, `routers/trends.py:10`) | Category: `id`, `category`, `type`, `created_at`, `topics`; topic: `id`, `topic`, `memories_count`. Other stored fields are not returned. | A public route cannot leak a field someone later adds to the document. These are the only fields any writer in the tree ever set (`database/trends.py:73-85`). | `edge-trends-extra-fields-not-returned` |
+| E3 metrics-non-ascii-token | A bearer token with a non-ASCII character makes `hmac.compare_digest` raise, which is a 500 (`routers/metrics.py:16`) | 401, the same as any other wrong token | A wrong credential is never a server error. | `edge-metrics-non-ascii-token` |
+| E4 pins-ascii-numbers | `float()` also accepts non-ASCII digits and Unicode whitespace (`utils/static_map.py:149-150`) | ASCII decimal numbers (sign, digits with `_` separators, fraction, exponent) with ASCII whitespace trimmed; anything else is the same 400 | The accepted grammar is written down and tested instead of inherited from an interpreter. | `edge-static-map-pins-non-ascii-digits` |
+| E5 trends-no-partial-success | A category whose topic read fails is dropped from a 200 (`database/trends.py:56-58`) | A store failure is a 500 with reason `trends_unreadable`. A category with no `id` field is still skipped: that is data, not a failure. | A reader can tell "no data" from "could not read". | `edge-trends-topics-unreadable` (pending) |
+| E6 flags-list-elements | A list element of any type is passed through `str()` (`utils/omi_flags.py:66-68`) | Strings, integers, floats, booleans and null convert as Python does; a map or list inside `allow_uids`, `deny_uids` or `surfaces` fails the refresh and the held snapshot is kept | No rule can match a uid that is the printed form of a container. | `edge-flags-nested-list-element` (pending) |
+| E7 static-map-png-bytes | The body is Pillow's PNG encoding | The body is Go's `image/png` encoding of the same pixels | Not a behaviour change: no client depends on the compressed bytes. Declared so the oracle compares decoded pixels (request `requests/harness-binary-bodies.md`) instead of an allowlist. | `edge-static-map-one-pin-dark` (pending) |
+| E8 json-error-position | A body that is not JSON is a 422 whose `loc` is `["body", <offset>]` and whose `ctx.error` is the Python parser's message (FastAPI) | The same status, `type` `json_invalid` and `msg`; the offset is Go's decoder's and there is no `ctx` (`apix.BadJSON`) | Not chosen for health: two parsers do not stop at the same byte or word their errors alike. Declared so the oracle compares status, `type` and `loc[0]` instead of an allowlist. | `edge-proactivity-outcome-body-not-json` (pending) |
+| E9 static-map-render-is-png | The provider is asked for `format=png`; whatever image Pillow can open is drawn on and served (`utils/static_map.py:252`) | A render that is not a PNG is refused: 502, reason `map_render_invalid`, nothing cached | The response is declared `image/png`; Go serves one or says the render failed. The provider has no reason to answer a PNG request with another format. | `edge-static-map-render-is-not-a-png` (pending) |
+
+## Rules the corpus covers
+
+The ids cases name in `rules`, for `parity/units.json`. Each rule's Go test is in the package
+READMEs; the cases are in `ORACLE.md`.
+
+| Id | Rule |
+| --- | --- |
+| `edge.health` | `GET` and `HEAD /v1/health` answer 200 `{"status":"ok"}` with no credentials |
+| `edge.auth.required` | a user route with no or a malformed bearer token is a 401, decided before its parameters are validated |
+| `edge.retired.gone` | each retired contract answers the one 410 with `Cache-Control: no-store` and never reads a body |
+| `edge.retired.query` | a retired route still refuses a declared integer parameter that is not one |
+| `edge.feed.stub`, `edge.feed.query` | the feed is disabled and empty with the server's time; `limit` and `cursor` are validated |
+| `edge.outcome.ack`, `edge.outcome.body`, `edge.outcome.path` | an outcome is acknowledged and nothing is recorded; the body is validated as FastAPI validates it; the item id is one path segment |
+| `edge.flags.resolve`, `edge.flags.headers` | the surface's flags in key order with the store version; platform and build come from headers sent once |
+| `edge.flags.surface` | a missing or unknown surface is a 422 |
+| `edge.flags.unconfigured`, `edge.flags.empty`, `edge.flags.unreadable` | no store, an empty store and an unreadable store each have their answer |
+| `edge.map.query`, `edge.map.pins`, `edge.map.fit` | parameters are a 422, malformed pins a 400, pins that do not fit a 502 with no provider call |
+| `edge.map.render`, `edge.map.cache`, `edge.map.provider` | a miss is one provider call and a drawn PNG; a hit is none; a provider failure is a 502 and is not cached |
+| `edge.trends.list`, `edge.trends.skip` | known categories with their topics, most mentioned first; a category with no id is skipped |
+| `edge.metrics.auth`, `edge.metrics.exposition` | only the configured secret is accepted; the exposition is Prometheus text |
+| `openapi` | marks the two cases written from the OpenAPI operation alone |
+| `D1`, `D7`, `E2` to `E9` | the departures below, by id |
 
 ## Subtract list (not ported)
 
@@ -180,27 +212,38 @@ internal/api/edge/
   staticmap.go   the cache-and-lock sequence for route 3 (the only multi-step handler)
   wire.go        unexported JSON structs, decode and encode
   reasons.go     the closed Reason set and Reasons()
-  hash.go        sha1 rollout bucket, sha256 cache key, constant-time secret compare
+  hash.go        sha1 rollout bucket, sha256 cache key, the metrics route's verifier
   README.md      each rule with its test
   rules/         pure decisions: pins, frame, flags, trends, query and body validation, time format
 internal/adapters/edgestore/
-  flags.go       FlagStore over docstore global reads and redisx, holding the snapshot
-  trends.go      TrendStore over docstore global reads
+  flags.go       FlagStore over docstore collection scans and redisx, holding the snapshot
+  trends.go      TrendStore over docstore collection scans
   mapcache.go    MapCache over redisx
-  maps.go        MapRenderer over httpx; pins.go draws the dots
+  maps.go        MapRenderer over its own http.Client; pins.go draws the dots
   metrics.go     Exposition over the registry handed in by the mount file
 cmd/apid/mount_edge.go     reads b.Env, builds the adapters, returns edge.Unit(...)
-cmd/parityd/unit_edge.go   registers the unit with the harness through apitest.Handler
+cmd/parityd/unit_edge.go   registers the unit with the harness (not written: cmd/parityd does not exist yet)
 ```
 
 Types: domain values live in `rules` (`Pin`, `Frame`, `FlagRule`, `FlagSnapshot`, `Resolved`, `TrendCategory`, `TrendTopic`) because the family and the adapter both need them and `rules` imports nothing. Every port method takes `apix.Call` first. The hashes sit in the family root because `rules` may not import `crypto/*`; each rule takes the hash result as a value (`Evaluate(rule, uid, platform, bucket)`), which keeps the decision a table test.
 
-The static-map sequence is in the family, not the adapter, so the order "read cache, take lock, re-read, render, write, release" is visible and tested with a real Redis; drawing the pins is in the adapter because it is part of the provider seam, as in Python ("swapping the provider means changing this module only", `utils/static_map.py:7-8`).
+The static-map sequence is in the family, not the adapter, so the order "check the fit, read cache, take lock, re-read, render, write, release" is visible; it is tested with in-test ports, and the adapter's cache and lock are tested on a real Redis; drawing the pins is in the adapter because it is part of the provider seam, as in Python ("swapping the provider means changing this module only", `utils/static_map.py:7-8`).
 
 **Shape B (rejected): one sub-package per router** (`edge/flags`, `edge/staticmap`, `edge/trends`, …), each with its own ports and unit. It isolates the two routes with real logic, but it turns one unit into five packages with five READMEs and five registrations, contradicts "one unit, one directory" (§1), and gives later lanes a reference that is larger than most of the units they will port.
 
 Alternatives considered for the flags snapshot: a background poller (rejected: work that outlives a request, and a goroutine the server must own), and reading the store on every request (rejected: 1 + N Firestore reads per flags call instead of one read per process per minute).
 
-Requests to shared owners, each a file under `requests/`: `docstore-global-reads.md`, `httpx-raw-response.md`, `apix-raw-body-and-reason.md`, `apix-header-values.md`, `apix-metrics-route.md`, `harness-binary-bodies.md`, `retired-route-manifest-rate-limits.md`.
+Requests to shared owners, each a file under `requests/`:
+
+| File | To | Until it is answered |
+| --- | --- | --- |
+| `docstore-global-reads.md` | captain | `GET /v1/trends` is a 500 when a category exists |
+| `apid-flag-store.md` | captain | the unit does not mount where a flag project is configured |
+| `apid-metrics-registry.md` | captain | `GET /metrics` is a 500 for a caller holding the secret |
+| `apix-output-reason.md` | `gp-01-apix` | every 200 is counted `ok`: the degraded-flags and paid-render reasons are computed and dropped |
+| `apix-raw-body.md` | `gp-01-apix` | the PNG and the metrics text go through `Output.Stream` |
+| `apix-header-values.md` | `gp-01-apix` | a repeated `X-App-Platform` or `X-App-Build` may be read where Python ignores it |
+| `harness-binary-bodies.md`, `harness-case-config.md` | `wave0-cloud-harness` | 17 cases wait under `pending-cases/` |
+| `retired-route-manifest-rate-limits.md` | captain | `CheckPolicies` will report the retired routes |
 
 ETA: 9 hours (rules 2, adapters 3, handlers and shell wiring 2, oracle corpus and documents 2), of which the shell wiring and the recorded oracle wait on `go-port/integration`.
