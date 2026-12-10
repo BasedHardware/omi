@@ -322,7 +322,7 @@ def _close(store, segment, handle, status, now):
         if latest.get('state') != 'record_pending' or marker.get('handle') != handle:
             return False
         latest.update(
-            state='completed',
+            state='committed',
             merge_pending=False,
             completed_at=now,
             **{MARKER: {**marker, 'completed_at': now, 'failed_segments': status.get('failed_segments', 0)}},

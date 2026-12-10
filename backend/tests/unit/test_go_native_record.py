@@ -411,7 +411,7 @@ def test_completed_session_closes_the_obligation(monkeypatch, failed, outcome):
     before = routed(outcome)
     result = asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW + 700))
     assert result == {'outcome': 'go_completed', 'job_id': marker['handle']}
-    assert store.rows[JOB]['state'] == 'completed'
+    assert store.rows[JOB]['state'] == 'committed'
     assert routed(outcome) == before + 1
 
 

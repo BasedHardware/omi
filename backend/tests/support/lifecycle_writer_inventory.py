@@ -86,7 +86,7 @@ FIELD_SITES = {
                 'upload_revision',
             ),
         ),
-        ('_close.body', 'state', "'completed'", ('completed_at', 'merge_pending', 'state')),
+        ('_close.body', 'state', "'committed'", ('completed_at', 'merge_pending', 'state')),
     ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
