@@ -147,16 +147,18 @@ No route writes tenant data, so a concurrent account deletion sees nothing from 
 
 | Id | Python | Go | Why it is healthier | Case |
 | --- | --- | --- | --- | --- |
-| A1 strict-redirect-grammar | `auth.py:97-110` validates with `urlparse`: for `http` it checks `parsed.hostname` | The grammar above: printable ASCII only, no userinfo, host matched as written | One parser decides, and it is the same reading a browser gives the value | `authsession-authorize-http-userinfo-refused`, `authsession-authorize-http-nonascii-refused` |
+| A1 strict-redirect-grammar | `auth.py:97-110` validates with `urlparse`: for `http` it checks `parsed.hostname` | The grammar above: printable ASCII only, no userinfo, host matched as written | One parser decides, and it is the same reading a browser gives the value | `authsession-authorize-http-userinfo-refused`, `authsession-authorize-http-nonascii-refused`, `authsession-authorize-http-bad-port-refused` |
 | A2 scheme-allow-list | `auth.py:53-62`, `112-126`: any well-formed scheme outside eight named ones | Only schemes in `AUTH_REDIRECT_SCHEMES` | The set of places a code can be sent is a list someone reviewed | `authsession-authorize-unlisted-scheme-refused` |
 | A3 session-single-use | `auth.py:461`, `551` read the session and leave it | `GETDEL`: the first callback takes it | A `state` value works once | `authsession-callback-google-session-taken` |
 | A4 atomic-code | `auth.py:650`, `664`: `GET`, then `DEL` | One `GETDEL` | Exactly one redemption under concurrency | `authsession-token-code-absent`; the race itself by `TestOneCodeRedeemsOnceUnderConcurrency` |
-| A5 fail-closed-store | `redis_db.py:145-160`: a Redis error becomes `None`; authorize still redirects (`auth.py:410-425`), the callback still renders a page (`auth.py:484-505`), the token route answers 400 | 503 `{"detail":"Sign-in is temporarily unavailable"}`, reason `store_unavailable`, and nothing after the failed command | The user is not sent to a provider for a flow that cannot finish, and an outage is counted as an outage | `authsession-authorize-store-down`, `authsession-callback-store-down`, `authsession-token-store-down` |
+| A5 fail-closed-store | `redis_db.py:145-160`: a Redis error becomes `None`; authorize still redirects (`auth.py:410-425`), the callback still renders a page (`auth.py:484-505`), the token route answers 400 | 503 `{"detail":"Sign-in is temporarily unavailable"}` with `Retry-After: 5`, reason `store_unavailable`, and nothing after the failed command | The user is not sent to a provider for a flow that cannot finish, and an outage is counted as an outage | `authsession-authorize-store-down`, `authsession-callback-store-down`, `authsession-token-store-down` |
 | A6 no-code-no-call | `auth.py:478`: a Google callback without `code` still posts to the token endpoint | 400 with Python's detail and no outbound call | No request to a provider that cannot succeed | `authsession-callback-google-missing-code` |
 | A7 completed-sign-in-only | `auth.py:1136-1140`: mints when the response has `localId` | Mints only when the response also has `idToken` and `needConfirmation` is not true | The token is minted for an account Firebase actually signed in | `authsession-token-identity-needs-confirmation` |
 | A8 encoded-post-body | `auth.py:1110-1117` builds `postBody` by string formatting | Each value is percent-encoded | A token containing `+`, `&` or `=` arrives intact. Identical bytes for the base64url alphabet | `authsession-token-access-token-reserved-chars` |
 | A9 no-store | Token and page responses carry no cache header | `Cache-Control: no-store` on the token response and both pages; `Referrer-Policy: no-referrer` on the callback page | RFC 6749 §5.1; the page holds a one-time code | `authsession-token-google-ok`, `authsession-callback-google-ok` |
 | A10 closed-reasons (contracts D3) | Free-form `failure_class` strings, exception class names as labels (`auth.py:786`, `820`, `1082`) | Every response has one of the reasons in `reasons.go`; no identifier, URI or remote text in a log (D6) | Sign-in failures can be counted by cause | every refusal case names its reason in `rules` |
+| A11 provider-bound-session | `auth.py:478`, `568`: the provider is the callback route's | The session names its provider; a callback on the other provider's route answers 400 `Invalid auth session` and the session is spent | A flow finishes with the provider it started with | `authsession-callback-google-session-for-apple` |
+| A12 bound-grants-only | `auth.py:736-738`: a branch for grants stored in the pre-PKCE shape, which no current writer produces | A stored grant must carry its redirect URI, challenge and provider; anything else is `ErrCorrupt`: 400 `Invalid or expired code`, and the record is removed | One grant shape, one path through redemption | `authsession-token-legacy-grant-refused` |
 
 Not departures: statuses and detail strings for every refusal Python makes, the 307 `location` bytes, the two HTML pages byte for byte, the Redis keys and JSON, the custom-token claims.
 
@@ -166,19 +168,18 @@ Not departures: statuses and detail strings for every refusal Python makes, the 
 
 ```
 internal/api/authsession/
-  unit.go        Unit(p Ports) apix.Unit
-  routes.go      five apix.Route values with full Policy
-  ports.go       Store, Providers, Identity, Minter, Referrals, IDs, DevIdentity (each ≤ 6 methods, each context-taking method takes apix.Call)
-  flow.go        Session, Grant, Credentials; the three transitions as functions
-  pkce.go        VerifyPKCE (sha256, base64url, subtle)
+  unit.go        Unit(p Ports) apix.Unit; five apix.Route values with full Policy (AuthNone, GateNone, NoRateLimit, default timeout, bounded body)
+  ports.go       Store, Providers, Identity, Minter, Referrals, IDs, DevIdentity (each ≤ 6 methods, each context-taking method takes apix.Call); Ports and its Validate
+  flow.go        Binding, Session, Grant, Credentials; the transitions as methods; Grant.Redeem holds the constant-time comparisons
   handlers.go    decode → flow → encode
-  wire.go        form and query decoding, response structs
-  reasons.go     Reason constants and Reasons()
-  rules/         redirect.go, pkce.go, provider.go, form.go, quote.go, page.go, ttl.go, oauth.go (pure, table-tested)
-internal/adapters/authsessionstore/   Store over redisx (SET EX, GETDEL); IDs over crypto/rand; Minter from a service-account key
-internal/adapters/oauthproviders/     Google and Apple token exchange, Identity Toolkit sign-in and display name, dev emulator identity
+  wire.go        form and query decoding, response encoders; pages go out through Output.Stream
+  refusals.go    one place that turns a rule refusal or a port error into an *apix.Error
+  reasons.go     the unit's Reason constants and Reasons() (`ok` and `invalid_request` are the shell's)
+  rules/         rules.go, redirect.go, pkce.go, urls.go, page.go, apple.go, pages_text.go (pure, table- and vector-tested)
+internal/adapters/authsessionstore/   Store over redisx (SetEX, GetDel); IDs over crypto/rand; the unit's handler tests, on a real Redis
+internal/adapters/oauthproviders/     Google and Apple token exchange, Identity Toolkit sign-in and display name, Signer (custom token from a service-account key), NoSigner, Emulator (dev identity)
 cmd/apid/mount_authsession.go         config through b.Env, wiring
-cmd/parityd/unit_authsession.go       the kit registration
+cmd/parityd/unit_authsession.go       the kit registration (not written: `cmd/parityd` does not exist yet; `requests/parityd-registration.md`)
 ```
 
 Ports:
@@ -212,8 +213,8 @@ type DevIdentity interface { // nil unless the emulator host is configured
 
 **HTTP client.** `platform/httpx` sends JSON bodies only; the two provider token endpoints take form bodies. The adapter therefore owns one `net/http` client (keep-alive off, `safehttp.PublicDial`, typed faults with no remote text) and uses it for all three hosts. Request `requests/httpx-form-post.md` asks for a form request in `httpx` so the adapter can drop it.
 
-**Signer.** `Minter` is implemented from a service-account JSON key (`SERVICE_ACCOUNT_JSON`) and tested with a key generated in the test. A keyless deployment (IAM `signBlob`) is a second implementation of the same port, not built here: without a key the mount file wires a minter that always fails, and a token request that asks for a custom token answers Python's 502 with reason `mint_unavailable`. No IAM change is assumed.
+**Signer.** `Minter` is implemented in `oauthproviders` from a service-account JSON key (`SERVICE_ACCOUNT_JSON`) and tested with a key generated in the test. A keyless deployment (IAM `signBlob`) is a second implementation of the same port, not built here: without a key the mount file wires a minter that always fails, and a token request that asks for a custom token answers Python's 502 with reason `mint_unavailable`. No IAM change is assumed.
 
-**Requests filed with this note:** `httpx-form-post`, `referral-claim-port`, `harness-redis-after` (a `redis_after` section in `then`, so A3 and the TTL can be asserted by a parity case), `harness-signed-effects` (a normalisation for the ES256 client secret, whose signature is random on both sides), `rate-limit-policy` (the four unlisted routes have no limit in Python; a per-address limit is the captain's to choose).
+**Requests filed with this note:** `httpx-form-post`, `referral-claim-port`, `harness-redis-after` (a `redis_after` section in `then`, so A3 and the TTL can be asserted by a parity case), `harness-signed-effects` (a normalisation for the ES256 client secret, whose signature is random on both sides), `rate-limit-policy` (the four unlisted routes have no limit in Python; a per-address limit is the captain's to choose), `apix-raw-body` (how a handler receives a form body and sends a non-JSON one), `identity-bearer` (the token source for the display-name update, which Python authorises with application default credentials), `parityd-registration` (the kit file this unit cannot add until `cmd/parityd` exists).
 
 ETA: 7 h (note 1, rules 1.5, adapters 1.5, handlers and wiring 1.5, corpus and oracle documents 1.5).
