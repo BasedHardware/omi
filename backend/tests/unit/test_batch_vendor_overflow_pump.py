@@ -2,9 +2,12 @@
 bounded vendor slots; the breaker reads latency against audio length (synthetic only)."""
 
 import asyncio
+from copy import deepcopy
 import json
+from unittest.mock import Mock
 
 import fakeredis
+from google.api_core.exceptions import Aborted, DeadlineExceeded
 import pytest
 
 from config import batch_pipeline_vendor_health as health_config
@@ -40,7 +43,12 @@ class Clock:
 def _env(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
-    for name in ('BATCH_VENDOR_OVERFLOW_ENABLED', 'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', health_config.THRESHOLDS_ENV):
+    for name in (
+        'BATCH_VENDOR_OVERFLOW_ENABLED',
+        'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS',
+        'RECORD_DRAIN_PRIVACY_DEFER_SECONDS',
+        health_config.THRESHOLDS_ENV,
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -315,9 +323,11 @@ def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     assert store.get('jobs', 'excluded-0')['state'] == 'ready'  # still the GPU's
 
 
-def test_rows_whose_move_raises_never_hold_the_scan_prefix(store):
+def test_rows_whose_move_raises_never_hold_the_scan_prefix(store, monkeypatch):
     # 2026-12-09 (#27881): the privacy fence refuses every write to a blocked owner's row, so the
-    # move raises and no settle can take the row out. A page of them must not hide the units behind.
+    # move raises and no settle can take the row out. A page of them must not hide the units behind,
+    # even with the privacy defer switched off (its kill switch).
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')
     for index in range(AGED_READY_SCAN_LIMIT + 20):
         gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
@@ -362,6 +372,106 @@ def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):
     second = store.aged_ready(NOW, 2, after=(first[-1]['overflow_due_at'], first[-1]['segment_id']))
     third = store.aged_ready(NOW, 2, after=(second[-1]['overflow_due_at'], second[-1]['segment_id']))
     assert [row['segment_id'] for row in first + second + third] == [f'same-{index}' for index in range(5)]
+
+
+def blocked_head(store, count=AGED_READY_SCAN_LIMIT + 20):
+    """``count`` due stamped units of an owner the privacy fence blocks, older than anything else."""
+    segments = [f'blocked-{index:03d}' for index in range(count)]
+    for index, segment in enumerate(segments):
+        gpu_unit(store, segment, OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    store.customer.block_privacy(OWNERS[1])
+    return segments
+
+
+def spy_moves(store, monkeypatch):
+    attempts = []
+    real = pump.move_in_transaction
+
+    def move(tx, segment_id, *args, **kwargs):
+        attempts.append(segment_id)
+        return real(tx, segment_id, *args, **kwargs)
+
+    monkeypatch.setattr(pump, 'move_in_transaction', move)
+    return attempts
+
+
+def test_privacy_blocked_rows_leave_the_scan_on_the_first_pass(store, monkeypatch):
+    # #27881, the lasting fix: a refused move takes the row out of the scan through the fence-exempt
+    # overflow_due_at-only defer, so the next pass retries none of them.
+    blocked = blocked_head(store)
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    before = {segment: deepcopy(store.get('jobs', segment)) for segment in blocked}
+    first = run(store, Outbox(), health(limits={'modulate': 4}), vendors=('modulate',))
+    assert (first.scanned, first.settled, first.moved, first.deferred) == (len(blocked) + 1, 0, 1, len(blocked))
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    for segment in blocked:
+        # Still ready, unattempted and stamped on the GPU ring: nothing but the due clock changed.
+        assert store.get('jobs', segment) == {**before[segment], 'overflow_due_at': NOW + 900}
+
+    gpu_unit(store, 'next', OWNERS[0], enqueued_at=NOW - ENTER - 5)
+    attempts = spy_moves(store, monkeypatch)
+    second = run(store, Outbox(), health(limits={'modulate': 4}), now=NOW + 5, vendors=('modulate',))
+    assert (second.scanned, second.moved, second.deferred) == (1, 1, 0)
+    assert attempts == ['next']  # zero failing transactions for the blocked rows
+
+    # At the defer's end they are read once more; still blocked, they leave again for another window.
+    attempts.clear()
+    third = run(store, Outbox(), health(), now=NOW + 900, vendors=('modulate',))
+    assert (third.moved, third.deferred) == (0, len(blocked))
+    assert sorted(attempts) == blocked
+    assert {store.get('jobs', segment)['overflow_due_at'] for segment in blocked} == {NOW + 1800}
+
+
+def test_privacy_blocked_rows_that_cannot_move_leave_the_scan_too(store):
+    # The settle is a job write the fence refuses as well (here the owner is outside the cohort now).
+    blocked = blocked_head(store)
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    result = run(store, Outbox(), health(), vendors=('modulate',), in_cohort=lambda job: job['owner_id'] != OWNERS[1])
+    assert (result.scanned, result.settled, result.moved, result.deferred) == (len(blocked) + 1, 0, 1, len(blocked))
+    assert all(store.get('jobs', segment)['overflow_due_at'] == NOW + 900 for segment in blocked)
+    assert all('overflow_language' in store.get('jobs', segment) for segment in blocked)
+
+
+@pytest.mark.parametrize('error', [RuntimeError('transient'), Aborted('contention'), DeadlineExceeded('slow')])
+def test_only_a_privacy_refusal_is_deferred(store, monkeypatch, error):
+    gpu_unit(store, 'mover', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    gpu_unit(store, 'settler', OWNERS[1], enqueued_at=NOW - ENTER - 100)
+
+    def fails(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(pump, 'move_in_transaction', fails)
+    monkeypatch.setattr(pump, 'settle_in_transaction', fails)
+    defer = Mock(return_value=True)
+    monkeypatch.setattr(store, 'defer_privacy_blocked_overflow', defer)
+    before = {segment: deepcopy(store.get('jobs', segment)) for segment in ('mover', 'settler')}
+    result = run(store, Outbox(), health(), in_cohort=lambda job: job['segment_id'] == 'mover')
+    assert (result.moved, result.settled, result.deferred) == (0, 0, 0)
+    defer.assert_not_called()
+    assert {segment: store.get('jobs', segment) for segment in before} == before
+
+
+def test_a_refusal_the_fence_recheck_does_not_confirm_changes_nothing(store, monkeypatch):
+    # The defer rechecks the fence in its own transaction: an owner it does not block is never written.
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    before = deepcopy(store.get('jobs', 'u'))
+
+    def refused(*args, **kwargs):
+        raise BatchPrivacyBlocked(BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value)
+
+    monkeypatch.setattr(pump, 'move_in_transaction', refused)
+    result = run(store, Outbox(), health())
+    assert (result.moved, result.deferred) == (0, 0)
+    assert store.get('jobs', 'u') == before
+
+
+def test_a_failed_defer_leaves_the_row_and_the_pass_goes_on(store, monkeypatch):
+    blocked = blocked_head(store, 3)
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    monkeypatch.setattr(store, 'defer_privacy_blocked_overflow', Mock(side_effect=Aborted('contention')))
+    result = run(store, Outbox(), health(), vendors=('modulate',))
+    assert (result.moved, result.deferred) == (1, 0)
+    assert all(store.get('jobs', segment)['overflow_due_at'] == NOW - 5000 for segment in blocked)
 
 
 def test_the_move_rechecks_the_cohort_on_its_own_read(store):

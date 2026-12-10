@@ -25,7 +25,7 @@ import pytest
 from database import _client
 from database import conversations_v3 as store, conversations_v3_leases as leases, firestore_write_probe
 from testing.firestore_read_budget import delta_reads, snapshot_reads
-from utils.conversations.v3 import outline as outline_module, refinement, service
+from utils.conversations.v3 import outline as outline_module, refinement, service, visibility
 
 ROOT = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=2)
 STEP, SPOKEN = 8, 6  # one six-second line every eight seconds: the measured median fragment
@@ -448,6 +448,42 @@ async def test_kill_switch_keeps_the_heavy_owner_parked(owner, monkeypatch, swit
     lease = user.collection('conversation_v3_leases').document('builder').get().to_dict()
     assert lease['v3_blocked_reason'] == 'v3_derived_budget'
     assert user.collection('conversations').document('heavy').get().to_dict()['v3_pending'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('floor', ['fragment_floor', 'chain_rule_alone'])
+async def test_first_contact_lists_at_most_one_fragment_per_chain(owner, monkeypatch, floor):
+    """Admission restamps every fragment, and prod lists short cards (CONVERSATIONS_V3_HOME_LIST_SHORT=on since 12-02).
+
+    Parked owners store their fragments hidden under the word minimum (2026-12-09, three parked owners: every
+    below-minimum row hidden, none listed). Restamped under short listing, a fragment under the fragment floor stays
+    hidden and a chain of shorts keeps one listed card (visibility.hide_short_chains), so the first allowance pass
+    lists at most one card per chain, never hundreds of one-line cards. ``chain_rule_alone`` lowers the
+    fragment floor under the fixture's 11-word lines, so only the chain rule holds them: with hide_short_chains
+    also off, every one of the 1,137 fragments is listed (measured 2026-12-10)."""
+    client, user = owner
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    if floor == 'chain_rule_alone':
+        monkeypatch.setattr(visibility, 'UNCERTAIN_FRAGMENT_WORDS', 5)
+    recordings = ['heavy', *(f'n{k:02d}' for k in range(SHAPES['rows_1156_sources_20']['neighbours']))]
+    seed(user, tail=3, eligible=False, **SHAPES['rows_1156_sources_20'])
+    coll = user.collection('conversations')
+    fragments = [d.id for d in coll.where('v3_derived', '==', True).stream()]
+    for start in range(0, len(fragments), 400):
+        batch = client.batch()
+        for cid in fragments[start : start + 400]:
+            batch.update(coll.document(cid), {'home_hidden': True, 'home_hidden_reason': 'below_word_minimum'})
+        batch.commit()
+
+    first = await one_pass(client, user, outline_every=0)
+    _report('rows_1156_sources_20', 'serving_timing', f'home_first_contact_{floor}', first)
+    assert first['result'] == 'committed'
+    _, live, _, owners, segments, _ = custody(user, recordings=recordings)
+    assert {sid: owners[sid] for sid in segments if owners[sid] != 1} == {}
+    listed = sorted(cid for cid in fragments if cid in live and live[cid].get('home_hidden') is False)
+    # The fixture's fragments sit within reach of one another: one chain, so at most one listed card.
+    # The card a chain keeps may be a newly planned tail row rather than a fragment, so zero is allowed.
+    assert len(listed) <= 1, f'{len(listed)} of {len(fragments)} hidden fragments listed on Home: {listed[:5]}'
 
 
 class _Clock(datetime):

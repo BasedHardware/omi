@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "สำเนาสำรองของบทสนทนาที่บันทึกแล้ว",
     "homeLockedTitle": "{count, plural, =1{มีการบันทึก 1 รายการรออยู่} other{มีการบันทึก {count} รายการรออยู่}}",
     "homeLockedSubtitle": "เก็บไว้อย่างปลอดภัย · ปลดล็อกเพื่ออ่าน",
-    "homeLockedSubtitleNoPlans": "เก็บไว้อย่างปลอดภัยจนกว่าโควตาของคุณจะรีเซ็ต",
+    "homeLockedSubtitleNoPlans": "เก็บไว้อย่างปลอดภัย · อัปเกรดเพื่อประมวลผล",
     "homeTakingLonger": "ใช้เวลานานกว่าปกติ",
     "homeFinishingOpensWhenReady": "จะเปิดทันทีที่พร้อม",
     "activityOnThisPhone": "ในเครื่องนี้",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "กำลังประมวลผล {processed} ส่วน {left} ไม่พอดีกับนาทีที่เหลือของเดือนนี้",
     "heldProcessNoMinutes": "นาทีของเดือนนี้หมดแล้ว",
     "heldProcessNothingWaiting": "ไม่มีรายการรอประมวลผล",
-    "onTheWayCloudHeldTitle": "รอนาทีของคุณต่ออายุ",
     "cloudHeldAudioStatus": "ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ {date}",
-    "heldProcessesFreeAfter": "ประมวลผลฟรีหลัง {date}",
     "heldConversationBody": "ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ {date} ประมวลผลตอนนี้โดยใช้นาทีของเดือนนี้ หรืออัปเกรด",
     "onTheWayCloudHeldSubtitle": "ประมวลผลฟรีหลัง {date} หรืออัปเกรดเพื่อประมวลผลตอนนี้",
     "onDeviceChargingOnly": "ดาวน์โหลดเฉพาะขณะชาร์จ",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "โทรหาคลินิกทันตกรรมภายในวันพุธเพื่อยืนยันวันศุกร์ 10 โมง",
     "homeSampleConversationLine1": "สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ",
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
-    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ"
+    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
+    "heldAudioWaitingTitle": "รอการประมวลผล",
+    "heldAudioWaitingStatus": "รอการประมวลผล",
+    "heldAudioKeptNotice": "เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน",
+    "heldAudioUpgradeToProcess": "อัปเกรดเพื่อประมวลผลทันที"
 }

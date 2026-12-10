@@ -19720,9 +19720,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe until your allowance resets",
+    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button)."
+        "description": "Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
@@ -20306,6 +20306,22 @@
             }
         }
     },
+    "heldAudioWaitingTitle": "Waiting to process",
+    "@heldAudioWaitingTitle": {
+        "description": "Heading for a recording (or set of recordings) already uploaded on the free plan that has not been processed yet, on a conversation's Summary tab and on On the Way."
+    },
+    "heldAudioWaitingStatus": "Waiting to process",
+    "@heldAudioWaitingStatus": {
+        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording is uploaded but not processed yet. No date is promised."
+    },
+    "heldAudioKeptNotice": "Saved on your phone. Our servers keep it 60 days.",
+    "@heldAudioKeptNotice": {
+        "description": "One line under a waiting recording: the phone keeps its own copy, and the server keeps the unprocessed upload for 60 days. 'it' is the waiting audio. Keep the number and 'days' together (non-breaking space)."
+    },
+    "heldAudioUpgradeToProcess": "Upgrade to process now",
+    "@heldAudioUpgradeToProcess": {
+        "description": "Button (or trailing row label) when Upgrade is the only way offered: upgrading the plan processes the waiting audio right away. Keep it short; it is a compact button."
+    },
     "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
     "@cloudHeldAudioBody": {
         "description": "Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first."
@@ -20343,22 +20359,9 @@
     "@heldProcessNothingWaiting": {
         "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
     },
-    "onTheWayCloudHeldTitle": "Waiting for your minutes to renew",
-    "@onTheWayCloudHeldTitle": {
-        "description": "On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans."
-    },
     "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
     "@cloudHeldAudioStatus": {
         "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldProcessesFreeAfter": "Processes free after {date}",
-    "@heldProcessesFreeAfter": {
-        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.",
         "placeholders": {
             "date": {
                 "type": "String"
