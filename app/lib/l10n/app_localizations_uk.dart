@@ -16463,6 +16463,18 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Очікує обробки';
+
+  @override
+  String get heldAudioWaitingStatus => 'Очікує обробки';
+
+  @override
+  String get heldAudioKeptNotice => 'Збережено на вашому телефоні. Наші сервери зберігають його 60 днів.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Оновіть план, щоб обробити зараз';
+
+  @override
   String get cloudHeldAudioBody => 'Обробка зараз використає хвилини цього місяця, починаючи з найновіших записів.';
 
   @override
@@ -16485,16 +16497,8 @@ class AppLocalizationsUk extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Немає записів, що очікують обробки';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Очікування поновлення хвилин';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Буде оброблено безкоштовно після поновлення хвилин $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Буде оброблено безкоштовно після $date';
   }
 
   @override

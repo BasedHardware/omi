@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
-
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/users.dart';
@@ -27,8 +25,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 ///   transcribes it for free while charging. Process on Phone Now, Use This Month's Minutes, or
 ///   Upgrade.
 /// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). The
-///   server processes it on idle capacity, usually within a few days, and never deletes it
-///   (contract v4). Process Now (this month's minutes, newest first) skips the wait; or Upgrade.
+///   server can process it on idle capacity. Unclaimed audio expires from the server
+///   after 60 days. Process Now (this month's minutes, newest first) or Upgrade skips the wait.
 
 /// What the phone's speech engine can do for kept audio right now.
 enum PhoneKeptEngineState { ready, transcribing, settingUp, waitingForWifi, unsupported }
@@ -253,7 +251,6 @@ class CloudHeldAudioCardView extends StatelessWidget {
     required this.held,
     required this.hasMinutes,
     required this.canUpgrade,
-    required this.freeFrom,
     this.processing = false,
     this.onProcess,
     this.onUpgrade,
@@ -263,8 +260,6 @@ class CloudHeldAudioCardView extends StatelessWidget {
   final bool hasMinutes;
   final bool canUpgrade;
 
-  /// When this month's minutes renew: held audio processes free after it (contract v5 §5).
-  final DateTime freeFrom;
   final bool processing;
   final FutureOr<void> Function()? onProcess;
   final VoidCallback? onUpgrade;
@@ -280,9 +275,7 @@ class CloudHeldAudioCardView extends StatelessWidget {
       title: l.cloudHeldAudioTitle(OmiDuration.compact(held.seconds, l)),
       busy: busy,
       lines: [
-        busy
-            ? l.cloudHeldAudioProcessing
-            : l.cloudHeldAudioStatus(heldFreeDateLabel(OmiDateFormat.of(context).localeName, freeFrom)),
+        busy ? l.cloudHeldAudioProcessing : l.heldAudioKeptNotice,
         if (!busy && hasMinutes) l.cloudHeldAudioBody,
       ],
       actions: [
@@ -303,9 +296,10 @@ class CloudHeldAudioCardView extends StatelessWidget {
             onPressed: onUpgrade,
           )
         else if (canUpgrade)
+          // Alone, the button says what upgrading does for this audio.
           OmiButton.secondary(
             key: const Key('cloud_held_upgrade'),
-            label: l.upgrade,
+            label: busy ? l.upgrade : l.heldAudioUpgradeToProcess,
             size: OmiButtonSize.compact,
             onPressed: onUpgrade,
           ),
@@ -379,7 +373,6 @@ class CloudHeldAudioCard extends StatelessWidget {
         held: held,
         hasMinutes: hasMinutes,
         canUpgrade: canUpgrade,
-        freeFrom: heldFreeProcessingDate(clock.now()),
         processing: processing,
         onProcess: () => processHeldAudioWithMinutes(context),
         onUpgrade: () => openHeldAudioPlans(context),

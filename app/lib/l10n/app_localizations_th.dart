@@ -16349,6 +16349,18 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'รอการประมวลผล';
+
+  @override
+  String get heldAudioWaitingStatus => 'รอการประมวลผล';
+
+  @override
+  String get heldAudioKeptNotice => 'เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'อัปเกรดเพื่อประมวลผลทันที';
+
+  @override
   String get cloudHeldAudioBody => 'ประมวลผลตอนนี้จะใช้นาทีของเดือนนี้ โดยเริ่มจากรายการใหม่ที่สุด';
 
   @override
@@ -16371,16 +16383,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
 
   @override
-  String get onTheWayCloudHeldTitle => 'รอนาทีของคุณต่ออายุ';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'ประมวลผลฟรีหลัง $date';
   }
 
   @override

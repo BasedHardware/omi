@@ -4,13 +4,19 @@ Written 2026-12-09, before any account is enrolled. Approved by Nik on 2026-12-0
 current paywall / onboarding, variant B = the paywall in Superwall; we decide on conversion: if
 Superwall converts much better (and pays for its 1%) after a week, we move to Superwall."
 
-**Question.** Does a paywall served by Superwall convert new owners better than today's trial
-paywall, by enough to pay for Superwall's fee?
+**Question.** Does "Superwall paywall + its iteration speed" convert new owners better than "our
+paywall", by enough to pay for Superwall's 1% fee? The arm is the Superwall screen plus the
+experiments Superwall can run on it without an app release.
 
 **Arms.** Omi flag store boolean `onboarding-superwall-paywall` enrolls accounts (rollout %); the
 phone splits enrolled accounts 50/50 by `sha256("onboarding-superwall-paywall:arm:<uid>")`.
 - `control`: today's trial paywall (`TrialPaywallPage`), unchanged, with its monthly fallback.
-- `superwall`: the Superwall placement `omi_onboarding_paywall`, embedded in the app. Its buttons
+- `superwall`: the Superwall placement `omi_onboarding_paywall`, embedded in the app. Same plans, prices
+  and 7-day trial as control; the yearly tile shows the billed amount most prominently, the
+  per-month figure smaller under it, as ours does (App Review 3.1.2). It has the same feature list,
+  quotes, plan tiles and footer as the lower half of our page, and none of its top part: no
+  carousel, no day timeline, headline "Try Omi Pro free for 7 days", button "Start free trial".
+  Element-by-element differences: the run README linked from the PR. Its buttons
   fire custom actions that open the shipped Stripe checkout with the catalog price and the 7-day
   trial. A yearly checkout the reader backs out of registers `omi_checkout_abandoned`, where a
   Superwall campaign may show a decline paywall. A paywall that cannot load within 8 s is replaced
@@ -27,19 +33,20 @@ in either arm (`utils.omi_flags.in_superwall_paywall_layer`). The rollout percen
 accounts reserved for this test; the decline test runs on the rest.
 
 **Superwall setup (app 58032).** Campaign 124046: placement `omi_onboarding_paywall` shows paywall
-303754 (today's paywall rebuilt) to 100% of the arm. Campaign 124047: placement
+303754 (the Superwall design above) to 100% of the arm. Campaign 124047: placement
 `omi_checkout_abandoned` shows paywall 303755 (today's monthly offer sheet). Prices reach both as
 placement params (`params.omi_*`) from our catalog. Closing the decline sheet keeps the reader on
-the onboarding paywall.
+the onboarding paywall. Both placements are disabled until Nik approves the
+side-by-side picture; they are enabled before the rule's rollout goes above 0%.
 
 **Superwall's own experiments (superwall arm only).** Not running yet: each challenger goes to Nik
 as a rendered picture first. Prices and trial terms are only today's: a
 7-day free trial, today's monthly and yearly prices. Each runs on half of the arm's traffic
 (two campaign audiences split on the user attribute `omi_sw_bucket`, 0 or 1, stable per account), read in PostHog by `Superwall Paywall
 Shown`/`Action` `experiment_id`/`variant_id`. Directional only (about 30 per variant per day).
-1. Templates: today's paywall rebuilt in Superwall's editor vs a Superwall template with social
-   proof (App Store rating, short reviews, trial timeline).
-2. Editor and agent without a release: the rebuilt paywall vs a version Superwall's agent proposes
+1. Templates: the arm's paywall vs a Superwall template with social proof (App Store rating, short
+   reviews, trial timeline).
+2. Editor and agent without a release: the arm's paywall vs a version Superwall's agent proposes
    (copy, order, plan preselection), published from the dashboard during the test.
 
 **Volume (PostHog, 14 days to 2026-12-09).** About 270 onboarding paywall viewers a day; 28.6% start

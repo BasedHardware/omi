@@ -1,0 +1,18 @@
+{
+  "id": "paywall-decline-offer",
+  "kind": "question",
+  "owner": "Goal: Conversion",
+  "question": "Which offer after a reader backs out of the yearly checkout earns more revenue per exposed account: the monthly 7-day trial (control), the yearly plan with a 30-day trial (long_trial), or the first year at US$199 (first_year_199)? Exposure is $feature_flag_called with $feature_flag = paywall-decline-offer; these events say which sheet was shown and answered. Revenue comes from Stripe joined by account (product/experiments/paywall-decline-offer.md).",
+  "query": "contracts/analytics/consumers/paywall-decline-offer.sql",
+  "events": [
+    "paywallDeclineOfferShown",
+    "paywallDeclineOfferAccepted",
+    "paywallDeclineOfferDismissed"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero events is expected while the paywall-decline-offer rule is inactive or at 0%, and on builds without the experiment. Absence is not a paywall failure."
+}

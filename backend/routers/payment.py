@@ -16,6 +16,7 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from utils import late_subscription_event
+import functools
 import os
 from datetime import datetime, timezone
 
@@ -1654,10 +1655,19 @@ async def _schedule_trial_ending_notification(
         return
     items = (subscription_obj.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
-    if subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get('currency'):
-        # A local-currency trial: the charged amount is the Price's currency option (a Stripe read).
+    local_currency_trial = subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get(
+        'currency'
+    )
+    discount = subscription_obj.get('discount') or {}
+    coupon_by_id = isinstance(discount, Mapping) and isinstance(discount.get('coupon'), str)
+    if local_currency_trial or coupon_by_id:
+        # The charged amount needs a Stripe read: the Price's currency option, or a coupon sent as an id.
         body = await run_blocking(
-            stripe_executor, trial_reminder.trial_ending_reminder_body, uid, subscription_obj, int(time.time())
+            stripe_executor,
+            functools.partial(trial_reminder.trial_ending_reminder_body, retrieve_coupon=stripe.Coupon.retrieve),
+            uid,
+            subscription_obj,
+            int(time.time()),
         )
     else:
         body = trial_reminder.trial_ending_reminder_body(uid, subscription_obj, int(time.time()))
