@@ -657,11 +657,16 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     if (mounted) _editSegmentSpeaker(segment, provider);
   }
 
-  /// A pinned near-miss the backend asked about for this unlabeled segment, if its person is known.
-  Person? _pinnedSuggestion(TranscriptSegment segment, CaptureProvider provider, List<Person> people) {
+  /// Resolves a suggestion even when the server just created the contact.
+  Person? _speakerSuggestion(TranscriptSegment segment, CaptureProvider provider, List<Person> people) {
     if (segment.isUser || segment.personId != null) return null;
-    final suggestedId = provider.suggestionsBySegmentId[segment.id]?.suggestedPersonId;
-    return suggestedId == null ? null : personById(people, suggestedId);
+    final suggestion = provider.suggestionsBySegmentId[segment.id];
+    final suggestedId = suggestion?.suggestedPersonId;
+    if (suggestion == null || suggestedId == null || suggestedId.isEmpty) return null;
+    final person = personById(people, suggestedId);
+    if (person != null || suggestion.personName.trim().isEmpty) return person;
+    final now = DateTime.now();
+    return Person(id: suggestedId, name: suggestion.personName, createdAt: now, updatedAt: now);
   }
 
   /// "Yes" on the inline suggestion labels every unlabeled line from this speaker.
@@ -760,7 +765,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                       )
                     else
                       Text(name, style: OmiType.caption.copyWith(color: OmiColors.textSecondary)),
-                    if (_pinnedSuggestion(segment, provider, people) case final suggested?)
+                    if (_speakerSuggestion(segment, provider, people) case final suggested?)
                       SpeakerSuggestionChip(
                         key: ValueKey('suggestion_${segment.id}'),
                         person: suggested,

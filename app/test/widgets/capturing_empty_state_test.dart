@@ -255,24 +255,25 @@ void main() {
       )
     ];
     capture.photos = [ConversationPhoto(id: 'photo', base64: '', createdAt: DateTime(2026))];
-    capture.suggestionsBySegmentId['seg'] = SpeakerLabelSuggestionEvent(
+    capture.onMessageEventReceived(SpeakerLabelSuggestionEvent(
       speakerId: 0,
       personId: '',
       personName: 'Maya',
       segmentId: 'seg',
       suggestedPersonId: 'maya',
-    );
+    ));
     final receipt = Completer<ApiResult<ServerConversation>>();
     await _pumpCapturingPage(
       tester,
       capture: capture,
       connectivity: _StubConnectivityProvider(true),
-      people: [Person(id: 'maya', name: 'Maya', createdAt: DateTime(2026), updatedAt: DateTime(2026))],
       page: LiveEpisodePage(
           topConversationId: 'live', rejectSpeaker: (_, __, ___, {personId, segmentIds}) => receipt.future),
     );
+    expect(capture.segments.single.personId, isNull);
     await tester.tap(find.byKey(const Key('speaker_suggestion_chip')));
     await tester.pumpAndSettle();
+    expect(find.text('Is this Maya?'), findsOneWidget);
     await tester.tap(find.text('Someone Else…'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(NameSpeakerBottomSheet), findsNothing);
