@@ -75,6 +75,8 @@ func TestRecordKindsKeepTheirOwnSessionsAndEvidence(t *testing.T) {
 		"unknown kind":           {session.UploadDetails{Files: 1, Lane: "fresh", Kind: "phone"}, recordChunk(103, "a", "")},
 		"external with ranges":   {session.UploadDetails{Files: 1, Lane: "fresh", RecordRanges: ranges}, recordChunk(103, "b", "")},
 		"native without ranges":  {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord}, recordChunk(103, "c", "recording")},
+		"WAL without ranges":     {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL}, recordChunk(103, "c2", "")},
+		"native all silent":      {native, session.Chunk{UID: recordOwner, Key: session.Key(recordOwner, 103, sha256.Sum256([]byte("silent"))), CaptureStart: 103, CaptureEnd: 104, State: session.Silent}},
 		"native without target":  {native, recordChunk(103, "d", "")},
 		"outside the seal":       {native, recordChunk(500, "e", "recording")},
 		"WAL with a Finish":      {session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.WAL, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 9}}, recordChunk(103, "f", "")},
@@ -149,6 +151,16 @@ func TestNativeFinishIsOrderedAndPromotionIsRecordedOnce(t *testing.T) {
 	}
 	if mark(first) || !mark(resealed) {
 		t.Fatal("only the current Finish can be marked")
+	}
+	// F3: Adding a newer range without its replacement Finish invalidates the
+	// old Finish and promotion so the resumed recording cannot summarize early.
+	resumedAgain := session.RecordRange{Start: 460, End: 520, Revision: 3}
+	if _, err := admitRecord(t, s, q, details(nil, resumed, resumedAgain), recordChunk(470, "rec-rev3", "recording")); err != nil {
+		t.Fatal(err)
+	}
+	got = readRecordSession(t, s, id)
+	if got.Finish != nil || !got.FinishedAt.IsZero() || len(got.RecordRanges) != 3 {
+		t.Fatalf("newer range without Finish must invalidate stale promotion: %+v", got)
 	}
 }
 

@@ -114,8 +114,7 @@ func validRecord(kind session.Kind, details session.UploadDetails, chunks []sess
 	if kind == session.ExternalUpload {
 		return len(details.RecordRanges) == 0 && details.Finish == nil
 	}
-	if _, ok := rules.MergeRanges(nil, details.RecordRanges); !ok ||
-		(kind == session.NativeRecord && len(details.RecordRanges) == 0) {
+	if _, ok := rules.MergeRanges(nil, details.RecordRanges); !ok || len(details.RecordRanges) == 0 {
 		return false
 	}
 	if f := details.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
@@ -183,6 +182,9 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	if len(applied) == 0 {
+		return out, session.ErrInvalid
+	}
 	return out, nil
 }
 
@@ -205,6 +207,7 @@ func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session
 	if !ok {
 		return session.ErrInvalid
 	}
+	rangesChanged := !slices.Equal(merged, ranges)
 	next, replace := current, false
 	if details.Finish != nil {
 		switch session.AcceptFinish(current, *details.Finish) {
@@ -215,7 +218,11 @@ func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session
 		case session.FinishKeep:
 		}
 	}
-	if slices.Equal(merged, ranges) && !replace {
+	if next != nil && ((rangesChanged && !replace) ||
+		slices.ContainsFunc(merged, func(r session.RecordRange) bool { return r.Revision > next.UploadRevision })) {
+		next, replace = nil, true
+	}
+	if !rangesChanged && !replace {
 		return nil
 	}
 	encodedRanges, err := json.Marshal(append([]session.RecordRange{}, merged...))
