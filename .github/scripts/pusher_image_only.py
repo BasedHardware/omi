@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 from pathlib import Path
@@ -56,6 +59,7 @@ from pusher_canary_inverse import (
     inventory_sha256,
     template_sha256,
 )
+import pusher_request_guard as request_guard
 from pusher_release_receipt import (
     ReceiptError,
     config_fingerprint,
@@ -92,6 +96,8 @@ CONTROL_PATHS = (
     ".github/scripts/pusher_canary_inverse.py",
     ".github/scripts/pusher_image_rehearsal.py",
     "backend/scripts/pusher_release_receipt.py",
+    "backend/scripts/pusher_request_guard.py",
+    "backend/cloud-run-guard.json",
     "backend/scripts/pusher_canary_from_live.py",
     "backend/scripts/pusher_prod_canary.py",
     "backend/scripts/listen_canary_routes.py",
@@ -527,7 +533,7 @@ def latest_serving_receipt(current_run_id):
         artifact_id = artifact["id"]
         require(type(artifact_id) is int and artifact["expired"] is False, "serving_receipt_unavailable")
         if artifact["name"] == HELM_RECEIPT_ARTIFACT:
-            return helm_serving_receipt(run_id, artifact_id)
+            return helm_serving_receipt(run_id, artifact_id) | {"artifact_created_at": artifact["created_at"]}
         receipt, marker = read_serving_artifact(artifact_id, "receipt.json")
         status = receipt["status"]
         if not marker and not receipt.get("live_write_attempted"):
@@ -563,7 +569,7 @@ def latest_serving_receipt(current_run_id):
         workflow_run_metadata(receipt["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=receipt["source_sha"])
         if not automatic:
             run_approvals(run_id)
-        return receipt | {"artifact_id": artifact["id"]}
+        return receipt | {"artifact_id": artifact["id"], "artifact_created_at": artifact["created_at"]}
     raise Refused("serving_receipt_missing")
 
 
@@ -1026,6 +1032,63 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
+def monitoring_target(live):
+    ingress = live.get("ingress", TARGET, namespace=NAMESPACE)
+    backends = json.loads(ingress["metadata"]["annotations"]["ingress.kubernetes.io/backends"])
+    pattern = rf"k8s1-[a-z0-9]+-{NAMESPACE}-{TARGET}-8080-[a-z0-9]+"
+    targets = [name for name in backends if re.fullmatch(pattern, name)]
+    require(len(targets) == 1, "production_request_guard_backend_unresolved")
+    return targets[0]
+
+
+def observe_requests(target, start):
+    try:
+        return request_guard.observe(target, start)
+    except (KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
+        raise Refused("production_request_guard_telemetry_unavailable") from error
+
+
+def incumbent_requests(live, receipt):
+    target = monitoring_target(live)
+    end = int(time.time() - request_guard.SETTLE_SECONDS) // 60 * 60
+    start = end - request_guard.WINDOW_SECONDS
+    first_proven = datetime.fromisoformat(receipt["artifact_created_at"].replace("Z", "+00:00")).timestamp()
+    previous_guard = receipt.get("request_guard", {})
+    if receipt.get("status") == "PASS" and previous_guard.get("verdict") == "PASS":
+        # A previous automatic rollout proved that its entire candidate window
+        # served this digest. The artifact is uploaded after that window ends.
+        first_proven = previous_guard["candidate"]["start"]
+    require(start >= first_proven, "production_request_guard_incumbent_window_not_ready")
+    observed = observe_requests(target, start)
+    require(
+        observed.errors <= request_guard.WINDOW_SECONDS * request_guard.MAX_5XX_PER_SECOND,
+        "production_request_guard_incumbent_unhealthy",
+    )
+    return target, observed
+
+
+def verify_candidate_requests(live, before, changed, candidate, target, incumbent, result):
+    # Start the sample strictly after verify_serving observed the candidate as
+    # the only serving ReplicaSet. Exclude transition traffic in both arms.
+    start = math.floor(time.time() / 60) * 60 + 60
+    time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
+    observation = observe_requests(target, start)
+    require(monitoring_target(live) == target, "production_request_guard_backend_changed")
+    current = live.deployment()
+    after = state(live)
+    require(
+        version(current) == after["deployment"]
+        and after["deployment"][0] == before["deployment"][0]
+        and after["template_sha256"] == template_sha256(changed)
+        and after["namespace_uid"] == before["namespace_uid"]
+        and after["dependencies"] == before["dependencies"],
+        "production_request_guard_deployment_changed",
+    )
+    verify_ready(live, current, candidate)
+    result["request_guard"] = request_guard.score(incumbent, observation)
+    require(result["request_guard"]["verdict"] == "PASS", "production_request_guard_trip")
+
+
 def execute(mode, packet, live, result, *, writer=None):
     """Run one operation. `live` is read-only; only promote and rollback receive a writer."""
     automatic = mode == "auto-promote"
@@ -1091,6 +1154,10 @@ def execute(mode, packet, live, result, *, writer=None):
         verify_canary_cleanup(live, result["canary_run_id"])
     result["stage"] = "check_live_surge_capacity"
     check_capacity(live, baseline, admitted)
+    if automatic:
+        result["stage"] = "verify_incumbent_request_metrics"
+        monitor_target, incumbent = incumbent_requests(live, receipt)
+        result["request_guard_backend"] = monitor_target
     require_unchanged(live, before, prior)
 
     # From here on the forward write has been attempted. Every exception, not only an
@@ -1127,6 +1194,16 @@ def execute(mode, packet, live, result, *, writer=None):
         if automatic:
             recover(live, writer, before, candidate, result, trigger=UNCERTAIN_AFTER_WRITE)
         hold(live, result, "forward_serving_unverified", reason=UNCERTAIN_AFTER_WRITE)
+    if automatic:
+        result["stage"] = "verify_candidate_request_metrics"
+        try:
+            verify_candidate_requests(live, before, changed, candidate, monitor_target, incumbent, result)
+        except Exception as error:
+            failure = categorical(error)
+            result["post_write_failure"] = failure
+            result.setdefault("request_guard", {"verdict": "UNPROVEN"})
+            trigger = "PRODUCTION_REQUEST_GUARD_TRIP" if failure == "production_request_guard_trip" else "PRODUCTION_REQUEST_GUARD_UNPROVEN"
+            recover(live, writer, before, candidate, result, trigger=trigger)
     result.update(
         deploy_status_report="PASS",
         serving_image=candidate,

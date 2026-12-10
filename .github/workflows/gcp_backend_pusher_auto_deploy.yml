@@ -37,6 +37,7 @@ on:
       - 'backend/Dockerfile.roles'
       - '.dockerignore'
       - 'backend/scripts/**'
+      - 'backend/cloud-run-guard.json'
       # The composed manifest carries the Pusher runtime projection that
       # admission compares semantically, and its composer writes it.
       - 'backend/deploy/runtime_env.yaml'

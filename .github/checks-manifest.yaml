@@ -31,9 +31,9 @@ checks:
     reason: "SCA-6559: prove the production env rehearsals and isolated fixture inverses are server-dry-run only and refuse drift"
   - id: pusher-image-only-tests
     command: ["python3", ".github/scripts/test_pusher_image_only.py"]
-    triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_only.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/scripts/pusher_request_guard.py", "backend/scripts/guard_eval.py", "backend/scripts/train_readback.py", "backend/cloud-run-guard.json", ".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_only.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "prove the prod pusher image-only deploy path, its detector and receipts refuse drift and stale writes; registered after the test sat unwired since it was added"
+    reason: "prove the prod pusher image-only deploy path, its detector and receipts refuse drift and stale writes and reverse request-error or latency regressions; registered after the test sat unwired since it was added"
   - id: pusher-image-rehearsal-tests
     command: ["python3", ".github/scripts/test_pusher_image_rehearsal.py"]
     triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_rehearsal.py", ".github/checks-manifest.yaml"]

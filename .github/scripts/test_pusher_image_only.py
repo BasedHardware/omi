@@ -29,6 +29,26 @@ OTHER_BASELINE = f"{REPO}@sha256:" + "c" * 64
 PREVIEW_RUN = 41
 CANARY_RUN = 42
 REAL_STATUS_REPORT = control.deploy_status_report
+MONITOR_TARGET = "k8s1-5245918b-prod-omi-backend-prod-omi-pusher-8080-a5e82c64"
+OLD_RECEIPT_TIME = "2020-01-01T00:00:00Z"
+
+
+def lb_points(start, end, *, errors_per_minute=0, slow_requests=False):
+    for minute in range(start + 60, end + 1, 60):
+        counts = [0, 0, 200] if slow_requests else [0, 200, 0]
+        yield minute, {}, {"response_code_class": "200"}, {
+            "distributionValue": {
+                "count": "200", "bucketCounts": counts, "bucketOptions": {"explicitBuckets": {"bounds": [0, 100, 500]}},
+            },
+        }
+        if errors_per_minute:
+            yield minute, {}, {"response_code_class": "500"}, {
+                "distributionValue": {
+                    "count": str(errors_per_minute), "bucketCounts": [0, errors_per_minute],
+                    "bucketOptions": {"explicitBuckets": {"bounds": [0, 100, 500]}},
+                },
+            }
+
 
 
 def resolve(obj, path):
@@ -129,6 +149,8 @@ class FakeLive:
             return copy.deepcopy(self.config_map) if name == "prod-omi-backend-config" else None
         if resource == "pods":
             return {"items": []}
+        if resource == "ingress":
+            return {"metadata": {"annotations": {"ingress.kubernetes.io/backends": json.dumps({MONITOR_TARGET: "HEALTHY"})}}}
         if resource in self.admission:
             return {
                 "metadata": {},
@@ -225,6 +247,7 @@ class ImageOnlyTest(unittest.TestCase):
         self.latest = self.enterContext(patch.object(control, "latest_serving_receipt", return_value={
             "run_id": 99,
             "artifact_id": 199,
+            "artifact_created_at": OLD_RECEIPT_TIME,
             "source_sha": "2" * 40,
             "mode": "promote",
             "serving_image": BASELINE,
@@ -259,6 +282,16 @@ class ImageOnlyTest(unittest.TestCase):
             )
         )
         self.status_report = self.enterContext(patch.object(control, "deploy_status_report"))
+        self.wall_time = 1_800_000_000
+        self.enterContext(patch.object(control.time, "time", side_effect=lambda: self.wall_time))
+
+        def advance(seconds):
+            self.wall_time += seconds
+
+        self.enterContext(patch.object(control.time, "sleep", side_effect=advance))
+        self.monitor_points = self.enterContext(patch.object(
+            control.request_guard, "backend_points", side_effect=lambda *args: lb_points(*args[-2:]),
+        ))
 
     def result(self, mode):
         return {"mode": mode, "workflow_sha": WORKFLOW_SHA, "run_id": 100, **control.evidence_binding(self.packet)}
@@ -339,7 +372,7 @@ class ImageOnlyTest(unittest.TestCase):
     def test_automatic_two_consecutive_changes_chain_receipts_and_reverse_to_the_second(self):
         first = self.result("auto-promote")
         control.execute("auto-promote", packet_for("auto-promote"), self.live, first, writer=self.writer)
-        self.latest.return_value = first | {"status": "PASS", "artifact_id": 200}
+        self.latest.return_value = first | {"status": "PASS", "artifact_id": 200, "artifact_created_at": OLD_RECEIPT_TIME}
 
         second_image = f"{REPO}@sha256:" + "d" * 64
         second_packet = packet_for("auto-promote") | {
@@ -349,7 +382,7 @@ class ImageOnlyTest(unittest.TestCase):
         control.execute("auto-promote", second_packet, self.live, second, writer=self.writer)
         self.assertEqual(second["serving_image"], second_image)
         self.assertEqual(second["incumbent_receipt"], {"run_id": 100, "artifact_id": 200})
-        self.latest.return_value = second | {"status": "PASS", "artifact_id": 201}
+        self.latest.return_value = second | {"status": "PASS", "artifact_id": 201, "artifact_created_at": OLD_RECEIPT_TIME}
 
         third_packet = packet_for("auto-promote") | {
             "prior_image": second_image, "candidate_image": OTHER_BASELINE, "source_sha": "5" * 40,
@@ -374,6 +407,86 @@ class ImageOnlyTest(unittest.TestCase):
         ])
         self.preview.assert_not_called()
         self.canary.assert_not_called()
+
+    def automatic_main(self):
+        env = {
+            "IMAGE_ONLY_MODE": "auto-promote", "GITHUB_EVENT_NAME": "workflow_run",
+            "GITHUB_WORKFLOW_SHA": WORKFLOW_SHA, "GITHUB_RUN_ID": "100",
+            "KUBECONFIG": "fake-kubeconfig", "LIVE_CONTEXT": "prod", "PUSHER_IMAGE_ONLY_WRITE_MARKER": str(self.marker),
+        }
+        with (
+            patch.dict(os.environ, env),
+            patch.object(control, "Cluster", return_value=self.fake),
+            patch.object(control, "workflow_run_metadata", return_value={"status": "in_progress"}),
+            patch.object(control, "automatic_packet", return_value=packet_for("auto-promote")),
+            patch("builtins.print") as stdout,
+        ):
+            code = control.main()
+        return code, json.loads(stdout.call_args.args[0])
+
+    def test_production_error_and_latency_trips_restore_and_print_the_pinned_digest(self):
+        for dimension, regression in (
+            ("request_errors", {"errors_per_minute": 12}), ("p95_latency", {"slow_requests": True}),
+        ):
+            with self.subTest(dimension=dimension):
+                self.fake.requests.clear()
+                self.monitor_points.reset_mock()
+
+                def monitor(*args):
+                    self.assertEqual(args[-3]["resource.labels.backend_target_name"], MONITOR_TARGET)
+                    is_candidate = control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE
+                    return lb_points(*args[-2:], **(regression if is_candidate else {}))
+
+                self.monitor_points.side_effect = monitor
+                code, receipt = self.automatic_main()
+                self.assertEqual(code, 1)
+                self.assertEqual(receipt["status"], "REVERSED")
+                self.assertEqual(receipt["stage"], "reversed_after_write")
+                self.assertEqual(receipt["reason"], "PRODUCTION_REQUEST_GUARD_TRIP_REVERSED")
+                self.assertEqual(receipt["request_guard"][dimension], "TRIP")
+                self.assertEqual(receipt["reverse_patch"], "succeeded")
+                self.assertEqual(receipt["serving_image"], BASELINE)
+                self.assertEqual([ops[-1]["value"] for ops in live_patches(self.fake)], [CANDIDATE, BASELINE])
+                self.assertEqual(self.fake.deployment()["spec"], FakeLive().deployment()["spec"])
+                incumbent, candidate = (call.args[-2:] for call in self.monitor_points.call_args_list)
+                self.assertLess(incumbent[1], candidate[0])
+                self.assertEqual(incumbent[1] - incumbent[0], candidate[1] - candidate[0])
+
+    def test_missing_incumbent_telemetry_refuses_before_a_live_write(self):
+        self.monitor_points.side_effect = lambda *args: iter(())
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"], receipt["stage"]), (1, "REFUSED", "verify_incumbent_request_metrics"))
+        self.assertEqual(live_patches(self.fake), [])
+
+    def test_missing_candidate_telemetry_restores_incumbent(self):
+        def monitor(*args):
+            if control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE:
+                return iter(())
+            return lb_points(*args[-2:])
+
+        self.monitor_points.side_effect = monitor
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
+        self.assertEqual(receipt["reason"], "PRODUCTION_REQUEST_GUARD_UNPROVEN_REVERSED")
+        self.assertEqual(receipt["serving_image"], BASELINE)
+
+    def test_baseline_comparison_cannot_include_a_previous_deployment(self):
+        self.latest.return_value["artifact_created_at"] = "2099-01-01T00:00:00Z"
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["reason"]), (1, "production_request_guard_incumbent_window_not_ready"))
+        self.assertEqual(live_patches(self.fake), [])
+
+    def test_recent_verified_automatic_window_can_back_the_next_promotion(self):
+        now = 1_800_000_000
+        prior_window_start = now - control.request_guard.SETTLE_SECONDS - control.request_guard.WINDOW_SECONDS
+        self.latest.return_value.update(
+            status="PASS", mode="auto-promote", artifact_created_at="2099-01-01T00:00:00Z",
+            request_guard={"verdict": "PASS", "candidate": {"start": prior_window_start}},
+        )
+        with patch.object(control.time, "time", return_value=now):
+            code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (0, "PASS"))
+        self.assertEqual(receipt["request_guard"]["incumbent"]["start"], prior_window_start)
 
     def test_rollback_refuses_if_latest_promotion_or_live_custody_changed(self):
         forward = self.result("promote")
@@ -1271,7 +1384,7 @@ class ServingReceiptTest(unittest.TestCase):
         self.fail("A valid latest producer must not fall back to older evidence")
 
     def test_discovery_skips_read_only_preview_and_binds_latest_producer(self):
-        self.assertEqual(control.latest_serving_receipt(102), self.receipt | {"artifact_id": 199})
+        self.assertEqual(control.latest_serving_receipt(102), self.receipt | {"artifact_id": 199, "artifact_created_at": "2026-12-10T07:00:49Z"})
         self.approvals.assert_called_once_with(99)
         self.metadata.assert_any_call(10, control.QUALIFICATION_WORKFLOW, expected_sha=SOURCE)
 

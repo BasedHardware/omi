@@ -310,10 +310,39 @@ environment, set `GKE_CLUSTER` and `RUNTIME_GCP_PROJECT_ID` to the production
 targets and provision the Release notifier secrets `TELEGRAM_BOT_TOKEN` and
 `TELEGRAM_CHAT_ID`. Verify the existing production WIF bindings admit
 `BasedHardware/omi` on `main` for this workflow and environment, including the
-Firestore index reader. Set the environment variable
+Firestore index reader. Confirm the deploy identity can read the serving
+Pusher Ingress and list Cloud Monitoring time series in `based-hardware`.
+Set the environment variable
 `PUSHER_AUTO_PROMOTE_ENABLED=true` to enable the workflow. Clear that value to
 pause future automatic runs. GitHub can replace a pending run in a concurrency
 group, so keep both acceptance changes far enough apart for each to serve.
+
+### Production request guard
+
+The automatic job resolves the backend target from the live Pusher Ingress.
+It compares two five-minute windows from the production internal Application Load
+Balancer's `loadbalancing.googleapis.com/https/internal/backend_latencies`
+metric. The incumbent window follows verified serving evidence. The candidate
+window starts on the next minute after the rollout verifies exclusive
+candidate serving. Each window allows two minutes for metric delivery and
+requires traffic in all five minutes, at least 100 backend responses, and at
+least 100 successful or redirect responses for the p95 comparison.
+
+The guard trips on a statistically significant 5xx-rate increase under
+`backend/cloud-run-guard.json`, on more than one 5xx per second averaged over
+five minutes (the Pusher alert limit), or when p95 backend response latency
+increases by both more than 25% and more than 50 ms. These are aggregate backend
+response measurements. Request-level detail and WebSocket close codes remain
+available through existing observability paths.
+
+An unhealthy incumbent or unavailable baseline prevents the image move.
+After a move, a trip or unproven candidate evidence uses the guarded reverse
+path. The receipt includes the verdict, sample windows, counts and p95 values
+when the comparison completed. Once the prior digest's rollout verifies,
+the failed run publishes a `REVERSED` receipt naming that digest as serving.
+A recent successful automatic receipt already proves when its candidate
+began serving. After a manual deployment or rollback, allow seven to eight
+minutes after the receipt upload for a new incumbent window to settle.
 
 ### Incumbent and rollback receipts
 
@@ -333,7 +362,7 @@ evidence closes the gate. An unresolved write requires Release recovery.
 
 The automatic job first runs live admission and capacity gates. After the
 patch it checks inverse admission, rollout completion, ready pod digests,
-configuration custody and the deploy-status report. If a post-write guard
+configuration custody, the deploy-status report and the production request guard. If a post-write guard
 fails, it makes one guarded attempt to restore the exact incumbent when
 the live Deployment still matches the rollback preconditions. A verified
 reverse emits `REVERSED`, the restored serving digest and its Deployment
