@@ -67,7 +67,7 @@ def allowed_callers() -> frozenset[str]:
     return frozenset(email.strip().lower() for email in raw.split(',') if email.strip())
 
 
-def _verify_id_token(token: str, audience: str) -> dict[str, Any]:
+def _verify_id_token(token: str, audience: str) -> Any:
     """Seam: verify signature, expiry and audience against Google's public certificates."""
 
     return id_token.verify_oauth2_token(token, google_auth_requests.Request(), audience=audience)

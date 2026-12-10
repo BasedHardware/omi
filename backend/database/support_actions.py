@@ -108,7 +108,7 @@ def record_action(
 
     action_id = f"{now().strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:12]}"
     document = _collection(firestore_client).document(action_id)
-    started = {
+    started: dict[str, Any] = {
         "schema_version": SUPPORT_ACTION_SCHEMA_VERSION,
         "ticket": ctx.ticket,
         "actor": ctx.actor,
