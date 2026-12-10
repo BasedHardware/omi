@@ -90,8 +90,8 @@ class _Recording:
     def first_pending(self, owner_key: str) -> dict | None:
         return self._tx.first_pending(owner_key)
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return self._tx.pending_page(owner_key, limit)
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return self._tx.pending_page(owner_key, limit, after=after)
 
     def fresh_first_pending(self, owner_key: str) -> dict | None:
         return self._tx.fresh_first_pending(owner_key)
@@ -159,8 +159,8 @@ class PgSimStore(SimStore):
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return self.pg.oldest_admissible_ready(priority, now)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
-        return self.pg.aged_ready(now, limit)
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
+        return self.pg.aged_ready(now, limit, after=after)
 
     def oldest_retry(self, priority: int) -> float | None:
         return self.pg.oldest_retry(priority)

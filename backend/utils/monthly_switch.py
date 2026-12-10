@@ -29,6 +29,8 @@ from typing import Any, Mapping, Optional
 
 import stripe
 
+from utils.billing_reads import stripe_read
+
 from models.users import PaymentIssueMonthlySwitch
 from utils.billing_flags import payment_issue_monthly_switch_enabled
 from utils.observability.fallback import record_fallback
@@ -184,7 +186,7 @@ def offer(sub: Any, invoice: Any, now: Optional[int] = None) -> Optional[Payment
         target = target_for(_price_id(sub))
         if target is None:
             return None
-        amount = monthly_amount(stripe.Price.retrieve(target.price_id), target)
+        amount = monthly_amount(stripe_read(stripe.Price.retrieve, 'prices', 'retrieve', target.price_id), target)
         if amount is None:
             return None
         return PaymentIssueMonthlySwitch(
@@ -326,7 +328,9 @@ def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, 
     if not invoice_id:
         raise Refused('no_open_invoice')
     invoice = stripe.Invoice.retrieve(invoice_id).to_dict()
-    if payment_issue_from_stripe(uid, sub, invoice) is None:
+    issue = payment_issue_from_stripe(uid, sub, invoice)
+    # A declined first charge after a trial is fixed by updating the card, never by a switch.
+    if issue is None or issue.kind != 'renewal_declined':
         raise Refused('no_payment_issue')
     reason = refusal(sub, invoice)
     if reason:

@@ -64,10 +64,13 @@ on:
       - 'scripts/pre-push'
       - 'scripts/pre-push-singleflight'
       - 'scripts/voice-provider-probe.sh'
-  # Every pull request starts this workflow, so `Backend unit suite` always reports and can be a required
-  # check. The ci-tier job decides from the push paths above whether the suite applies; when it does not, the
-  # shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
+  # Draft pull requests defer the heavy jobs until `ready_for_review`; non-draft pull requests publish this
+  # check and can require it. The ci-tier job decides from the push paths above whether the suite applies; when
+  # it does not, the shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -83,10 +86,11 @@ concurrency:
   # group with cancel-in-progress false: the running suite finishes and only
   # the newest pending main SHA runs next, so a burst of merges no longer
   # queues a full superseded suite for every intermediate SHA. Manual
-  # dispatches keep per-run groups and an independent result: sharing the
-  # push group would let a dispatch evict the newest pending push run, and a
-  # cancelled push check fails scripts/pre_push_ci_verified.py for that SHA.
-  group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # dispatches and merge groups keep independent groups: a group is keyed by
+  # its exact head SHA and can neither cancel another group nor a main push.
+  # Sharing the push group would let a dispatch evict the newest pending push
+  # run, and a cancelled push check fails scripts/pre_push_ci_verified.py.
+  group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -97,13 +101,16 @@ env:
 
 jobs:
   ci-tier:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Resolve CI Tier
     runs-on: ubuntu-latest
     outputs:
-      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.resolve.outputs.full_ci) }}
+      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || steps.resolve.outputs.full_ci }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
       unit_mode: ${{ steps.unit-shards.outputs.mode }}
       unit_main_base: ${{ steps.unit-plan.outputs.main_base }}
+      unit_group_base: ${{ steps.unit-plan.outputs.group_base }}
       unit_rotation: ${{ steps.unit-plan.outputs.rotation }}
       unit_shards: ${{ steps.unit-shards.outputs.shards }}
       unit_shard_count: ${{ steps.unit-shards.outputs.shard_count }}
@@ -122,6 +129,37 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
+      # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
+      # stops here, before any shard or guardrail runner starts. The Backend
+      # unit suite gate fails closed on a failed tier job. Hygiene still runs
+      # every check. Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "origin/$BASE_REF" --head "$GITHUB_SHA"
+      - id: merge-group-diff
+        if: github.event_name == 'merge_group'
+        name: Read merge-group changed paths
+        timeout-minutes: 3
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::merge-group base/head must be full commit SHAs"
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
+            echo "::error::checkout does not match the merge-group head SHA"
+            exit 1
+          fi
+          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          changed_files="$RUNNER_TEMP/backend-unit-merge-group-files.nul"
+          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
+          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
       - id: resolve
         uses: ./.github/actions/ci-tier
       # Missing or failed scope output means the suite applies (see the job output above).
@@ -131,13 +169,16 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/actions/ci-tier/backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml
       # One plan per run so every shard consumes the same changed-path list.
       # Main pushes select from the diff since the last green main run plus
-      # a rotating 1/8 slice of the suite instead of --all every push; the
-      # nightly (workflow_call) and the ci:full label still run everything.
+      # a rotating 1/8 slice of the suite instead of --all every push. Backend
+      # merge groups run all shards. The queue lookup resolves guardrails,
+      # including ci:full on any PR in the exact group.
       - id: unit-plan
+        if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Plan backend unit selection
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -145,21 +186,34 @@ jobs:
           NIGHTLY_MAIN_SHA: ${{ inputs.nightly_main_sha }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MAIN_SELECTION: ${{ vars.BACKEND_UNIT_MAIN_SELECTION }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/actions/ci-tier/plan_backend_unit_selection.sh
       - id: unit-shards
+        if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Resolve changed files and backend unit shard count
         env:
           APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
-          FULL_CI: ${{ steps.resolve.outputs.full_ci }}
+          # The group planner selects all tests independently of the
+          # full_ci tier that controls guardrails.
+          FULL_CI: ${{ github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci }}
           BASE_REF: ${{ github.base_ref }}
           UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
           UNIT_MAIN_BASE: ${{ steps.unit-plan.outputs.main_base }}
+          UNIT_GROUP_BASE: ${{ steps.unit-plan.outputs.group_base }}
+          UNIT_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
-          BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"
-          BACKEND_UNIT_SHARD_TARGET_FRACTION: "0.8"
+          # The shard count is chosen against budget x fraction, so these move
+          # together: 1200 x 0.6 keeps the 720s planning wall the current
+          # counts were sized for (900 x 0.8). Only the gate above that wall
+          # widened, so PR shard counts and latency are unchanged. See the
+          # budget comment in the shard job for the measurement.
+          BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
+          BACKEND_UNIT_SHARD_TARGET_FRACTION: "0.6"
         run: bash backend/scripts/prepare_backend_unit_shards.sh
       - name: Upload backend unit changed-file list
         if: steps.unit-shards.outputs.has_changed_files == 'true'
@@ -177,19 +231,23 @@ jobs:
   # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
   # shard uses weighted LPT dealing and per-file isolation; the union remains
   # exactly the selection. Unlabeled fork PRs use the smallest 1..8 count
-  # whose estimated shard load is at most 80% of the 900s wall gate. Main,
-  # nightly, ci:full, and full-CI tiers keep eight shards.
+  # whose estimated shard load is at most 60% of the 1200s wall gate (the
+  # same 720s planning wall the 0.8 x 900 pairing encoded). Main, nightly,
+  # ci:full, and full-CI tiers keep eight shards.
   # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the
   # measured 740s six-shard upper wall, leaving ~165s of headroom without
-  # changing the gate or the 25-minute job hang bound. Standard runners on
+  # changing the gate or the 35-minute job hang bound. Standard runners on
   # this public repository are free; selection-sized PR matrices avoid paying
   # setup for empty shards while full-CI tiers retain all eight.
   backend-unit-shard:
     name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
     needs: ci-tier
-    if: needs.ci-tier.outputs.applies == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.ci-tier.outputs.applies == 'true')
+      }}
     runs-on: ubuntu-latest
     # This ceiling covers runner SETUP plus the step regression budget, unlike
     # the step budget it must leave room for: setup measured 73-92s typical but
@@ -198,14 +256,14 @@ jobs:
     # cancelled shards mid-run while their test step was still inside budget
     # (conclusion 'cancelled' → gate "backend unit shards result was
     # 'cancelled'"; four such 917-920s walls in the week to 2026-10-22:
-    # 39741901310, 39739120103, 39676205452, 39668020536). 30m holds the
-    # 900s step budget (2026-10-26 recalibration, see the env comment) plus
-    # worst-plausible setup with the apt step capped at 10m (72s worst
-    # checkout + ~90s toolchain + ~570s apt cold allowance) and teardown —
-    # 72+90+570+900 = 1632s, leaving 168s inside the line; slow TEST steps
-    # still fail loudly through the step's own budget check, so this ceiling
-    # stays a hang bound, not the gate.
-    timeout-minutes: 30
+    # 39741901310, 39739120103, 39676205452, 39668020536). 35m holds the
+    # 1200s step budget (2026-12-08 recalibration, see the env comment) plus
+    # worst-plausible setup with the apt step capped at 7m (72s worst checkout
+    # + ~90s toolchain + 420s apt) and teardown — 72+90+420+1200 = 1782s,
+    # leaving the same 318s reserve inside the line that 30m held for the 900s
+    # budget; slow TEST steps still fail loudly through the step's own budget
+    # check, so this ceiling stays a hang bound, not the gate.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       # The planner emits at most eight indexes; this bound also keeps the
@@ -234,7 +292,13 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 1
-          filter: blob:none
+          # Unit contracts read across the repo. Keep their source tree and omit firmware and UI evidence.
+          sparse-checkout: |
+            /*
+            !/.agent-artifacts/
+            !/omi/
+            !/omiGlass/
+          sparse-checkout-cone-mode: false
 
       - name: Download backend unit changed-file list
         if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
@@ -289,8 +353,8 @@ jobs:
         # azure.archive.ubuntu.com. Cold downloads use Ubuntu's official
         # HTTPS archives via step-local sources, never the runner mirrorlist.
         # Slice downloads only: killing an install can interrupt dpkg.
-        # 7m + 72s checkout + 90s toolchain + 900s test budget leaves 318s
-        # inside the 30m job for cache save and post-job cleanup.
+        # 7m + 72s checkout + 90s toolchain + 1200s test budget leaves 318s
+        # inside the 35m job for cache save and post-job cleanup.
         timeout-minutes: 7
         run: |
           COLD_BUDGET=300
@@ -380,20 +444,40 @@ jobs:
           # without assuming which files grew. No single file regressed —
           # the per-file session cost is unchanged and the drift tracks
           # selection growth. Raise only again with measured evidence.
-          BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"
+          #
+          # 2026-12-08 recalibration, 900 -> 1200, because that evidence
+          # arrived: the gate sat inside the wall distribution, not above it,
+          # and the spread came from worker speed rather than selection. Run
+          # 48172584347 (full tier, the full 3254-file selection, eight
+          # shards) started all eight shards in the same minute and measured
+          # walls of 505/541/645/722/728/779/788/909s over an LPT-balanced
+          # deal — a 1.8x spread no shard deal controls. Shard 4 broke the
+          # 900s line at 909s, and its re-run of the identical commit and
+          # identical 409-file selection passed at 623s (per-file walls summed
+          # 3488s there against 2368s here, so every file was ~1.47x slower,
+          # not one file). Main agrees: full-selection shards in
+          # 48155151509/48162645496/48165732754/48173284891 reached 873s
+          # against this same 900s line. 1200s clears 1.3x of both the breach
+          # and the worst measured fleet wall, and the 720s
+          # planning target is unchanged (see the ci-tier budget x fraction),
+          # so the regression signal this gate carries is still selection
+          # growth, not runner luck. Per-file walls remain in the log as
+          # BACKEND-UNIT-FILE-WALL for the diagnosis a breach needs.
+          BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
           # Kill switch for import-graph selection (on unless set to 0/false/off).
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}
           UNIT_MAIN_BASE: ${{ needs.ci-tier.outputs.unit_main_base }}
+          UNIT_GROUP_BASE: ${{ needs.ci-tier.outputs.unit_group_base }}
           UNIT_ROTATION: ${{ needs.ci-tier.outputs.unit_rotation }}
           UNIT_CHANGED_FILES: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
           UNIT_SHARD_COUNT: ${{ needs.ci-tier.outputs.unit_shard_count }}
           UNIT_SHARD: ${{ matrix.shard }}
         run: |
           step_started=$SECONDS
-          if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]] || [[ "$UNIT_MODE" == "merge_group" && "${{ github.event_name }}" == "merge_group" ]]; then
             bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
-          elif [[ "$UNIT_MODE" == "main" ]]; then
+          elif [[ "$UNIT_MODE" == "main" ]] && git merge-base --is-ancestor "$UNIT_MAIN_BASE" HEAD; then
             # Everything merged since the last green main run, so a replaced
             # pending run or a red run cannot drop a commit from main coverage.
             echo "main selection since $UNIT_MAIN_BASE ($(wc -l < "$UNIT_CHANGED_FILES") changed paths), rotation $UNIT_ROTATION"
@@ -418,7 +502,10 @@ jobs:
     name: Backend unit guardrails
     needs: ci-tier
     runs-on: ubuntu-latest
-    if: needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true')
+      }}
     # #21780: all 2040 assertions passed in 535s; setup exhausted the old 10m job ceiling.
     timeout-minutes: 15
     steps:
@@ -460,10 +547,30 @@ jobs:
   backend-unit-suite:
     name: Backend unit suite
     needs: [ci-tier, backend-unit-shard, backend-unit-guardrails]
-    if: ${{ always() && !cancelled() }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (always() && !cancelled())
+      }}
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout required-check trigger inputs
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            .github/scripts/check_required_check_triggers.py
+          sparse-checkout-cone-mode: false
+      - name: Verify required checks are not path-filtered
+        timeout-minutes: 2
+        run: |
+          trigger_guard_env="$RUNNER_TEMP/required-check-triggers"
+          python3 -m venv "$trigger_guard_env"
+          "$trigger_guard_env/bin/python" -m pip install --disable-pip-version-check --timeout 15 --retries 2 PyYAML==6.0.3
+          "$trigger_guard_env/bin/python" .github/scripts/check_required_check_triggers.py
       - name: Require every shard and the guardrails to pass
+        if: ${{ !cancelled() }}
         env:
           # A matrix job's aggregate result is 'success' only when every
           # shard instance succeeded, which is exactly the fail-closed
@@ -473,6 +580,7 @@ jobs:
           TIER_RESULT: ${{ needs.ci-tier.result }}
           FULL_CI: ${{ needs.ci-tier.outputs.full_ci }}
           APPLIES: ${{ needs.ci-tier.outputs.applies }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           failed=0
           # Out of scope is decided only by the ci-tier job, and only as the literal 'false'. Then nothing may
@@ -482,8 +590,10 @@ jobs:
               echo "FAIL: suite marked out of scope but shards were '$SHARD_RESULT' and guardrails '$GUARDRAILS_RESULT'" >&2
               exit 1
             fi
-            echo "Backend unit suite does not apply to this pull request: no changed path is covered." >> "$GITHUB_STEP_SUMMARY"
-            echo "Backend unit suite does not apply to this pull request; reporting success."
+            subject='pull request'
+            if [ "$EVENT_NAME" = "merge_group" ]; then subject='merge group'; fi
+            echo "Backend unit suite does not apply to this $subject: no changed path is covered." >> "$GITHUB_STEP_SUMMARY"
+            echo "Backend unit suite does not apply to this $subject; reporting success."
             exit 0
           fi
           if [ "$TIER_RESULT" != "success" ]; then
@@ -497,7 +607,8 @@ jobs:
           guardrails_required=success
           if [ "$FULL_CI" != true ]; then
             guardrails_required=skipped
-            notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'
+            notice='guardrails run for internal PRs and ci:full queue entries'
+            if [ "$EVENT_NAME" = "pull_request" ]; then notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'; fi
             echo "::notice title=Heavy CI deferred::$notice"
             echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -1,46 +1,114 @@
-"""Opt-in, per-app authenticated transport for independently deployed plugins.
-
-Legacy apps are unchanged. Configuration is server-only, never marketplace data.
-See backend/docs/plugin-transport.md for the wire contract and rollout checklist.
-"""
+"""Server-side routing and signing for Plugin Transport v2."""
 
 import hashlib
-import json
 import os
 import secrets
 import time
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from functools import lru_cache
+from urllib.parse import unquote, unquote_plus, urlencode, urlsplit, urlunsplit
 
+import httpx
 import jwt
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-ISSUER = 'omi-plugin-transport/v1'
+from .plugin_transport_wire import (
+    DELIVERY_HEADER,
+    ISSUER,
+    LAUNCH_PARAMS,
+    MAX_TTL,
+    b64encode,
+    canonical_payload,
+    checked_query,
+    decode_key,
+    decode_token,
+    launch_digest,
+    query_digest,
+    query_pairs,
+    unique_json,
+    valid_kid,
+    verify_keyring,
+)
+
+BACKUP_AUDIO = 'backup_audio'
+ZAPIER_CONNECTION = 'zapier_connection'
+CAPABILITIES = frozenset((BACKUP_AUDIO, ZAPIER_CONNECTION))
+
+
+@lru_cache(maxsize=2)
+def _load_signer(raw: str, raw_keyring: str) -> tuple[str, Ed25519PrivateKey]:
+    config = unique_json(raw)
+    if not isinstance(config, dict) or set(config) != {'kid', 'seed'} or not valid_kid(config['kid']):
+        raise ValueError('Invalid plugin signer configuration')
+    kid = config['kid']
+    key = Ed25519PrivateKey.from_private_bytes(decode_key(config['seed']))
+    public = verify_keyring(raw_keyring).get(kid)
+    if public is None or public.public_bytes_raw() != key.public_key().public_bytes_raw():
+        raise ValueError('The plugin signer does not match its public keyring')
+    return kid, key
+
+
+def _signer() -> tuple[str, Ed25519PrivateKey]:
+    return _load_signer(os.getenv('OMI_PLUGIN_SIGNER_JSON', ''), os.getenv('OMI_PLUGIN_VERIFY_KEYS', ''))
+
+
+def _request_parts(url: str) -> tuple[str, str]:
+    try:
+        path, _, query = httpx.URL(url).raw_path.decode('ascii').partition('?')
+        return path, query
+    except httpx.InvalidURL as exc:
+        raise ValueError('Invalid plugin request URL') from exc
+
+
+def replace_query_params(url: str, **values: str) -> str:
+    """Replace backend-owned query fields, keeping other pairs in their original order."""
+    parts = urlsplit(url)
+    fields = [
+        field for field in parts.query.split('&') if field and unquote_plus(field.partition('=')[0]) not in values
+    ]
+    return urlunsplit(parts._replace(query='&'.join([*fields, urlencode(values)])))
+
+
+def merge_tool_query(url: str, payload: dict) -> str:
+    """Form the complete GET target once, retaining existing query pairs."""
+    parts = urlsplit(url)
+    pairs = query_pairs(parts.query) + list(httpx.QueryParams(payload).multi_items())
+    result = urlunsplit(parts._replace(query=urlencode(pairs)))
+    checked_query(urlsplit(result).query)
+    return result
 
 
 @dataclass(frozen=True)
 class PluginTransport:
     app_id: str
     base_url: str
-    key: str
+    health_path: str = '/health'
+    capabilities: frozenset[str] = frozenset()
 
     def validate_url(self, url: str) -> None:
         expected, actual = urlsplit(self.base_url), urlsplit(url)
+        expected_path, _ = _request_parts(self.base_url)
+        actual_path, _ = _request_parts(url)
         if (
             actual.scheme != 'https'
             or actual.netloc != expected.netloc
-            or actual.username
-            or actual.password
-            or actual.fragment
-            or not actual.path.startswith(expected.path.rstrip('/') + '/')
+            or actual.username is not None
+            or actual.password is not None
+            or '#' in url
+            or not actual_path.startswith(expected_path.rstrip('/') + '/')
+            or not _safe_path(actual_path)
         ):
             raise ValueError('Configured plugin endpoint does not match its trusted transport origin')
 
     def health_url(self) -> str:
-        """A non-mutating readiness probe on the trusted origin; deliveries stay signed."""
-        return self.base_url.rstrip('/') + '/health'
+        return self.base_url + self.health_path
 
-    def token(self, uid: str, scope: str, *, ttl: int = 600, **claims) -> str:
+    def token(self, uid: str, scope: str, *, ttl: int | None = None, **claims) -> str:
+        lifetime = MAX_TTL[scope] if ttl is None else ttl
+        if not uid or type(lifetime) is not int or not 0 < lifetime <= MAX_TTL[scope]:
+            raise ValueError('Invalid plugin token subject or lifetime')
         now = int(time.time())
+        kid, key = _signer()
         return jwt.encode(
             {
                 **claims,
@@ -49,74 +117,110 @@ class PluginTransport:
                 'sub': uid,
                 'scope': scope,
                 'iat': now,
-                'exp': now + ttl,
+                'exp': now + lifetime,
                 'jti': secrets.token_urlsafe(24),
             },
-            self.key,
-            algorithm='HS256',
+            key,
+            algorithm='EdDSA',
+            headers={'kid': kid, 'typ': 'JWT'},
         )
 
     def decode(self, token: str, scope: str) -> dict:
-        claims = jwt.decode(
-            token,
-            self.key,
-            algorithms=['HS256'],
-            audience=self.app_id,
-            issuer=ISSUER,
-            options={'require': ['exp', 'iat', 'sub', 'jti', 'scope']},
-        )
-        if claims['scope'] != scope or not isinstance(claims['sub'], str) or not claims['sub']:
-            raise ValueError('Invalid plugin token scope or subject')
-        return claims
+        return decode_token(token, self.app_id, scope, verify_keyring(os.getenv('OMI_PLUGIN_VERIFY_KEYS', '')))
+
+    def launch_binding(self, url: str) -> dict:
+        self.validate_url(url)
+        path, query = _request_parts(url)
+        return {'path': path, 'query_sha256': launch_digest(query_pairs(query))}
 
     def setup_url(self, url: str, uid: str, scope: str = 'setup') -> str:
-        self.validate_url(url)
-        parts = urlsplit(url)
-        query = [(k, v) for k, v in parse_qsl(parts.query) if k not in ('uid', 'omi_token')]
-        query.extend([('uid', uid), ('omi_token', self.token(uid, scope))])
-        return urlunsplit(parts._replace(query=urlencode(query)))
+        token = self.token(uid, scope, **self.launch_binding(url))
+        result = replace_query_params(url, uid=uid, omi_token=token)
+        checked_query(urlsplit(result).query)
+        return result
 
-    def delivery_headers(self, uid: str, url: str, payload: dict) -> dict[str, str]:
+    def delivery_headers(
+        self, uid: str, url: str, payload, method: str = 'POST', *, idempotency_key: str | None = None
+    ) -> dict[str, str]:
+        body = b'' if method.upper() == 'GET' else canonical_payload(payload)
+        return self.raw_delivery_headers(uid, url, body, method, idempotency_key=idempotency_key)
+
+    def raw_delivery_headers(
+        self, uid: str, url: str, body: bytes, method: str = 'POST', *, idempotency_key: str | None = None
+    ) -> dict[str, str]:
         self.validate_url(url)
-        digest = hashlib.sha256(canonical_payload(payload)).hexdigest()
+        path, query = _request_parts(url)
         return {
-            'X-Omi-Plugin-Authorization': self.token(
-                uid, 'delivery', path=urlsplit(url).path, sha256=digest, method='POST'
+            DELIVERY_HEADER: self.token(
+                uid,
+                'delivery',
+                path=path,
+                query_sha256=query_digest(checked_query(query)),
+                sha256=hashlib.sha256(body).hexdigest(),
+                method=method.upper(),
+                idempotency_key=idempotency_key,
             )
         }
 
 
-def canonical_payload(payload: dict) -> bytes:
-    return json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode()
+def _safe_path(path: str) -> bool:
+    decoded = unquote(path)
+    return '\\' not in decoded and not any(part in ('.', '..') for part in decoded.split('/'))
 
 
 def plugin_transport(app_id: str) -> PluginTransport | None:
-    """An absent registration retains legacy behavior; a malformed one fails closed."""
+    """An absent registration retains legacy behavior. Registered apps fail closed."""
     raw = os.getenv('OMI_PLUGIN_TRANSPORT_JSON', '').strip()
     if not raw:
         return None
-    config = json.loads(raw)
+    config = unique_json(raw)
     if not isinstance(config, dict):
         raise ValueError('OMI_PLUGIN_TRANSPORT_JSON must be an object')
     if app_id not in config:
         return None
     entry = config[app_id]
-    if not isinstance(entry, dict):
+    if not app_id.strip() or not isinstance(entry, dict) or set(entry) - {'base_url', 'health_path', 'capabilities'}:
         raise ValueError('Invalid plugin transport registration')
-    base_url, key = entry.get('base_url'), entry.get('key')
-    if not isinstance(base_url, str) or not isinstance(key, str) or len(key.encode()) < 32:
-        raise ValueError('Plugin transport needs an HTTPS origin and at least a 32-byte key')
+    base_url = entry.get('base_url')
+    if not isinstance(base_url, str) or any(c.isspace() or ord(c) < 32 for c in base_url):
+        raise ValueError('Plugin transport needs an HTTPS origin')
     parts = urlsplit(base_url)
     if (
         parts.scheme != 'https'
         or not parts.hostname
-        or parts.username
-        or parts.password
-        or parts.query
-        or parts.fragment
+        or parts.username is not None
+        or parts.password is not None
+        or '?' in base_url
+        or '#' in base_url
+        or not _safe_path(parts.path)
+        or (parts.port is not None and not 1 <= parts.port <= 65535)
     ):
         raise ValueError('Invalid plugin transport origin')
-    return PluginTransport(app_id, base_url.rstrip('/'), key)
+    health_path = entry.get('health_path', '/health')
+    if (
+        not isinstance(health_path, str)
+        or not health_path.startswith('/')
+        or health_path.startswith('//')
+        or '?' in health_path
+        or '#' in health_path
+        or not _safe_path(health_path)
+        or unquote(health_path).startswith('//')
+        or any(c.isspace() or ord(c) < 32 for c in health_path)
+    ):
+        raise ValueError('Invalid plugin transport health path')
+    caps = entry.get('capabilities', [])
+    if (
+        not isinstance(caps, list)
+        or any(not isinstance(cap, str) or cap not in CAPABILITIES for cap in caps)
+        or len(set(caps)) != len(caps)
+    ):
+        raise ValueError('Invalid plugin transport capabilities')
+    _signer()
+    return PluginTransport(app_id, base_url.rstrip('/'), health_path, frozenset(caps))
+
+
+def opaque_connection_token(uid: str) -> str:
+    return f'oz2.{b64encode(uid.encode())}.{secrets.token_urlsafe(32)}'
 
 
 def authorize_app_setup(app, uid: str):
@@ -145,5 +249,5 @@ def strip_launch_credentials(app_id: str, integration: dict) -> None:
         url = container.get(field)
         if isinstance(url, str):
             parts = urlsplit(url)
-            query = [(key, value) for key, value in parse_qsl(parts.query) if key not in ('uid', 'omi_token')]
+            query = [(key, value) for key, value in query_pairs(parts.query) if key not in LAUNCH_PARAMS]
             container[field] = urlunsplit(parts._replace(query=urlencode(query)))

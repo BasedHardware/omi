@@ -2577,6 +2577,7 @@ async def create_conversation_from_segments_user(
         and client_kind in {'desktop_macos', 'mobile_ios'}
         and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
     )
+    timing.continued = async_notes
     try:
         prepared = await await_within_request_deadline(
             lambda: run_blocking(
@@ -2962,7 +2963,7 @@ def create_goal(
     goal_data = {
         'id': f"goal_{uuid.uuid4().hex[:12]}",
         'title': request.title.strip(),
-        'desired_outcome': request.desired_outcome or request.title.strip(),
+        'desired_outcome': (request.desired_outcome or '').strip() or request.title.strip(),
         'why_it_matters': request.why_it_matters,
         'success_criteria': request.success_criteria,
         'horizon_at': request.horizon_at,

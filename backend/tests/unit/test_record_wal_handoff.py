@@ -93,8 +93,11 @@ class Bucket:
         self.fail_at, self.after_upload = None, None
         self.size_delta, self.bad_checksum = 0, False
 
-    def blob(self, name):
-        return Blob(self, name)
+    def blob(self, name, generation=None):
+        blob = Blob(self, name)
+        if generation is not None:
+            blob.generation = generation
+        return blob
 
 
 def make_wal(tmp_path, ordinal, codec='pcm16', payload=None):
@@ -109,6 +112,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-wal-handoff-test-secret')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     client = StrictFirestore({('users', UID): {'private_cloud_sync_enabled': True}, ROW_PATH: ROW})
     store = FirestoreStore(NS, firestore_client=client)
@@ -528,6 +532,14 @@ def test_opus_frame_header_must_match_declared_frame_geometry(tmp_path):
         handoff.inspect_files([path])
 
 
+def test_unstructured_sibling_does_not_hide_invalid_structured_frames(tmp_path):
+    alternate = tmp_path / 'audio_omi_pcm16_16000_1_fs160_clkerun1_1700000000.bin'
+    alternate.write_bytes(make_wal(tmp_path, 0).read_bytes())
+    invalid = make_wal(tmp_path, 1, payload=b'\x00')
+    with pytest.raises(ValueError, match='invalid PCM frame'):
+        handoff.inspect_files([alternate, invalid])
+
+
 def test_filename_binding_changes_identity_even_with_identical_bytes(tmp_path):
     first, second = make_wal(tmp_path, 0), make_wal(tmp_path, 1)
     second.write_bytes(first.read_bytes())
@@ -832,3 +844,33 @@ async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(worl
     assert paths[0].exists()
     assert len(world.bucket.rows) == len(world.rows('wal_obligations')) == len(world.rows('wal_outbox')) == 1
     assert sum(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values()) == 1
+
+
+async def test_regional_wal_route_survives_failure_and_percent_rollback(world, monkeypatch):
+    regional = Bucket()
+    regional.name = 'synthetic-wal-regional'
+    buckets = {world.bucket.name: world.bucket, regional.name: regional}
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=buckets.__getitem__))
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional.name)
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '100')
+    regional.fail_at = 2
+
+    with pytest.raises(OSError, match='synthetic write failure'):
+        await handoff.handoff(
+            store=world.store, uid=UID, cid=CID, paths=world.paths, source='omi', device='synthetic-device'
+        )
+
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_WAL_PERCENT', '0')
+    result = await handoff.handoff(
+        store=world.store, uid=UID, cid=CID, paths=world.paths, source='omi', device='synthetic-device'
+    )
+    assert result is not None
+    assert len(regional.rows) == 2
+    assert not world.bucket.rows
+    files = world.rows('wal_files')
+    assert len(files) == 2
+    assert all(row['archive_bucket'] == regional.name for row in files.values())
+    assert all(row['uri'].startswith(f'gs://{regional.name}/record-wal/') for row in files.values())
+    for row in files.values():
+        storage.delete_record_wal_original(UID, row['receipt'])
+    assert not regional.rows

@@ -181,6 +181,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   String get currentFirmwareVersion => 'Unknown';
   @override
   Future<void> refreshRingStorageStatus() async {}

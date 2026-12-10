@@ -26,6 +26,59 @@ When ready recordings coexist with expired uploads, both Offline Sync banners
 keep the ready amount and Sync action; the expired recording retains its
 unavailable row and details route.
 
+A server-held upload is not waiting. When the job status answer is `processing`
+with `reason_code: batch_unit_held`, every unit the server has not finished is
+held there for good (it heard audio and no recognizer produced words), and the
+answer never changes by itself. Reconciliation sets `Wal.serverHeld` (persisted
+as `server_held`) and any other pending answer clears it; a terminal answer still
+settles the recording through the normal paths. A held recording stays `uploaded`
+with its job handle and its file, and it is asked about again no sooner than the
+server's hint and `SyncJobPoller.heldPollInterval` (six hours). It leaves the
+pending inventory above, the stalled-upload list and the sheet's "Uploaded files
+awaiting results" count; "Audio files" still counts it. Its display state
+(`Wal.syncDisplayState`) is `synced`, so Offline Sync lists it on the Synced tab
+and not on the Pending tab. It is never called processed, because the server
+made no conversation from it: its row, its files sheet and Recording Info read
+"Transcription unavailable" (`transcriptionUnavailable`), and a recording block
+shows that label when any of its files is held (`RecordingBlock.representative`).
+While a held upload is kept and nothing is pending or stalled, the Offline Sync
+card reads "No new recordings to sync" instead of "All recordings synced".
+Deleting a synced recording that includes a held file names the server copy as
+well as the kept conversations. The receipt long-poll (`ReceiptWaiter`) leaves
+held jobs out, since the server never writes a receipt note for them; they stay
+on the six-hour status poll.
+The mark is display only: custody, deletion, retries and the backlog telemetry
+never read it, and deleting the recording is still confirmed as deleting an
+upload, because its server job goes too.
+
+A phone recording the server last answered with the record wait
+(`record_capture_pending`, `Wal.recordWaitCopy`) is a backup copy
+of a conversation the server's own record holds. It is counted with the other
+copies under "Backup copies of saved conversations", leaves "Waiting on this
+phone", the Offline Sync headline, the device tile and On the Way, and is never
+labelled Next or Queued. It is not called saved: the server has not proven the
+copy adds nothing. Any other answer puts it back under waiting.
+
+A phone recording is not waiting to sync while automatic upload is off.
+`autoUploadOff()` (`utils/sync/auto_upload_gate.dart`) is the one answer the
+upload coordinator and the pages both read: a custom transcription provider
+first, then the Auto-Sync switch. While it names a reason, a phone-held
+recording that was never attempted, or that a Sync tried and that is short of
+the retry limit (its retry is an automatic upload, and the coordinator starts
+none), reads "Automatic upload off" on Offline
+Sync, the single-file page, On the Way and the device tile
+(`AudioPipelineState.autoUploadOff`, ahead of "Waiting for internet"). The two
+Offline Sync pages add one line naming the reason and the Sync action; On the
+Way has no Sync action, so it drops its "Uploads by itself" line and shows only
+the status; its footnote about failed recordings retrying in the background is
+hidden whenever the gate names a reason. While a Sync runs (`autoUploadOffShown`), every surface goes back
+to "Waiting to sync" and "Uploading": the recordings behind the current batch
+are on their way. Audio still on the device reads "On your device" on both
+Offline Sync pages while the gate is off; backup copies, on-device-only and
+held recordings keep their own status. The Sync action and its confirmation are
+unchanged. Diagnostics export carries the same answer as `transcription_mode`
+and `automatic_upload`, never the provider name or a key.
+
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects
 contribute reconnect latency. Audio-recovery stamps and failed connect attempts

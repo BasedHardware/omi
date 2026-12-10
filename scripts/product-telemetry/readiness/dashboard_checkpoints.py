@@ -66,16 +66,19 @@ if __name__ == "__main__":
     connection_args(parser)
     args = parser.parse_args()
     reference = json.loads(args.reference.read_text())
+    if reference.get("merged"):
+        parser.error("the reference must be the series.json this run wrote, not the stored history")
     periods = {"last3h", "today", "last7d"}
     expected = {
         r["period"]: r for r in reference["rows"] if r["period"] in periods and r["group"] == r["audio"] == "all"
     }
     starts = {k: r["start"] for k, r in expected.items()}
     cutoff, read_at = reference["cutoff"], reference["snapshot"]
+    scan_end = reference.get("scan_end", read_at)
     start = min(starts.values())
-    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
+    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration, database=args.database)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
-    bounds = [(t, min(t + 600, read_at)) for t in range(first, read_at, 600)]
+    bounds = [(t, min(t + 600, scan_end)) for t in range(first, scan_end, 600)]
     accounts = defaultdict(list)
     with ThreadPoolExecutor(16) as pool:
         for i, (_, records) in enumerate(pool.map(partial(store.scan_slice, buckets=lambda _: ()), bounds)):

@@ -33,7 +33,7 @@ never stamp a window; the read is the commercial subscription.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | on | Kill switch for the deadline, lane and counter; production manifests explicitly keep it off until activation |
+| `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | on | Kill switch for the deadline, lane and counter; production serves it on `backend-integration` and `backend-sync` (SCA-4790 PR1) and keeps it off everywhere else until activation |
 | `FIRST_WEEK_SUMMARY_DEADLINE_HOURS` | `168` | Stored window length; `0` disables stamping |
 | `ENRICHMENT_FIRST_WEEK_TASKS_QUEUE` | `enrichment-first-week` | Reserved lane; empty falls back to `enrichment-fresh` |
 | `FIRST_WEEK_FORCED_CLOSE_ENABLED` | **off** | Forced attempt for a capacity-refused row before its window closes (SCA-4806) |
@@ -148,9 +148,10 @@ activation-bounded cohort.
 
 ## Read and generation budget before activation
 
-The code default is on. Production overlays and the `batch-pipeline-worker`
-chart explicitly keep `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false` until the
-approved read-only census and activation gates are complete. The chart binds the
+The code default is on. SCA-4790 PR1 turned it on for `backend-integration`
+and `backend-sync` (2026-12-04). Every other production service and job, and the
+`batch-pipeline-worker` chart, explicitly keep `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false`
+until the approved read-only census and activation gates are complete. The chart binds the
 flag off on the GPU deployment and its record-seal worker, sweeper, and repair
 jobs. While disabled, the added production reads and summary attempts are zero.
 Before enabling, record the

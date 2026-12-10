@@ -23,7 +23,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | --- | --- | --- |
 | `DATABASE_URL` | required | PostgreSQL URL with explicit host, user and database; TLS required except for loopback hosts |
 | `FIRESTORE_PROJECT` | required | Google Cloud project ID |
-| `FIRESTORE_DATABASE_ID` | `(default)` | Finalization docstore database. Only `omi-uc1`, and only with `FIRESTORE_PROJECT=based-hardware`; the chart value `firestoreDatabaseId` sets it in prod (SCA-6184) |
+| `FIRESTORE_DATABASE_ID` | `(default)` outside real production Firestore | Finalization docstore database. Real Firestore in `based-hardware` requires `omi-uc1`. The chart value `firestoreDatabaseId` sets it in prod (SCA-6184). |
 | `ENCRYPTION_SECRET` | required | At least 32 bytes, per `crypt.Check` |
 | `WORKER_QUIET_RECOVERY_ENABLED` | false | Drive due quiet wakes once the archive and ordinary serving handler are configured |
 | `WORKER_FINALIZATION_GATEWAY_ENABLED` | false | Configure the keyed finalization notes gateway |
@@ -53,6 +53,54 @@ Run `workerd migrate` with the migrator's Postgres URL before starting the worke
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
 
+## Preflight
+
+Run `workerd preflight` with the deployment's environment and service account before
+starting a new rollout step. It validates the same configuration as the worker. It then
+runs read-only probes, each bounded to 15 seconds and 45 seconds overall, for every surface
+the environment turns on. It writes one JSON report to stdout. The report has a `verdict`
+(`pass`, `fail` or `unverified`) and one entry per check with a `status` (`ok`, `failed`,
+`unverified` or `skipped`) and a closed `cause`. It never prints tokens, keys, key lengths,
+DSNs, bucket objects or remote error text. The exit status is zero only for `pass`.
+
+| Check | Runs when | Probe |
+| --- | --- | --- |
+| `config` | always | `readConfig`, the same validation as serving |
+| `postgres_queue_schema` | always | Queue migration checksums, as `/ready` |
+| `postgres_session_schema` | `GO_BATCH_SESSION_EDGE_KEY` set | Session log and privacy schema readiness |
+| `gcp_credentials` | erase, session, or no `FIRESTORE_EMULATOR_HOST` | Mints one ADC (Workload Identity) token and discards it |
+| `firestore_erase_marker` | `ERASE_PORT` set | Reads `account_deletions/workerd-preflight-probe` in `ERASE_FIRESTORE_PROJECT`/`ERASE_FIRESTORE_DATABASE` |
+| `firestore_session_marker` | session | The same read in `FIRESTORE_PROJECT`/`FIRESTORE_DATABASE_ID` |
+| `gcs_session_staging` | session | Lists at most one name under the staging prefix and tests object create, get, delete and list permissions |
+| `cloud_tasks_summary_queue` | session and summary dispatch set | `testIamPermissions` for `cloudtasks.tasks.create` |
+| `vendor_modulate_key`, `vendor_soniox_key` | session | Presence only |
+| `tls_erase_keypair`, `tls_intake_keypair` | `ERASE_PORT` / `INTAKE_PORT` set | Loads the key pair and checks the validity window |
+
+Every session check fails `invalid` before any remote call when the session runtime would
+refuse its own configuration (`sessionWiringValid`: edge key of at least 32 bytes, staging
+bucket and namespace, `GO_BATCH_COMPUTE_AUDIENCE` and `GO_BATCH_COMPUTE_SUBJECT`).
+
+`permission_denied` means the identity lacks a role. `permission_or_not_found` is the
+summary queue answering with no permissions: Cloud Tasks reports a missing queue that way
+(200, never 404), and the enqueue-only identity cannot call `queues.get` to tell the two
+apart, so check the queue name first. `missing_credentials` means no usable identity, such
+as a missing Workload Identity binding. `unverified` is a timeout, a dropped connection, a
+Postgres server shutting down or restarting, or a transient remote fault, and says nothing
+about the wiring. These probes never run from
+`/ready`, so a Firestore, GCS or Cloud Tasks blip cannot take workers out of rotation.
+
+| Rule | Test |
+| --- | --- |
+| Preflight probes only the surfaces the environment turns on | `TestPreflightSkipsSurfacesTheEnvironmentLeavesOff`, `TestPreflightProbesEveryConfiguredSurface` |
+| Session checks apply the session runtime's own predicate before any remote call | `TestPreflightAppliesTheSessionRuntimePredicate` |
+| Failures map to closed causes and exit nonzero; transient faults are `unverified` | `TestPreflightReportsClosedCausesAndExitsNonzero`, `TestClassifyProbeSeparatesTransientFromWiringFaults`, `TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses` |
+| Each probe is bounded even when a client ignores its context | `TestPreflightBoundsEachProbe` |
+| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightFailsMissingVendorKeyWithoutReadingIt`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
+| Storage and Cloud Tasks probes are read-only | `TestStagingProbeIsReadOnlyAndNeedsObjectPermissions`, `TestSummaryQueueProbeOnlyTestsPermissions`, `TestPreflightMarkerReadWritesNothing` |
+| Schema probes follow real migrations | `TestPreflightSchemaProbesFollowRealMigrations` |
+
+## Rules
+
 | Rule | Test |
 | --- | --- |
 | Invalid inputs are rejected without echoing sensitive values | `TestConfigRefusesInvalidSettingsWithoutEchoingInputs` |
@@ -79,6 +127,19 @@ registry still requires the complete set of serving ports.
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
 
 ## Ordinary sync finalization status
+
+Fresh ordinary sync admission uses the Python rollout cohort and its durable
+pending pin. The worker registers `POST /internal/finalization/sync-admission`
+when the serving reference is configured and the deployment supplies
+`WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE` and
+`WORKER_SYNC_FINALIZATION_ADMISSION_CALLER`. The Python producer uses the same
+audience and `WORKER_SYNC_FINALIZATION_CONTROL_ORIGIN`.
+
+An operator deployment can supply `WORKER_SYNC_FINALIZATION_OPERATOR_CALLER`
+instead of the admission caller. The handback route requires the exact parked
+queue epoch for interrupted notes. Workerd looks up the committed v2 gateway
+receipt before advancing the owner epoch. Python resumes from the original job
+and source revision using the existing sync outbox.
 
 Set `WORKER_FINALIZATION_STATUS_AUDIENCE` on both workerd and the Python API,
 `WORKER_FINALIZATION_STATUS_CALLER` on workerd to the Python service account email,

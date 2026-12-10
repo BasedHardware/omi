@@ -47,6 +47,7 @@
   "route.onboarding.model_config.001": "babc771c42ee4da55b9e7867203e8453d8fdd9dc4a4248b6fd0f7a099c8d36a5",
   "route.open_loop_card.model_config.001": "2cc2dc83b737ee45c25560fb9afb870f169a3c2d3ae631e7078c0baf2c50fe95",
   "route.open_loop_daily.model_config.001": "f5217e9e8d43d0073b81c642f3c2b042a0235ad3dcf25721f42ca616ff64c2e5",
+  "route.open_loop_daily_fallback.model_config.001": "34f54642f89d530769a57168263b4391d31dc0f8e80b80ebdcd3c45de62ff9fe",
   "route.openai-embeddings.embeddings.001": "2fa41bcd4885926848ba611466e6b0041fd63d9628216692d9e301d3b228f828",
   "route.openglass.model_config.001": "de9899f0957fff9cd9ea36a797c11f9830e0f3bbc38936c0c49e332ce2ce3e74",
   "route.persona_chat.model_config.001": "0f8a883284260897e6726459edc41478e42ef6768dac1a8b56a70918fc2cb15d",

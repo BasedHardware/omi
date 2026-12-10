@@ -8,6 +8,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/models/paywall_decline_offer.dart';
 
 Future<Map<String, dynamic>?> createCheckoutSession({
   required String priceId,
@@ -148,6 +149,27 @@ Future<NewOwnerOffer?> getNewOwnerOffer() => _newOwnerOffer('GET', 'v1/payments/
 /// when it cannot be read, and then the offer is not shown.
 Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/payments/new-owner-offer/start');
 
+/// The decline-moment arm for this reader, asked once they are back from the yearly checkout without
+/// buying. The server assigns it (and opens the new-owner window for the first-year arm); null when it
+/// cannot be read, and then the shipped monthly sheet runs.
+Future<PaywallDeclineOffer?> getPaywallDeclineOffer() async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/paywall-decline-offer',
+      headers: {},
+      method: 'POST',
+      body: '',
+    );
+    if (response == null || response.statusCode != 200) return null;
+    final generated = wire.GeneratedPaywallDeclineOfferResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    return PaywallDeclineOffer.fromWire(generated);
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<NewOwnerOffer?> _newOwnerOffer(String method, String path) async {
   try {
     final response = await makeApiCall(url: '${Env.apiBaseUrl}$path', headers: {}, method: method, body: '');
@@ -260,7 +282,6 @@ Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('getAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;
@@ -312,7 +333,6 @@ Future<Map<String, dynamic>?> cancelAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionCancelResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('cancelAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;

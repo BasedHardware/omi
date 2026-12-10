@@ -594,7 +594,7 @@ async def test_old_speech_written_live_does_not_lock_before_the_rearm(strict, mo
     rearmed = []
     monkeypatch.setattr(db, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(db, 'datetime', Clock)
-    monkeypatch.setattr(triggers, 'changed', lambda uid, cid: rearmed.append(cid))
+    monkeypatch.setattr(triggers, 'changed', lambda uid, cid, **_: rearmed.append(cid))
     more = speech(14)
     assert db.update_conversation_segments(UID, 'r', more, finished_at=T0 + timedelta(seconds=more[-1]['end']))
     row = strict.rows[path('r')]
@@ -810,7 +810,7 @@ def test_a_full_write_that_changes_no_speech_keeps_the_landing_time(strict, monk
 
     monkeypatch.setattr(db, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(db, 'datetime', Clock)
-    monkeypatch.setattr(triggers, 'changed', lambda uid, cid: None)
+    monkeypatch.setattr(triggers, 'changed', lambda uid, cid, **_: None)
     put_recording(strict, speech(3), status='in_progress', landed=T0)
     first = speech(5)
     assert db.update_conversation_segments(UID, 'r', deepcopy(first))

@@ -131,9 +131,58 @@ cadence at approximately 514s; the prior 120s arm was a false positive. This
 alert-only budget does not alter producer cadence or adapter freshness. Other
 query arms remain unchanged. Read back the 900s expression after import.
 
-`omi-batch-unit-unpublished-2h` lands paused for the known backlog. Its threshold
-and source freshness gates are unchanged. Unpause only after #24731/#24893
-drain work ships and both fresh sources stay below 7200s for 24h with no blind
-scan, via a separate owner-approved change. Missing/stale samples cannot prove
-recovery. Full import disposition and the five paused UIDs are in
-[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#production-import-disposition-lead2-ruling-699300-2026-11-08t1513z).
+`omi-batch-unit-unpublished-2h` was paused at the 2026-11-08 import for the
+known backlog. SCA-2116 enables the rule in source at page tier and sets its
+repeat to 24h. The December 1 counts-only replay estimates one notification
+for the observed sustained breach. The threshold and source freshness gates
+are unchanged. The rule's annotations carry the disposition and review date.
+The scoped production apply and the other four UIDs are covered in
+[the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#sca-2116-five-page-alarm-disposition).
+
+## Apply the capture retry-cap shadow alert in production
+
+Release qualifies a full lowercase source SHA reachable from `main`, with green
+required checks and an independent `REVIEW: SHIP` for that exact source SHA.
+Use a window without concurrent Grafana rule writers or UI edits. The legacy
+provisioning API has no conditional PUT.
+
+Dispatch **Provision Grafana dashboards** on `main` with `environment=prod`,
+`scope=full`, `alert_scope=capture-retry-cap-shadow`, `alert_operation=apply`,
+and the qualified commit as `source_sha`. The workflow verifies that the
+source is reachable from the dispatch commit on `main`, then reads the
+pinned alert export and split definitions in a separate directory. The
+dispatch commit's provisioner takes that export through `--rules-file`.
+Its offline dry run selects only `omi-capture-retry-cap-shadow-7d` and
+refuses any change to its definition from `e7643c6d`. Validation then
+compares the pinned definition with the dispatch commit's own export and
+refuses the apply when they differ, so pin a commit whose definition
+`main` still carries. Release verifies the required checks and review
+before dispatch.
+
+The protected production job runs the dispatch commit's provisioner with the
+pinned rule export for preimage capture and apply. The artifact
+`capture-retry-cap-shadow-<run_id>` records the raw live preimage and
+non-target fingerprints and must upload before a PUT. The job then applies the
+one rule and reads it back against the reviewed definition and the non-target
+baseline. Retain the artifact with the release evidence before its 15-day
+expiry. Use a new dispatch for a fresh apply.
+
+Read back through the authenticated production Viewer credential. Verify the
+target's datasource is `gmp-cloud-run` and its expression matches
+`batch-queue-safety.json` at `e7643c6d`. Compare the live non-target
+fingerprints to the artifact and require zero changes. Record the reviewed
+source SHA, dispatch SHA, run URL, artifact, UTC readback time, target
+datasource and expression, and non-target change count in SCA-7377.
+
+### Restore the captured definition
+
+Dispatch the same production scope on `main` with `alert_operation=restore`,
+the original apply's `source_run_id`, and the full pinned `source_sha` recorded
+in its preimage artifact. A completed apply with a failed job is eligible if it
+uploaded the backup. Restore runs the dispatch commit's provisioner against the
+artifact and verifies the source run and the artifact's identity and scope. It
+skips the PUT if the rule is already at its preimage, restores the captured
+definition if the applied definition is live, and stops on any other target
+drift. It then verifies the preimage and checks that non-target fingerprints
+match the pre-restore baseline.
+Record the restore run and authenticated readback in SCA-7377.

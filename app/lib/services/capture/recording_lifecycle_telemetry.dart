@@ -8,6 +8,27 @@ typedef RecordingTelemetryEmitter = void Function(String eventName, Map<String, 
 typedef RecordingIdFactory = String Function();
 typedef RecordingClock = DateTime Function();
 
+/// Where a pendant audio start last stopped or waited. A closed set: the wire
+/// names are the `failure_step` values on [RecordingLifecycleTelemetry.startFailedEvent].
+enum RecordingStartStep {
+  syncFenced('sync_fenced'),
+  noDevice('no_device'),
+  pendantSuspended('pendant_suspended'),
+  pendantNotOwner('pendant_not_owner'),
+  callActive('call_active'),
+  noConnection('no_connection'),
+  deviceChanged('device_changed'),
+  captureMuted('capture_muted'),
+  capturePolicyChanged('capture_policy_changed'),
+  audioSubscribeFailed('audio_subscribe_failed'),
+
+  /// The audio subscription is installed and no audio has been confirmed yet.
+  awaitingAudio('awaiting_audio');
+
+  const RecordingStartStep(this.wireName);
+  final String wireName;
+}
+
 /// Owns the analytics identity and timing for one mobile capture session.
 ///
 /// [RecordingLifecycleTelemetry.requestedEvent] is capture-session preparation.
@@ -54,6 +75,17 @@ class RecordingLifecycleTelemetry {
   int _socketBytes = 0;
   int _socketErrors = 0;
   int _connections = 0;
+  RecordingStartStep? _startStep;
+
+  /// Remembers where the pendant audio start for this recording stopped, so a
+  /// later start failure names the step instead of failing silently. The last
+  /// attempt wins. [recordingId] is the recording the attempt began under: an
+  /// attempt that outlives it, or that began with none, writes nothing. The
+  /// step carries no ids and never changes capture behavior.
+  void noteStartStep(RecordingStartStep step, {required String? recordingId}) {
+    if (recordingId == null || recordingId != _recordingId || _source?.startsWith('pendant') != true) return;
+    _startStep = step;
+  }
 
   /// Counts capture observations, never inferred loss or server persistence.
   void observeAudio(int bytes) {
@@ -227,6 +259,7 @@ class RecordingLifecycleTelemetry {
       'recording_id': _recordingId,
       'recording_source': _source,
       'failure_class': _normalizeFailureClass(failureClass),
+      if (_startStep != null) 'failure_step': _startStep!.wireName,
     });
     _clear();
   }
@@ -263,6 +296,7 @@ class RecordingLifecycleTelemetry {
     _socketBytes = 0;
     _socketErrors = 0;
     _connections = 0;
+    _startStep = null;
     _source = null;
     _startedAt = null;
     _startedEmitted = false;

@@ -24,7 +24,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/env/env.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -167,6 +169,11 @@ CaptureProvider composeProductionCaptureProvider({
   if (Platform.environment.containsKey('FLUTTER_TEST') || const bool.fromEnvironment('FLUTTER_TEST')) {
     throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST');
   }
+  if (Platform.isAndroid && ForegroundUtil.lazyAndroidLocationEnabled) {
+    // Retire a surviving legacy task even if location permission was revoked
+    // and Home never requests its old foreground hold.
+    unawaited(ForegroundUtil.startForegroundTask());
+  }
   final provider = CaptureProvider(
     calendarGapMonitor: CalendarCaptureGapMonitor(
       localMeetings: GoogleCalendarService.knownMeetings,
@@ -186,7 +193,6 @@ CaptureProvider composeProductionCaptureProvider({
         if (!Platform.isAndroid) {
           return;
         }
-        await ForegroundUtil.initializeForegroundService();
         await ForegroundUtil.startForegroundTask();
       },
       startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
@@ -267,7 +273,10 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     featureGate: () => AnalyticsManager().isFeatureEnabled(captureRecoveryFeatureFlag),
     track: (event, properties) {
       final moved = event == 'Capture Ingress Health' || event == 'Capture Wedge Detected';
-      if (moved && ClientTelemetryFlags.posthogRetirementEnabled) return;
+      if (moved && ClientTelemetryFlags.posthogRetirementEnabled) {
+        AnalyticsManager.mirrorDeviceSignal(event, properties);
+        return;
+      }
       PlatformManager.instance.analytics.track(event, properties: properties);
     },
     bleRetry: (deviceId) async {
@@ -277,6 +286,9 @@ CaptureWedgeMonitor composeCaptureWedgeMonitor() {
     transferRetry: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.dataStalled),
     appBuild: () => AnalyticsManager.appBuild,
     platform: () => AnalyticsManager.mobilePlatform,
+    stallNudgePolicy: CaptureStallNudgePolicy(),
+    stallLedger: CaptureStallLedger.preferences(),
+    onCaptureStallTransition: (transition) => const TypedEvents().emit(transition.toEvent()),
   );
   return monitor;
 }
@@ -287,7 +299,10 @@ CaptureContinuityMonitor composeCaptureContinuityMonitor() {
   return CaptureContinuityMonitor(
     now: DateTime.now,
     track: (event, properties) {
-      if (ClientTelemetryFlags.posthogRetirementEnabled) return;
+      if (ClientTelemetryFlags.posthogRetirementEnabled) {
+        AnalyticsManager.mirrorDeviceSignal(event, properties);
+        return;
+      }
       PlatformManager.instance.analytics.track(event, properties: properties);
     },
     dogfood: () => kDebugMode || Env.isTestFlight,
@@ -310,6 +325,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
       enabled: MobileBatchUploadHoldGate.enabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
+      transferInFlight: () => coordinator.hasInFlight,
       refreshFlags: MobileBatchUploadHoldGate.refresh,
     );
     final buffer = MobileBatchBuffer(

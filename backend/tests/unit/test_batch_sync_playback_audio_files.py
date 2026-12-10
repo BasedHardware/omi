@@ -57,7 +57,7 @@ def test_applies_the_full_listing_under_cas_and_wakes_v3_under_its_own_name(worl
     assert calls['apply'] == [
         ('u', 'rec', {'audio_files': [{'id': 'f1', 'source_fingerprint': 'fp'}]}, state['expected'])
     ]
-    assert calls['wake'] == [('u', 'rec', {'wake_key': 'sync-playback:rec'})]
+    assert calls['wake'] == [('u', 'rec', {'source': 'playback_rebuild', 'wake_key': 'sync-playback:rec'})]
     assert calls['due'] == []
     assert outcome_count('applied') == before + 1
 
@@ -144,7 +144,7 @@ def test_a_failing_wake_is_retried_after_the_committed_write(world, monkeypatch)
 
     monkeypatch.setattr(triggers, 'changed', flaky)
     assert rebuild.project_sync_playback('u', 'rec', recording=True) == 'applied'
-    assert calls['wake'] == [('u', 'rec', {'wake_key': 'sync-playback:rec'})]
+    assert calls['wake'] == [('u', 'rec', {'source': 'playback_rebuild', 'wake_key': 'sync-playback:rec'})]
 
     failures[:] = [OSError('down')] * 3
     with pytest.raises(OSError):
@@ -177,6 +177,9 @@ def test_changed_passes_its_wake_key_to_the_task_name(monkeypatch):
     enqueued = []
     monkeypatch.setattr(triggers.store, 'mark_pending', lambda uid, cid, manual_end=False: True)
     monkeypatch.setattr(triggers, 'enqueue', lambda uid, **kw: enqueued.append(kw))
-    triggers.changed('u', 'rec', wake_key='sync-playback:rec')
-    triggers.changed('u', 'rec')
-    assert enqueued == [{'wake_key': 'sync-playback:rec'}, {}]
+    triggers.changed('u', 'rec', source='playback_rebuild', wake_key='sync-playback:rec')
+    triggers.changed('u', 'rec', source='speech_write')
+    assert enqueued == [
+        {'source': 'playback_rebuild', 'wake_key': 'sync-playback:rec'},
+        {'source': 'speech_write'},
+    ]

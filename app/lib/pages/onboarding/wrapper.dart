@@ -4,7 +4,8 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
-import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
+import 'package:omi/services/experiments/superwall_paywall_experiment.dart';
+import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -14,7 +15,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
@@ -24,6 +24,7 @@ import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
+import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -138,6 +139,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
 
   void _showConsent() {
     _lookUpPlacement();
+    _warmSuperwallFlag();
     if (_entryPage == kAiConsentPage) return;
     _stepTelemetry.enter(kAiConsentPage);
     setState(() => _entryPage = kAiConsentPage);
@@ -172,8 +174,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     SharedPreferencesUtil().onboardingCompleted = true;
     SharedPreferencesUtil().remove('onboarding/resumeStep/${SharedPreferencesUtil().uid}');
     SignupOffers.clear(SharedPreferencesUtil().uid);
-    // Home offers connecting ChatGPT, Claude or an agent once the first day has some data in it.
-    ConnectAiPrompt.instance.armAfterOnboarding();
     if (_entryPage != null) _stepTelemetry.exit();
     _completeOnboardingTelemetry();
     PlatformManager.instance.analytics.onboardingCompleted();
@@ -260,6 +260,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   Future<void> _showDownsell({String? placement}) {
     final uid = SharedPreferencesUtil().uid;
     return SignupOffers.upsell(uid, () async {
+      // A decline-moment arm (30 days, or the first-year price) was this paywall's one offer: it was declined.
+      if (PaywallDeclineExperiment.takeArmOfferShown()) return false;
       // The one-time new-owner price takes the downsell's slot when the server offers it; otherwise the
       // 30-day trial runs as before. Never both: one offer after the paywall closes.
       final newOwner = await NewOwnerCloseOffer.showAfterClose(context, source: 'onboarding');
@@ -306,6 +308,15 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     final uid = SharedPreferencesUtil().uid;
     if (SharedPreferencesUtil().onboardingCompleted || !SignupOffers.undecided(uid)) return;
     _enrollmentWindow = OnboardingTrialPaywallPlacement.lookUp(uid, assign: SignupOffers.assign);
+  }
+
+  /// Fills the flag cache the onboarding paywall's Superwall experiment answers from, while the
+  /// reader is on the consent screen; nothing waits for it.
+  void _warmSuperwallFlag() {
+    if (!SuperwallService.platformSupported || SharedPreferencesUtil().onboardingCompleted) return;
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
+    SuperwallPaywallExperiment.warm(SharedPreferencesUtil().uid);
   }
 
   /// The reader agreed, or left the consent screen: an answer that arrives from here on assigns
@@ -374,22 +385,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   }
 
   Widget _background() {
-    final media = MediaQuery.of(context);
     return FadeTransition(
       opacity: _backgroundFadeAnimation,
-      child: Container(
-        height: media.size.height,
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            image: ResizeImage(
-              AssetImage(Assets.images.onboardingBg2.path),
-              width: (media.size.width * media.devicePixelRatio).round(),
-              height: (media.size.height * media.devicePixelRatio).round(),
-            ),
-            fit: BoxFit.cover,
-          ),
-        ),
-      ),
+      child: OnboardingBackground(assetPath: OnboardingBackdrop.welcome.assetPath),
     );
   }
 

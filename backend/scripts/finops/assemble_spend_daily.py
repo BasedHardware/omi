@@ -21,10 +21,15 @@ from mercury_costs import (
     load_map,
     spend_saas_rows,
 )
+import finops_config
 import load_mercury
 
 HERE = pathlib.Path(__file__).resolve().parent
-BASIS = HERE / 'spend_basis.json'
+BASIS: pathlib.Path | None = None
+
+
+def basis_path() -> pathlib.Path:
+    return BASIS if BASIS is not None else finops_config.resolve('spend_basis.json')
 
 
 def read(raw: pathlib.Path, filename: str, default=None):
@@ -168,7 +173,7 @@ def assemble(
     basis: dict | None = None,
     mercury_rates: dict | None = None,
 ) -> dict:
-    basis = basis or json.loads(BASIS.read_text())
+    basis = basis or json.loads(basis_path().read_text())
     dates = [day for day in days(start, end) if day <= settled_through]
     rows, detail = [], []
     scopes = defaultdict(set)
@@ -415,13 +420,19 @@ def assemble(
             r = by_day.get(day)
             if r is None or 'subscription_fee_usd' not in r:
                 continue  # no charge-type split for the day: unavailable, never a guess
+            recognized = r.get('subscription_fee_recognized_usd')
             add(
                 day,
                 'stripe_fees_subscription',
                 'stripe_api',
                 'measured',
-                r['subscription_fee_usd'],
-                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g)',
+                r['subscription_fee_usd'] if recognized is None else recognized,
+                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g), '
+                + (
+                    'on the charge day (invoice periods unavailable)'
+                    if recognized is None
+                    else 'spread over the billing period each charge paid for, the MRR basis (David 2026-12-04)'
+                ),
             )
             add(
                 day,

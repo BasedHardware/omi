@@ -263,6 +263,8 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>com.posthog.posthog.AUTO_INIT</key>
 	<false/>
+	<key>klaviyo_automatic_push_token_forwarding</key>
+	<false/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.omi.siri.viewing</string>

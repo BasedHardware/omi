@@ -11,7 +11,8 @@ void button_audio_frame(struct bt_conn *conn, uint32_t frame, bool sent, uint16_
 int button_init();
 void activate_button_work();
 void register_button_service();
-void turnoff_all();
+void turnoff_all(void);
+void turnoff_critical(void);
 FSM_STATE_T get_current_button_state();
 
 void force_button_state(FSM_STATE_T state);

@@ -33,6 +33,12 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from config.firestore_read_levers import lever_enabled
+from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
+from database.account_deletion_projection_fence import read_account_deletion_projection_fence
+from database.canonical_apply_errors import (
+    CanonicalApplyAccountDeletionBlocked,
+    CanonicalApplyStateUnavailable,
+)
 from database.privacy_check_metrics import POST_WINDOW_SWEEPS, PURGE_COMPLETED, observe_post_window_pending
 from database._client import get_firestore_client
 from database import rpc_deadline
@@ -561,6 +567,7 @@ def run_job(
     budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
+    from database.batch_go_privacy import push_conversation_deletion
     from database.batch_pipeline_conversation_purge import ArtifactUploadPending, PurgeCheckpointed, purge_conversation
 
     # The run's budget and its absolute RPC deadline start at entry: admission is debited too.
@@ -605,6 +612,8 @@ def run_job(
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
+            if not push_conversation_deletion(uid, conversation_id):
+                raise RuntimeError('Go session purge notice unavailable')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'
@@ -691,9 +700,15 @@ def run_erasure_job(
             # Account deletion supersedes: the wipe removed the subtree, tombstone included.
             return 'no_tombstone' if finish('completed') else 'superseded'
         assert_account_deletion_permitted(uid)
+        fence = read_account_deletion_projection_fence(uid, db_client=client)
+        if fence.status == ACCOUNT_DELETION_INVALID_STATUS:
+            raise CanonicalApplyStateUnavailable('canonical apply account deletion marker is malformed')
+        if fence.blocks_projection_writes:
+            finish('held')
+            return 'held'
         try:
             erase(uid, conversation_id, [str(source) for source in audio_source_ids])
-        except LegalHoldActive:
+        except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
             raise
         except Exception as error:
             if not lost_gate_to_peer(error, uid):
@@ -701,15 +716,12 @@ def run_erasure_job(
             logger.info('conversation erasure waiting for the account gate job=%s', job)
             finish('busy')
             return 'busy'
-    except LegalHoldActive:
+    except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
         # Stays hidden (tombstone + deleted row) and retained; rechecked hourly.
         finish('held')
         return 'held'
     except BaseException:
-        try:
-            finish('failed')
-        except Exception:
-            pass  # The lease expires; the original failure is what the queue must see.
+        _finish_failed(finish)
         raise
     return 'erased' if finish('completed', erased_audio_source_ids=audio_source_ids) else 'superseded'
 

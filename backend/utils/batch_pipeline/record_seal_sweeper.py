@@ -34,10 +34,12 @@ class SweepReport(TypedDict):
     mode: str
     discovered: int
     backlog: int
+    parked: int
     omi_record_seal_refused_age_seconds: int
     omi_record_seal_refused_count: int
     oldest_unsealed_seconds: int
     oldest_unsealed_over_four_hours: bool
+    oldest_parked_seconds: int
     bare_token_skips: int
     discovery_saturated: bool
     dispositions: dict[str, int]
@@ -133,10 +135,12 @@ def sweep(
         'mode': mode,
         'discovered': 0,
         'backlog': 0,
+        'parked': 0,
         'omi_record_seal_refused_age_seconds': 0,
         'omi_record_seal_refused_count': 0,
         'oldest_unsealed_seconds': 0,
         'oldest_unsealed_over_four_hours': False,
+        'oldest_parked_seconds': 0,
         'bare_token_skips': 0,
         'discovery_saturated': False,
         'dispositions': {},
@@ -192,6 +196,14 @@ def sweep(
         phase = 'classification'
         candidates = []
         now = time.time()
+        # Ages of the sampled open rows this sweeper can still act on, keyed by
+        # job so a plan-time privacy refusal can move its row to ``parked``.
+        actionable: dict[str, int] = {}
+
+        def park(age):
+            report['parked'] += 1
+            report['oldest_parked_seconds'] = max(report['oldest_parked_seconds'], age)
+
         for job_id in job_ids:
             budget.check()
             job = store.run(lambda tx: tx.get('jobs', job_id))
@@ -213,7 +225,6 @@ def sweep(
             if row.get('record_audio_closed'):
                 counts['already_closed'] += 1
                 continue
-            report['backlog'] += 1
             # Pre-apply observations of this bounded page grant no seal authority.
             refused = row.get('record_seal_refused_at') if record_seal_rules.refused_stamp_enabled() else None
             if isinstance(refused, (int, float)) and not isinstance(refused, bool) and math.isfinite(refused):
@@ -221,24 +232,49 @@ def sweep(
                 report['omi_record_seal_refused_age_seconds'] = max(
                     report['omi_record_seal_refused_age_seconds'], max(0, int(now - refused))
                 )
+            age = 0
             finished = row.get('finished_at')
             if isinstance(finished, datetime) and finished.tzinfo is not None:
-                age = now - finished.timestamp()
-                if math.isfinite(age):
-                    report['oldest_unsealed_seconds'] = max(report['oldest_unsealed_seconds'], max(0, int(age)))
+                seconds = now - finished.timestamp()
+                if math.isfinite(seconds):
+                    age = max(0, int(seconds))
             tokens = row.get('record_upload_sessions')
+            # Parked rows stay unsealed and visible (dispositions, parked,
+            # oldest_parked_seconds) but are not this sweeper's backlog: the
+            # upload_failed repair owns upload_failed, a tokenless row has no
+            # producer to prove dead, and a deleted/discarded/private-sync-off
+            # row is refused by the seal itself. Counting them made the backlog
+            # alert fire forever on a healthy sweeper, and letting refused rows
+            # take seal slots starved sealable rows behind them.
             if isinstance(tokens, dict) and any(v is True for v in tokens.values()):
                 report['bare_token_skips'] += 1
                 counts['bare_token'] += 1
             elif row.get('record_upload_failed'):
                 counts['upload_failed'] += 1
+                park(age)
+                continue
             elif not isinstance(tokens, dict) or not tokens:
                 counts['no_tokens'] += 1
+                park(age)
+                continue
+            elif (
+                record_seal_repair.privacy_refused_row(row)
+                and record_seal_repair.seal_refusal(job, row, producer_proof=proof) == 'privacy_refused'
+            ):
+                # Same verdict and precedence the seal itself reaches, so the
+                # disposition matches plan_seals; keep its orphan signal too.
+                counts['privacy_refused'] += 1
+                record_seal_repair.observe_orphan_parked(job, row, 'privacy_refused', seal_path='repair')
+                park(age)
+                continue
             elif len(candidates) >= seal_limit:
                 counts['seal_cap'] += 1
             else:
                 candidates.append(job_id)
                 report['candidates'] += 1
+            actionable[job_id] = age
+            report['backlog'] += 1
+            report['oldest_unsealed_seconds'] = max(report['oldest_unsealed_seconds'], age)
         emit()
         phase = 'plan'
         budget.check()
@@ -250,6 +286,12 @@ def sweep(
         if any(e['disposition'] in {'read_error', 'unavailable'} for e in plan['entries']):
             report['outcome'] = 'read_error'
             return report
+        for entry in plan['entries']:
+            # A privacy refusal found by the seal's own checks is terminal too.
+            if entry['disposition'] == 'privacy_refused' and entry['job_id'] in actionable:
+                park(actionable.pop(entry['job_id']))
+        report['backlog'] = len(actionable)
+        report['oldest_unsealed_seconds'] = max(actionable.values(), default=0)
         require_fresh_proof(proof)  # Tail reads may have exhausted the five-minute proof window.
         phase = 'apply'
         if mode == 'apply':

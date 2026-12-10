@@ -33,6 +33,7 @@ from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
+from utils.plugin_transport import merge_tool_query, plugin_transport
 import logging
 
 logger = logging.getLogger(__name__)
@@ -346,12 +347,25 @@ async def _call_tool_endpoint(
         'Content-Type': 'application/json',
     }
 
-    # Add authentication if required
-    if app_tool.auth_required:
-        # Get user's API key or auth token for this app
-        # For now, we'll pass the uid and let the app handle auth
-        # In the future, you might want to store app-specific tokens
-        pass
+    # A registered plugin receives a call signed for this account, path, method and body
+    # (backend/docs/plugin-transport.md). Unregistered apps keep their existing contract.
+    method = app_tool.method.upper()
+    url = app_tool.endpoint
+    sends_json = method in ('POST', 'PUT', 'PATCH')
+    try:
+        transport = plugin_transport(app_id)
+        if transport is not None:
+            if method == 'GET':
+                url = merge_tool_query(url, payload)
+            transport.validate_url(url)
+    except ValueError:
+        logger.warning(
+            'Chat tool %s for app %s does not match its plugin transport registration', app_tool.name, app_id
+        )
+        return (
+            f"The {app_tool.name} tool is temporarily unavailable due to a "
+            f"configuration issue on the app's side. Please try again later "
+        )
 
     if await run_blocking(db_executor, is_app_webhook_disabled, app_id):
         return f"The {app_tool.name} tool is temporarily disabled due to sustained failures. The app developer has been notified."
@@ -361,19 +375,25 @@ async def _call_tool_endpoint(
         return f"The {app_tool.name} tool is temporarily unavailable. Please try again shortly."
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            method = app_tool.method.upper()
-            request_kwargs: Dict[str, Any] = {
-                'headers': headers,
-            }
-
-            if method in ['POST', 'PUT', 'PATCH']:
+        async with httpx.AsyncClient(timeout=120.0, trust_env=transport is None) as client:
+            request_kwargs: Dict[str, Any] = {'headers': headers}
+            if sends_json:
                 request_kwargs['json'] = payload
-            elif method == 'GET':
+            elif method == 'GET' and transport is None:
                 request_kwargs['params'] = payload
 
-            # Developer-controlled endpoint: public addresses only, pinned, no redirects.
-            response = await pinned_request(client, method, app_tool.endpoint, **request_kwargs)
+            if transport is not None:
+                signing_transport = transport
+
+                def sign_attempt():
+                    if sends_json:
+                        return signing_transport.delivery_headers(uid, url, payload, method)
+                    return signing_transport.raw_delivery_headers(uid, url, b'', method)
+
+                request_kwargs['headers_for_attempt'] = sign_attempt
+
+            # Pin the completed URL. Each address attempt receives a fresh delivery grant.
+            response = await pinned_request(client, method, url, **request_kwargs)
 
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()

@@ -265,6 +265,7 @@ _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     # Stub module — safe to add mock attributes for import resolution
     _http_mod.get_webhook_client = MagicMock()
+    _http_mod.get_pinned_delivery_client = MagicMock()
     _http_mod.get_maps_client = MagicMock()
     _http_mod.get_maps_semaphore = MagicMock(return_value=_asyncio.Semaphore(8))
     _mock_cb = MagicMock()

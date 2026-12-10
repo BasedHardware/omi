@@ -34,6 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from google.cloud import firestore
 
+from database.operator_firestore import operator_firestore_database
+
 TOMBSTONES = 'deleted_conversations'
 OBLIGATIONS = 'conversation_batch_purge_jobs'
 DEFAULT_SINCE = '2026-10-27'
@@ -149,7 +151,10 @@ def main(argv=None):
         return 2
     since = datetime.fromisoformat(args.since).replace(tzinfo=timezone.utc)
     if args.project:
-        client, bindings, digest = firestore.Client(project=args.project), {'firestore_project': args.project}, None
+        database = operator_firestore_database(args.project)
+        client = firestore.Client(project=args.project, database=database)
+        bindings = {'firestore_project': args.project, 'firestore_database': database}
+        digest = None
     else:
         client = runtime_client()
         bindings = runtime_bindings(client)

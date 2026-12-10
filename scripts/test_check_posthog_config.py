@@ -69,6 +69,8 @@ class CheckPostHogConfig(unittest.TestCase):
 
     def test_repository_config_passes_under_davids_waiver(self):
         # David, 2026-11-23: $660 until Android 1.0.573 flag traffic falls, then $500.
+        # 2026-12-04: $675 to keep MCP Active in full; the waiver's reason records that David's own
+        # confirmation of that raise is pending.
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(doc['budget']['monthly_usd'], 500)
         self.assertEqual(doc['budget']['waiver']['by'], 'David Zhang')
@@ -78,6 +80,10 @@ class CheckPostHogConfig(unittest.TestCase):
         self.assertEqual(check.effective(doc, 'MCP Daily Activity')[0], 100)
         found = errors(doc, today=dt.date(2027, 2, 1))  # after expiry the $500 budget applies
         self.assertTrue(found and all('budget' in e for e in found), found)
+
+    def test_diagnostic_screen_counts_have_full_coverage(self):
+        doc = json.loads((check.ROOT / check.SOURCE).read_text())
+        self.assertEqual(check.effective(doc, 'Diagnostics Opened')[0], 100)
 
     def test_managed_sampler_declares_boolean_enablement(self):
         doc = passing()

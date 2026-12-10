@@ -1,5 +1,5 @@
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials
 import sys
 import os
 import argparse
@@ -7,6 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # Add project root to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+from database._client import get_data_plane_firestore_client, get_firestore_client
+from database.operator_firestore import migration_firestore_client
 
 from database import users as users_db
 from database import conversations as conversations_db
@@ -28,7 +31,7 @@ except Exception as e:
     sys.exit(1)
 
 
-db = firestore.client()
+db = migration_firestore_client(firebase_admin.get_app())
 
 
 def load_ignore_uids(filepath: str) -> set:
@@ -105,6 +108,14 @@ def main():
     parser = argparse.ArgumentParser(description="Migrate user data to 'enhanced' protection level.")
     parser.add_argument('--ignore-file', type=str, help='Path to a file containing UIDs to ignore, one per line.')
     args = parser.parse_args()
+
+    # The protection helpers use runtime clients. Bind them to the database
+    # selected for the Firebase scan before starting any reads or worker threads.
+    database = getattr(db, '_database')
+    os.environ['FIRESTORE_DATABASE_ID'] = database
+    for runtime_client in (get_firestore_client(), get_data_plane_firestore_client()):
+        if (runtime_client.project, getattr(runtime_client, '_database', None)) != (db.project, database):
+            parser.error('the Firebase scan and protection helpers must target the same Firestore project and database')
 
     logger.info("Starting migration of users to 'enhanced' data protection...")
 

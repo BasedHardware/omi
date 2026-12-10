@@ -4,21 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from database.firestore_index_registry import FIELD_INDEXING_EXEMPTIONS
 from scripts import reconcile_firestore_field_exemptions as field_reconciler
 
 MANIFEST_PATH = Path(__file__).resolve().parents[3] / 'firestore.indexes.json'
-EXPECTED_FIELD_KEYS = (
-    ('batch_pipeline_dev_jobs', 'packing_observation'),
-    ('batch_pipeline_prod_jobs', 'packing_observation'),
-    ('conversations', 'live_transcript_replay_receipt'),
-    ('conversations', 'owner_recognition_diagnostics'),
-    ('llm_gateway_attempts', 'keyed_notes_result'),
-    ('screen_activity', 'ocrText'),
-    ('screen_activity', 'windowTitle'),
-    ('sync_backfill_pending', 'payload'),
-    ('sync_backfill_sequencer', 'active_payload'),
-    ('transcript_parts', 'parts'),
-)
+EXPECTED_FIELD_KEYS = tuple(sorted(FIELD_INDEXING_EXEMPTIONS))
 
 
 def _field_payload(*, disabled: bool) -> dict:
@@ -73,8 +63,6 @@ class FakeRunner:
 def test_expected_exemptions_are_the_manifest_empty_index_overrides():
     manifest = json.loads(MANIFEST_PATH.read_text(encoding='utf-8'))
 
-    # Packing observations are projected from the existing owner index.
-    # The small screen-activity device fields remain indexed for future filtering.
     assert field_reconciler.expected_field_exemptions(manifest) == tuple(
         field_reconciler.FieldExemption(*key) for key in EXPECTED_FIELD_KEYS
     )

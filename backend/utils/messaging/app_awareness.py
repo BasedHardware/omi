@@ -7,16 +7,11 @@ from utils.messaging.history import history_tool
 from utils.messaging.projection import SurfaceRuntime
 
 
-async def prepare(uid, session, messages, principal, *, store=None, token=None):
+async def prepare(uid, session, principal):
     try:
         await run_blocking(db_executor, require_access, uid)
     except PermissionError:
-        return None, None, None
-    store = store or await run_blocking(db_executor, MessagingStore)
-    # App compatibility treats absent surface as app; no migration of old documents.
-    token = token or await run_blocking(db_executor, store.acquire, uid, 'app')
-    if token is None:
-        raise RuntimeError('App surface already has an active turn')
+        return None, None
     runtime = SurfaceRuntime(
         'app',
         '',
@@ -25,7 +20,7 @@ async def prepare(uid, session, messages, principal, *, store=None, token=None):
         (),
         session_id=session.id,
     )
-    return runtime, store, token
+    return runtime, await run_blocking(db_executor, MessagingStore)
 
 
 async def record(store, uid, session_id, message):
@@ -42,16 +37,3 @@ async def record(store, uid, session_id, message):
             'content': message.text,
         },
     )
-
-
-def acquire(uid):
-    """Admit the enabled app surface before quota or message persistence."""
-    try:
-        require_access(uid)
-    except PermissionError:
-        return None, None
-    store = MessagingStore()
-    token = store.acquire(uid, 'app')
-    if token is None:
-        raise RuntimeError('App surface already has an active turn')
-    return store, token

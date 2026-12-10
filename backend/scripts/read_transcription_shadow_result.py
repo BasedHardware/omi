@@ -11,8 +11,14 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+from pathlib import Path
+import sys
 import uuid
 from typing import Any, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from database.operator_firestore import operator_firestore_database
 
 PROBE_UID = 'omi-release-probe'
 DATA_PROJECT = 'based-hardware'
@@ -83,7 +89,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     from google.cloud import firestore
 
     try:
-        metrics = read_result(firestore.Client(project=DATA_PROJECT), args.uid, args.conversation_id)
+        client = firestore.Client(project=DATA_PROJECT, database=operator_firestore_database(DATA_PROJECT))
+        metrics = read_result(client, args.uid, args.conversation_id)
     except Exception as error:
         raise SystemExit(f'shadow result read failed ({type(error).__name__})') from None
     print(json.dumps({'conversation_id': args.conversation_id, 'metrics': metrics}, sort_keys=True, allow_nan=False))

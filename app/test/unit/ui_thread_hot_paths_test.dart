@@ -70,6 +70,7 @@ void main() {
     expect(controller.isActive, isTrue);
 
     final prefs = SharedPreferencesUtil();
+    prefs.uid = 'owner';
     prefs.cachedConversations = [
       _conversation('c1', provenance: {'summary': 'phone'})
     ];
@@ -99,14 +100,18 @@ void main() {
   });
 
   test('provenance stays cached while the legacy cache migration rewrites rows on every read', () async {
-    // With migratedMemories set and cachedMemories non-empty, each cachedConversations read is a write.
+    // Legacy cachedMemories has no account stamp; migrate via the compatibility loader first so the
+    // owner-scoped sync getter can read it while cachedMemories remains populated.
     SharedPreferences.setMockInitialValues({
+      'uid': 'owner',
       'migratedMemories': true,
       'cachedMemories': [
         jsonEncode(_conversation('c1', provenance: {'summary': 'phone'}).toJson())
       ],
     });
     await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil();
+    await prefs.loadCachedConversations();
     final controller = OnDeviceTranscriptionController(
       model: FakeOnDeviceModel(),
       readGate: () async => true,
@@ -115,7 +120,6 @@ void main() {
     );
     addTearDown(controller.dispose);
     await controller.ensureLoaded();
-    final prefs = SharedPreferencesUtil();
 
     expect(controller.provenanceFor('c1')?.summary, OnDeviceSummaryOrigin.phone, reason: 'loaded at startup');
     // Ids the startup load did not cover go through the cached map; the first one builds it.

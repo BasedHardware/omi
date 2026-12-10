@@ -55,7 +55,8 @@
             "budget_exhausted",
             "scan_unavailable",
             "index_unavailable",
-            "publish_failed"
+            "publish_failed",
+            "directory_sync_failed"
           ]
         },
         "recovered": {
@@ -3978,7 +3979,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         },
         "currentPlan": {
@@ -4085,7 +4087,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -4160,7 +4163,10 @@
             "on_device_at_cap",
             "macos_chat",
             "mobile_mcp_cap",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "settings",
+            "mobile_chat",
+            "on_device_overflow"
           ]
         },
         "provider": {
@@ -4415,6 +4421,11 @@
         "hasDetails": {
           "type": "bool",
           "wire_name": "has_details"
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4448,6 +4459,11 @@
             "none",
             "unknown"
           ]
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4481,6 +4497,11 @@
             "none",
             "unknown"
           ]
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4501,7 +4522,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4523,7 +4545,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4545,7 +4568,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4567,7 +4591,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4589,7 +4614,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         },
         "reason": {
@@ -4621,7 +4647,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4864,7 +4891,8 @@
             "control",
             "outline",
             "web",
-            "trial"
+            "trial",
+            "superwall"
           ]
         },
         "source": {
@@ -4899,7 +4927,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -4996,6 +5025,96 @@
         "trial": {
           "type": "bool",
           "wire_name": "trial"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "superwallPaywallShown",
+      "wire_name": "Superwall Paywall Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "experimentId": {
+          "type": "int",
+          "wire_name": "experiment_id"
+        },
+        "variantId": {
+          "type": "int",
+          "wire_name": "variant_id"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "superwallPaywallAction",
+      "wire_name": "Superwall Paywall Action",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "action": {
+          "type": "enum",
+          "wire_name": "action",
+          "values": [
+            "buy_yearly",
+            "buy_monthly",
+            "restore",
+            "close"
+          ]
+        },
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "purchased",
+            "cancelled",
+            "failed",
+            "pending",
+            "already_paid",
+            "none"
+          ]
+        },
+        "experimentId": {
+          "type": "int",
+          "wire_name": "experiment_id"
+        },
+        "variantId": {
+          "type": "int",
+          "wire_name": "variant_id"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "superwallPaywallFallback",
+      "wire_name": "Superwall Paywall Fallback",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "not_ready",
+            "timeout",
+            "skipped",
+            "error"
+          ]
         }
       },
       "consumers": [
@@ -5501,6 +5620,37 @@
       "correlation": null
     },
     {
+      "id": "walReceiptRecovery",
+      "wire_name": "WAL Receipt Recovery",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "exact_retry",
+            "overlap_only",
+            "lookup",
+            "hit",
+            "miss",
+            "error",
+            "fallback"
+          ]
+        },
+        "bytesAvoided": {
+          "type": "int",
+          "wire_name": "bytes_avoided"
+        }
+      },
+      "consumers": [
+        "wal-receipt-recovery"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walUploadRefused",
       "wire_name": "WAL Upload Refused",
       "status": "active",
@@ -5538,7 +5688,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5551,7 +5707,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5564,7 +5726,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5750,7 +5918,8 @@
         }
       },
       "consumers": [
-        "pendant-ring-read-disconnects"
+        "pendant-ring-read-disconnects",
+        "device-link-build-health"
       ],
       "correlation": null
     },
@@ -6019,6 +6188,48 @@
       },
       "consumers": [
         "orphan-audio-reclaim"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "orphanAudioReceiptless",
+      "wire_name": "Orphan Audio Receiptless Custody",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "phase": {
+          "type": "enum",
+          "wire_name": "phase",
+          "values": [
+            "recovery",
+            "reclaim"
+          ]
+        },
+        "receiptlessManagedCount": {
+          "type": "int",
+          "wire_name": "receiptless_managed_count"
+        },
+        "receiptlessManagedBytes": {
+          "type": "int",
+          "wire_name": "receiptless_managed_bytes"
+        },
+        "managedReceiptMissingSkipCount": {
+          "type": "int",
+          "wire_name": "managed_receipt_missing_skip_count"
+        },
+        "receiptScanTruncated": {
+          "type": "bool",
+          "wire_name": "receipt_scan_truncated"
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        }
+      },
+      "consumers": [
+        "orphan-audio-receiptless"
       ],
       "correlation": null
     },
@@ -7061,6 +7272,440 @@
       "properties": {},
       "consumers": [
         "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "captureStallEpisode",
+      "wire_name": "Capture Stall Episode",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "transition": {
+          "type": "enum",
+          "wire_name": "transition",
+          "values": [
+            "entered",
+            "cleared"
+          ]
+        },
+        "condition": {
+          "type": "enum",
+          "wire_name": "condition",
+          "values": [
+            "phone_queue",
+            "device_audio"
+          ]
+        },
+        "pendingSecondsBucket": {
+          "type": "enum",
+          "wire_name": "pending_seconds_bucket",
+          "values": [
+            "to_15_min",
+            "to_30_min",
+            "to_60_min",
+            "to_120_min",
+            "to_240_min",
+            "to_480_min",
+            "over_480_min"
+          ]
+        },
+        "stalledHours": {
+          "type": "int",
+          "wire_name": "stalled_hours"
+        },
+        "networkUp": {
+          "type": "bool",
+          "wire_name": "network_up"
+        },
+        "deviceConnected": {
+          "type": "bool",
+          "wire_name": "device_connected"
+        }
+      },
+      "consumers": [
+        "capture-stall-prevalence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentConnectOptionTapped",
+      "wire_name": "Agent Connect Option Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "surface": {
+          "type": "enum",
+          "wire_name": "surface",
+          "values": [
+            "settings",
+            "home_card",
+            "onboarding"
+          ]
+        },
+        "option": {
+          "type": "enum",
+          "wire_name": "option",
+          "values": [
+            "chatgpt",
+            "claude",
+            "dot",
+            "duet",
+            "muse",
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom",
+            "add_agent"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentKeyCreated",
+      "wire_name": "Agent Key Created",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "agent": {
+          "type": "enum",
+          "wire_name": "agent",
+          "values": [
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom"
+          ]
+        },
+        "method": {
+          "type": "enum",
+          "wire_name": "method",
+          "values": [
+            "prompt",
+            "key"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingAiToolsAnswered",
+      "wire_name": "Onboarding AI Tools Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chatgpt": {
+          "type": "bool",
+          "wire_name": "chatgpt"
+        },
+        "claude": {
+          "type": "bool",
+          "wire_name": "claude"
+        },
+        "codingAgents": {
+          "type": "bool",
+          "wire_name": "coding_agents"
+        },
+        "personalAgents": {
+          "type": "bool",
+          "wire_name": "personal_agents"
+        },
+        "other": {
+          "type": "bool",
+          "wire_name": "other"
+        },
+        "none": {
+          "type": "bool",
+          "wire_name": "none"
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardShown",
+      "wire_name": "Home Agent Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardTapped",
+      "wire_name": "Home Agent Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardDismissed",
+      "wire_name": "Home Agent Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationShown",
+      "wire_name": "Home Sample Conversation Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationOpened",
+      "wire_name": "Home Sample Conversation Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationDismissed",
+      "wire_name": "Home Sample Conversation Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "accessorySetupMigration",
+      "wire_name": "Accessory Setup Migration",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "no_pending_candidates",
+            "activation_timeout",
+            "session_invalidated",
+            "migration_attempts_exhausted",
+            "migration_deferred_busy",
+            "no_migration_items",
+            "migration_complete",
+            "migration_error",
+            "migration_timeout",
+            "picker_dismissed",
+            "dismissed",
+            "error",
+            "unknown"
+          ]
+        },
+        "migratedCount": {
+          "type": "int",
+          "wire_name": "migrated_count"
+        },
+        "remainingCount": {
+          "type": "int",
+          "wire_name": "remaining_count"
+        },
+        "attempts": {
+          "type": "int",
+          "wire_name": "attempts"
+        },
+        "pickerStarted": {
+          "type": "bool",
+          "wire_name": "picker_started"
+        },
+        "error": {
+          "type": "int",
+          "wire_name": "error",
+          "optional": true
+        },
+        "bluetoothPermission": {
+          "type": "enum",
+          "wire_name": "bluetooth_permission",
+          "values": [
+            "allowed",
+            "denied",
+            "restricted",
+            "not_determined",
+            "unknown"
+          ]
+        },
+        "authorizedCount": {
+          "type": "int",
+          "wire_name": "authorized_count",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "ios-accessory-setup"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "connectAccessorySavedDevice",
+      "wire_name": "Connect Accessory Saved Device",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "savedDeviceAuthorized": {
+          "type": "bool",
+          "wire_name": "saved_device_authorized"
+        }
+      },
+      "consumers": [
+        "ios-accessory-setup"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "connectAccessoryListedDevice",
+      "wire_name": "Connect Accessory Listed Device",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "connected",
+            "failed",
+            "timeout",
+            "stopped"
+          ]
+        }
+      },
+      "consumers": [
+        "ios-accessory-setup"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallDeclineOfferShown",
+      "wire_name": "Paywall Decline Offer Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "long_trial",
+            "first_year_199"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-decline-offer"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallDeclineOfferAccepted",
+      "wire_name": "Paywall Decline Offer Accepted",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "long_trial",
+            "first_year_199"
+          ]
+        },
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "purchased",
+            "cancelled",
+            "failed"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-decline-offer"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallDeclineOfferDismissed",
+      "wire_name": "Paywall Decline Offer Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "long_trial",
+            "first_year_199"
+          ]
+        }
+      },
+      "consumers": [
+        "paywall-decline-offer"
       ],
       "correlation": null
     }

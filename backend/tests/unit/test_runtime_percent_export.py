@@ -89,6 +89,7 @@ def test_all_flags_export_the_effective_runtime_values(runtime, remote):
                 'batch-vendor-routing': 29,
                 'legacy-sync': 17,
                 'new-owner-cell1': 19,
+                store.GO_FINALIZATION_BUCKET_PERCENT: 20,
             }
         )
     exported = values(registry)
@@ -100,6 +101,7 @@ def test_all_flags_export_the_effective_runtime_values(runtime, remote):
     # First-summary deadlines graduated to every owner; the export reports the permanent value.
     assert exported['first-summary'] == 100.0
     assert exported['legacy-sync'] == rp.runtime_percent('legacy-sync', env_default=0)
+    assert exported[store.GO_FINALIZATION_BUCKET_PERCENT] == (20 if remote else 0)
     assert exported['new-owner-cell1'] == rp.policy.runtime_percent(
         'new-owner-cell1', env_default=directory_routing.new_owner_percent_env()
     )
@@ -281,7 +283,6 @@ def test_cloud_run_scrape_keeps_every_runtime_family(config_name):
     'chart,suffix',
     [
         ('batch-pipeline-worker', 'batch-pipeline-worker'),
-        ('sync-backfill-worker', 'sync_backfill_worker'),
         ('backend-listen', 'backend_listen'),
         ('pusher', 'pusher'),
     ],
@@ -292,8 +293,6 @@ def test_gke_podmonitoring_scrapes_consumer_port_and_revision(chart, suffix):
         pytest.skip('helm is not installed')
     directory = BACKEND / 'charts' / chart
     values_file = directory / f'prod_omi_{suffix}_values.yaml'
-    if chart == 'sync-backfill-worker':
-        values_file = directory / 'values.yaml'
     command = [
         helm,
         'template',
@@ -310,19 +309,6 @@ def test_gke_podmonitoring_scrapes_consumer_port_and_revision(chart, suffix):
         '--set-string',
         'image.pullPolicy=IfNotPresent',
     ]
-    if chart == 'sync-backfill-worker':
-        command += [
-            '--set-string',
-            'image.repository=example/worker',
-            '--set-string',
-            'runtimeSecret=synthetic-runtime',
-            '--set-string',
-            'serviceAccount.gcpEmail=synthetic@example.iam.gserviceaccount.com',
-            '--set-string',
-            'worker.apiUrl=https://synthetic.run.app',
-            '--set-string',
-            'worker.audience=https://synthetic.run.app',
-        ]
     rendered = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
     docs = [d for d in yaml.safe_load_all(rendered.stdout) if d]
     deployments = [

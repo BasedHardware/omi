@@ -10,6 +10,8 @@ and by the batch enrichment tests that drive this one.
 import ast
 from pathlib import Path
 
+import pytest
+
 from utils.enrichment import callback
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -78,3 +80,48 @@ def test_lineage_retry_language_matches_the_legacy_sentinel():
         and any(isinstance(target, ast.Name) and target.id == '_LINEAGE_RETRY_LANGUAGE' for target in node.targets)
     ]
     assert values == [callback._LINEAGE_RETRY_LANGUAGE]
+
+
+@pytest.mark.parametrize('entry_name', ['inline', 'queued'])
+async def test_ordinary_sync_scope_survives_executor_and_resets_on_retry(entry_name, monkeypatch):
+    from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_CALLER, _record
+    from database.firestore_workload import Workload, current_workload
+    from utils.executors import db_executor, run_blocking
+    from utils.sync import go_finalization, pipeline
+
+    module, entry = (
+        (pipeline, pipeline._reprocess_conversation_after_update)
+        if entry_name == 'inline'
+        else (callback, callback.enrich_conversation)
+    )
+    source = {
+        'source': 'omi',
+        'status': 'processing',
+        'data_protection_level': 'standard',
+        'sync_content_revision': 2,
+    }
+    seen = []
+
+    def decode(_row):
+        seen.append(current_workload())
+        _record(('users', 'u', 'conversations', 'c'), True, caller='tests:sync_workload')
+        raise RuntimeError('finish synthetic attempt')
+
+    def load(*_args, **_kwargs):
+        assert current_workload() is Workload.OTHER
+        return source, False
+
+    monkeypatch.setattr(go_finalization, 'callback_source', load)
+    monkeypatch.setattr(module, 'require_transcript_decoded', decode)
+    scoped = FIRESTORE_BILLED_READS_BY_CALLER.labels(
+        'users/conversations', 'lookup', 'tests:sync_workload', 'python', 'ordinary_sync'
+    )
+    before = scoped._value.get()
+    for attempt in range(3):
+        if attempt == 2:
+            source['sync_merged_from'] = ['prior']
+        with pytest.raises(RuntimeError, match='finish synthetic attempt'):
+            await run_blocking(db_executor, entry, 'u', 'c', 'en')
+    assert seen == [Workload.PYTHON_ORDINARY_SYNC, Workload.PYTHON_ORDINARY_SYNC, Workload.OTHER]
+    assert scoped._value.get() == before + 2
+    assert await run_blocking(db_executor, current_workload) is Workload.OTHER

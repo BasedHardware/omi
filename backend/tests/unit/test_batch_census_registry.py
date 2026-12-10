@@ -68,7 +68,7 @@ def test_postgres_batch_selector_contract():
         store.oldest: [((0,), {'ready_only': ready}) for ready in (True, False)],
         store.ready_for_capacity: [((0, now), {})],
         store.oldest_admissible_ready: [((0, now), {})],
-        store.aged_ready: [((now, 100), {})],
+        store.aged_ready: [((now, 100), {'after': after}) for after in (None, (0.0, segment))],
         store.longest_ready_pending: [((owner,), {})],
         store.fresh_pending: [((owner, 32), {})],
         store.ready_pending: [((owner, 160), {'after': after}) for after in (None, (0, segment))],
@@ -82,7 +82,7 @@ def test_postgres_batch_selector_contract():
             ((), {'followup_due_before': now, 'after': (0, 0, segment)}),
         ],
         store.first_pending_in: [((connection, owner), {'result_ready': ready}) for ready in (True, False)],
-        store.pending_page_in: [((connection, owner, 160), {})],
+        store.pending_page_in: [((connection, owner, 160), {'after': after}) for after in (None, (0, segment))],
         tx._fresh_first: [((owner,), {'ready': ready}) for ready in (True, False)],
         tx.ready_predecessor: [((owner, 0, segment), {})],
         outbox._enqueue: [((connection, segment, owner, {}, now, None, 'max', now), {})],
@@ -590,3 +590,16 @@ def test_conversations_and_cap_hold_indexes_stay_collection_scoped():
         'pipeline_ledger',
     }
     assert all('dev' not in requirement.collection_group for requirement in census)
+
+
+def test_postgres_pending_page_continues_after_capture_and_segment():
+    from database.jobstore.postgres_store import PostgresStore, PostgresTransaction
+
+    connection = RecordingConnection()
+    store = PostgresStore('batch_pipeline_test_census', pool=RecordingPool(connection), customer_client=None)
+    tx = PostgresTransaction(store, connection)
+    assert tx.pending_page('owner', 200, after=(42.0, 'segment-a')) == []
+    ((statement, parameters),) = connection.statements
+    assert 'AND (capture_at, key COLLATE "C") > (%s, %s)' in statement
+    assert 'ORDER BY capture_at, key COLLATE "C" LIMIT %s' in statement
+    assert parameters == ('batch_pipeline_test_census', 'owner', 42.0, 'segment-a', 160)

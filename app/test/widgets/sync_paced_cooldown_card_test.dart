@@ -126,6 +126,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   String currentFirmwareVersion = 'Unknown';
   @override
   bool isConnected = false;
@@ -191,7 +194,7 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       await request.drain<void>();
-      requests.add(request.uri.path);
+      requests.add('${request.method} ${request.uri.path}');
       final r = request.response..headers.contentType = ContentType.json;
       if (request.uri.path.endsWith('/sync-capture-manifest')) {
         r.write('{"manifest":"m"}');
@@ -355,7 +358,7 @@ void main() {
       expect(find.text(l.sync), findsOneWidget, reason: 'Sync is back for a deliberate retry');
       status = 200;
       await tester.runAsync(() => local.syncWal(wal: wal));
-      expect(requests.where((p) => p.endsWith('/v2/sync-local-files')), hasLength(2));
+      expect(requests.where((p) => p.endsWith('/v2/sync-local-files')), List.filled(2, 'POST /v2/sync-local-files'));
       expect(wal.status, isNot(WalStatus.miss));
     });
   }

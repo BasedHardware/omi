@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
@@ -28,7 +28,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// instead through [afterPairing]): one screen per permission, language
 /// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
 /// listening" (the reader's first real conversation and their voice profile), the device walkthrough
-/// when an Omi CV1 connected, and how did you find us. The name comes first, and only when sign-in
+/// when an Omi CV1 connected, how did you find us, and which AI they use, with live examples of what a connected one can do. The name comes first, and only when sign-in
 /// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
 /// wrapper still owns completion through [onComplete].
 class PocketOnboardingFlow extends StatefulWidget {
@@ -42,7 +42,7 @@ class PocketOnboardingFlow extends StatefulWidget {
   /// A relaunch that resumes at a step after pairing.
   static bool resumesPastPairing(String uid) {
     final saved = SharedPreferencesUtil().getInt(_PocketOnboardingFlowState.resumeKey(uid), defaultValue: -1);
-    return saved > _PocketOnboardingFlowState.kPairingPage && saved < _PocketOnboardingFlowState.kNamePage;
+    return saved > _PocketOnboardingFlowState.kPairingPage && _PocketOnboardingFlowState.isResumable(saved);
   }
 
   @override
@@ -59,6 +59,12 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   static const int kFoundOmiPage = 6;
   static const int kNamePage = 7;
 
+  /// After Found Omi; numbered last so a saved step from before it shipped still means the same page.
+  static const int kAgentsPage = 8;
+
+  /// A saved step a relaunch resumes at: any page but the name, which only ever comes first.
+  static bool isResumable(int saved) => saved >= kNotificationsPage && saved <= kAgentsPage && saved != kNamePage;
+
   /// Not a page: the step after the last one, which finishes the flow.
   static const int _kDone = -1;
 
@@ -71,7 +77,6 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
   /// memory added.
   static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
-  static String firstMemoryKey(String uid) => 'onboarding/pocket/v3/firstMemoryMade/$uid';
 
   /// Set when the flow went past the first-memory step for want of an Omi; cleared when the step
   /// opens. Kept on disk so Back takes the same path after a relaunch.
@@ -92,7 +97,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     final uid = SharedPreferencesUtil().uid;
     final saved = SharedPreferencesUtil().getInt(resumeKey(uid), defaultValue: -1);
     final first = needsName ? kNamePage : kNotificationsPage;
-    final resumed = saved >= kNotificationsPage && saved < kNamePage;
+    final resumed = isResumable(saved);
     _index = _resolve(resumed ? saved : first);
     if (resumed && _index != saved) SharedPreferencesUtil().saveInt(resumeKey(uid), _index);
   }
@@ -183,7 +188,6 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// After the first conversation, show the button walkthrough for CV1.
   Future<void> _leaveFirstMemory({required bool made}) async {
     PlatformManager.instance.analytics.onboardingStepCompleted(made ? 'First Memory' : 'First Memory Skipped');
-    if (made) SharedPreferencesUtil().saveBool(firstMemoryKey(SharedPreferencesUtil().uid), true);
     if (_deviceConnected && _needsDeviceTutorial()) {
       await routeToPage(context, const InteractiveDeviceOnboardingWrapper());
       if (!mounted) return;
@@ -199,31 +203,24 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (usage.subscription?.subscription.plan.isPaid != true) {
       SharedPreferencesUtil().homeTrialSheetPending = true;
     }
-    // The reader's own first conversation is already on its way to Home. Only when they skipped it
-    // does Home get the sample one; a slow or failed seed never holds onboarding.
-    if (!SharedPreferencesUtil().getBool(firstMemoryKey(uid))) {
-      await seedOnboardingConversation().timeout(const Duration(seconds: 4), onTimeout: () => false);
-    }
-    if (!mounted) return;
     final saved = await widget.onComplete(paywallShown: false);
     if (saved) {
       SharedPreferencesUtil().remove(resumeKey(uid));
-      SharedPreferencesUtil().remove(firstMemoryKey(uid));
       SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));
     }
     _finishing = false;
   }
 
-  String _background(int index) {
+  OnboardingBackdrop _backdrop(int index) {
     switch (index) {
       case kNotificationsPage:
       case kLocationPage:
       case kBackgroundPage:
-        return Assets.images.onboardingBg3.path;
+        return OnboardingBackdrop.permissions;
       case kPrimaryLanguagePage:
-        return Assets.images.onboardingBg4.path;
+        return OnboardingBackdrop.language;
       default:
-        return Assets.images.onboardingBg1.path;
+        return OnboardingBackdrop.general;
     }
   }
 
@@ -253,7 +250,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kFirstMemoryPage:
         return FirstMemoryStep(deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
       case kFoundOmiPage:
-        return FoundOmiWidget(goNext: () => _step('Found Omi', _kDone));
+        return FoundOmiWidget(goNext: () => _step('Found Omi', kAgentsPage));
+      case kAgentsPage:
+        return AiToolsStep(goNext: () => _step('AI Tools', _kDone));
       default:
         return NameWidget(goNext: () => _step('Name', kNotificationsPage));
     }
@@ -276,6 +275,8 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       // it only while an Omi is still there to listen.
       case kFoundOmiPage:
         _show(!_voiceStepBypassed && _canTeach ? kFirstMemoryPage : kPairingPage);
+      case kAgentsPage:
+        _show(kFoundOmiPage);
       default:
         break;
     }
@@ -293,26 +294,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   }
 
   Widget _stepPage(BuildContext context) {
-    final media = MediaQuery.of(context);
-    return Scaffold(
-      body: Stack(
-        children: [
-          Container(
-            height: media.size.height,
-            decoration: BoxDecoration(
-              image: DecorationImage(
-                image: ResizeImage(
-                  AssetImage(_background(_index)),
-                  width: (media.size.width * media.devicePixelRatio).round(),
-                  height: (media.size.height * media.devicePixelRatio).round(),
-                ),
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
-          KeyedSubtree(key: ValueKey(_index), child: _page(_index)),
-        ],
-      ),
+    return OnboardingStepShell(
+      backdrop: _backdrop(_index),
+      child: KeyedSubtree(key: ValueKey(_index), child: _page(_index)),
     );
   }
 }

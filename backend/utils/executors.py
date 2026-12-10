@@ -893,6 +893,17 @@ def start_background_task(
     return task
 
 
+def create_task_with_read_origin(coro: Coroutine[Any, Any, T], *, origin: str) -> asyncio.Task[T]:
+    """``asyncio.create_task`` whose Firestore reads record the constant ``origin`` (telemetry only).
+
+    Task creation copies the context, as in ``start_background_task``; the caller keeps the task.
+    """
+    from database.firestore_read_origin import read_origin
+
+    with read_origin(origin):
+        return asyncio.create_task(coro)
+
+
 def get_background_task_count() -> int:
     """Return the number of currently tracked background tasks."""
     return len(_background_tasks)

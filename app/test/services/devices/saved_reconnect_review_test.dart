@@ -149,6 +149,61 @@ void main() {
     expect(calls, isNot(contains('manage:$a')));
   });
 
+  test('user-initiated reconnect clears manual disconnect block and re-arms native intent', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    await owner.disconnectDevice(a, userInitiated: true);
+    calls.clear();
+
+    // Automatic resume stays blocked.
+    await owner.reconnectSavedDevice('resume');
+    expect(calls, isNot(contains('manage:$a')));
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+
+    // Explicit user reconnect clears the block, re-arms native intent, and connects.
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isNot(contains(a)));
+    expect(calls, containsAllInOrder(['config:$a:true', 'manage:$a']));
+    expect(nativeSavedIntent, contains(a));
+    expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+    owner.savedReconnect.stop();
+  });
+
+  test('user-initiated reconnect still respects DFU pause and stale-bond recovery', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service();
+    await owner.reconnectSavedDevice('launch');
+    await owner.disconnectDevice(a, userInitiated: true);
+    calls.clear();
+
+    owner.reconnectPaused = true;
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls, isNot(contains('manage:$a')));
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+
+    owner.reconnectPaused = false;
+    owner.requireStaleBondRecovery();
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls, isNot(contains('manage:$a')));
+    expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(a));
+    owner.savedReconnect.stop();
+  });
+
+  test('user-initiated reconnect clears manual block and connects when kill switch is active', () {
+    fakeAsync((async) {
+      SharedPreferencesUtil().btDeviceSet(pendant(a));
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', [a]);
+      final owner = service(kill: true);
+      owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+      async.flushMicrotasks();
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isEmpty);
+      expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+      expect(calls, isNot(contains('config:$a:true')));
+      owner.savedReconnect.stop();
+    });
+  });
+
   for (final hasTransport in [true, false]) {
     test('manual disconnect still tears down when native disarm fails; transport=$hasTransport', () async {
       await SharedPreferencesUtil().btDeviceSet(pendant(a));

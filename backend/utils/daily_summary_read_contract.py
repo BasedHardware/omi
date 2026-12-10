@@ -109,7 +109,8 @@ def summary_read_payload(row: dict) -> dict:
         stats['watching_minutes_basis'] = 'legacy_device_counter_sum_clamped; interval union unavailable'
         stats['watching_coverage'] = 'unknown'
     stats['reported_device_watching_minutes_basis'] = (
-        'sum_of_device_reported_counters; may overlap; not elapsed observation time'
+        'Device-reported time with screen monitoring switched on, summed across devices. '
+        'Includes idle time and can reach 1440 minutes per device. Use watching_minutes for observed activity.'
     )
     stats['watching_minutes_unit'] = 'minutes'
     result['stats'] = stats

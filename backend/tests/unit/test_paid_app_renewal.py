@@ -175,21 +175,20 @@ def test_an_elapsed_period_still_gets_the_renewal_grace(monkeypatch):
 def test_a_live_subscription_can_be_cancelled_when_the_entitlement_cache_is_cold(monkeypatch):
     cancelled = []
 
-    class _Updated:
-        @staticmethod
-        def to_dict():
-            return {'cancel_at_period_end': True, 'current_period_end': 1800000000}
-
     def _modify(sub_id, **kwargs):
         cancelled.append((sub_id, kwargs))
-        return _Updated()
+        return {'status': 'active', 'cancel_at_period_end': True, 'current_period_end': 1800000000}
 
     monkeypatch.setattr(
-        payment,
-        'find_app_subscription',
-        lambda app_id, uid, status_filter='all': {'id': 'sub_1', 'status': 'active'},
+        payment, 'find_app_subscription', lambda app_id, uid, status_filter='all': {'id': 'sub_1', 'status': 'active'}
     )
-    monkeypatch.setattr(payment.stripe_utils, 'modify_subscription', _modify)
+    monkeypatch.setattr(payment.stripe_utils, 'find_app_subscription_ids', lambda app_id, uid: [])
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda sub_id: {'status': 'active', 'metadata': {'uid': 'user-1', 'app_id': 'app-1'}},
+    )
+    monkeypatch.setattr(payment.stripe.Subscription, 'modify', _modify)
     monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda uid, app_id: [])
 
     result = payment.cancel_app_subscription('app-1', uid='user-1')
