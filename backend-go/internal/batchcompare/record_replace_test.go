@@ -2,6 +2,7 @@ package batchcompare
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"testing"
 )
@@ -10,7 +11,7 @@ const recordOracle = "testdata/record/golden.json"
 
 func loadRecordOracle(t *testing.T) map[string]RecordCase {
 	t.Helper()
-	cases, err := LoadRecordCases(recordOracle)
+	cases, err := DecodeRecordCases(mustReadOracle(t, recordOracle))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,4 +194,14 @@ func TestRecordReplacementInstants(t *testing.T) {
 	if report := CompareRecordReplacement(python, goPlan); report.GateCount != 0 || report.InputError {
 		t.Fatalf("one instant compared unequal: %+v", report)
 	}
+}
+
+// mustReadOracle reads a committed oracle fixture; the family package does no I/O.
+func mustReadOracle(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ func asPlanTree(t *testing.T, plan rules.AssignmentPlan, reads, writes uint64) b
 // field for field and stay within 1.05x Python's reads and writes per part.
 func TestRecordReplacementPythonParity(t *testing.T) {
 	t.Parallel()
-	cases, err := batchcompare.LoadRecordCases(recordOracle)
+	cases, err := batchcompare.DecodeRecordCases(mustReadOracle(t, recordOracle))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,4 +417,14 @@ func TestRecordFieldsEncodesPlannedTranscriptAndFailsClosedWithoutObligation(t *
 			}
 		})
 	}
+}
+
+// mustReadOracle reads a committed oracle fixture; the family package does no I/O.
+func mustReadOracle(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
