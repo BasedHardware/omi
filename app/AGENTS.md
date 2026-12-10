@@ -56,6 +56,7 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 - Methods: initialize, makeCall, endCall, toggleMute, toggleSpeaker
 
 On-device speech deadlines and cleanup: [contract](../.github/agent-docs/on-device-speech.md).
+Support chat identity: [contract](../.github/agent-docs/support-identity.md).
 
 ### MethodChannel (On-device tool surface)
 - `com.omi.device_tools` (`lib/services/device_tools/device_tool_surface.dart`, iOS `DeviceToolsService.swift`): `search_contacts`, `propose_message`, `request_permission`. iOS verb is **propose** — the compose sheet is the approval; cancelled ≠ delivered. Rides `device_tools` on `POST /v2/messages` + `tool:` SSE frames, never surfaced to chat UI. Contract: `desktop/macos/docs/device-tool-surface.md`.
@@ -154,11 +155,3 @@ Key rules:
 - Refs go stale frequently — always re-snapshot before every interaction. Use `press x y` as fallback.
 - `AGENT_FLUTTER_LOG` must point to flutter run stdout (not logcat).
 - Prefer `find type X` / `find key "name"` over hardcoded `@ref`. Add `Key('descriptive_name')` to new interactive widgets.
-
-
-### Support identity
-
-`IntercomManager` serializes native identity using AuthService session generations and its
-session-owned profile. UI entries use `openSupportMessenger()` in `lib/utils/support_chat.dart`.
-Regressions: `test/unit/intercom_update_user_test.dart` (account switches, sign-out, failures,
-missing profile and anonymous sessions). Provider delivery requires an isolated test workspace.
