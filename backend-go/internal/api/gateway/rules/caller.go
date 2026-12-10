@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -167,14 +168,7 @@ func closedOr(h Header, allowed []string, otherwise string) string {
 	return otherwise
 }
 
-func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
-}
+func contains(list []string, want string) bool { return slices.Contains(list, want) }
 
 // PyStrip is Python's str.strip(): Unicode whitespace plus the four ASCII separator
 // controls that str.isspace accepts and Go's unicode.IsSpace does not.

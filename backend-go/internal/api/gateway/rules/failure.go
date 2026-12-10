@@ -34,7 +34,7 @@ const (
 	CodeUnsupportedModel        ErrorCode = "unsupported_model"
 	CodeCapabilityNotSupported  ErrorCode = "capability_not_supported"
 	CodeInvalidRouteConfig      ErrorCode = "invalid_route_config"
-	CodeCredentialFailure       ErrorCode = "credential_failure"
+	CodeProviderAuthFailure     ErrorCode = "credential_failure"
 	CodeProviderRequestRejected ErrorCode = "provider_request_rejected"
 	CodeProviderFailure         ErrorCode = "provider_failure"
 )
@@ -64,7 +64,7 @@ func Status(f Failure) int {
 		return 404
 	case CodeInvalidRequest, CodeUnsupportedModel, CodeCapabilityNotSupported, CodeProviderRequestRejected:
 		return 400
-	case CodeCredentialFailure:
+	case CodeProviderAuthFailure:
 		return 401
 	case CodeInvalidRouteConfig:
 		return 503
@@ -80,7 +80,7 @@ func ErrorType(f Failure) string {
 		return "rate_limit_error"
 	}
 	switch f.Code {
-	case CodeCredentialFailure:
+	case CodeProviderAuthFailure:
 		return "authentication_error"
 	case CodeInvalidRequest, CodeInvalidRouteConfig, CodeUnsupportedModel, CodeCapabilityNotSupported,
 		CodeProviderRequestRejected:
@@ -145,7 +145,7 @@ func FromProviderFault(fault ProviderFault, byok bool) Failure {
 	case fault.Class == ProviderInvalidRequest:
 		out.Code = CodeProviderRequestRejected
 	case byok || IsBYOKClass(fault.Class):
-		out.Code = CodeCredentialFailure
+		out.Code = CodeProviderAuthFailure
 	default:
 		out.Code = CodeProviderFailure
 	}

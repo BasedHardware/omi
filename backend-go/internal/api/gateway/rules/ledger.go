@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -264,9 +265,7 @@ func RollupFor(inv Invocation, a Attempt, p Priced, sub Subscription, plans Plan
 // MergeRollups folds a later attempt's change into an earlier one for the same document:
 // counters add, last-seen attribution overwrites.
 func MergeRollups(into, next Rollup) Rollup {
-	for name, value := range next.Fields {
-		into.Fields[name] = value
-	}
+	maps.Copy(into.Fields, next.Fields)
 	for name, delta := range next.Increments {
 		into.Increments[name] += delta
 	}

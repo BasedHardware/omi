@@ -170,7 +170,7 @@ func TestKeyedBody(t *testing.T) {
 func TestKeyedStatusAndBodyForEveryCode(t *testing.T) {
 	t.Parallel()
 	want := map[ProtocolCode]int{
-		KeyedDisabled: 503, KeyedInvalidKey: 400, KeyedOwnerRequired: 400, KeyedProactivity: 400, KeyedEnvironment: 503,
+		KeyedOK: 200, KeyedDisabled: 503, KeyedInvalidKey: 400, KeyedOwnerRequired: 400, KeyedProactivity: 400, KeyedEnvironment: 503,
 		KeyedTooLarge: 413, KeyedInvalidBody: 400, KeyedNonStreamingObject: 400, KeyedOperationsRoute: 400,
 		KeyedOwnerUnavailable: 403, KeyedNotFound: 404, KeyedConflict: 409, KeyedPending: 409, KeyedIndeterminate: 409,
 		KeyedExpired: 410, KeyedStoreBusy: 503, KeyedStoreUnavailable: 503, KeyedManagedNotesRequired: 400,

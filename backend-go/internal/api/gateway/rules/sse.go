@@ -29,7 +29,8 @@ func (d *SSEDecoder) Feed(chunk []byte) ([]SSEEvent, error) {
 	if len(chunk) == 0 {
 		return nil, nil
 	}
-	combined := append(d.buffer, chunk...)
+	combined := make([]byte, 0, len(d.buffer)+len(chunk))
+	combined = append(append(combined, d.buffer...), chunk...)
 	held := bytes.HasSuffix(combined, []byte("\r"))
 	if held {
 		combined = combined[:len(combined)-1]
