@@ -330,9 +330,19 @@ async def run(
             reverse=True,
         )[:limit]
         if observe is not None:
-            held = [row['at'] for row in examined if row['kind'] == 'audio' and _timestamp(row['at']) > 0]
+            # Legacy manifests store listed_at as a Firestore timestamp and sort ahead
+            # of numbers, so compare normalized seconds. A gauge must never cost the
+            # owner their turn.
+            held = [_timestamp(row['at']) for row in examined if row['kind'] == 'audio']
+            held = [at for at in held if at > 0]
             if held:
-                observe(float(min(held)))
+                try:
+                    observe(min(held))
+                except Exception as exc:
+                    logger.warning(
+                        'event=processing_backlog outcome=paid_age_observe_failed exception_type=%s',
+                        type(exc).__name__,
+                    )
         for item in candidates:
             if (
                 cap_work_budget.exhausted()
