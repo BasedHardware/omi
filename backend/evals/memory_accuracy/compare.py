@@ -17,6 +17,8 @@ THRESHOLDS: dict[str, tuple[int, float]] = {
     'keep_recall': (1, 0.03),
     'critical_recall': (1, 0.03),
     'precision': (1, 0.05),
+    'distinct_precision': (1, 0.05),
+    'noise_rate': (-1, 0.05),
     'trap_hit_rate': (-1, 0.02),
 }
 COUNT_THRESHOLDS: dict[str, int] = {'wrong_subject': 1, 'errors': 0}

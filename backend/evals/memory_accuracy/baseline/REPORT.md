@@ -11,6 +11,9 @@ Label: Claude Sonnet via claude CLI (not production gpt-6-luna)
 | Keep recall (95% CI) | 98.6% (95 to 100) | 95.0% (90 to 98) |
 | Critical recall (95% CI) | 100.0% (93 to 100) | 96.2% (87 to 99) |
 | Precision (95% CI) | 49.5% (44 to 55) | 50.0% (44 to 56) |
+| Distinct precision, restatements removed (95% CI) | 63.3% (57 to 69) | 63.9% (57 to 70) |
+| Noise rate: traps, wrong subject, unlabeled (95% CI) | 28.7% (24 to 34) | 28.2% (23 to 34) |
+| Duplicate rate | 21.9% | 21.8% |
 | Precision over labeled items only | 69.3% | 68.6% |
 | Trap hit rate (95% CI) | 0.0% (0 to 3) | 1.5% (0 to 5) |
 | Wrong subject | 0 | 1 |
@@ -19,6 +22,15 @@ Label: Claude Sonnet via claude CLI (not production gpt-6-luna)
 | Quotes not found in transcript | 0 | 0 |
 | Memories written | 279 | 266 |
 | Extraction errors | 0 | 0 |
+| Action items owner task recall | 94.7% | 71.0% |
+| Action items task list precision | 70.6% | 62.8% |
+| Action items others recall | 100.0% | 100.0% |
+| Action items recall | 96.5% | 84.5% |
+| Action items precision | 70.0% | 67.1% |
+| Action items owner accuracy | 100.0% | 95.9% |
+| Action items due accuracy | 100.0% | 100.0% |
+| Other people's tasks put on the owner's task list | 0 | 0 |
+| Action items found with the date left empty | 27 | 21 |
 
 ## Traps hit by kind
 

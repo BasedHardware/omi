@@ -32,7 +32,7 @@ GROUNDED_SHARE = 0.8
 
 def _stem(token: str) -> str:
     for suffix in ('ing', 'ed', 'es', 's'):
-        if len(token) > len(suffix) + 3 and token.endswith(suffix):
+        if len(token) > len(suffix) + 2 and token.endswith(suffix) and not token.endswith('ss'):
             return token[: -len(suffix)]
     return token
 
@@ -362,10 +362,22 @@ class ActionMatch:
     prediction: Optional[int]
     owner_correct: Optional[bool] = None
     due_correct: Optional[bool] = None
+    # Production leaves a due date empty unless a specific date was committed; an empty due on a dated gold item
+    # is counted on its own instead of as a wrong date.
+    due_left_empty: bool = False
 
 
-def match_action_items(day: Day, conversation: Conversation, predictions: list[dict[str, Any]]) -> list[ActionMatch]:
-    """Gold-side matching: every gold item is found or missed; unmatched predictions are extra items."""
+TASK_JUDGE_FLOOR = 0.15
+
+
+def match_action_items(
+    day: Day, conversation: Conversation, predictions: list[dict[str, Any]], confirm_task: Confirm | None = None
+) -> list[ActionMatch]:
+    """Gold-side matching: every gold item is found or missed; unmatched predictions are extra items.
+
+    Pairs above the word floor match. With `confirm_task`, a pair between TASK_JUDGE_FLOOR and the floor matches only
+    when the judge says both describe the same task (a paraphrase such as "request time off" and "take the week off").
+    """
     pairs = sorted(
         (
             (similarity(str(prediction.get('description') or ''), item.task), index, item.id)
@@ -378,20 +390,24 @@ def match_action_items(day: Day, conversation: Conversation, predictions: list[d
     found: dict[str, ActionMatch] = {}
     items = {item.id: item for item in conversation.gold.action_items}
     for sim, index, label_id in pairs:
-        if sim < MATCH_FLOOR or index in used_predictions or label_id in found:
+        if index in used_predictions or label_id in found or sim < TASK_JUDGE_FLOOR:
             continue
         prediction, item = predictions[index], items[label_id]
+        if sim < MATCH_FLOOR and (
+            confirm_task is None
+            or not confirm_task(str(prediction.get('description') or ''), str(prediction.get('owner') or ''), item.task)
+        ):
+            continue
         owner = prediction.get('owner')
-        due = prediction.get('due')
+        due = str(prediction.get('due') or '')[:10] or None
+        gold_due = item.due.isoformat() if item.due else None
+        left_empty = 'due' in prediction and due is None and gold_due is not None
         found[label_id] = ActionMatch(
             label_id,
             index,
             owner_correct=None if owner is None else subject_of(str(owner), '', day) == item.owner,
-            due_correct=(
-                None
-                if 'due' not in prediction
-                else (str(due)[:10] if due else None) == (item.due.isoformat() if item.due else None)
-            ),
+            due_correct=None if 'due' not in prediction or left_empty else due == gold_due,
+            due_left_empty=left_empty,
         )
         used_predictions.add(index)
     return [found.get(item.id, ActionMatch(item.id, None)) for item in conversation.gold.action_items]

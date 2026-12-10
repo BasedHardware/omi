@@ -48,9 +48,21 @@ def parse_verdict(response: object) -> bool:
     raise ValueError(f'unparseable_judge_verdict: {text[:40]}')
 
 
+TASK_VERDICTS = ROOT / 'labels' / 'task_verdicts.jsonl'
+TASK_SYSTEM = 'You compare two to-do items extracted from the same conversation.'
+TASK_QUESTION = (
+    'Extracted task (owner: {about}):\n{memory}\n\nLabeled task:\n{claim}\n\n'
+    'Do these describe the same task, the same deliverable for the same purpose, even if worded differently? '
+    'Ignore differences in owner and due date. Reply with exactly YES or NO.'
+)
+
+
 class TrapJudge:
     """Callable as `confirm_trap(memory, about, claim)`. With no model, a cache miss keeps the matcher's decision
     and is counted, so a replay never silently changes meaning."""
+
+    system = SYSTEM
+    question = QUESTION
 
     def __init__(self, path: Path = VERDICTS, model: Invoker | None = None, model_name: str = ''):
         self.path = path
@@ -77,8 +89,11 @@ class TrapJudge:
             return True
         response = self.model.invoke(
             [
-                {'role': 'system', 'content': SYSTEM},
-                {'role': 'user', 'content': QUESTION.format(memory=memory, about=about or 'unspecified', claim=claim)},
+                {'role': 'system', 'content': self.system},
+                {
+                    'role': 'user',
+                    'content': self.question.format(memory=memory, about=about or 'unspecified', claim=claim),
+                },
             ]
         )
         verdict = parse_verdict(response)
@@ -105,3 +120,21 @@ class TrapJudge:
             'calls': self.calls,
             'misses': self.misses,
         }
+
+
+class TaskJudge(TrapJudge):
+    """Confirms a near match between an extracted task and a labeled one. With no model, a cache miss is no match,
+    so an uncached replay can only under-count found tasks."""
+
+    system = TASK_SYSTEM
+    question = TASK_QUESTION
+
+    def __init__(self, path: Path = TASK_VERDICTS, model: Invoker | None = None, model_name: str = ''):
+        super().__init__(path, model, model_name)
+
+    def __call__(self, memory: str, about: str, claim: str) -> bool:
+        if self.model is None and verdict_key(memory, about, claim) not in self.cache:
+            with self.lock:
+                self.misses += 1
+            return False
+        return super().__call__(memory, about, claim)

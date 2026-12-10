@@ -187,6 +187,13 @@ def test_perfect_predictions_score_perfect_and_trap_predictions_score_traps():
     assert result['trap_hit_rate'] == 0.0 and result['wrong_subject'] == 0 and result['unlabeled'] == 0
     assert result['action_items']['recall'] == 1.0 and result['action_items']['owner_accuracy'] == 1.0
     assert result['action_items']['due_accuracy'] == 1.0
+    assert result['distinct_precision'] == 1.0 and result['noise_rate'] == 0.0
+
+    # Saying every fact twice halves precision but is all restatement: distinct precision and noise do not move.
+    doubled = {cid: {**payload, 'memories': payload['memories'] * 2} for cid, payload in perfect['clean'].items()}
+    twice = run_module.score(days, {'clean': doubled}, ('clean',))['clean']['aggregate']
+    assert twice['precision'] == 0.5 and twice['duplicate_rate'] == 0.5
+    assert twice['distinct_precision'] == 1.0 and twice['noise_rate'] == 0.0
 
     trap_table = {}
     for day in days:

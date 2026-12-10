@@ -21,6 +21,7 @@ Firestore, the LLM gateway or any account: the model client is injected and rout
 | `judge.py` | confirms trap matches; verdicts cached in `labels/judge_verdicts.jsonl` |
 | `calibration.py` | matcher and judge agreement with hand verdicts in `labels/match_review.jsonl` |
 | `claude_cli.py` | model client that runs a logged-in Claude Code CLI, for runs without an API key |
+| `notes_arm.py`, `notes_run.py` | the production notes agent on each conversation, scoring its action items live |
 | `run.py`, `compare.py`, `report.py` | run an arm, compare two runs, render a report |
 | `baseline/` | Sonnet baseline and a Haiku run: predictions, results, reports, a real compare |
 
@@ -61,7 +62,10 @@ default), so scoring is deterministic and offline. A live run on new predictions
 |---|---|
 | keep recall, critical recall | share of gold keep facts (critical ones) found with the right subject |
 | precision | correct memories over all memories written |
-| labeled precision | the same, ignoring memories no label covers |
+| distinct precision | correct memories over memories written minus restatements of a fact already kept |
+| noise rate | traps, wrong-subject and unlabeled memories over all memories written |
+| duplicate rate | restatements over all memories written |
+| labeled precision | correct memories over memories some label covers |
 | trap hit rate, by kind | share of must-not-keep traps the extractor wrote |
 | wrong subject | a real fact filed under the wrong person |
 | duplicates | the same fact written twice in one conversation |
@@ -69,8 +73,29 @@ default), so scoring is deterministic and offline. A live run on new predictions
 | ungrounded | memories whose quotes are not in the transcript |
 
 Rates come with 95% Wilson intervals. With 40 conversations they are wide on purpose: treat a change smaller than
-the interval as noise. Action item recall, owner and due accuracy are scored when a predictions file carries
-`action_items` (see limits).
+the interval as noise.
+
+Precision, distinct precision, noise rate and duplicate rate split the same memories three ways: precision falls
+when the extractor restates a fact, distinct precision does not, and noise rate only moves for memories that are
+wrong or that no label covers.
+
+## Action items
+
+`notes_run.py` runs the production notes agent, `conversation_processing.get_conversation_notes` on its one-shot
+path, on every conversation and scores its action items in the same command. Only the seams Omi's own one-shot notes
+tests hold fixed are swapped: the model, the profile-name lookup, and the clock, which reads the conversation's start
+so "by Thursday" resolves against the day it was said. The agentic writer is off for the run.
+
+Scores: recall of gold action items, precision, owner accuracy (the agent's `owner_name`, or the owner when it names
+no one, against gold), and due accuracy. The notes prompt leaves `due_at` empty unless a specific date was
+committed, so an item found with no date is counted separately ("date left empty"), not as a wrong date. Due
+accuracy covers only the dates the agent did set.
+
+```sh
+# Needs the runtime env backend/test.sh exports (ENCRYPTION_SECRET and fake provider keys); no provider is called
+# except the model given here.
+python -m evals.memory_accuracy.notes_run --provider claude-cli --model sonnet   --save-predictions /tmp/pred_notes.jsonl --out /tmp/results_notes.json
+```
 
 ## Run it
 
@@ -113,20 +138,43 @@ these numbers are a reference point for the harness, not production's accuracy.
 | Keep recall | 98.6% | 95.0% | 92.9% | 92.9% |
 | Critical recall | 100% | 96.2% | 100% | 96.2% |
 | Precision | 49.5% | 50.0% | 52.6% | 51.6% |
+| Distinct precision | 63.3% | 63.9% | 67.0% | 61.3% |
+| Noise rate | 28.7% | 28.2% | 25.9% | 32.5% |
+| Duplicate rate | 21.9% | 21.8% | 21.5% | 15.9% |
 | Trap hit rate | 0.0% | 1.5% | 0.0% | 3.1% |
 | Wrong subject | 0 | 1 | 0 | 3 |
 | Memories written (140 gold) | 279 | 266 | 247 | 252 |
 
 What it shows:
 
-1. Recall is high. Precision is low because both models write about two memories per gold fact: restatements
-   (duplicates) and minor facts no label covers. Those are listed in each report for review.
+1. Recall is high. Precision is about 50% for two reasons of similar size. About 22% of memories restate a fact
+   already kept (distinct precision is 63% without them). About 28% are noise, almost all of it memories no label
+   covers. The calibration review found some of those are durable facts missing from gold, so part of that noise is
+   label coverage, not extractor error.
 2. Transcription and diarization damage is where the traps and misattributions come from. On the clean script
    neither model wrote a trap. On the pipeline transcript, a contact's line merged into the owner's voice became an
    owner fact ("Tomás is going down to three nights a week" was his coworker's), and the damaged transcript led to Sam's
    sister's wedding being filed under Maya.
 3. `compare` on Haiku against Sonnet exits 1: keep recall falls 5.7 points on clean, and the pipeline condition
    gains new trap hits and wrong-subject memories. The full output is `baseline/COMPARE_haiku_vs_sonnet.txt`.
+
+Action items, live from the production notes agent (Sonnet only):
+
+| | clean | pipeline |
+|---|---|---|
+| Owner's tasks found on the task list | 94.7% (36 of 38) | 71.0% (27 of 38) |
+| Task list precision | 70.6% | 62.8% |
+| Other people's commitments found in open loops | 100% (20 of 20) | 100% |
+| Other people's tasks put on the owner's task list | 0 | 0 |
+| Owner accuracy | 100% | 95.9% |
+| Found with a gold date but no date set | 27 | 21 |
+
+1. On the clean script the notes agent gets the owner's tasks and keeps other people's commitments off the task
+   list. On the pipeline transcript the owner's task recall drops 24 points. Some of that is the damage itself: when
+   Maya's "I'll ask Tomasz" line is merged into another speaker, it comes back as a commitment by "unknown" instead of
+   her task. Some is run-to-run variance, since each condition is one run.
+2. Dates are rarely set: 27 found items have a gold date but came back without one, because the notes prompt only
+   sets `due_at` for an explicit date and time. It set 2 dates across 51 task-list items on the clean run, both right.
 
 ## How far to trust it
 
@@ -165,9 +213,8 @@ rewrite `manifest.json`. Results from different dataset digests are never compar
 
 1. The text is scripted and the pipeline damage is simulated. Real consented days through VAD, diarization and STT
    are the next step, and they go through the same labeling flow.
-2. Memories are scored on the live extractor. Action items come from the notes agent, which is gated by route flags
-   and harder to drive offline; v1 scores action items from predictions files only, and wiring the live notes arm
-   is the first follow-up.
+2. The notes arm scores the one-shot notes path. Long or meeting-like conversations are served by the agentic
+   writer in production, which this run turns off.
 3. The trap judge is itself a model (Claude Sonnet for the cached verdicts). It decides only trap candidates the
    matcher already proposed, never recall or subject, and the calibration file checks it.
 4. The baseline in `baseline/` was produced with Claude through the CLI, not production's gpt-6-luna. Rerun with

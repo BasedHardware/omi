@@ -24,8 +24,38 @@ def _rate(successes: int, total: int) -> float | None:
     return round(successes / total, 4) if total else None
 
 
+def _task_lists(conversation: Conversation, items: list[dict[str, Any]], actions: list[Any]) -> dict[str, int]:
+    """Split by whose task it is. The owner's tasks belong on the task list (`action_items`); other people's go to
+    open loops. Predictions without a `list` (replayed files) count as the task list."""
+    owner_gold = {item.id for item in conversation.gold.action_items if item.owner == 'user'}
+
+    def listed(action: Any) -> str:
+        return str(items[action.prediction].get('list') or 'action_items')
+
+    found = [action for action in actions if action.prediction is not None]
+    on_task_list = [index for index, item in enumerate(items) if (item.get('list') or 'action_items') == 'action_items']
+    owner_hits = {
+        action.prediction for action in found if action.label in owner_gold and listed(action) == 'action_items'
+    }
+    return {
+        'owner_gold': len(owner_gold),
+        'owner_on_task_list': len(owner_hits),
+        'others_gold': len(conversation.gold.action_items) - len(owner_gold),
+        'others_found': sum(action.label not in owner_gold for action in found),
+        'others_on_task_list': sum(
+            action.label not in owner_gold and listed(action) == 'action_items' for action in found
+        ),
+        'task_list_items': len(on_task_list),
+        'task_list_correct': len(owner_hits),
+    }
+
+
 def score_conversation(
-    day: Day, conversation: Conversation, prediction: dict[str, Any], confirm_trap: Confirm | None = None
+    day: Day,
+    conversation: Conversation,
+    prediction: dict[str, Any],
+    confirm_trap: Confirm | None = None,
+    confirm_task: Confirm | None = None,
 ) -> dict[str, Any]:
     memories = list(prediction.get('memories') or [])
     matches = match_memories(day, conversation, memories, confirm_trap)
@@ -67,7 +97,7 @@ def score_conversation(
         'error': prediction.get('error'),
     }
     if 'action_items' in prediction:
-        actions = match_action_items(day, conversation, list(prediction.get('action_items') or []))
+        actions = match_action_items(day, conversation, list(prediction.get('action_items') or []), confirm_task)
         row['action_items'] = {
             'gold': len(actions),
             'predicted': len(prediction.get('action_items') or []),
@@ -76,9 +106,15 @@ def score_conversation(
             'owner_correct': sum(bool(action.owner_correct) for action in actions),
             'due_checked': sum(action.due_correct is not None for action in actions),
             'due_correct': sum(bool(action.due_correct) for action in actions),
+            'due_left_empty': sum(action.due_left_empty for action in actions),
             'missed': [action.label for action in actions if action.prediction is None],
+            **_task_lists(conversation, list(prediction.get('action_items') or []), actions),
         }
     return row
+
+
+def _sum(rows: list[dict[str, Any]], key: str) -> int:
+    return sum(int(row.get(key, 0)) for row in rows)
 
 
 def aggregate(days: list[Day], rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -113,6 +149,13 @@ def aggregate(days: list[Day], rows: list[dict[str, Any]]) -> dict[str, Any]:
         'precision': _rate(outcomes['correct'], predicted),
         'precision_ci95': wilson(outcomes['correct'], predicted),
         'labeled_precision': _rate(outcomes['correct'], predicted - outcomes['unlabeled']),
+        # Restating a fact already kept is redundancy, not a wrong memory. Distinct precision drops restatements;
+        # noise rate is the share of memories that are wrong or uncovered: traps, misattributions, unlabeled.
+        'distinct_precision': _rate(outcomes['correct'], predicted - outcomes['duplicate']),
+        'distinct_precision_ci95': wilson(outcomes['correct'], predicted - outcomes['duplicate']),
+        'duplicate_rate': _rate(outcomes['duplicate'], predicted),
+        'noise_rate': _rate(outcomes['trap'] + outcomes['wrong_subject'] + outcomes['unlabeled'], predicted),
+        'noise_rate_ci95': wilson(outcomes['trap'] + outcomes['wrong_subject'] + outcomes['unlabeled'], predicted),
         'trap_hit_rate': _rate(traps_hit, traps_total),
         'trap_hit_rate_ci95': wilson(traps_hit, traps_total),
         'trap_hits_by_kind': {
@@ -138,6 +181,12 @@ def aggregate(days: list[Day], rows: list[dict[str, Any]]) -> dict[str, Any]:
             'due_accuracy': _rate(
                 sum(row['due_correct'] for row in action_rows), sum(row['due_checked'] for row in action_rows)
             ),
+            'recall_ci95': wilson(found, gold),
+            'owner_task_recall': _rate(_sum(action_rows, 'owner_on_task_list'), _sum(action_rows, 'owner_gold')),
+            'task_list_precision': _rate(_sum(action_rows, 'task_list_correct'), _sum(action_rows, 'task_list_items')),
+            'others_recall': _rate(_sum(action_rows, 'others_found'), _sum(action_rows, 'others_gold')),
+            'others_on_task_list': _sum(action_rows, 'others_on_task_list'),
+            'due_left_empty': sum(row.get('due_left_empty', 0) for row in action_rows),
             'counts': {'gold': gold, 'predicted': predicted_actions, 'found': found},
         }
     return result

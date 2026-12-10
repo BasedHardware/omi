@@ -44,6 +44,15 @@ def render(results: dict[str, Any], *, worst: int = 8) -> str:
         ('Keep recall (95% CI)', lambda a: _pct(a['keep_recall']) + _ci(a['keep_recall_ci95'])),
         ('Critical recall (95% CI)', lambda a: _pct(a['critical_recall']) + _ci(a['critical_recall_ci95'])),
         ('Precision (95% CI)', lambda a: _pct(a['precision']) + _ci(a['precision_ci95'])),
+        (
+            'Distinct precision, restatements removed (95% CI)',
+            lambda a: _pct(a['distinct_precision']) + _ci(a['distinct_precision_ci95']),
+        ),
+        (
+            'Noise rate: traps, wrong subject, unlabeled (95% CI)',
+            lambda a: _pct(a['noise_rate']) + _ci(a['noise_rate_ci95']),
+        ),
+        ('Duplicate rate', lambda a: _pct(a['duplicate_rate'])),
         ('Precision over labeled items only', lambda a: _pct(a['labeled_precision'])),
         ('Trap hit rate (95% CI)', lambda a: _pct(a['trap_hit_rate']) + _ci(a['trap_hit_rate_ci95'])),
         ('Wrong subject', lambda a: str(a['wrong_subject'])),
@@ -56,12 +65,32 @@ def render(results: dict[str, Any], *, worst: int = 8) -> str:
     for title, cell in rows:
         lines.append(f'| {title} | ' + ' | '.join(cell(aggregate) for aggregate in aggregates) + ' |')
     if any('action_items' in aggregate for aggregate in aggregates):
-        for key in ('recall', 'precision', 'owner_accuracy', 'due_accuracy'):
+        for key in (
+            'owner_task_recall',
+            'task_list_precision',
+            'others_recall',
+            'recall',
+            'precision',
+            'owner_accuracy',
+            'due_accuracy',
+        ):
             lines.append(
                 f'| Action items {key.replace("_", " ")} | '
                 + ' | '.join(_pct(aggregate.get('action_items', {}).get(key)) for aggregate in aggregates)
                 + ' |'
             )
+        lines.append(
+            "| Other people's tasks put on the owner's task list | "
+            + ' | '.join(
+                str(aggregate.get('action_items', {}).get('others_on_task_list', '')) for aggregate in aggregates
+            )
+            + ' |'
+        )
+        lines.append(
+            '| Action items found with the date left empty | '
+            + ' | '.join(str(aggregate.get('action_items', {}).get('due_left_empty', '')) for aggregate in aggregates)
+            + ' |'
+        )
     lines += ['', '## Traps hit by kind', '', '| trap | ' + ' | '.join(names) + ' |', '|---|' + '---|' * len(names)]
     kinds = sorted({kind for aggregate in aggregates for kind in aggregate['trap_hits_by_kind']})
     for kind in kinds:

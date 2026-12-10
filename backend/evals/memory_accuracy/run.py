@@ -28,7 +28,7 @@ from langchain_openai import ChatOpenAI
 from evals.memory_accuracy.adapter import Invoker, extract_memories, production_flags
 from evals.memory_accuracy.claude_cli import ClaudeCli
 from evals.memory_accuracy.contracts import ROOT, Conversation, Day, counts, digest, load_days
-from evals.memory_accuracy.judge import TrapJudge
+from evals.memory_accuracy.judge import TaskJudge, TrapJudge
 from evals.memory_accuracy.match import Confirm
 from evals.memory_accuracy.metrics import aggregate, score_conversation
 from evals.memory_accuracy.perturb import pipeline_day
@@ -110,6 +110,7 @@ def score(
     predictions: dict[str, dict[str, dict[str, Any]]],
     conditions: tuple[str, ...],
     confirm_trap: Confirm | None = None,
+    confirm_task: Confirm | None = None,
 ) -> dict[str, Any]:
     results: dict[str, Any] = {}
     for condition in conditions:
@@ -121,6 +122,7 @@ def score(
                 conversation,
                 table.get(conversation.id, {'memories': [], 'error': 'missing_prediction'}),
                 confirm_trap,
+                confirm_task,
             )
             for day in scored_days
             for conversation in day.conversations
@@ -197,13 +199,13 @@ def main(argv: list[str] | None = None) -> int:
             if payload.get('source')
         }
     )
-    judge = None
+    judge = task_judge = None
     if args.judge != 'none':
-        judge = TrapJudge(
-            model=ClaudeCli(args.judge_model) if args.judge == 'claude-cli' else None,
-            model_name=f'claude-cli:{args.judge_model}' if args.judge == 'claude-cli' else '',
-        )
-    scored = score(days, predictions, conditions, judge)
+        judge_model = ClaudeCli(args.judge_model) if args.judge == 'claude-cli' else None
+        judge_name = f'claude-cli:{args.judge_model}' if args.judge == 'claude-cli' else ''
+        judge = TrapJudge(model=judge_model, model_name=judge_name)
+        task_judge = TaskJudge(model=judge_model, model_name=judge_name)
+    scored = score(days, predictions, conditions, judge, task_judge)
     report: dict[str, Any] = {
         'meta': {
             'model_sources': sources,
@@ -217,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             'dataset_counts': counts(days),
             'production_flags': production_flags(),
             'trap_judge': judge.stats() if judge else None,
+            'task_judge': task_judge.stats() if task_judge else None,
             'git_head': _git_head(),
             'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         },
@@ -236,6 +239,16 @@ def main(argv: list[str] | None = None) -> int:
             f"wrong_subject={summary['wrong_subject']} errors={summary['errors']}",
             file=sys.stderr,
         )
+        actions = summary.get('action_items')
+        if actions:
+            print(
+                f"{condition}: owner_task_recall={actions['owner_task_recall']} "
+                f"task_list_precision={actions['task_list_precision']} others_recall={actions['others_recall']} "
+                f"action_recall={actions['recall']} action_precision={actions['precision']} "
+                f"owner_accuracy={actions['owner_accuracy']} due_accuracy={actions['due_accuracy']} "
+                f"due_left_empty={actions['due_left_empty']}",
+                file=sys.stderr,
+            )
     return 0
 
 

@@ -11,11 +11,14 @@ Label: Claude Haiku via claude CLI
 | Keep recall (95% CI) | 92.9% (87 to 96) | 92.9% (87 to 96) |
 | Critical recall (95% CI) | 100.0% (93 to 100) | 96.2% (87 to 99) |
 | Precision (95% CI) | 52.6% (46 to 59) | 51.6% (45 to 58) |
-| Precision over labeled items only | 71.0% | 73.5% |
+| Distinct precision, restatements removed (95% CI) | 67.4% (60 to 74) | 61.6% (55 to 68) |
+| Noise rate: traps, wrong subject, unlabeled (95% CI) | 25.5% (20 to 31) | 32.1% (27 to 38) |
+| Duplicate rate | 21.9% | 16.3% |
+| Precision over labeled items only | 70.7% | 73.0% |
 | Trap hit rate (95% CI) | 0.0% (0 to 3) | 3.1% (1 to 8) |
 | Wrong subject | 0 | 3 |
-| Duplicates | 53 | 40 |
-| Unlabeled (review these) | 64 | 75 |
+| Duplicates | 54 | 41 |
+| Unlabeled (review these) | 63 | 74 |
 | Quotes not found in transcript | 1 | 0 |
 | Memories written | 247 | 252 |
 | Extraction errors | 0 | 0 |
