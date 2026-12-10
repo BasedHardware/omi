@@ -720,6 +720,18 @@ class RegistryFixture(unittest.TestCase):
         self.write("config/feature-flags.yaml", self.yaml([flag(kind="posthog")]))
         self.assertIn("posthog requires row expected|absent", "\n".join(self.errors()))
 
+    def test_readout_role_is_only_for_experiments_with_a_row(self) -> None:
+        readout = {"row": "expected", "role": "readout"}
+        cases = [
+            (flag(kind="posthog", posthog=readout), True),
+            (flag(kind="posthog", posthog={"row": "absent", "role": "readout"}, lifecycle="experiment"), True),
+            (flag(kind="posthog", posthog=readout, lifecycle="experiment", prereg="exp.md"), False),
+        ]
+        self.write("exp.md", "# prereg\n")
+        for entry, refused in cases:
+            errors = "\n".join(validate_registry({"flags": [entry]}, root=self.root))
+            self.assertEqual("role readout requires lifecycle experiment and row expected" in errors, refused, entry)
+
     def test_ship_decision_is_accepted_and_rendered(self) -> None:
         self.write("backend/docs/experiments/EXP-fixture.md", "# Closure\n")
         self.write(
