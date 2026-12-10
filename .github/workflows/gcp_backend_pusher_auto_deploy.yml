@@ -400,4 +400,4 @@ jobs:
           retention-days: 30
 
       - name: Show Output
-        run: echo "Pusher deployed and semantically qualified in development; production still requires a protected attributable-canary receipt"
+        run: echo "Pusher deployed and semantically qualified in development"

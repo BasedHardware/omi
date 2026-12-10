@@ -74,7 +74,7 @@ LOCK_CONTRACTS = {
         "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}"
     ),
     "gcp_backend_pusher.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}"
+        "${{ github.event_name == 'workflow_run' && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_backend_pusher_auto_deploy.yml": LockContract("deploy-gke-pusher-development"),
     "gcp_diarizer.yml": LockContract(
@@ -614,6 +614,7 @@ def resolve_environment(
     pusher_canary_only: bool = False,
     pusher_image_only: str = "disabled",
     mode: str = "deploy",
+    event: str = "workflow_dispatch",
 ) -> str:
     rendered = DISPATCH_OR_DEFAULT_ENVIRONMENT.sub(environment, group)
     rendered = rendered.replace("${{ github.event.inputs.environment || 'development' }}", environment).replace(
@@ -630,7 +631,7 @@ def resolve_environment(
         "github.event.inputs.mode": mode,
         "github.event.inputs.release_sha": "RELEASE_SHA",
         "github.event.inputs.branch": "BRANCH",
-        "github.event_name": "workflow_dispatch",
+        "github.event_name": event,
         "github.run_id": "RUN_ID",
     }
     return render_expressions(rendered, context)
@@ -898,6 +899,8 @@ def validate_pusher_isolated_lanes(name: str, group: str) -> list[str]:
 
     errors: list[str] = []
     per_target = PUSHER_SURFACE_LOCK
+    if resolve_environment(group, "prod", event="workflow_run") != per_target:
+        errors.append(f"{name}: automatic Pusher promotion must serialize on {per_target!r}")
     for label, _input_name, lane in PUSHER_ISOLATED_LANES:
         resolved = resolve_environment(group, "prod", **lane)
         if resolved != per_target:

@@ -271,25 +271,46 @@ BOOTSTRAP_RUN = 'python3 .github/listen-evidence-control/.github/scripts/listen_
 PRODUCER_RUN = 'set -euo pipefail\numask 077\nexport LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"\nunset LD_PRELOAD PYTHONHOME PYTHONPATH\n"$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job \\\n  --root "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/listen-overlay-receipt.json"\n'
 
 
+PUSHER_DISPATCH = "github.event_name == 'workflow_dispatch' && "
+PUSHER_AUTOMATIC = "github.event_name == 'workflow_run'"
+PUSHER_MANUAL_IMAGE_ONLY = (
+    PUSHER_DISPATCH + "inputs.pusher_verify_helm_revision == '' && "
+    "inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'"
+)
+
+
 def pusher_image_only_checkout_is_bound(text: str) -> bool:
     steps = [step for step in workflow_steps(text) if step["job"] == "pusher-image-only"]
-    controls = [
-        step
-        for step in steps
-        if step.get("uses") in CHECKOUT_ACTIONS and not step.get("with", {}).get("path")
-    ]
+    if len(steps) < 3:
+        return False
+    auto_guard, dispatch_guard, checkout = steps[:3]
+    jobs = yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    job = jobs["pusher-image-only"]
+    condition = job.get("if", "")
     return (
-        len(controls) == 1
-        and controls[0]["index"] == 1
-        and "if" not in controls[0]
-        and controls[0]["with"] == {
+        PUSHER_MANUAL_IMAGE_ONLY in condition
+        and PUSHER_AUTOMATIC in condition
+        and "github.ref == 'refs/heads/main'" in condition
+        and "github.event.workflow_run.head_repository.full_name == github.repository" in condition
+        and "github.event.workflow_run.conclusion == 'success'" in condition
+        and job.get("environment") == "${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}"
+        and auto_guard.get("name") == "Validate automatic production entry"
+        and auto_guard.get("if") == PUSHER_AUTOMATIC
+        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in auto_guard.get("run", "")
+        and '"$AUTO_ENABLED" != true' in auto_guard.get("run", "")
+        and dispatch_guard.get("name") == "Validate protected image-only dispatch"
+        and dispatch_guard.get("if") == "github.event_name == 'workflow_dispatch'"
+        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in dispatch_guard.get("run", "")
+        and '"$GITHUB_REF" != refs/heads/main' in dispatch_guard.get("run", "")
+        and not any("continue-on-error" in step for step in (auto_guard, dispatch_guard, checkout))
+        and checkout.get("uses") in CHECKOUT_ACTIONS
+        and "if" not in checkout
+        and checkout.get("with") == {
             "ref": "${{ github.workflow_sha }}",
             "fetch-depth": "0",
             "persist-credentials": "false",
         }
-        and steps[0].get("name") == "Validate protected image-only dispatch"
-        and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in steps[0].get("run", "")
-        and '"$GITHUB_REF" != refs/heads/main' in steps[0].get("run", "")
+        and sum(step.get("uses") in CHECKOUT_ACTIONS and not step.get("with", {}).get("path") for step in steps) == 1
     )
 
 
@@ -300,11 +321,9 @@ def pusher_verify_checkout_is_bound(text: str) -> bool:
         return False
     guard, checkout = steps[:2]
     return (
-        jobs["pusher-verify-only"].get("if") == "inputs.pusher_verify_helm_revision != ''"
-        and all(
-            jobs[job].get("if", "").startswith("inputs.pusher_verify_helm_revision == '' &&")
-            for job in ("deploy", "pusher-image-only")
-        )
+        jobs["pusher-verify-only"].get("if") == PUSHER_DISPATCH + "inputs.pusher_verify_helm_revision != ''"
+        and jobs["deploy"].get("if", "").startswith(PUSHER_DISPATCH + "inputs.pusher_verify_helm_revision == '' &&")
+        and PUSHER_MANUAL_IMAGE_ONLY in jobs["pusher-image-only"].get("if", "")
         and guard.get("name") == "Validate verify-only dispatch"
         and '"$GITHUB_REF" != refs/heads/main' in guard.get("run", "")
         and '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"' in guard.get("run", "")
@@ -466,7 +485,7 @@ def validate(root: Path) -> list[str]:
             if not verify_controls:
                 errors.append(f"{relative} verify-only job must be isolated and check out immutable controls")
             if not image_only_controls:
-                errors.append(f"{relative} image-only job must verify main dispatch and check out immutable controls")
+                errors.append(f"{relative} image-only job must bind automatic and manual entry to immutable main controls")
             for fragment in (
                 '"$GITHUB_REF" != refs/heads/main || "$GITHUB_SHA" != "$WORKFLOW_CONTROL_SHA"',
                 'BRANCH_INPUT: ${{ github.event.inputs.branch }}',
