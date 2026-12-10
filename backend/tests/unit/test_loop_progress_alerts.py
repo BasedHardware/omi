@@ -1,6 +1,7 @@
 """Loop progress alarms (SCA-7910): the overflow-pump stall, scan-loop and error-loop rules."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -74,10 +75,52 @@ def test_pump_stall_needs_no_move_free_slots_and_waiting_work():
 def test_error_loop_counts_eleven_of_twelve_five_minute_buckets():
     rule = _split()['omi-error-loop-repeating']
     expr = _expr(rule)
-    assert expr.startswith('count_over_time((sum by (namespace, job, event, exception_type) (increase(')
-    assert 'omi_log_exception_events_total{' in expr and '[5m])) > 0)[1h:5m])' in expr
+    assert expr.startswith('count_over_time(((sum by (namespace, job, event, exception_type) (increase(')
+    assert 'omi_log_exception_events_total{' in expr and '[5m])) > 0) unless on (event, exception_type) (' in expr
+    assert expr.endswith('))[1h:5m])')
     assert 'event!="_other"' in expr
     assert _threshold(rule) == ('gt', [10])
+
+
+def _expected():
+    return json.loads((MONITORING / 'error-loop-expected.json').read_text())
+
+
+def error_loop_expr(expected) -> str:
+    """The rule expression for an expected list (SCA-8084): types are excluded on the selector, pairs by `unless`."""
+    metric, scope = 'omi_log_exception_events_total', 'project_id="based-hardware"'
+    types = '|'.join(sorted(entry['exception_type'] for entry in expected['types']))
+    by_event = {}
+    for entry in expected['pairs']:
+        by_event.setdefault(entry['event'], []).append(entry['exception_type'])
+    pairs = ' or '.join(
+        f'{metric}{{{scope},event="{event}",exception_type=~"{"|".join(sorted(kinds))}"}}'
+        for event, kinds in sorted(by_event.items())
+    )
+    return (
+        'count_over_time(((sum by (namespace, job, event, exception_type) (increase('
+        f'{metric}{{{scope},event!="_other",exception_type!~"{types}"}}[5m])) > 0)'
+        f' unless on (event, exception_type) ({pairs}))[1h:5m])'
+    )
+
+
+def test_error_loop_expected_entries_each_carry_a_reason():
+    expected = _expected()
+    identifier = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,63}')
+    keys = [entry['exception_type'] for entry in expected['types']]
+    keys += [(entry['event'], entry['exception_type']) for entry in expected['pairs']]
+    assert len(keys) == len(set(keys))
+    for entry in expected['types'] + expected['pairs']:
+        assert identifier.fullmatch(entry['exception_type'])
+        assert re.fullmatch(r'[a-z][a-z0-9_]{0,63}', entry.get('event', 'x'))
+        reason = entry['reason'].strip()
+        assert reason and '\n' not in reason and len(reason) <= 200, entry
+
+
+def test_error_loop_expression_is_derived_from_the_expected_list():
+    expected_expr = error_loop_expr(_expected())
+    actual = _expr(_split()['omi-error-loop-repeating'])
+    assert actual == expected_expr, f'Paste into both rule files and the GMP inventory:\n{expected_expr}'
 
 
 def test_scan_loop_rules_read_the_guarded_scan_metrics():

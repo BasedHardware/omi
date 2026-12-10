@@ -221,6 +221,35 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
         assert all(s.value >= 7 for s in observed)
 
 
+def test_worker_exports_logged_exception_events_for_the_error_loop_alarm():
+    """The batch worker serves its own registry, so omi-error-loop-repeating needs the counter there (SCA-8084)."""
+    import logging
+
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from utils.observability import exception_events
+
+    registry = CollectorRegistry()
+    server = runtime.health_server(runtime.RuntimeState(), registry, 0, '127.0.0.1')
+    try:
+        assert exception_events.EXCEPTION_EVENTS in registry._collector_to_names
+        logging.getLogger('tests.worker').warning(
+            'event=sca8084_worker_probe outcome=retry exception_type=%s', 'KeyError'
+        )
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = response.read().decode()
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = [
+        sample
+        for family in text_string_to_metric_families(page)
+        for sample in family.samples
+        if sample.name == 'omi_log_exception_events_total' and sample.labels.get('event') == 'sca8084_worker_probe'
+    ]
+    assert [(s.labels['exception_type'], s.value) for s in samples] == [('KeyError', 1.0)]
+
+
 def test_enforced_write_audit_metrics_are_scraped_through_the_worker_pod():
     from prometheus_client.parser import text_string_to_metric_families
 
