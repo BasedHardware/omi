@@ -1039,6 +1039,16 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.calendar_meetings.mark_device_meetings_removed',
+        base={'uid': UID, 'calendar_source': 'ios_calendar', 'start_date': T0, 'end_date': T1, 'now': T0},
+        neutrals={
+            'live_event_ids': (set(), 'Python-only membership check after the bounded start_time range query'),
+            'scan_limit': _LIMIT,
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.calendar_meetings.list_meetings',
         base={'uid': UID},
         domains={'start_date': [None, T0], 'end_date': [None, T1]},
