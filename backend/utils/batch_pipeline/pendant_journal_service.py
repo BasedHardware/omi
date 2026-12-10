@@ -91,7 +91,11 @@ def capability(uid, source=None, *, client=None):
             raise IntakeDenied('previous generation requires purge')
         result = {'owner': uid, 'version': 1, 'generation': generation, 'cloud_audio': True, 'release': False}
         if source is None:
-            return {**result, 'replay': owner.get('state') == 'open', 'enabled': elected(uid) and not session_cohort_contains(uid)}
+            return {
+                **result,
+                'replay': owner.get('state') == 'open',
+                'enabled': elected(uid) and not session_cohort_contains(uid),
+            }
         key = Key(owner_key, source, generation, 0)
         epoch = root.collection('epochs').document(identity(key.payload[:-1]))
         row = epoch.get(transaction=tx).to_dict()
