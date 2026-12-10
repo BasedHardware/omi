@@ -295,6 +295,62 @@ def _clear_parent_attr_if_added(name: str, saved_submodule_attrs: dict[str, Modu
         pass
 
 
+def _is_hand_built_stub(module: object) -> bool:
+    """A plain ModuleType stub: unknown names raise, and no __path__ means no submodules."""
+    return type(module) is ModuleType
+
+
+def _top_level_import_froms(body: list) -> Iterator:
+    import ast
+
+    for node in body:
+        if isinstance(node, ast.ImportFrom):
+            yield node
+        elif isinstance(node, (ast.If, ast.Try)):
+            yield from _top_level_import_froms(node.body)
+            yield from _top_level_import_froms(node.orelse)
+            for handler in getattr(node, 'handlers', []):
+                yield from _top_level_import_froms(handler.body)
+            yield from _top_level_import_froms(getattr(node, 'finalbody', []))
+
+
+def stub_import_gaps(name: str, path: str, mapping: Mapping[str, object]) -> list[str]:
+    """Top-level ``from X import n`` lines in ``path`` that a hand-built stub in ``mapping`` cannot serve.
+
+    Guard for FC-hand-built-module-stub-misses-new-import. Covers a name missing from a plain
+    ModuleType stub, and a submodule of a stub that has no ``__path__``. Auto-attribute stubs
+    (AutoMockModule, MagicMock) serve any name and are skipped. Call it with the same mapping
+    the suite passes to stub_modules() and load_module_fresh(), before loading.
+    """
+    import ast
+
+    tree = ast.parse(Path(path).read_text(), filename=path)
+    package = name.rpartition('.')[0]
+    gaps: list[str] = []
+    for node in _top_level_import_froms(tree.body):
+        if node.level:
+            base = package.split('.') if package else []
+            base = base[: len(base) - (node.level - 1)] if node.level > 1 else base
+            target = '.'.join([*base, node.module] if node.module else base)
+        else:
+            target = node.module or ''
+        stub = mapping.get(target)
+        if stub is not None:
+            if _is_hand_built_stub(stub):
+                for alias in node.names:
+                    if alias.name != '*' and not hasattr(stub, alias.name) and f'{target}.{alias.name}' not in mapping:
+                        gaps.append(f'{target}.{alias.name}')
+            continue
+        parts = target.split('.')
+        for end in range(len(parts) - 1, 0, -1):
+            parent = mapping.get('.'.join(parts[:end]))
+            if parent is not None:
+                if _is_hand_built_stub(parent) and not hasattr(parent, '__path__'):
+                    gaps.append(f'{target} (stub parent {".".join(parts[:end])} is not a package)')
+                break
+    return gaps
+
+
 def load_module_fresh(name: str, path: str) -> ModuleType:
     """Execute a module from ``path`` into ``sys.modules[name]`` fresh.
 

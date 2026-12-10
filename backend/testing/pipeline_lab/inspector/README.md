@@ -64,9 +64,14 @@ production ran other code.
 
 Day page: compact header, the digest (Home / Grouping / Content / Cosmetic), a "Worth a look" /
 "Everything" toggle, Time / Most different sort, and the paired list (production left, replay right, a
-time gutter in the middle: hour ticks, one lane per side, filled blocks are on Home). The day panel is a
-collapsible side column. Conversation page: Home state of both sides on top; the Summary tab lists every
-compared field, unchanged ones dimmed.
+time gutter in the middle: hour ticks, one lane per side, filled blocks are on Home). A **Home | Daily
+summary** switch shows one of the two at full width: the daily summary is a production → replay table
+(title, overview, then highlights aligned row by row), with goals, memory delta and pushes below it.
+Conversation page: Home state of both sides on top, then one full-width card whose tabs are Transcript,
+Summary, Tasks, Memories, Pushes and Calls; the audio controls sit in its sticky tab bar. The Summary tab
+lists every compared field, unchanged ones dimmed. Both summary tables switch between **Side by side**
+(production left, replay right, as on the day page) and **Inline** (one column, removed words struck out);
+the choice is remembered.
 
 ## API
 
@@ -75,9 +80,10 @@ See the module docstring of `server.py`. Every route is JSON except `/audio/<day
 
 ## Keyboard
 
-`j`/`k` next/previous conversation · `Enter` open · `/` filter · `↑`/`↓` item in tab · `←`/`→` tab ·
-`1` good · `2` bad · `n` note · `Space` play/pause · `t` transcript replay → production → diff ·
-`Esc` back · `v` verdicts · `?` help. Links accept `?tab=tasks` and `?tr=diff`.
+`j`/`k` next/previous conversation · `Enter` open · `/` filter · `↑`/`↓` item in tab · `←`/`→` tab
+(day page: Home ↔ Daily summary) · `1` good · `2` bad · `n` note · `Space` play/pause · `t` Transcript tab,
+then replay → production → diff · `Esc` back · `v` verdicts · `?` help. Links accept `?tab=transcript`,
+`?tr=diff`, `?diff=inline` (or `split`) and, on the day page, `?view=summary`.
 
 ## Tests
 

@@ -66,11 +66,12 @@ class BatchPlane:
 
     def __init__(self, monkeypatch, client, *, on_page=None, row_cost=0.0, sleep=time.sleep):
         self.client, self.on_page, self.row_cost, self.sleep = client, on_page, row_cost, sleep
-        self.reads, self.objects, self.erased = [], [], []
+        self.reads, self.objects, self.erased, self.parked_reads = [], [], [], []
         monkeypatch.setattr(purge, 'get_data_plane_firestore_client', lambda: client)
         monkeypatch.setattr(purge, 'purge_cursor', lambda _client, _ns, _table, after: after)
         monkeypatch.setattr(purge.queries, 'owner_documents', self.owner_documents)
         monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', self.parked)
+        monkeypatch.setattr(purge.queries, 'owner_artifacts', self.owner_artifacts)
         monkeypatch.setattr(purge, '_erase_artifact', self.erase_artifact)
         monkeypatch.setattr(purge, '_erase_result', self.erase_result)
         monkeypatch.setattr(purge, '_delete_job', self.delete_job)
@@ -112,7 +113,17 @@ class BatchPlane:
         return self._rows(namespace, table, lambda row: row.get('owner_key') == key, after)
 
     def parked(self, _client, namespace, uid, *, after=None):
+        self.parked_reads.append((namespace, after))
         return self._rows(namespace, 'artifacts', lambda row: row.get('owner_id') == uid, after)
+
+    def owner_artifacts(self, _client, namespace, key, uid, *, after=None):
+        # The union page: one read per document matching either owner field (Firestore OR semantics).
+        self.reads.append((namespace, 'artifacts', after))
+        if self.on_page:
+            self.on_page(namespace, 'artifacts', after)
+        return self._rows(
+            namespace, 'artifacts', lambda row: row.get('owner_key') == key or row.get('owner_id') == uid, after
+        )
 
     def _cost(self):
         if self.row_cost:
@@ -602,11 +613,21 @@ def test_unit_losing_its_gate_wait_to_a_same_account_peer_hands_off_busy_and_res
     assert _obligation(tombstone_db, 'c1') is None
 
 
-@pytest.mark.parametrize('kind', ['account_deletion', 'retention_cleanup', 'audio_conversation_deletion'])
+@pytest.mark.parametrize(
+    ('kind', 'switch'),
+    [
+        ('account_deletion', 'true'),
+        ('account_deletion', 'false'),
+        ('retention_cleanup', 'false'),
+        ('audio_conversation_deletion', 'false'),
+    ],
+)
 def test_unit_blocked_by_another_destructive_kind_still_fails_the_run(
-    owner, tombstone_db, gate_client, armed, dispatch, fast_clock, kind
+    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch, fast_clock, kind, switch
 ):
-    """An account wipe (or any other kind) is never a peer: the purge yields to it and the task retries."""
+    """An account wipe is never a peer: the purge yields to it and the task retries. With
+    CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED off, neither is any other kind (the pre-SCA-7987 behaviour)."""
+    monkeypatch.setenv('CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED', switch)
     plane = owner.plane()
     _matching_artifacts(plane, 1)
     gate_client.docs[GATE_PATH] = _gate_doc(kind=kind)

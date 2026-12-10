@@ -41,6 +41,7 @@ from .clients import get_llm, get_llm_gateway_chat_structured, parser
 from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
+from utils.conversations import followups_section
 from utils.conversations.meeting_participants import MeetingRoster
 from utils.conversations.reprocess_contract import EmptyAppResult
 
@@ -570,9 +571,12 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
     if kwargs.get('quality_rules'):
         # Owner grounding belongs to this conversation and stays outside the shared prompt prefix.
-        legacy_packet['writer_rules'] = kwargs['quality_rules']
-        packet = {**packet, 'writer_rules': kwargs['quality_rules']}
-        evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False, default=str)
+        response_language = kwargs.get('output_language_code') or kwargs.get('language_code')
+        effective_rules = followups_section.filter_rules_for_language(kwargs['quality_rules'], response_language)
+        if effective_rules:
+            legacy_packet['writer_rules'] = effective_rules
+            packet = {**packet, 'writer_rules': effective_rules}
+            evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False, default=str)
     if serving_for('NOTES_PACKET_V2_MODE', uid):
         evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
         mount = replace(mount, instructions=mount.instructions + '\n\n' + PACKET_RULES + '\n\n' + OUTPUT_RULES)
@@ -781,6 +785,18 @@ def _finish_shaped_notes(
     for event in structured.events:
         event.duration = min(event.duration, 180)
         event.created = False
+    response_language = (inputs or {}).get('output_language_code') or (inputs or {}).get('language_code')
+    effective_rules = followups_section.filter_rules_for_language(
+        (inputs or {}).get('quality_rules'), response_language
+    )
+    had_sections = bool(structured.sections)
+    followups_section.enforce(
+        structured,
+        effective_rules,
+        transcript=(inputs or {}).get('transcript') or prefix.transcript_body or prefix.context,
+    )
+    if had_sections and not structured.sections:
+        structured.overview = ''
     structured.overview = render_sections_markdown(structured.sections) or structured.overview
     # Provisional meeting identities ride the parsed structure to the save seam
     # as server-only context (outside the client/model schema): roster entries,

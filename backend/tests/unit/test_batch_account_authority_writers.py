@@ -16,6 +16,11 @@ TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
+    ('scripts/qualify_pendant_journal.py', 'run', 'users', 'create'): (
+        1,
+        'Creates a random synthetic privacy fixture only on the literal loopback Firestore emulator '
+        'in a demo project with anonymous credentials; refuses an existing owner.',
+    ),
     ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
         1,
         'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
@@ -106,8 +111,8 @@ KNOWN_RAW = {
     ),
     ('database/users.py', 'update_user_subscription.apply_paid_subscription', 'users', 'update'): (
         1,
-        'Subscription updates may also write the top-level first-paid epoch when the first-week flag is enabled; '
-        'with the flag off the existing subscription-only update remains. The real writer regression is covered.',
+        'Exists-only commercial subscription write with first-week sidecars when enabled. A Stripe invoice-grace '
+        'downgrade checks the current term and account deletion marker in this transaction before writing.',
     ),
     ('database/users.py', 'clear_byok_active', 'users', 'set'): (
         1,
