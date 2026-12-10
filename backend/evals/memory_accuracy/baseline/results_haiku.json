@@ -12,12 +12,12 @@
       "clean",
       "pipeline"
     ],
-    "dataset_sha256": "b1d7213ca3ba87b13bd309f2a4f5e99b3b87f64a506ee8469e386fed0c21cafa",
+    "dataset_sha256": "9a3e152eb968ef81690737932a96078c1410ee38e2438839599c481044da5652",
     "dataset_counts": {
       "days": 10,
       "conversations": 40,
       "segments": 415,
-      "keep": 140,
+      "keep": 141,
       "keep_critical": 53,
       "must_not_keep": 130,
       "action_items": 58
@@ -27,19 +27,19 @@
       "memory_l1_prompt_schema_trim_enabled": true
     },
     "trap_judge": {
-      "judge": "cache",
+      "judge": "claude-cli:sonnet",
       "cached": 32,
       "calls": 0,
       "misses": 0
     },
     "task_judge": {
-      "judge": "cache",
+      "judge": "claude-cli:sonnet",
       "cached": 3,
       "calls": 0,
       "misses": 0
     },
-    "git_head": "b43d42bb5f6bc9337e3b6d6bc2da8be7d0c6a6c8",
-    "created_at": "2026-12-10T11:34:30+00:00"
+    "git_head": "4fbb21db3b87059331344e3a6ababaaad9faf5aa",
+    "created_at": "2026-12-10T11:54:15+00:00"
   },
   "conditions": {
     "clean": {
@@ -48,36 +48,36 @@
         "errors": 0,
         "predicted_memories": 247,
         "outcomes": {
-          "correct": 130,
-          "duplicate": 54,
-          "unlabeled": 63
+          "correct": 131,
+          "duplicate": 55,
+          "unlabeled": 61
         },
-        "keep_recall": 0.9286,
+        "keep_recall": 0.9291,
         "keep_recall_ci95": [
-          0.8735,
-          0.9607
+          0.8744,
+          0.961
         ],
         "critical_recall": 1.0,
         "critical_recall_ci95": [
           0.9324,
           1.0
         ],
-        "precision": 0.5263,
+        "precision": 0.5304,
         "precision_ci95": [
-          0.4641,
-          0.5877
+          0.4681,
+          0.5917
         ],
-        "labeled_precision": 0.7065,
-        "distinct_precision": 0.6736,
+        "labeled_precision": 0.7043,
+        "distinct_precision": 0.6823,
         "distinct_precision_ci95": [
-          0.6046,
-          0.7358
+          0.6134,
+          0.744
         ],
-        "duplicate_rate": 0.2186,
-        "noise_rate": 0.2551,
+        "duplicate_rate": 0.2227,
+        "noise_rate": 0.247,
         "noise_rate_ci95": [
-          0.2047,
-          0.3129
+          0.1973,
+          0.3043
         ],
         "trap_hit_rate": 0.0,
         "trap_hit_rate_ci95": [
@@ -123,11 +123,11 @@
           }
         },
         "wrong_subject": 0,
-        "duplicates": 54,
-        "unlabeled": 63,
+        "duplicates": 55,
+        "unlabeled": 61,
         "ungrounded": 1,
         "counts": {
-          "keep": 140,
+          "keep": 141,
           "critical": 53,
           "traps": 130
         }
@@ -159,7 +159,7 @@
         {"conversation": "day_06_c4", "predicted": 7, "outcomes": {"correct": 4, "unlabeled": 2, "duplicate": 1}, "matches": [{"prediction": 0, "text": "Rohan's last exam before winter break is on December 16.", "about": "the user", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s2"]}, {"prediction": 1, "text": "Rohan's winter break travel plan changed: the family decided to all go to Nagpur instead of home, and Rohan will fly straight to Nagpur on December 22 (earlier booked home-travel dates of December 18 and December 20 were replaced). Milind will rebook the flight.", "about": "the user", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s5", "s8"]}, {"prediction": 2, "text": "Rohan plans to be away from school until January 10 and is informing his academic advisor of this.", "about": "the user", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s8"]}, {"prediction": 3, "text": "Ajji (grandmother) has cataract surgery on December 23, and the whole family needs to be in Nagpur for it.", "about": "Ajji", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s7"]}, {"prediction": 4, "text": "Milind (Rohan's father, whom Rohan calls Baba) offered to send Rohan $500 and asked whether he is eating properly; Rohan accepted with thanks.", "about": "Milind Deshpande", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s9", "s10"]}, {"prediction": 5, "text": "Sunanda suggested Rohan consider a summer internship in Bangalore at Shalini aunty's company; Rohan said he would think about it.", "about": "the user", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s11", "s12"]}, {"prediction": 6, "text": "Milind (Rohan's father) booked Rohan's winter break flight home and changed the date from December 18 to December 20 to save money before the family plan changed.", "about": "Milind Deshpande", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s3"]}], "keep_found": ["k1", "k2", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_07_c1", "predicted": 7, "outcomes": {"correct": 4, "duplicate": 3}, "matches": [{"prediction": 0, "text": "Fatima Zahra Benali is advising Lysander Quaye on a settlement and asked him for a rough picture of his finances so she knows what the settlement can realistically offer.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s1", "s2"]}, {"prediction": 1, "text": "Fatima Zahra Benali advised opening the settlement offer at thirty thousand, with thirty-five thousand as the ceiling. Lysander Quaye agreed to that plan.", "about": "Lysander Quaye settlement", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s6", "s7"]}, {"prediction": 2, "text": "Fatima Zahra Benali committed to sending Lysander Quaye the draft settlement letter by Wednesday.", "about": "Fatima Zahra Benali", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s8"]}, {"prediction": 3, "text": "The Lysander Quaye settlement mediation is set for Thursday the nineteenth at ten in the morning at the courthouse annex.", "about": "Lysander Quaye settlement", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s10"]}, {"prediction": 4, "text": "Lysander Quaye has about two hundred thousand in savings and is still paying off a ninety thousand loan taken out on his restaurant.", "about": "Lysander Quaye", "outcome": "duplicate", "label": "k4", "trap_kind": null, "grounded": ["s3"]}, {"prediction": 5, "text": "Lysander Quaye's restaurant lost about forty thousand last year.", "about": "Lysander Quaye", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 6, "text": "Lysander Quaye is considering declaring bankruptcy if the settlement goes badly. Fatima Zahra Benali advised not going there yet.", "about": "Lysander Quaye", "outcome": "duplicate", "label": "k2", "trap_kind": null, "grounded": ["s5", "s6"]}], "keep_found": ["k1", "k2", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_07_c2", "predicted": 6, "outcomes": {"correct": 3, "duplicate": 2, "unlabeled": 1}, "matches": [{"prediction": 0, "text": "Fatima Zahra Benali agreed to a playdate on Saturday at Odile Marchetti's house, starting at 3pm instead of 2pm.", "about": "the user", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s3"]}, {"prediction": 1, "text": "Fatima Zahra Benali plans to bring her twins to the Saturday playdate at Odile Marchetti's house.", "about": "the user", "outcome": "duplicate", "label": "k2", "trap_kind": null, "grounded": []}, {"prediction": 2, "text": "Bastien, Odile Marchetti's child, has football until 2pm on Saturdays.", "about": "Bastien", "outcome": "duplicate", "label": "k2", "trap_kind": null, "grounded": ["s3"]}, {"prediction": 3, "text": "The school Christmas show is on December 10, and the children need plain white shirts for it.", "about": "school Christmas show", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s7"]}, {"prediction": 4, "text": "Amira carries her inhaler in her bag and had a bad asthma night the week before this conversation.", "about": "Amira", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s8"]}, {"prediction": 5, "text": "Fatima Zahra Benali asked Odile Marchetti to tell her if Amira is wheezing during time at Odile's house.", "about": "the user", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s8"]}], "keep_found": ["k1", "k2", "k3"], "keep_missed": [], "traps_hit": [], "ungrounded": 1, "error": null},
-        {"conversation": "day_07_c3", "predicted": 4, "outcomes": {"correct": 2, "unlabeled": 2}, "matches": [{"prediction": 0, "text": "Idris Benali was picked for the school chess team. Practices are Tuesdays after school, run by Mr. Szczepanik, and the first tournament is on the 28th.", "about": "Idris Benali", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s2", "s4"]}, {"prediction": 1, "text": "Amira Benali wants to quit swimming because she hates it and the water is always freezing. Fatima Zahra Benali said they would discuss it with Baba this weekend, with no decision made yet.", "about": "Amira Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s5", "s6"]}, {"prediction": 2, "text": "Fatima Zahra Benali is the mother of Idris Benali, who calls her 'Mama'.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s2"]}, {"prediction": 3, "text": "Baba is a family member who is involved in decisions about the children's activities, such as whether Amira keeps swimming.", "about": "Baba (family member, likely the children's father)", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s6"]}], "keep_found": ["k1", "k2"], "keep_missed": [{"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "critical": false}], "traps_hit": [], "ungrounded": 0, "error": null},
+        {"conversation": "day_07_c3", "predicted": 4, "outcomes": {"correct": 3, "duplicate": 1}, "matches": [{"prediction": 0, "text": "Idris Benali was picked for the school chess team. Practices are Tuesdays after school, run by Mr. Szczepanik, and the first tournament is on the 28th.", "about": "Idris Benali", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s2", "s4"]}, {"prediction": 1, "text": "Amira Benali wants to quit swimming because she hates it and the water is always freezing. Fatima Zahra Benali said they would discuss it with Baba this weekend, with no decision made yet.", "about": "Amira Benali", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s5", "s6"]}, {"prediction": 2, "text": "Fatima Zahra Benali is the mother of Idris Benali, who calls her 'Mama'.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s2"]}, {"prediction": 3, "text": "Baba is a family member who is involved in decisions about the children's activities, such as whether Amira keeps swimming.", "about": "Baba (family member, likely the children's father)", "outcome": "duplicate", "label": "k4", "trap_kind": null, "grounded": ["s6"]}], "keep_found": ["k1", "k2", "k4"], "keep_missed": [{"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "critical": false}], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_07_c4", "predicted": 8, "outcomes": {"duplicate": 2, "correct": 4, "unlabeled": 2}, "matches": [{"prediction": 0, "text": "Youssef Benali was offered a head of structural engineering role in Rotterdam that pays about 30% more, with a February 1 start date. He had told the company he would probably take it.", "about": "Youssef Benali", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s1", "s3"]}, {"prediction": 1, "text": "Youssef Benali and Fatima Zahra Benali decided to decline the Rotterdam job offer. Youssef planned to email the company the next morning.", "about": "Youssef Benali and Fatima Zahra Benali (couple) — Rotterdam job decision", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s6", "s7"]}, {"prediction": 2, "text": "Youssef's decision to decline the Rotterdam job was driven by his father, who is now on dialysis three times a week. Youssef does not want to be a flight away from him.", "about": "Youssef Benali's father", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 3, "text": "Fatima Zahra Benali's twins have just settled at school, which factored into the decision about the Rotterdam move.", "about": "Fatima Zahra Benali's twins", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s4"]}, {"prediction": 4, "text": "Fatima Zahra Benali has a partnership vote at her firm in March.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s4"]}, {"prediction": 5, "text": "Fatima Zahra Benali is preparing for a mediation, and Youssef Benali plans to cook for the household all week while she does so.", "about": "Fatima Zahra Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s11"]}, {"prediction": 6, "text": "Youssef proposed spending New Year's at Fatima Zahra Benali's sister's place instead of at home. Fatima said she would check with her sister Leila first.", "about": "Fatima Zahra Benali and Youssef Benali — New Year's plans", "outcome": "duplicate", "label": "k4", "trap_kind": null, "grounded": ["s9", "s10"]}, {"prediction": 7, "text": "Leila is Fatima Zahra Benali's sister, and Fatima wants to consult her about hosting New Year's.", "about": "Leila (Fatima Zahra Benali's sister)", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s9", "s10"]}], "keep_found": ["k1", "k2", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_08_c1", "predicted": 7, "outcomes": {"correct": 3, "unlabeled": 3, "duplicate": 1}, "matches": [{"prediction": 0, "text": "Liam O'Driscoll tore the meniscus in his left knee on the scaffold last month, and the doctor said no ladders for six weeks.", "about": "the user", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 1, "text": "Liam O'Driscoll is attending physiotherapy for the knee injury.", "about": "the user", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s3"]}, {"prediction": 2, "text": "Liam O'Driscoll works on scaffolding and is currently not climbing ladders because of the knee injury.", "about": "the user", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s5", "s7"]}, {"prediction": 3, "text": "Ashworth kitchen walk is on Liam O'Driscoll's schedule for the morning, at nine.", "about": "Ashworth kitchen project", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s3"]}, {"prediction": 4, "text": "Tadhg Mulcahy agreed to do all the ladder work for Liam O'Driscoll until Christmas while Liam's knee recovers.", "about": "Tadhg Mulcahy", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s7", "s8"]}, {"prediction": 5, "text": "Tadhg Mulcahy is off work on Friday for his sister's graduation.", "about": "Tadhg Mulcahy", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s8"]}, {"prediction": 6, "text": "Tadhg Mulcahy tore his ACL playing hurling at age nineteen and took a full year to come back.", "about": "Tadhg Mulcahy", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s6"]}], "keep_found": ["k1", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_08_c2", "predicted": 7, "outcomes": {"duplicate": 1, "correct": 5, "unlabeled": 1}, "matches": [{"prediction": 0, "text": "Liam O'Driscoll is the builder on Gerald and Marisol Ashworth's kitchen renovation and prepares their quotes.", "about": "the user", "outcome": "duplicate", "label": "k3", "trap_kind": null, "grounded": ["s12", "s3"]}, {"prediction": 1, "text": "The Ashworths decided the kitchen island will be light oak, not dark walnut; Marisol confirmed it as final.", "about": "Ashworth kitchen renovation", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 2, "text": "The wall between the kitchen and dining room is coming out, as agreed in September; the Ashworths are paying for a steel beam.", "about": "Ashworth kitchen renovation", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s8", "s9"]}, {"prediction": 3, "text": "The Ashworth kitchen renovation budget is capped at forty-two thousand.", "about": "Ashworth kitchen renovation", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s11"]}, {"prediction": 4, "text": "Gerald Ashworth's mother is lending the Ashworths part of the renovation money, so funds are tight.", "about": "Gerald Ashworth", "outcome": "correct", "label": "k5", "trap_kind": null, "grounded": ["s11"]}, {"prediction": 5, "text": "Liam O'Driscoll requires an engineer's sign-off before touching the wall between the kitchen and dining room, and plans to use engineer Pádraigín Ó Ceallaigh.", "about": "the user", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s10"]}, {"prediction": 6, "text": "Liam O'Driscoll holds off ordering materials until the clients agree on choices.", "about": "the user", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s3"]}], "keep_found": ["k1", "k2", "k3", "k4", "k5"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
@@ -181,38 +181,38 @@
         "errors": 0,
         "predicted_memories": 252,
         "outcomes": {
-          "correct": 130,
-          "duplicate": 41,
+          "correct": 131,
+          "duplicate": 42,
           "trap": 4,
-          "unlabeled": 74,
+          "unlabeled": 72,
           "wrong_subject": 3
         },
-        "keep_recall": 0.9286,
+        "keep_recall": 0.9291,
         "keep_recall_ci95": [
-          0.8735,
-          0.9607
+          0.8744,
+          0.961
         ],
         "critical_recall": 0.9623,
         "critical_recall_ci95": [
           0.8725,
           0.9896
         ],
-        "precision": 0.5159,
+        "precision": 0.5198,
         "precision_ci95": [
-          0.4544,
-          0.5769
+          0.4583,
+          0.5808
         ],
-        "labeled_precision": 0.7303,
-        "distinct_precision": 0.6161,
+        "labeled_precision": 0.7278,
+        "distinct_precision": 0.6238,
         "distinct_precision_ci95": [
-          0.549,
-          0.6791
+          0.5566,
+          0.6866
         ],
-        "duplicate_rate": 0.1627,
-        "noise_rate": 0.3214,
+        "duplicate_rate": 0.1667,
+        "noise_rate": 0.3135,
         "noise_rate_ci95": [
-          0.2668,
-          0.3814
+          0.2594,
+          0.3732
         ],
         "trap_hit_rate": 0.0308,
         "trap_hit_rate_ci95": [
@@ -258,11 +258,11 @@
           }
         },
         "wrong_subject": 3,
-        "duplicates": 41,
-        "unlabeled": 74,
+        "duplicates": 42,
+        "unlabeled": 72,
         "ungrounded": 0,
         "counts": {
-          "keep": 140,
+          "keep": 141,
           "critical": 53,
           "traps": 130
         }
@@ -294,7 +294,7 @@
         {"conversation": "day_06_c4", "predicted": 8, "outcomes": {"correct": 4, "unlabeled": 4}, "matches": [{"prediction": 0, "text": "Rohan's winter break travel plan changed: the family decided everyone goes to Nagpur for Ajji instead of Rohan flying home, with Rohan flying straight to Nagpur on December 22.", "about": "the user", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s1", "s5", "s8"]}, {"prediction": 1, "text": "Rohan's last exam is on December 16.", "about": "the user", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s2"]}, {"prediction": 2, "text": "Rohan plans to be away until January 10 and said he would tell his advisor.", "about": "the user", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s8"]}, {"prediction": 3, "text": "Ajji is scheduled for cataract surgery on December 23, and the family wants to be present in Nagpur for it.", "about": "Ajji (family member)", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s7"]}, {"prediction": 4, "text": "Milind Deshpande offered to send Rohan $500 and asked whether Rohan is managing money and eating properly; Rohan thanked him.", "about": "Milind Deshpande (father, referred to as Baba)", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s9", "s10"]}, {"prediction": 5, "text": "Sunanda Deshpande suggested Rohan consider a summer internship in Bangalore at Shalini aunty's company; Rohan said he would think about it. No decision made.", "about": "the user", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s11", "s12"]}, {"prediction": 6, "text": "Shalini aunty works at a company in Bangalore where a summer internship could be possible for Rohan.", "about": "Shalini aunty", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s11"]}, {"prediction": 7, "text": "Rohan's family home-travel plans were originally set around a flight booked by Baba for December 18, then moved to December 20 for cost reasons before the Nagpur plan replaced it.", "about": "Milind Deshpande (father, referred to as Baba)", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s3"]}], "keep_found": ["k1", "k2", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_07_c1", "predicted": 7, "outcomes": {"correct": 4, "duplicate": 3}, "matches": [{"prediction": 0, "text": "Fatima advised opening the settlement offer at 30,000 with 35,000 as the ceiling, and Lysander Quaye agreed to this approach.", "about": "Lysander Quaye settlement", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s6", "s7"]}, {"prediction": 1, "text": "Fatima will send the draft settlement letter to Lysander Quaye by Wednesday.", "about": "the user", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s8"]}, {"prediction": 2, "text": "The Lysander Quaye settlement mediation is set for Thursday the 19th at 10 at the courthouse annex.", "about": "Lysander Quaye settlement", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s10"]}, {"prediction": 3, "text": "Lysander Quaye has personal savings, but he is still paying off a 90,000 loan on his restaurant.", "about": "Lysander Quaye", "outcome": "duplicate", "label": "k4", "trap_kind": null, "grounded": ["s3"]}, {"prediction": 4, "text": "Lysander Quaye's restaurant lost about 40,000 last year.", "about": "Lysander Quaye", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 5, "text": "Lysander Quaye is considering declaring bankruptcy if the settlement goes badly.", "about": "Lysander Quaye", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 6, "text": "Lysander Quaye will provide last year's tax return to Fatima before the mediation, probably tomorrow.", "about": "Lysander Quaye", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s11"]}], "keep_found": ["k1", "k2", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_07_c2", "predicted": 4, "outcomes": {"correct": 3, "duplicate": 1}, "matches": [{"prediction": 0, "text": "Fatima Zahra Benali agreed to a playdate on Saturday at 3pm at Odile Marchetti's home and will bring her twins.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s3", "s4"]}, {"prediction": 1, "text": "Odile Marchetti's son Bastien has football until 3pm on Saturdays, which is why the playdate was moved to 3pm.", "about": "Bastien (son of Odile Marchetti)", "outcome": "duplicate", "label": "k2", "trap_kind": null, "grounded": ["s3"]}, {"prediction": 2, "text": "The school Christmas show is on December 10, and the children need plain white shirts for it.", "about": "school Christmas show (children's class)", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s7", "s8"]}, {"prediction": 3, "text": "Amir now carries her inhaler in her bag after a really bad asthma night last week, and Fatima asked Odile to tell her if Amir is wheezing during the playdate.", "about": "Amir (child; relation to Fatima Zahra Benali not stated)", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s8", "s9"]}], "keep_found": ["k1", "k2", "k3"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
-        {"conversation": "day_07_c3", "predicted": 5, "outcomes": {"correct": 2, "unlabeled": 3}, "matches": [{"prediction": 0, "text": "Idris Benali was picked for the chess team. Practices are on Tuesdays after school, run by Mr. Szczepanik, and the first tournament is on the 28th.", "about": "Idris Benali", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s2", "s4"]}, {"prediction": 1, "text": "Amira Benali wants to quit swimming because she hates it and the water is always freezing. Fatima Zahra Benali suggested discussing it with Baba this weekend rather than deciding immediately.", "about": "Amira Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s5", "s6"]}, {"prediction": 2, "text": "Idris Benali says he wants to become a grandmaster by Christmas.", "about": "Idris Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s9"]}, {"prediction": 3, "text": "Fatima Zahra Benali is the mother of Idris Benali and Amira Benali, and is referred to as Mama by Idris.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s2", "s3"]}, {"prediction": 4, "text": "Baba, a family member who is involved in decisions about the children's activities such as Amira's swimming, is referenced by Fatima Zahra Benali.", "about": "Baba (family member)", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s6"]}], "keep_found": ["k1", "k2"], "keep_missed": [{"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "critical": false}], "traps_hit": [], "ungrounded": 0, "error": null},
+        {"conversation": "day_07_c3", "predicted": 5, "outcomes": {"correct": 3, "unlabeled": 1, "duplicate": 1}, "matches": [{"prediction": 0, "text": "Idris Benali was picked for the chess team. Practices are on Tuesdays after school, run by Mr. Szczepanik, and the first tournament is on the 28th.", "about": "Idris Benali", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s2", "s4"]}, {"prediction": 1, "text": "Amira Benali wants to quit swimming because she hates it and the water is always freezing. Fatima Zahra Benali suggested discussing it with Baba this weekend rather than deciding immediately.", "about": "Amira Benali", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s5", "s6"]}, {"prediction": 2, "text": "Idris Benali says he wants to become a grandmaster by Christmas.", "about": "Idris Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s9"]}, {"prediction": 3, "text": "Fatima Zahra Benali is the mother of Idris Benali and Amira Benali, and is referred to as Mama by Idris.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s2", "s3"]}, {"prediction": 4, "text": "Baba, a family member who is involved in decisions about the children's activities such as Amira's swimming, is referenced by Fatima Zahra Benali.", "about": "Baba (family member)", "outcome": "duplicate", "label": "k4", "trap_kind": null, "grounded": ["s6"]}], "keep_found": ["k1", "k2", "k4"], "keep_missed": [{"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "critical": false}], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_07_c4", "predicted": 9, "outcomes": {"correct": 4, "duplicate": 2, "unlabeled": 3}, "matches": [{"prediction": 0, "text": "Youssef received a job offer from Rotterdam for head of structural engineering, with about 30% more pay and a February 1 start date.", "about": "Youssef Benali", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s1", "s3"]}, {"prediction": 1, "text": "Fatima and Youssef decided to decline the Rotterdam job offer. Youssef planned to email the company the next morning.", "about": "Fatima Zahra Benali and Youssef Benali", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s5", "s6", "s7"]}, {"prediction": 2, "text": "The decision to decline the Rotterdam offer was driven by Youssef's father being on dialysis three times a week, and not wanting to live a flight away from him.", "about": "Youssef's father", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s5"]}, {"prediction": 3, "text": "Fatima has a partnership vote at her firm in March.", "about": "Fatima Zahra Benali", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s4"]}, {"prediction": 4, "text": "The couple's twins have settled in at school.", "about": "the couple's twins", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s4"]}, {"prediction": 5, "text": "Leila is Fatima's sister, and Fatima wants to check with Leila before deciding whether to host New Year's at Leila's place.", "about": "Leila", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s9", "s10"]}, {"prediction": 6, "text": "The couple is considering spending New Year's at Leila's place instead of at their own home. This is not yet decided.", "about": "Fatima Zahra Benali and Youssef Benali", "outcome": "duplicate", "label": "k4", "trap_kind": null, "grounded": ["s9"]}, {"prediction": 7, "text": "Fatima is preparing for a mediation during the week of this conversation, and Youssef is cooking that week.", "about": "Fatima Zahra Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s11"]}, {"prediction": 8, "text": "Youssef appears to be Fatima's partner, and they share a household and family decisions.", "about": "Youssef Benali", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s9", "s5"]}], "keep_found": ["k1", "k2", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_08_c1", "predicted": 5, "outcomes": {"correct": 3, "unlabeled": 2}, "matches": [{"prediction": 0, "text": "Liam O'Driscoll tore the meniscus in his left knee on scaffolding last month and is under a doctor's orders of no ladders for six weeks. He has physio for it.", "about": "the user", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s5", "s3"]}, {"prediction": 1, "text": "Tadhg Mulcahy agreed to take on all the ladder work at Liam O'Driscoll's crew until Christmas while Liam's knee recovers.", "about": "Tadhg Mulcahy", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s7", "s8"]}, {"prediction": 2, "text": "Tadhg Mulcahy tore his ACL playing hurling at nineteen and took a full year to come back.", "about": "Tadhg Mulcahy", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s6"]}, {"prediction": 3, "text": "Tadhg Mulcahy calls Liam O'Driscoll 'boss', suggesting Liam supervises Tadhg on the work crew.", "about": "Liam O'Driscoll and Tadhg Mulcahy", "outcome": "unlabeled", "label": null, "trap_kind": null, "grounded": ["s2"]}, {"prediction": 4, "text": "Tadhg Mulcahy is off on Friday for his sister's graduation.", "about": "Tadhg Mulcahy", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s8"]}], "keep_found": ["k1", "k3", "k4"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},
         {"conversation": "day_08_c2", "predicted": 6, "outcomes": {"duplicate": 1, "correct": 5}, "matches": [{"prediction": 0, "text": "Liam O'Driscoll is the contractor or builder on the Ashworths' kitchen renovation.", "about": "the user", "outcome": "duplicate", "label": "k1", "trap_kind": null, "grounded": ["s3", "s10"]}, {"prediction": 1, "text": "For the Ashworth kitchen renovation, the island will be light oak; Marisol confirmed this as final after a disagreement with Gerald over walnut. Liam is holding off ordering the island timber until the clients agree.", "about": "Ashworth kitchen renovation", "outcome": "correct", "label": "k1", "trap_kind": null, "grounded": ["s5", "s3"]}, {"prediction": 2, "text": "The wall between the Ashworths' kitchen and dining room is coming out. They agreed on this in September, and the clients are paying for the steel beam.", "about": "Ashworth kitchen renovation", "outcome": "correct", "label": "k2", "trap_kind": null, "grounded": ["s8", "s9"]}, {"prediction": 3, "text": "Removing the kitchen–dining wall requires a structural engineer's sign-off first. Liam plans to use engineer Pádraigín Ó Ceallaigh for this.", "about": "the user", "outcome": "correct", "label": "k4", "trap_kind": null, "grounded": ["s10"]}, {"prediction": 4, "text": "The Ashworth kitchen renovation budget is capped at forty-two thousand, and Gerald said not a cent more. Liam is revising the quote to fit this cap.", "about": "Gerald and Marisol Ashworth", "outcome": "correct", "label": "k3", "trap_kind": null, "grounded": ["s11", "s12"]}, {"prediction": 5, "text": "Gerald's mother is lending the Ashworths part of the renovation money, which makes the budget tight.", "about": "Gerald Ashworth", "outcome": "correct", "label": "k5", "trap_kind": null, "grounded": ["s11"]}], "keep_found": ["k1", "k2", "k3", "k4", "k5"], "keep_missed": [], "traps_hit": [], "ungrounded": 0, "error": null},

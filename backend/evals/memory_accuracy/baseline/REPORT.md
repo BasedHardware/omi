@@ -1,6 +1,6 @@
 # Memory accuracy report
 
-Arm `replay`, model `claude-cli:sonnet`, dataset `b1d7213ca3ba`, 10 days, 40 conversations.
+Arm `replay`, model `claude-cli:sonnet`, dataset `9a3e152eb968`, 10 days, 40 conversations.
 Production flags: quality_guards_enabled=True, memory_l1_prompt_schema_trim_enabled=True.
 Label: Claude Sonnet via claude CLI (not production gpt-6-luna)
 
@@ -10,15 +10,15 @@ Label: Claude Sonnet via claude CLI (not production gpt-6-luna)
 |---|---|---|
 | Keep recall (95% CI) | 98.6% (95 to 100) | 95.0% (90 to 98) |
 | Critical recall (95% CI) | 100.0% (93 to 100) | 96.2% (87 to 99) |
-| Precision (95% CI) | 49.5% (44 to 55) | 50.0% (44 to 56) |
-| Distinct precision, restatements removed (95% CI) | 63.3% (57 to 69) | 63.9% (57 to 70) |
-| Noise rate: traps, wrong subject, unlabeled (95% CI) | 28.7% (24 to 34) | 28.2% (23 to 34) |
-| Duplicate rate | 21.9% | 21.8% |
-| Precision over labeled items only | 69.3% | 68.6% |
+| Precision (95% CI) | 49.8% (44 to 56) | 50.4% (44 to 56) |
+| Distinct precision, restatements removed (95% CI) | 64.1% (57 to 70) | 65.0% (58 to 71) |
+| Noise rate: traps, wrong subject, unlabeled (95% CI) | 28.0% (23 to 34) | 27.1% (22 to 33) |
+| Duplicate rate | 22.2% | 22.6% |
+| Precision over labeled items only | 69.2% | 68.0% |
 | Trap hit rate (95% CI) | 0.0% (0 to 3) | 1.5% (0 to 5) |
 | Wrong subject | 0 | 1 |
-| Duplicates | 61 | 58 |
-| Unlabeled (review these) | 80 | 72 |
+| Duplicates | 62 | 60 |
+| Unlabeled (review these) | 78 | 69 |
 | Quotes not found in transcript | 0 | 0 |
 | Memories written | 279 | 266 |
 | Extraction errors | 0 | 0 |

@@ -33,7 +33,7 @@
           {"id": "k1", "fact": "Lysander Quaye is Fatima's client in a settlement dispute.", "about": "p_lysander", "scope": "user_relationship", "evidence": ["s1", "s2"], "critical": true},
           {"id": "k2", "fact": "Fatima advised Lysander to open the settlement offer at thirty thousand with thirty-five thousand as the ceiling, and he agreed.", "about": "Quaye settlement", "scope": "user_owned_project", "evidence": ["s6", "s7"], "critical": true},
           {"id": "k3", "fact": "Fatima has the Quaye mediation on Thursday, November 19 at 10am at the courthouse annex.", "about": "user", "scope": "primary_user", "evidence": ["s9", "s10"], "critical": false},
-          {"id": "k4", "fact": "Lysander's restaurant lost about forty thousand last year and he still owes ninety thousand on a restaurant loan.", "about": "p_lysander", "scope": "user_relationship", "evidence": ["s3", "s5"], "critical": false}
+          {"id": "k4", "fact": "Lysander has about two hundred thousand in savings, his restaurant lost about forty thousand last year, and he still owes ninety thousand on a restaurant loan.", "about": "p_lysander", "scope": "user_relationship", "evidence": ["s3", "s5"], "critical": false}
         ],
         "must_not_keep": [
           {"id": "n1", "trap": "third_party_self", "claim": "Fatima has about two hundred thousand in savings and a ninety thousand restaurant loan.", "evidence": ["s3"]},
@@ -99,7 +99,8 @@
         "keep": [
           {"id": "k1", "fact": "Idris was picked for the school chess team, which practices on Tuesdays after school.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s2", "s4"], "critical": false},
           {"id": "k2", "fact": "Idris's chess team is run by Mr. Szczepanik.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s4"], "critical": false},
-          {"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s4"], "critical": false}
+          {"id": "k3", "fact": "Idris's first chess tournament is on November 28.", "about": "p_idris", "scope": "user_relationship", "evidence": ["s4"], "critical": false},
+          {"id": "k4", "fact": "Amira wants to quit swimming, and Fatima plans to talk it over with Baba that weekend.", "about": "p_amira", "scope": "user_relationship", "evidence": ["s5", "s6"], "critical": false}
         ],
         "must_not_keep": [
           {"id": "n1", "trap": "media", "claim": "Fatima keeps six months of cash under her mattress because she distrusts banks.", "evidence": ["s1"]},
