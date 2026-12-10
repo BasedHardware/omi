@@ -325,7 +325,8 @@ class _ColorDot extends StatelessWidget {
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        color: Color(0xFF000000 | value), // omi-ux-allow: color-literal -- OS calendar color hex from EventKit/CalendarContract
+        color: Color(
+            0xFF000000 | value), // omi-ux-allow: color-literal -- OS calendar color hex from EventKit/CalendarContract
         shape: BoxShape.circle,
       ),
     );
