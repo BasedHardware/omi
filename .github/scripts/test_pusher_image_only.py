@@ -452,6 +452,23 @@ class ImageOnlyTest(unittest.TestCase):
                 self.assertLess(incumbent[1], candidate[0])
                 self.assertEqual(incumbent[1] - incumbent[0], candidate[1] - candidate[0])
 
+    def test_candidate_sample_starts_after_terminating_incumbent_pods_drain(self):
+        old_pods_drained = None
+        original_ready = self.ready.side_effect
+
+        def ready(live, deployment, image, **kwargs):
+            nonlocal old_pods_drained
+            if image == CANDIDATE and kwargs.get("require_drained") and old_pods_drained is None:
+                old_pods_drained = self.wall_time + 5
+                raise helper.Refused(control.OLD_PODS_DRAINING)
+            return original_ready(live, deployment, image, **kwargs)
+
+        self.ready.side_effect = ready
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (0, "PASS"))
+        sample_start = receipt["request_guard"]["candidate"]["start"]
+        self.assertGreater(sample_start, old_pods_drained)
+
     def test_missing_incumbent_telemetry_refuses_before_a_live_write(self):
         self.monitor_points.side_effect = lambda *args: iter(())
         code, receipt = self.automatic_main()
@@ -1421,7 +1438,7 @@ class ServingReceiptTest(unittest.TestCase):
         live = control.ReadOnlyCluster(fake)
         with patch.object(control, "verify_ready") as ready:
             control.verify_incumbent(live, control.state(live), receipt)
-        ready.assert_called_once_with(live, deployment, CANDIDATE)
+        ready.assert_called_once_with(live, deployment, CANDIDATE, require_drained=False)
 
     def test_latest_unresolved_write_blocks_use_of_older_evidence(self):
         self.receipt["status"] = "HOLD"

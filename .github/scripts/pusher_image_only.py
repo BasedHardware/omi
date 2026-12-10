@@ -75,6 +75,8 @@ REQUIRED_FIXES = (
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
 )
 ROLLOUT_TIMEOUT = 9600
+REQUEST_DRAIN_TIMEOUT = 150
+OLD_PODS_DRAINING = "pusher_previous_pods_draining"
 RECEIPT_ARTIFACT = "pusher-image-only-receipt"
 HELM_RECEIPT_ARTIFACT = "pusher-prod-deployment-receipt"
 CANARY_ARTIFACT = "pusher-prod-canary-evidence"
@@ -600,7 +602,7 @@ def helm_serving_receipt(run_id, artifact_id):
     }
 
 
-def verify_incumbent(live, before, receipt):
+def verify_incumbent(live, before, receipt, *, require_drained=False):
     deployment = live.deployment()
     require(
         version(deployment) == before["deployment"]
@@ -620,7 +622,7 @@ def verify_incumbent(live, before, receipt):
             and receipt["serving_template_sha256"] == before["template_sha256"],
             "serving_receipt_live_mismatch",
         )
-    verify_ready(live, deployment, before["image"])
+    verify_ready(live, deployment, before["image"], require_drained=require_drained)
 
 
 def wait_for_release_eligibility(source):
@@ -928,7 +930,7 @@ def deploy_status_report(*, strict):
     require(not strict or completed.returncode == 0, "deploy_status_report_failed")
 
 
-def verify_ready(cluster, deployment, image, *, name=TARGET):
+def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
     """Judge readiness on the ReplicaSet the Deployment controller treats as new.
 
     Pods of earlier ReplicaSets that are already terminating are ordinary draining
@@ -949,9 +951,8 @@ def verify_ready(cluster, deployment, image, *, name=TARGET):
     old_uids = {version(rs)[0] for rs in owned} - {new_uid}
     pods = cluster.get("pods", namespace=NAMESPACE)["items"]
     new_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", {new_uid})]
-    old_active = [
-        pod for pod in pods if owned_by(pod, "ReplicaSet", old_uids) and not pod["metadata"].get("deletionTimestamp")
-    ]
+    old_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", old_uids)]
+    old_active = [pod for pod in old_pods if not pod["metadata"].get("deletionTimestamp")]
     replicas = deployment["spec"]["replicas"]
     require(
         deployment["status"]["updatedReplicas"] == replicas == len(new_pods)
@@ -961,6 +962,7 @@ def verify_ready(cluster, deployment, image, *, name=TARGET):
         ),
         "pusher_replica_replacement_incomplete",
     )
+    require(not require_drained or not old_pods, OLD_PODS_DRAINING)
     repository, digest = image.split("@")
     return validate_live_identity(
         deployment,
@@ -1067,9 +1069,28 @@ def incumbent_requests(live, receipt):
     return target, observed
 
 
+def wait_for_request_drain(live, changed, candidate):
+    """Exclude the previous ReplicaSet's terminating connections from the sample."""
+    deadline = time.monotonic() + REQUEST_DRAIN_TIMEOUT
+    while True:
+        current = live.deployment()
+        require(
+            version(current)[0] == version(changed)[0] and template_sha256(current) == template_sha256(changed),
+            "production_request_guard_deployment_changed",
+        )
+        try:
+            verify_ready(live, current, candidate, require_drained=True)
+            return
+        except Refused as error:
+            if str(error) != OLD_PODS_DRAINING or time.monotonic() >= deadline:
+                raise
+            time.sleep(5)
+
+
 def verify_candidate_requests(live, before, changed, candidate, target, incumbent, result):
-    # Start the sample strictly after verify_serving observed the candidate as
-    # the only serving ReplicaSet. Exclude transition traffic in both arms.
+    wait_for_request_drain(live, changed, candidate)
+    # Start on the next minute so no terminating incumbent connection can
+    # complete inside the candidate's measured intervals.
     start = math.floor(time.time() / 60) * 60 + 60
     time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
     observation = observe_requests(target, start)
@@ -1084,7 +1105,7 @@ def verify_candidate_requests(live, before, changed, candidate, target, incumben
         and after["dependencies"] == before["dependencies"],
         "production_request_guard_deployment_changed",
     )
-    verify_ready(live, current, candidate)
+    verify_ready(live, current, candidate, require_drained=True)
     result["request_guard"] = request_guard.score(incumbent, observation)
     require(result["request_guard"]["verdict"] == "PASS", "production_request_guard_trip")
 
@@ -1098,7 +1119,7 @@ def execute(mode, packet, live, result, *, writer=None):
     before = state(live)
     candidate, prior = packet["candidate_image"], packet["prior_image"]
     require(before["image"] == (candidate if mode == "rollback" else prior), "observed_image_changed")
-    verify_incumbent(live, before, receipt)
+    verify_incumbent(live, before, receipt, require_drained=automatic)
     result.update(
         summary(before),
         deployment_uid_before=before["deployment"][0],

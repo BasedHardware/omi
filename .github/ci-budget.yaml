@@ -1894,7 +1894,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_pusher.yml/pusher-image-only": {
-      "budget_p50_minutes": 31,
+      "budget_p50_minutes": 34,
       "display_name": "pusher-image-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1.44,
@@ -1903,7 +1903,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Omi Release",
-      "rationale": "Manual protected production Pusher only. SCA-4763 replaces the isolated rehearsal with live server dry-runs and GitHub API verification of the non-secret evidence input; preview and canary verification stay read-only. The forecast covers one guarded rollout wait per run (forward, the single reverse after a failed post-move gate, or rollback); the 220-minute job ceiling is that one 160-minute wait plus checks, receipts and paging. No PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled. SCA-8005 adds at most one automatic job per successful main development qualification. The added forecast matches the existing development qualification forecast of 0.44 runs per day; ordinary promotions use the existing image-only steps, with one bounded reverse on a guard trip. SCA-8005 budgets up to eight minutes for the automatic candidate measurement window and metric delivery.",
+      "rationale": "Manual protected production Pusher only. SCA-4763 replaces the isolated rehearsal with live server dry-runs and GitHub API verification of the non-secret evidence input; preview and canary verification stay read-only. The forecast covers one guarded rollout wait per run (forward, the single reverse after a failed post-move gate, or rollback); the 220-minute job ceiling is that one 160-minute wait plus checks, receipts and paging. No PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled. SCA-8005 adds at most one automatic job per successful main development qualification. The added forecast matches the existing development qualification forecast of 0.44 runs per day; ordinary promotions use the existing image-only steps, with one bounded reverse on a guard trip. SCA-8005 budgets up to eleven minutes for previous pod drain, the automatic candidate measurement window and metric delivery.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {

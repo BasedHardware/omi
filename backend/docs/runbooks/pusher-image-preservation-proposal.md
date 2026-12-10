@@ -323,8 +323,9 @@ The automatic job resolves the backend target from the live Pusher Ingress.
 It compares two five-minute windows from the production internal Application Load
 Balancer's `loadbalancing.googleapis.com/https/internal/backend_latencies`
 metric. The incumbent window follows verified serving evidence. The candidate
-window starts on the next minute after the rollout verifies exclusive
-candidate serving. Each window allows two minutes for metric delivery and
+window starts on the next minute after the rollout verifies candidate serving
+and the previous ReplicaSet’s terminating pods have drained. The drain check
+allows up to 150 seconds. Each window allows two minutes for metric delivery and
 requires traffic in all five minutes, at least 100 backend responses, and at
 least 100 successful or redirect responses for the p95 comparison.
 
