@@ -144,12 +144,13 @@ type ErrorCode string
 
 // The error codes of backend/llm_gateway/gateway/errors.py.
 const (
-	CodeInvalidRequest          ErrorCode = "invalid_request"
-	CodeModelNotFound           ErrorCode = "model_not_found"
-	CodeUnsupportedModel        ErrorCode = "unsupported_model"
-	CodeCapabilityNotSupported  ErrorCode = "capability_not_supported"
-	CodeInvalidRouteConfig      ErrorCode = "invalid_route_config"
-	CodeCredentialFailure       ErrorCode = "credential_failure"
+	CodeInvalidRequest         ErrorCode = "invalid_request"
+	CodeModelNotFound          ErrorCode = "model_not_found"
+	CodeUnsupportedModel       ErrorCode = "unsupported_model"
+	CodeCapabilityNotSupported ErrorCode = "capability_not_supported"
+	CodeInvalidRouteConfig     ErrorCode = "invalid_route_config"
+	// CodeKeyFailure is Python's credential_failure: the key the request ran on was refused.
+	CodeKeyFailure              ErrorCode = "credential_failure"
 	CodeProviderRequestRejected ErrorCode = "provider_request_rejected"
 	CodeProviderFailure         ErrorCode = "provider_failure"
 )
