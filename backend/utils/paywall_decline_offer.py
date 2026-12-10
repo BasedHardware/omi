@@ -47,7 +47,7 @@ ARMS = (CONTROL, LONG_TRIAL, FIRST_YEAR)
 # Other paywall experiments' Omi flag rules. A uid any of them enrolls (control included) is left out of
 # this one; an absent or inactive rule enrolls nobody. The onboarding Superwall test splits its enrolled
 # uids on the phone, so only its rule, not its arm, is visible here.
-EXCLUSIVE_WITH = ('onboarding-superwall-paywall',)
+EXCLUSIVE_WITH = (omi_flags.SUPERWALL_PAYWALL_FLAG_KEY,)
 
 LONG_TRIAL_DAYS = 30
 # Written on the new-owner window this test opens, so it is told apart from a window opened elsewhere.
@@ -93,6 +93,7 @@ def decide(
     reader: Callable[[], new_owner_offer.Reader],
     record: Callable[[], Optional[dict]],
     currency: Callable[[], str],
+    superwall_layer: Callable[[str], bool] = omi_flags.in_superwall_paywall_layer,
 ) -> Decision:
     """Whether this reader is in the test and in which arm. Lookups are passed in and run only as needed."""
     rule = resolve(DECLINE_FLAG_KEY, uid)
@@ -110,6 +111,12 @@ def decide(
         )
         return Decision(reason='payload_invalid')
     for key in EXCLUSIVE_WITH + others:
+        if key == omi_flags.SUPERWALL_PAYWALL_FLAG_KEY:
+            # The Superwall rule is iOS-only on the phone, but this server read has no platform:
+            # its layer reserves the uid on every platform, so the same reader is never in both.
+            if superwall_layer(uid):
+                return Decision(reason='other_experiment')
+            continue
         other = resolve(key, uid)
         if other is not None and other.enabled:
             return Decision(reason='other_experiment')

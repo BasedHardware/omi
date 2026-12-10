@@ -46,6 +46,9 @@ def _decide(uid='uid_1', *, rules=None, play_client=False, reader=NEW_OWNER, rec
     return decline.decide(
         uid,
         resolve=lambda key, _uid: rules.get(key),
+        superwall_layer=lambda _uid: bool(
+            rules.get(omi_flags.SUPERWALL_PAYWALL_FLAG_KEY, omi_flags.Resolved(False)).enabled
+        ),
         play_client=play_client,
         reader=lambda: reader,
         record=lambda: record,
@@ -152,6 +155,25 @@ def test_a_reader_the_superwall_test_enrolls_is_left_out_in_either_of_its_arms(o
         else {decline.DECLINE_FLAG_KEY: ON, 'onboarding-superwall-paywall': other}
     )
     assert _decide('uid_7', rules=rules).arm == decline.arm_for('uid_7')
+
+
+def test_an_ios_only_superwall_rule_still_leaves_the_reader_out(monkeypatch):
+    """The real Superwall rule is limited to iOS; a platform-less read of it enrolls nobody, the layer does."""
+    rule = omi_flags.FlagRule.from_doc(
+        omi_flags.SUPERWALL_PAYWALL_FLAG_KEY,
+        {'active': True, 'rollout_percentage': 100, 'platforms': ['ios'], 'surfaces': ['mobile', 'backend']},
+    )
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+    assert not omi_flags.resolve(rule.key, 'uid_1').enabled, 'the platform-less read alone would miss it'
+    decision = decline.decide(
+        'uid_1',
+        resolve=lambda key, _uid: ON if key == decline.DECLINE_FLAG_KEY else omi_flags.resolve(key, _uid),
+        play_client=False,
+        reader=lambda: NEW_OWNER,
+        record=lambda: None,
+        currency=lambda: 'usd',
+    )
+    assert decision == decline.Decision(reason='other_experiment')
 
 
 def test_the_payload_can_name_another_experiment():
