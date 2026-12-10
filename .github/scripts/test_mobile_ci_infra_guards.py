@@ -21,17 +21,44 @@ Infrastructure failures on mobile-app-checks.yml:
   job after every real step passed. 50 is the asserted budget: above that
   cold path with wedge headroom, while the CI budget check counts p50
   (19), not the ceiling.
+* Dart Analyze & Tests ceiling. The analyzer ratchet plus the full Flutter
+  suite plus the ~1 min far-timezone verification measured 32:48-39:26 on
+  healthy 2026-12-02 runs, so the 40-minute cap sat at the observed maximum:
+  four PR attempts were cancelled at 40:11-40:30 with "All tests passed!"
+  already printed (46847539169 attempt 2), and Mobile Release Eligibility
+  reported the healthy suite as failed until a rerun finished under the cap.
+  50 is the asserted budget, above the measured path with wedge headroom;
+  budget_p50 stays 17.
+* PostHog Android SDK drift. posthog_flutter 5.28.0 compiles its Kotlin
+  against the PostHog Android 3.x API, but both the plugin and app declared
+  the closed range [3.51.0,4.0.0], which Gradle reads as including 4.0.0.
+  posthog-android 4.0.0 (core 7.0.0) published 2026-11-20 and removed
+  PostHogOnFeatureFlags, RRStyle and getFeatureFlagPayload, so
+  :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
+  The root build must force a 3.x release on every project, because the
+  plugin resolves its own compile classpath.
 """
 
-from pathlib import Path
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "mobile-app-checks.yml"
 BUILD_GRADLE_PATH = REPO_ROOT / "app" / "android" / "app" / "build.gradle"
+ROOT_BUILD_GRADLE_PATH = REPO_ROOT / "app" / "android" / "build.gradle"
+
+POSTHOG_ANDROID_FORCE_RE = re.compile(
+    r"force\s+'com\.posthog:posthog-android:([0-9][0-9.]*)'"
+)
+# Closed range: Gradle's `]` is inclusive, so this admits the 4.0.0 major.
+POSTHOG_ANDROID_CLOSED_RANGE = "[3.51.0,4.0.0]"
 
 # Jobs whose Gradle configure resolves ndkVersion and therefore must
 # preinstall the pinned NDK instead of relying on AGP's unretried download.
@@ -41,6 +68,7 @@ NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
 IOS_COLD_PATH_TIMEOUT_MINUTES = 50
+ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
@@ -70,6 +98,164 @@ class MobileCIInfraGuardTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.doc = load_workflow()
         cls.jobs = cls.doc["jobs"]
+
+    def test_required_mobile_aggregate_runs_on_merge_group_and_uses_full_group_diff(self) -> None:
+        self.assertEqual(self.doc["on"]["merge_group"], {"types": ["checks_requested"]})
+        action = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event.merge_group.base_sha", action)
+        self.assertIn("PUSH_BEFORE_SHA: ${{ github.event.before }}", action)
+        self.assertIn("DIFF_BASE=\"$PUSH_BEFORE_SHA\"", action)
+        self.assertIn("DIFF_BASE=\"$MERGE_GROUP_BASE_SHA\"", action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', action)
+        self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', action)
+        self.assertEqual(
+            self.jobs["mobile-release-eligibility"]["if"],
+            "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
+        )
+
+    def test_merge_group_work_self_scopes_and_release_gate_fails_closed(self) -> None:
+        variant_to_pr = {
+            "generated-files-merge-group": "generated-files",
+            "analyze-and-test-merge-group": "analyze-and-test",
+            "journeys-hermetic-merge-group": "journeys-hermetic",
+            "android-compile-smoke-merge-group": "android-compile-smoke",
+            "android-unit-tests-merge-group": "android-unit-tests",
+            "android-emulator-checks-merge-group": "android-emulator-checks",
+            "ios-compile-check-merge-group": "ios-compile-check",
+        }
+        for variant, pr_job in variant_to_pr.items():
+            with self.subTest(job=variant):
+                job = self.jobs[variant]
+                self.assertEqual(job["if"], "github.event_name == 'merge_group'")
+                self.assertNotIn("needs", job)
+                checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
+                scope = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "merge_group_scope")
+                self.assertEqual(job["steps"][scope]["uses"], "./.github/actions/detect-changes")
+                self.assertIn("selector", job["steps"][scope]["with"])
+                self.assertEqual(scope, checkout + 1)
+                self.assertIs(job["steps"][scope].get("continue-on-error"), True)
+                self.assertTrue(all("selected != 'false'" in str(step.get("if", "")) for step in job["steps"][scope + 1:] if "selected" in str(step.get("if", ""))))
+                self.assertEqual(self.jobs[pr_job]["needs"], "changes")
+                self.assertIn("github.event_name != 'merge_group'", self.jobs[pr_job]["if"])
+
+        gate = self.jobs["mobile-release-eligibility"]
+        self.assertTrue(set(variant_to_pr) <= set(gate["needs"]))
+        source = (REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
+        gate_source = source.split("  mobile-release-eligibility:\n", 1)[1].split("  post-merge-failure-issues:\n", 1)[0]
+        self.assertIn('if [[ "$CHANGES_RESULT" != skipped ]]', gate_source)
+        self.assertIn('if [[ "$scope_ready" != true ]]', gate_source)
+        self.assertIn('if [[ "$selected" != true && "$selected" != false ]]', gate_source)
+        self.assertIn('if [[ "$result" != success ]]', gate_source)
+
+        scope_action = yaml.safe_load(
+            (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        )
+        selection = next(step for step in scope_action["runs"]["steps"] if step.get("id") == "selection")
+        self.assertIn('echo "Merge-group CI tier is unknown', selection["run"])
+        self.assertIn('echo "selected=$selected"', selection["run"])
+        self.assertIn("exit 1", selection["run"])
+
+        dart_steps = self.jobs["analyze-and-test-merge-group"]["steps"]
+        wal_receipt_test = next(step for step in dart_steps if step["name"] == "Exercise live WAL receipt kill switch")
+        self.assertEqual(
+            wal_receipt_test.get("if"),
+            "${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}",
+        )
+
+        ios_steps = self.jobs["ios-compile-check-merge-group"]["steps"]
+        fetch_index = next(i for i, step in enumerate(ios_steps) if step.get("name") == "Fetch iOS manifest base history")
+        manifest_index = next(
+            i for i, step in enumerate(ios_steps) if step.get("name") == "Run macOS-scoped iOS manifest checks"
+        )
+        self.assertLess(fetch_index, manifest_index)
+        self.assertIn("steps.merge_group_scope.outputs.selected != 'false'", ios_steps[fetch_index]["if"])
+        self.assertIn("git fetch --unshallow --filter=blob:none", ios_steps[fetch_index]["run"])
+
+    def test_mobile_merge_group_scope_resolves_from_a_depth_one_checkout(self) -> None:
+        def git(cwd: Path, *args: str) -> str:
+            return subprocess.check_output(["git", "-C", str(cwd), *args], text=True).strip()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            source = temp / "source"
+            source.mkdir()
+            git(source, "init", "-b", "main")
+            identity = ("-c", "user.name=Mobile Scope Test", "-c", "user.email=mobile-scope@example.invalid")
+
+            # Keep the real predictor inside the fixture repository. Its base
+            # reader uses `git show`; running it from REPO_ROOT would ask a
+            # partial clone to fetch this fixture's synthetic base SHA.
+            for relative in (
+                "scripts/changed-files",
+                "scripts/pre_push_ci_prediction.py",
+                ".github/scripts/plan-desktop-release.py",
+                "desktop/macos/scripts/desktop_flow_contract.py",
+            ):
+                destination = source / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO_ROOT / relative, destination)
+            (source / "scripts/changed-files").chmod(0o755)
+            git(source, "add", ".")
+
+            git(source, *identity, "commit", "--allow-empty", "-m", "base")
+            base_sha = git(source, "rev-parse", "HEAD")
+            git(source, "checkout", "-b", "change")
+            changed = source / "app/lib/probe.dart"
+            changed.parent.mkdir(parents=True)
+            changed.write_text("void probe() {}\n", encoding="utf-8")
+            git(source, "add", ".")
+            git(source, *identity, "commit", "-m", "app change")
+            git(source, "checkout", "-b", "merge", base_sha)
+            git(source, *identity, "merge", "--no-ff", "change", "-m", "merge group")
+
+            checkout = temp / "checkout"
+            subprocess.run(
+                ["git", "clone", "--no-local", "--depth=1", "--branch=merge", str(source), str(checkout)],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
+
+            detect_action = yaml.safe_load(
+                (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+            )
+            detect = next(
+                step["run"]
+                for step in detect_action["runs"]["steps"]
+                if step["name"] == "Get changed files"
+            )
+            selection = next(
+                step["run"]
+                for step in detect_action["runs"]["steps"]
+                if step.get("id") == "selection"
+            )
+            output = temp / "github-output"
+            env = dict(
+                os.environ,
+                EVENT_NAME="merge_group",
+                MERGE_GROUP_BASE_SHA=base_sha,
+                GITHUB_OUTPUT=str(output),
+            )
+            detect = detect.replace("${{ github.event_name }}", "merge_group")
+            subprocess.run(["bash", "-e", "-c", detect], cwd=checkout, env=env, check=True, timeout=15)
+            self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
+
+            detected = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(detected["diff_base"], base_sha)
+            self.assertEqual(detected["has_app_dart"], "true")
+            env.update(
+                FULL_CI="true",
+                HAS_FLUTTER_GENERATED=detected["has_flutter_generated"],
+                HAS_APP_DART=detected["has_app_dart"],
+                HAS_APP_JOURNEYS=detected["has_app_journeys_pr"],
+                HAS_APP_ANDROID=detected["has_app_android_pr"],
+                HAS_APP_IOS=detected["has_app_ios_compile"],
+                SELECTOR="dart",
+            )
+            subprocess.run(["bash", "-e", "-c", selection], cwd=checkout, env=env, check=True, timeout=15)
+            self.assertIn("selected=true", output.read_text(encoding="utf-8").splitlines())
 
     def test_gradle_jobs_pin_java_before_flutter_setup(self) -> None:
         for job_id in NDK_JOBS:
@@ -139,21 +325,42 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     "elsewhere keeps post-job saves off the compile-smoke wall); a second "
                     "writer also races the shared key",
                 )
-        writer_condition = str(self.jobs[NDK_CACHE_WRITER].get("if", ""))
+        def selected_events(job_id):
+            condition = str(self.jobs[job_id]["if"])
+            prefix = "!cancelled() && needs.changes.result == 'success' && ("
+            self.assertTrue(condition.startswith(prefix) and condition.endswith(")"), job_id)
+            selected = condition[len(prefix):-1]
+            group_guard = "github.event_name != 'merge_group' && ("
+            if selected.startswith(group_guard):
+                self.assertTrue(selected.endswith(")"), job_id)
+                selected = selected[len(group_guard):-1]
+            return selected
+
+        writer_condition = selected_events(NDK_CACHE_WRITER)
+        manual = "github.event_name == 'workflow_dispatch'"
+
+        def without_manual(condition):
+            if condition.startswith(manual + " || "):
+                non_manual = condition.removeprefix(manual + " || ")
+            else:
+                non_manual = condition.replace(" || " + manual, "")
+            # Workflow expressions may retain an extra pair around a lone
+            # push-event term after merge_group and workflow_dispatch are
+            # removed from the reader selector.
+            return non_manual.replace("((github.event_name == 'push') &&", "(github.event_name == 'push' &&")
+
         for job_id in NDK_JOBS:
             if job_id == NDK_CACHE_WRITER:
                 continue
             with self.subTest(reader=job_id):
-                reader_condition = str(self.jobs[job_id].get("if", ""))
-                # The reader's whole condition must appear as a disjunct of the
-                # writer's, so any event or path filter that runs a reader also
-                # runs the writer; otherwise a reader's first run per ref would
-                # download unretried while the cache stays unseeded.
-                self.assertIn(
-                    reader_condition,
-                    writer_condition,
-                    f"{job_id}: its `if` is no longer contained in {NDK_CACHE_WRITER}'s `if`; "
-                    "either widen the writer's condition or make this job a writer too",
+                reader_condition = selected_events(job_id)
+                # Manual re-mint always runs the writer. For the other events,
+                # readers and the writer must use the same path selectors.
+                self.assertTrue(writer_condition.startswith(manual + " || "))
+                self.assertEqual(
+                    without_manual(reader_condition),
+                    without_manual(writer_condition),
+                    f"{job_id}: its non-manual selectors differ from {NDK_CACHE_WRITER}'s",
                 )
 
     def test_ios_compile_timeout_covers_the_measured_cold_path(self) -> None:
@@ -165,6 +372,48 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             "steps + ~1 min post-job cache save, run 39634604539 attempt 1) or a healthy "
             "cold job is cancelled after every real step passes; re-measure before changing",
         )
+
+    def test_analyze_and_test_timeout_covers_the_measured_ceiling(self) -> None:
+        timeout = self.jobs["analyze-and-test"]["timeout-minutes"]
+        self.assertEqual(
+            ANALYZE_AND_TEST_TIMEOUT_MINUTES,
+            timeout,
+            "Dart Analyze & Tests' ceiling must stay above the measured path "
+            "(32:48-39:26 whole job on 2026-12-02 runs 46847539169, 46850536550, "
+            "46883833443 and 46948021123 attempt 2; the 40-minute cap cancelled "
+            "four attempts at 40:11-40:30 after the suite had already printed "
+            "'All tests passed'), or a healthy suite is reported as failed by "
+            "Mobile Release Eligibility until a rerun comes in under the cap; "
+            "re-measure before changing",
+        )
+
+    def test_posthog_android_sdk_is_forced_below_4(self) -> None:
+        root_gradle = ROOT_BUILD_GRADLE_PATH.read_text(encoding="utf-8")
+        match = POSTHOG_ANDROID_FORCE_RE.search(root_gradle)
+        self.assertIsNotNone(
+            match,
+            "app/android/build.gradle must force com.posthog:posthog-android to a 3.x "
+            "release: posthog_flutter 5.28.0 compiles against the 3.x API, and the "
+            "plugin's own [3.51.0,4.0.0] range admits 4.0.0 (run 44867593537)",
+        )
+        self.assertEqual(
+            "3",
+            match.group(1).split(".")[0],
+            "posthog-android 4.0.0 (core 7.0.0) removed PostHogOnFeatureFlags, RRStyle "
+            "and getFeatureFlagPayload, which posthog_flutter 5.28.0 imports",
+        )
+        for path in (ROOT_BUILD_GRADLE_PATH, BUILD_GRADLE_PATH):
+            code = "\n".join(
+                line
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.lstrip().startswith("//")
+            )
+            self.assertNotIn(
+                POSTHOG_ANDROID_CLOSED_RANGE,
+                code,
+                f"{path.relative_to(REPO_ROOT)}: the closed range "
+                f"{POSTHOG_ANDROID_CLOSED_RANGE} includes 4.0.0; use an exact 3.x pin",
+            )
 
 
 if __name__ == "__main__":

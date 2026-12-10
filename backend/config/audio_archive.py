@@ -33,14 +33,6 @@ def _phase_enabled(phase: str) -> bool:
         return rollout_default_on(
             'AUDIO_ARCHIVE_READ_ENABLED', os.getenv('AUDIO_ARCHIVE_READ_ENABLED', 'true').lower() == 'true'
         )
-    if phase == 'STOP_PCM':
-        return rollout_default_off(
-            'AUDIO_ARCHIVE_STOP_PCM_ENABLED', os.getenv('AUDIO_ARCHIVE_STOP_PCM_ENABLED', 'false').lower() == 'true'
-        )
-    if phase == 'SYNC':
-        return rollout_default_off(
-            'AUDIO_ARCHIVE_SYNC_ENABLED', os.getenv('AUDIO_ARCHIVE_SYNC_ENABLED', 'false').lower() == 'true'
-        )
     if phase == 'REGIONAL_CACHE':
         return rollout_default_off(
             'AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED',
@@ -48,23 +40,15 @@ def _phase_enabled(phase: str) -> bool:
         )
     if phase == 'COALESCE':
         return True
-    if phase == 'SEPARATE_MERGE':
-        return rollout_default_off(
-            'AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED',
-            os.getenv('AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED', 'false').lower() == 'true',
-        )
     return False
 
 
 def _cohort_percent(phase: str) -> float | None:
-    # STOP_PCM and REGIONAL_CACHE ramp against their own percent:
-    # COALESCE is unconditional after graduation, so a
-    # shared knob would couple unrelated phases, and for REGIONAL_CACHE
-    # it would make the enable flag an
-    # instant 100% cutover with no ramp.
-    if phase == 'STOP_PCM':
-        raw = os.getenv('AUDIO_ARCHIVE_STOP_PCM_PERCENT', '0')
-    elif phase == 'REGIONAL_CACHE':
+    # REGIONAL_CACHE ramps against its own percent: COALESCE is
+    # unconditional after graduation, so a shared knob would couple
+    # unrelated phases and make the enable flag an instant 100% cutover
+    # with no ramp.
+    if phase == 'REGIONAL_CACHE':
         raw = os.getenv('AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT', '0')
     else:
         raw = os.getenv('AUDIO_ARCHIVE_PERCENT', '0')

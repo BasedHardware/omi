@@ -45,8 +45,6 @@ from utils.executors import start_background_task
 from utils.other.audio_chunks import iter_audio_chunk_pcm
 from utils.speaker_tag_prompts.clips import pcm_to_wav, trim_pcm16
 from utils.stt.conversation_speakers import resolve_conversation_speakers
-from utils.stt.local_vad import offline_pcm_speech_segments
-from utils.stt.vad_compaction import transcribe_with_speech_compaction
 from utils.stt.pre_recorded import parakeet_prerecorded_from_bytes, postprocess_words
 from utils.stt.parakeet_request_metrics import parakeet_caller
 from utils.stt.speaker_embedding import extract_embedding_from_bytes, speaker_embedding_configured
@@ -324,11 +322,7 @@ def _make_pass(
                 raise TimeoutError('shadow deadline')
             part = pcm[offset:end]
             part_start = chunk_start + offset / 32000
-            words = transcribe_with_speech_compaction(
-                part,
-                _shadow_parakeet,
-                offline_pcm_speech_segments,
-            )
+            words = _shadow_parakeet(part)
             if isinstance(words, tuple):
                 words = words[0]
             # A forced cut re-posts context so TDT can recover the utterance
@@ -416,7 +410,18 @@ def _make_pass(
             vectors=vectors,
             owner_reserved=bool(final_result.get('owner_reserved')),
         )
-        final_result.update(metadata=metadata, segments=passed)
+        owner_name_decisive = metadata.pop('owner_name_decisive', False)
+        final_result.update(
+            metadata=metadata,
+            segments=passed,
+            owner_profile_compared=(
+                audio_result['coverage'] == 1.0
+                and 'user' in cache
+                and getattr(cache, 'complete', True)
+                and metadata.get('naming_outcome') == 'compatible'
+                and owner_name_decisive
+            ),
+        )
         final_pcm.clear()
         final_words.clear()
     return segments, audio_result
@@ -574,6 +579,7 @@ def _run_shadow(uid: str, conversation_id: str) -> None:
                                     candidate,
                                     expected_updated_at=raw.get('updated_at'),
                                     clock_offset=metadata['comparison']['clock_offset_seconds'],
+                                    owner_profile_compared=final_result.get('owner_profile_compared') is True,
                                 )
                         _store_result(uid, conversation_id, metadata, version='v2')
     except RecordOwnerContention:

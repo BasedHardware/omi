@@ -48,8 +48,12 @@ class GeneratedSubscription {
   final List<String> features;
   final GeneratedPlanLimits limits;
   final String plan;
+  final bool? prepaid;
+  final String? provider;
   final String status;
   final String? stripeSubscriptionId;
+  final int? trialEnd;
+  final int? trialStart;
 
   GeneratedSubscription({
     this.cancelAtPeriodEnd = false,
@@ -61,8 +65,12 @@ class GeneratedSubscription {
     this.features = const [],
     GeneratedPlanLimits? limits,
     this.plan = "basic",
+    this.prepaid,
+    this.provider,
     this.status = "active",
     this.stripeSubscriptionId,
+    this.trialEnd,
+    this.trialStart,
   }) :
        limits = limits ?? GeneratedPlanLimits.fromJson(const {});
 
@@ -77,8 +85,12 @@ class GeneratedSubscription {
       features: _required(_readFieldValue<List<String>>(_readField(json, const ["features"]), "features", _readStringList, requiredField: false, nullable: false, defaultValue: const []), "features"),
       limits: _required(_readFieldValue<GeneratedPlanLimits>(_readField(json, const ["limits"]), "limits", (value) => _readObject(value, GeneratedPlanLimits.fromJson), requiredField: false, nullable: false, defaultValue: GeneratedPlanLimits.fromJson(const {})), "limits"),
       plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: false, nullable: false, defaultValue: "basic"), "plan"),
+      prepaid: _readFieldValue<bool>(_readField(json, const ["prepaid"]), "prepaid", _readBool, requiredField: false, nullable: true),
+      provider: _readFieldValue<String>(_readField(json, const ["provider"]), "provider", _readString, requiredField: false, nullable: true),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: false, nullable: false, defaultValue: "active"), "status"),
       stripeSubscriptionId: _readFieldValue<String>(_readField(json, const ["stripe_subscription_id"]), "stripe_subscription_id", _readString, requiredField: false, nullable: true),
+      trialEnd: _readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: false, nullable: true),
+      trialStart: _readFieldValue<int>(_readField(json, const ["trial_start"]), "trial_start", _readInt, requiredField: false, nullable: true),
     );
   }
 
@@ -93,8 +105,12 @@ class GeneratedSubscription {
       'features': features,
       'limits': limits.toJson(),
       'plan': plan,
+      'prepaid': prepaid,
+      'provider': provider,
       'status': status,
       'stripe_subscription_id': stripeSubscriptionId,
+      'trial_end': trialEnd,
+      'trial_start': trialStart,
     };
   }
 }
@@ -383,17 +399,55 @@ class GeneratedProcessingBacklog {
   }
 }
 
+class GeneratedPaymentIssueMonthlySwitch {
+  final int amount;
+  final String currency;
+  final String priceId;
+  final int yearlyAmount;
+
+  const GeneratedPaymentIssueMonthlySwitch({
+    required this.amount,
+    required this.currency,
+    required this.priceId,
+    required this.yearlyAmount,
+  });
+
+  factory GeneratedPaymentIssueMonthlySwitch.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaymentIssueMonthlySwitch(
+      amount: _required(_readFieldValue<int>(_readField(json, const ["amount"]), "amount", _readInt, requiredField: true, nullable: false), "amount"),
+      currency: _required(_readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: true, nullable: false), "currency"),
+      priceId: _required(_readFieldValue<String>(_readField(json, const ["price_id"]), "price_id", _readString, requiredField: true, nullable: false), "price_id"),
+      yearlyAmount: _required(_readFieldValue<int>(_readField(json, const ["yearly_amount"]), "yearly_amount", _readInt, requiredField: true, nullable: false), "yearly_amount"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'amount': amount,
+      'currency': currency,
+      'price_id': priceId,
+      'yearly_amount': yearlyAmount,
+    };
+  }
+}
+
 class GeneratedPaymentIssue {
+  final String kind;
+  final GeneratedPaymentIssueMonthlySwitch? monthlySwitch;
   final String plan;
   final String status;
 
   const GeneratedPaymentIssue({
+    this.kind = "renewal_declined",
+    this.monthlySwitch,
     required this.plan,
     required this.status,
   });
 
   factory GeneratedPaymentIssue.fromJson(Map<String, dynamic> json) {
     return GeneratedPaymentIssue(
+      kind: _required(_readFieldValue<String>(_readField(json, const ["kind"]), "kind", _readString, requiredField: false, nullable: false, defaultValue: "renewal_declined"), "kind"),
+      monthlySwitch: _readFieldValue<GeneratedPaymentIssueMonthlySwitch>(_readField(json, const ["monthly_switch"]), "monthly_switch", (value) => _readObject(value, GeneratedPaymentIssueMonthlySwitch.fromJson), requiredField: false, nullable: true),
       plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
     );
@@ -401,8 +455,98 @@ class GeneratedPaymentIssue {
 
   Map<String, dynamic> toJson() {
     return {
+      'kind': kind,
+      'monthly_switch': monthlySwitch?.toJson(),
       'plan': plan,
       'status': status,
+    };
+  }
+}
+
+class GeneratedPlayBasePlan {
+  final String id;
+  final String interval;
+
+  const GeneratedPlayBasePlan({
+    required this.id,
+    required this.interval,
+  });
+
+  factory GeneratedPlayBasePlan.fromJson(Map<String, dynamic> json) {
+    return GeneratedPlayBasePlan(
+      id: _required(_readFieldValue<String>(_readField(json, const ["id"]), "id", _readString, requiredField: true, nullable: false), "id"),
+      interval: _required(_readFieldValue<String>(_readField(json, const ["interval"]), "interval", _readString, requiredField: true, nullable: false), "interval"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'interval': interval,
+    };
+  }
+}
+
+class GeneratedPlayBillingConfig {
+  final List<GeneratedPlayBasePlan> basePlans;
+  final String obfuscatedAccountId;
+  final String productId;
+  final String trialOfferId;
+
+  const GeneratedPlayBillingConfig({
+    required this.basePlans,
+    required this.obfuscatedAccountId,
+    required this.productId,
+    required this.trialOfferId,
+  });
+
+  factory GeneratedPlayBillingConfig.fromJson(Map<String, dynamic> json) {
+    return GeneratedPlayBillingConfig(
+      basePlans: _required(_readFieldValue<List<GeneratedPlayBasePlan>>(_readField(json, const ["base_plans"]), "base_plans", (value) => _readObjectList(value, GeneratedPlayBasePlan.fromJson), requiredField: true, nullable: false), "base_plans"),
+      obfuscatedAccountId: _required(_readFieldValue<String>(_readField(json, const ["obfuscated_account_id"]), "obfuscated_account_id", _readString, requiredField: true, nullable: false), "obfuscated_account_id"),
+      productId: _required(_readFieldValue<String>(_readField(json, const ["product_id"]), "product_id", _readString, requiredField: true, nullable: false), "product_id"),
+      trialOfferId: _required(_readFieldValue<String>(_readField(json, const ["trial_offer_id"]), "trial_offer_id", _readString, requiredField: true, nullable: false), "trial_offer_id"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'base_plans': basePlans.map((value) => value.toJson()).toList(),
+      'obfuscated_account_id': obfuscatedAccountId,
+      'product_id': productId,
+      'trial_offer_id': trialOfferId,
+    };
+  }
+}
+
+class GeneratedFreeMinutesWarning {
+  final int asOf;
+  final int limitSeconds;
+  final int periodEnd;
+  final int usedSeconds;
+
+  const GeneratedFreeMinutesWarning({
+    required this.asOf,
+    required this.limitSeconds,
+    required this.periodEnd,
+    required this.usedSeconds,
+  });
+
+  factory GeneratedFreeMinutesWarning.fromJson(Map<String, dynamic> json) {
+    return GeneratedFreeMinutesWarning(
+      asOf: _required(_readFieldValue<int>(_readField(json, const ["as_of"]), "as_of", _readInt, requiredField: true, nullable: false), "as_of"),
+      limitSeconds: _required(_readFieldValue<int>(_readField(json, const ["limit_seconds"]), "limit_seconds", _readInt, requiredField: true, nullable: false), "limit_seconds"),
+      periodEnd: _required(_readFieldValue<int>(_readField(json, const ["period_end"]), "period_end", _readInt, requiredField: true, nullable: false), "period_end"),
+      usedSeconds: _required(_readFieldValue<int>(_readField(json, const ["used_seconds"]), "used_seconds", _readInt, requiredField: true, nullable: false), "used_seconds"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'as_of': asOf,
+      'limit_seconds': limitSeconds,
+      'period_end': periodEnd,
+      'used_seconds': usedSeconds,
     };
   }
 }
@@ -416,11 +560,14 @@ class GeneratedUserSubscriptionResponse {
   final double chatQuotaUsed;
   final bool? cloudScreenVectors;
   final int? desktopGrandfatherUntil;
+  final GeneratedFreeMinutesWarning? freeMinutesWarning;
   final GeneratedHeldAudioSummary? heldAudio;
   final int insightsGainedLimit;
   final int insightsGainedUsed;
   final GeneratedPaymentIssue? paymentIssue;
   final GeneratedPhoneCallQuota? phoneCallQuota;
+  final GeneratedPlayBillingConfig? playBilling;
+  final bool? prepaidCodeRedeem;
   final GeneratedProcessingBacklog? processingBacklog;
   final bool showSubscriptionUi;
   final GeneratedSubscription subscription;
@@ -440,11 +587,14 @@ class GeneratedUserSubscriptionResponse {
     this.chatQuotaUsed = 0.0,
     this.cloudScreenVectors,
     this.desktopGrandfatherUntil,
+    this.freeMinutesWarning,
     this.heldAudio,
     required this.insightsGainedLimit,
     required this.insightsGainedUsed,
     this.paymentIssue,
     this.phoneCallQuota,
+    this.playBilling,
+    this.prepaidCodeRedeem,
     this.processingBacklog,
     this.showSubscriptionUi = true,
     required this.subscription,
@@ -466,11 +616,14 @@ class GeneratedUserSubscriptionResponse {
       chatQuotaUsed: _required(_readFieldValue<double>(_readField(json, const ["chat_quota_used"]), "chat_quota_used", _readDouble, requiredField: false, nullable: false, defaultValue: 0.0), "chat_quota_used"),
       cloudScreenVectors: _readFieldValue<bool>(_readField(json, const ["cloud_screen_vectors"]), "cloud_screen_vectors", _readBool, requiredField: false, nullable: true),
       desktopGrandfatherUntil: _readFieldValue<int>(_readField(json, const ["desktop_grandfather_until"]), "desktop_grandfather_until", _readInt, requiredField: false, nullable: true),
+      freeMinutesWarning: _readFieldValue<GeneratedFreeMinutesWarning>(_readField(json, const ["free_minutes_warning"]), "free_minutes_warning", (value) => _readObject(value, GeneratedFreeMinutesWarning.fromJson), requiredField: false, nullable: true),
       heldAudio: _readFieldValue<GeneratedHeldAudioSummary>(_readField(json, const ["held_audio"]), "held_audio", (value) => _readObject(value, GeneratedHeldAudioSummary.fromJson), requiredField: false, nullable: true),
       insightsGainedLimit: _required(_readFieldValue<int>(_readField(json, const ["insights_gained_limit"]), "insights_gained_limit", _readInt, requiredField: true, nullable: false), "insights_gained_limit"),
       insightsGainedUsed: _required(_readFieldValue<int>(_readField(json, const ["insights_gained_used"]), "insights_gained_used", _readInt, requiredField: true, nullable: false), "insights_gained_used"),
       paymentIssue: _readFieldValue<GeneratedPaymentIssue>(_readField(json, const ["payment_issue"]), "payment_issue", (value) => _readObject(value, GeneratedPaymentIssue.fromJson), requiredField: false, nullable: true),
       phoneCallQuota: _readFieldValue<GeneratedPhoneCallQuota>(_readField(json, const ["phone_call_quota"]), "phone_call_quota", (value) => _readObject(value, GeneratedPhoneCallQuota.fromJson), requiredField: false, nullable: true),
+      playBilling: _readFieldValue<GeneratedPlayBillingConfig>(_readField(json, const ["play_billing"]), "play_billing", (value) => _readObject(value, GeneratedPlayBillingConfig.fromJson), requiredField: false, nullable: true),
+      prepaidCodeRedeem: _readFieldValue<bool>(_readField(json, const ["prepaid_code_redeem"]), "prepaid_code_redeem", _readBool, requiredField: false, nullable: true),
       processingBacklog: _readFieldValue<GeneratedProcessingBacklog>(_readField(json, const ["processing_backlog"]), "processing_backlog", (value) => _readObject(value, GeneratedProcessingBacklog.fromJson), requiredField: false, nullable: true),
       showSubscriptionUi: _required(_readFieldValue<bool>(_readField(json, const ["show_subscription_ui"]), "show_subscription_ui", _readBool, requiredField: false, nullable: false, defaultValue: true), "show_subscription_ui"),
       subscription: _required(_readFieldValue<GeneratedSubscription>(_readField(json, const ["subscription"]), "subscription", (value) => _readObject(value, GeneratedSubscription.fromJson), requiredField: true, nullable: false), "subscription"),
@@ -493,11 +646,14 @@ class GeneratedUserSubscriptionResponse {
       'chat_quota_used': chatQuotaUsed,
       'cloud_screen_vectors': cloudScreenVectors,
       'desktop_grandfather_until': desktopGrandfatherUntil,
+      'free_minutes_warning': freeMinutesWarning?.toJson(),
       'held_audio': heldAudio?.toJson(),
       'insights_gained_limit': insightsGainedLimit,
       'insights_gained_used': insightsGainedUsed,
       'payment_issue': paymentIssue?.toJson(),
       'phone_call_quota': phoneCallQuota?.toJson(),
+      'play_billing': playBilling?.toJson(),
+      'prepaid_code_redeem': prepaidCodeRedeem,
       'processing_backlog': processingBacklog?.toJson(),
       'show_subscription_ui': showSubscriptionUi,
       'subscription': subscription.toJson(),
@@ -507,6 +663,62 @@ class GeneratedUserSubscriptionResponse {
       'trial_eligible': trialEligible,
       'words_transcribed_limit': wordsTranscribedLimit,
       'words_transcribed_used': wordsTranscribedUsed,
+    };
+  }
+}
+
+class GeneratedPlayPurchaseResponse {
+  final String status;
+  final GeneratedSubscription? subscription;
+
+  const GeneratedPlayPurchaseResponse({
+    required this.status,
+    this.subscription,
+  });
+
+  factory GeneratedPlayPurchaseResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedPlayPurchaseResponse(
+      status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
+      subscription: _readFieldValue<GeneratedSubscription>(_readField(json, const ["subscription"]), "subscription", (value) => _readObject(value, GeneratedSubscription.fromJson), requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'status': status,
+      'subscription': subscription?.toJson(),
+    };
+  }
+}
+
+class GeneratedRedeemPrepaidCodeResponse {
+  final int endsAt;
+  final int months;
+  final String plan;
+  final String status;
+
+  const GeneratedRedeemPrepaidCodeResponse({
+    required this.endsAt,
+    required this.months,
+    required this.plan,
+    required this.status,
+  });
+
+  factory GeneratedRedeemPrepaidCodeResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedRedeemPrepaidCodeResponse(
+      endsAt: _required(_readFieldValue<int>(_readField(json, const ["ends_at"]), "ends_at", _readInt, requiredField: true, nullable: false), "ends_at"),
+      months: _required(_readFieldValue<int>(_readField(json, const ["months"]), "months", _readInt, requiredField: true, nullable: false), "months"),
+      plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),
+      status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'ends_at': endsAt,
+      'months': months,
+      'plan': plan,
+      'status': status,
     };
   }
 }

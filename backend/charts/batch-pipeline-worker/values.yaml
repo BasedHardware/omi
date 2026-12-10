@@ -1,6 +1,9 @@
 # Rendering defaults creates no resources. Enabling this release only drains
 # durable admitted work; the lead separately controls backend admission cohorts.
 enabled: false
+# Keep the first-week lane off on chart workloads until its activation gates pass.
+firstWeekSummaryGuaranteeEnabled: false
+audioDerivedBucket: ""
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
@@ -23,9 +26,31 @@ gcpServiceAccount: ""
 namespace: batch_pipeline_prod
 stage: prod
 dataPlaneProject: ""
+# Named Firestore database (SCA-6184 cutover sets omi-uc1 in prod). Empty emits nothing: the
+# process stays on (default), and staging keeps its post-render FIRESTORE_DATABASE_ID. Setting it
+# also pins OMI_CUSTOMER_DATA_PROJECT to dataPlaneProject; refused when stage is dev.
+firestoreDatabaseId: ""
+# Database for clients pinned to the production project only (dev's prod data plane). The SCA-6184
+# cutover sets omi-uc1 in dev; dev-local clients keep their own database.
+firestoreDataPlaneDatabaseId: ""
 bucket: ""
 secretName: ""
+# Optional existing namespace-scoped decision-cache credentials. Leave empty
+# until the worker's Redis route and scoped credentials have been verified.
+privacyDecisionRedisSecret: ""
 replicaCount: 1
+# Worker rolls replace pods in place with maxSurge 0 (no surge GPU). This is how
+# many replicas may be draining or starting at once: a pod count, or a share of
+# replicas that Kubernetes rounds down and never below one pod. 50% finishes a
+# roll in two drain-plus-startup waves while half the fleet keeps serving
+# (Recreate stopped all of it). Production overrides it to one pod at a time.
+# Rollback: 100% replaces every pod at once (Recreate's capacity drop, but each
+# replacement still keeps its node).
+rollout:
+  maxUnavailable: 50%
+  # Read-only, redacted carrier report. Use helm template --dry-run=server --show-only
+  # templates/primary-only-preview.yaml against the three existing Deployments.
+  primaryOnlyPreview: false
 # Operator-managed L4 (g2-standard-8) pool; never share the live diarizer pool.
 nodeSelector:
   cloud.google.com/gke-nodepool: batch-pipeline-pool
@@ -59,19 +84,31 @@ borrowedNodePools:
   # autoscaler's expendable cutoff (-10), so a Pending borrower is not ignored.
   priority: -1
 worker:
+  # Staged ordering guard; enable on every merge writer before CPU fresh admission.
+  RECORD_FRESH_MERGE_ENABLED: false
+  # Post-seal rollback controls, shared with the CPU serving hosts.
   heldDeadLetterEnabled: true
   inputExpiringEnabled: true
+  # SCA-6363 kill switch: false restores the uncapped admissible ready count.
+  readyCountCapEnabled: true
   # Match the serving hosts; prod overrides this below the 120s guard blind window.
   servingMetricsMinRefreshSeconds: 30
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.
   controlCandidateFanout: 16
   admissionParallelCalls: true
+  # Opt in a worker canary to overlap fresh dispatch checks.
+  dispatchOverlapEnabled: false
   idlePollMaxSeconds: 10
   firestoreReadLevers: '{}'
+  uidAllowlist:
+    # A new deployment can use a Secret reference. Existing private bindings
+    # stay on the live Deployment and are carried by the primary-only patch.
+    value: ""
   # Fenced per-shard pulls and worker affinity; false restores legacy selection.
   shardSpreadEnabled: true
   # One shard transaction leases up to the pull batch; false leases one per transaction.
   pullMultiLeaseEnabled: true
+  packingSampleRate: '0.001'
   # Ship-on: a pump's non-first lanes take recent/deep backfill when every fresh
   # shard is claimed by another puller; lane 0 stays fresh-first. false restores
   # strict fresh-first on every lane.
@@ -85,9 +122,18 @@ worker:
   capDispatchEnforcement: false
   capDispatchCohort: ""
   capDispatchLanes: live
+  # Default-off unlimited_v2 backfill/import daily transcribed-hours cap (see
+  # utils/backfill_hours_cap.py). false restores current behavior exactly.
+  unlimitedV2BackfillHoursCapEnabled: false
+  unlimitedV2BackfillHoursCapHours: "24"
   # HTTPS policy host and exact OIDC audience; admission remains on CPU hosts.
   apiUrl: ""
   audience: ""
+  # Go Batch compute lease client (SCA-4373). Default off; set goComputeEnabled: "1" (or true) with
+  # private workerd intake URL and OIDC audience to drain GPU-routed Go Batch chunks alongside Python.
+  goComputeEnabled: "0"
+  goComputeUrl: ""
+  goComputeAudience: ""
   batchSize: 8
   # Ship-on pump pipelining (1-4). Set 1 to restore the serial pump.
   pipelineDepth: 2
@@ -101,13 +147,24 @@ worker:
   # Shared artifact IO pool, including first decode before the GPU lock.
   # 1 disables preparation and restores serial artifact IO.
   ioConcurrency: 5
+  # Per-client MPS device memory cap (BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT),
+  # e.g. 7G; empty means none. Required with processes: 3 (the chart and the
+  # worker refuse three MPS clients without it) so allocator caches cannot
+  # outgrow the L4 (dev bench: 4.73 GiB allocated per process).
+  mpsClientMemoryLimit: ""
   # A waiting lane prepares every leading unit of its flight that fits the
   # shared 1800-audio-second decode budget, not only the first, so the GPU
   # section does not wait on artifact fetches. false restores first-only.
   prepareFlightEnabled: true
+  projectionOutbox: true
   shadowPercent: 0
   shadowPaidRecoveryPerHour: 200
   shadowRecoveryApiUrl: ""
+  # Omi flag store the worker reads per-owner rules from (reliability experiment
+  # commit_wake, docs/runbooks/omi-flags.md). An empty project leaves the store
+  # unconfigured: every rule reads off and the worker sends no commit wake.
+  flagStoreProject: ""
+  flagStoreDatabase: ""
   # CPU strict-VAD shadow sampling percent; 0 disables the shadow, 100
   # restores full sampling (the silence qualification reads this evidence).
   strictVadShadowPercent: 10
@@ -164,9 +221,23 @@ resources:
 # the render. Each process repeats the one-process host peak (models, CUDA
 # context, decoded audio), so the sizing is the single-process rule times the
 # count, held inside g2-standard-8 allocatable (~28Gi, ~7.9 vCPU) minus daemons.
-# Three processes (~29Gi of host peak) do not fit this machine shape.
+# Three processes need NVIDIA MPS (the supervisor starts it; +32% over two
+# time-sliced on the dev L4, SCA-5987) and the per-client device cap
+# worker.mpsClientMemoryLimit. They share the two-process pod envelope: the
+# long-unit dev bench (units to 3600 s) peaked at 24.0 GiB host for three, with
+# the bench's own in-memory corpus copies, and prod two-process pods run
+# 8.7-13 GiB. The request stays inside 27.6Gi allocatable minus ~1.1Gi daemons.
 processResources:
   "2":
+    requests:
+      cpu: "6"
+      memory: 24Gi
+      nvidia.com/gpu: "1"
+    limits:
+      cpu: "8"
+      memory: 26Gi
+      nvidia.com/gpu: "1"
+  "3":
     requests:
       cpu: "6"
       memory: 24Gi
@@ -184,7 +255,7 @@ autoscaling:
   # The original deployment name stays on OD; a -spot deployment shares its
   # queue metric scope but has a distinct pod selector and PodMonitoring.
   # Superseded as the cutover shape 10-28 (lead f05065): the qualified path is
-  # a single OD-pinned HPA (prod 4/16); balanced stays machinery-only.
+  # a single OD-pinned HPA (prod floor 12, ceiling target 24); balanced stays machinery-only.
   balancedPools:
     enabled: false
     onDemandNodePool: batch-pipeline-pool
@@ -197,9 +268,9 @@ autoscaling:
   # not double-count time waiting for that slot. Keep stage profiling enabled.
   # Frontier: 41 is the largest integer ready target passing the unchanged
   # sustained-step wait bound; 42 fails. 0.56 preserves zero starvation in the
-  # older 24h replay; 0.561 already starves. With the stockout policy below,
-  # current 3h replay mean/max = 4.34/5 (no hot minutes); synthetic 3.7x volume
-  # = 11.46/16 with 6 hot minutes, so full-volume capacity remains unqualified.
+  # older 24h replay; 0.561 already starves. The 3h replay at the earlier
+  # prod 6/16 has mean/max 6.0/6 and zero hot minutes (12.0/12 at prod 12/12 and 12/24). The historical 4/16 synthetic
+  # 3.7x replay has mean/max 11.46/16 and six hot minutes.
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
@@ -221,15 +292,43 @@ t4Fallback:
   # Pump lanes per process on the T4 sibling, independent of worker.pipelineDepth:
   # the slower T4 chain keeps the default 2 so fresh work waits at most one extra chain.
   pipelineDepth: 2
+# SCA-6800 CPU canary: does a worker pod with fewer cores keep its throughput?
+# When on, renders <release>-cpu3 from the same pod template as the primary
+# worker (image, env, secrets, GPU, memory, probes, pool, tolerations) with only
+# its CPU request and limit set to `cpu`, a fixed `replicas` count (no HPA; Helm
+# upgrades reset it), the pod label canary: cpu3, and its own selector and
+# PodMonitoring. The primary drops to mainReplicasWhenEnabled (its HPA floor
+# when autoscaling is on; the ceiling is unchanged) so the fleet size holds.
+# Off in every environment until Release activates it after the SCA-6173
+# operator handoff. Kill switch: enabled false removes the canary and restores
+# the primary's floor.
+cpuCanary:
+  enabled: false
+  replicas: 1
+  # Request and limit alike; fixed at "3" (the name and label say cpu3).
+  cpu: "3"
+  # Required when enabled, e.g. 11 when the primary floor is 12.
+  mainReplicasWhenEnabled: null
 podMonitoring:
   enabled: true
 recordSealRepair:
+  shards: 1
+  # Independently pin the repair artifact; never change the GPU image for a repair-only patch.
+  imageRepository: ""
+  imageDigest: ""
   # Independent CPU CronJob: never extends or consumes the sweeper's 240s loop.
   enabled: true
   # Retained for evening overlap and rollback; lead overrides false for the first peak.
   suspend: true
   runtimeEnabled: true
   jobsDiscovery: "on"
+  # Used by the repair CronJob and by the CPU seal worker and GPU variants
+  # when their live fresh-repair binding is not being preserved.
+  # The production depth-only overlay preserves that binding or its absence.
+  # Serving hosts also need the matching runtime-env/listen overlay switch.
+  freshEnabled: true
+  # Forbid still prevents overlap; minute ticks bound restart gaps after a 25m run.
+  schedule: "* * * * *"
   projectionDebtDurableEnabled: true
   mode: apply
   workers: 8
@@ -238,9 +337,8 @@ recordSealRepair:
   # pool, so repair landed on the monitoring pool at 101% CPU and received ~2 of
   # its 4-core limit; the batch-pipeline pool sits at 8-19% CPU. Empty nodePool
   # restores the old exclusion (and empty tolerations the old no-toleration pod).
-  # g2-standard-8 allocatable is ~7.8 vCPU and the GPU worker requests 4, so a
-  # 4-CPU request does not co-schedule with a worker: the pool autoscaler adds a
-  # node. Lower cpuRequest to "3" to share a worker's node instead.
+  # Current GPU nodes have only 1.3 CPU / 2.5 GiB free by requests; do not co-locate repair.
+  # Prod uses separate CPU-only api-pool nodes; this default preserves the one-pod footprint.
   nodePool: batch-pipeline-pool
   tolerations:
     - key: omi.ai/batch-pipeline
@@ -273,3 +371,11 @@ recordSealSweeper:
   runtimeEnabled: true
   # Lead can observe one in-cluster plan cycle before the apply train.
   mode: apply
+
+# Temporary queue maintenance. Disable this block when playback is derived on read.
+recordProjectionRebuild:
+  enabled: true
+  imageRepository: ""
+  imageDigest: ""
+  # Turn on for one historical pass after the consumer is serving.
+  sweepEnabled: false

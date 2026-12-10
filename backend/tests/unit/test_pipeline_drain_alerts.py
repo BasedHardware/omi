@@ -33,15 +33,18 @@ def test_sources_match_inventory_and_are_routed_resolving_warnings():
         assert rule['keep_firing_for'] == '0s'
         assert rule['missingSeriesEvalsToResolve'] == 2
         assert rule['noDataState'] == 'OK'
-        assert rule['isPaused'] == (uid in {'omi-pipeline-held-row-age', 'omi-pipeline-projection-drain-stall'})
+        assert rule['isPaused'] is False
         assert uid not in gate
         assert (BACKEND.parent / rule['annotations']['runbook']).is_file()
         assert rule['annotations']['verification']
         if uid == 'omi-oldest-age-gauge-flat-1h':
-            # Sampler health is agent-tier; the original drain warnings keep their review deadline.
+            # Sampler health is agent-tier.
             assert rule['labels']['tier'] == 'agent'
             assert rule['labels']['audience'] == 'agent'
             assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+        elif uid in {'omi-pipeline-projection-drain-stall', 'omi-pipeline-held-row-age'}:
+            assert rule['annotations']['review_by'] == rule['annotations']['page_review_by'] == '2026-12-08'
+            assert 'see page_disposition and page_review_by.' in rule['annotations']['safe_next_action']
         else:
             assert rule['annotations']['review_by'] == '2026-11-07'
         for q in rule['data']:
@@ -115,24 +118,33 @@ def test_drain_uses_sum_for_rows_and_count_for_weighted_turn_share():
 def test_log_metric_source_scopes_and_real_turn_extraction():
     metrics = {m['name']: m for m in json.loads((MONITORING / 'batch-projection/log-metrics.json').read_text())}
     inventory = json.loads((MONITORING / 'metric-inventory.prod.json').read_text())
-    declared = inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
+    declared = {
+        name
+        for name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
+        if name.startswith('logging_googleapis_com:user_')
+    }
+    start_failures = json.loads((MONITORING / 'cloud-run-start-failures.log-metric.json').read_text())
     expected = {
         'logging_googleapis_com:user_' + m['name'] + suffix
-        for m in metrics.values()
+        for m in [*metrics.values(), start_failures]
         for suffix in (['_sum', '_count'] if m['metricDescriptor']['valueType'] == 'DISTRIBUTION' else [''])
     }
-    assert set(declared) == expected
+    assert declared == expected
     upload = metrics['omi_pipeline_upload_admission_503']['filter']
     for token in (
         'resource.type="cloud_run_revision"',
         'resource.labels.project_id="based-hardware"',
         'resource.labels.service_name="backend-sync"',
         'httpRequest.status=503',
-        'httpRequest.responseSize=266',
         'httpRequest.requestMethod="POST"',
         'run.googleapis.com%2Frequests',
     ):
         assert token in upload
+    # A responseSize byte class rotted: the record-wait body moved from 266 to
+    # 271 bytes and the alert read zero while 80% of the service answered 503.
+    # The request log is not sampled, so route plus status is the whole predicate.
+    assert 'responseSize' not in upload
+    assert metrics['omi_pipeline_upload_admission_503']['description'].find('266 B no longer occurs') > 0
     route = re.search(r'httpRequest.requestUrl=~"([^"]+)"', upload).group(1)
     for path in ('/v2/sync-local-files', '/v2/sync-local-files/', '/v2/sync-local-files?device=x'):
         assert re.search(route, 'https://example.test' + path)

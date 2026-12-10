@@ -33,8 +33,18 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
+from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
+from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
+from utils.other.silent_device_push import mode as silent_device_push_mode
+from utils.other.silent_device_push import run_silent_device_push
+from utils.other.summary_ready_push import run_summary_ready_pass
+from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MODE_OFF
+from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
+from utils.other.trial_decline_deferred_push import mode as trial_decline_push_mode
+from utils.other.trial_decline_deferred_push import run_trial_decline_deferred_push
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
+from utils.other import recap_window
 import logging
 
 logger = logging.getLogger(__name__)
@@ -151,7 +161,7 @@ def generate_and_store_daily_summary(uid, date_str, start_date_utc, end_date_utc
 
 
 def generate_daily_summary_on_demand(
-    uid, date_str, start_date_utc, end_date_utc
+    uid, date_str, start_date_utc, end_date_utc, *, since_last: bool = False
 ) -> Tuple[Optional[dict], Optional[str]]:
     """``generate_and_store_daily_summary`` plus the reason it declined.
 
@@ -161,13 +171,13 @@ def generate_daily_summary_on_demand(
     """
     require_generated_compute(uid, 'daily_summary')
     record, _created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, user_initiated=True
+        uid, date_str, start_date_utc, end_date_utc, user_initiated=True, since_last=since_last
     )
     return record, declined
 
 
 def _generate_and_store_daily_summary(
-    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery=None, user_initiated=False
+    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery=None, user_initiated=False, since_last=False
 ):
     from utils.other.daily_recap import generate
 
@@ -179,12 +189,19 @@ def _generate_and_store_daily_summary(
         legacy=_legacy_generate_and_store_daily_summary,
         prepare_delivery=prepare_delivery,
         user_initiated=user_initiated,
+        since_last=since_last,
     )
 
 
 # refactor: superseded by utils.other.daily_recap when CALLS_RECAP_MODE=serve
 def _legacy_generate_and_store_daily_summary(
-    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery: Optional[Callable[[], None]] = None
+    uid,
+    date_str,
+    start_date_utc,
+    end_date_utc,
+    *,
+    prepare_delivery: Optional[Callable[[], None]] = None,
+    since_last: bool = False,
 ) -> Tuple[Optional[dict], bool, Optional[str]]:
     """Like ``generate_and_store_daily_summary``, plus whether this call persisted a new record
     and, when it declined, which guard declined it.
@@ -221,9 +238,21 @@ def _legacy_generate_and_store_daily_summary(
             )
             return existing_summary, False, None
 
-        conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-        )
+        # Since-last-recap window (utils.other.recap_window): starts where the previous
+        # recap ended, ends now, pages past the 100-row default, adds late syncs and the
+        # previous recap's unfinished rows. Resolved after the lock: a loser reads nothing.
+        next_carry: List[str] = []
+        if since_last:
+            start_date_utc, end_date_utc, carry = recap_window.resolve_window(
+                recap_window.previous_recap(uid, date_str), start_date_utc, datetime.now(pytz.utc), date_str
+            )
+            conversations_data, next_carry = recap_window.read_window_conversations(
+                uid, start_date_utc, end_date_utc, carry
+            )
+        else:
+            conversations_data = conversations_db.get_conversations(
+                uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+            )
         fingerprint = None
         if serving_for('NOTES_PACKET_V2_MODE', uid):
             fingerprint = input_fingerprint(conversations_data or [])
@@ -285,6 +314,8 @@ def _legacy_generate_and_store_daily_summary(
         # by-date idempotency guard and prevent the user's next attempt from generating.
         require_daily_summary(summary_data, uid=uid, operation='legacy_generation_candidate')
         summary_data = finish_legacy_stub(existing_summary, summary_data)
+        if since_last:
+            summary_data.update(recap_window.window_fields(start_date_utc, end_date_utc, next_carry))
         if fingerprint is not None:
             summary_data[FINGERPRINT_FIELD] = fingerprint
         if existing_summary:
@@ -466,6 +497,9 @@ class DailySummaryDeliveryError(RuntimeError):
     """A durable recap exists but its push failed before delivery completed."""
 
 
+_RUN_LOCK_RETRY_DELAY_SECONDS = 45
+
+
 def should_run_job() -> bool:
     """
     Check if the notification cron job should run.
@@ -483,7 +517,7 @@ async def start_cron_job() -> None:
     acquired = False
     try:
         try:
-            acquired = await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+            acquired = await _acquire_notifications_job_run_lock(token)
         except Exception as error:
             # Fail open: a Redis outage must not silence every recap for the hour. The cost
             # is a possible duplicate pass, which the per-user day locks already bound.
@@ -503,12 +537,61 @@ async def start_cron_job() -> None:
         # job-lock fail-open (Redis maxmemory). Summaries still fail-open.
         if acquired:
             await send_daily_notification()
-        summary_outcome = await send_daily_summary_notification()
+        # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
+        silent_pass = asyncio.ensure_future(_run_push_passes(acquired))
+        try:
+            summary_outcome = await send_daily_summary_notification()
+        finally:
+            await silent_pass
         if not summary_outcome.ok:
             logger.error('Daily summary cron run failed: %s', summary_outcome.error_text)
     finally:
         if acquired:
             await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
+
+
+async def _acquire_notifications_job_run_lock(token: str) -> bool:
+    """One retry after a short wait: a rollout's Redis client spike lasts about a minute (#27749)."""
+    try:
+        return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+    except Exception as error:
+        logger.warning('notifications_job_run_lock_acquire_retry error=%s', error)
+    await asyncio.sleep(_RUN_LOCK_RETRY_DELAY_SECONDS)
+    return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+
+
+async def _run_push_passes(run_locked: bool) -> None:
+    """The silent-device pass, the deferred trial decline pass, then the summary-ready pass, one
+    after the other in one task.
+
+    Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
+    that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
+    never hold more than 8 workers between them. The run lock is held up to the three timeouts.
+    """
+    if not run_locked:
+        return  # no pass without the job's run lock
+    silent_timed_out = False
+    if silent_device_push_mode() != SILENT_DEVICE_MODE_OFF:
+        try:
+            await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
+        except Exception as error:
+            silent_timed_out = isinstance(error, TimeoutError)
+            logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
+    await _run_trial_decline_deferred_push(silent_timed_out)
+    await run_summary_ready_pass(run_locked)
+
+
+async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
+    """The deferred trial decline pass; off by env, skipped for a tick after a silent pass timeout."""
+    if trial_decline_push_mode() == TRIAL_DECLINE_MODE_OFF:
+        return
+    if silent_timed_out:
+        logger.warning('trial_decline_deferred_push pass skipped reason=silent_pass_timed_out')
+        return
+    try:
+        await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
+    except Exception as error:
+        logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification() -> DailySummaryCronOutcome:
@@ -961,7 +1044,7 @@ def _backfill_recent_daily_summaries(uid, display_date, tz_name: Optional[str]) 
 def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_name) -> None:
     """The open-loops daily pass as a sibling step of the recap (fail-open).
 
-    One structured call per user per local day, dispatched only after the
+    One structured result per user per local day, dispatched only after the
     recap's own work for that user fully finished (see
     ``_start_open_loops_passes``): it reuses the recap's conversation
     render, updates the loop store and stores the day's Review cards (not
@@ -1150,8 +1233,9 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             tokens = notification_db.get_all_tokens(uid)
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
 
+    since_last = recap_window.since_last_enabled()
     summary_data, created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery
+        uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
     )
     # Count current-day generation only, never the backfill walk. A generated
     # recap can also fail delivery; these are distinct recipient outcomes.
@@ -1220,6 +1304,10 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
         # earlier days most need walking back — so `_DECLINE_NOTHING_TO_SUMMARIZE` is deliberately
         # absent from this set.
         if declined in (_DECLINE_LOCKED, _DECLINE_NO_CONVERSATIONS):
+            return pass_request
+        # A since-last window already reaches back to the previous recap (up to 7 days);
+        # calendar-day backfill would summarize the same conversations again.
+        if since_last:
             return pass_request
 
         _backfill_recent_daily_summaries(uid, display_date, user_tz_name)
@@ -1318,9 +1406,10 @@ async def _send_bulk_summary_notification(
                 counters.timed_out += 1
                 daily_summary_metrics.RECIPIENTS.labels(outcome='timed_out').inc()
                 logger.error(
-                    'daily_summary_user_failed uid=%s hour=%s reason=user_budget_exceeded budget_seconds=%s',
+                    'daily_summary_user_failed uid=%s hour=%s reason=user_budget_exceeded error_type=%s budget_seconds=%s',
                     uid,
                     target_hour,
+                    type(result).__name__,
                     per_user_timeout,
                 )
                 _record_daily_summary_fallback(

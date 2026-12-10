@@ -16,7 +16,11 @@ from __future__ import annotations
 import pytest
 
 from database import conversations as conversations_db
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreDocument,
+    StrictFirestoreTransaction,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -88,7 +92,8 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         # Firestore only lists subcollections that still hold documents.
         return [sub for sub in self.subcollections.values() if any(d.exists for d in sub.documents.values())]
 
-    def get(self, transaction=None):
+    def get(self, transaction=None, *, field_paths=None):
+        assert field_paths in (None, ['sync_batch_session_id'])
         if transaction is not None:
             transaction._assert_reference_belongs(self)
             transaction._assert_read_allowed()
@@ -136,6 +141,12 @@ class _FakeCollectionReference:
         return _FakeQuery(self).stream()
 
 
+class _CascadeTransaction(StrictFirestoreTransaction):
+    def delete(self, ref):
+        super().delete(ref)
+        ref.delete()
+
+
 class _FakeFirestore(StrictFirestore):
     def __init__(self):
         # Reuse strict transaction ordering while retaining this fixture's
@@ -148,6 +159,12 @@ class _FakeFirestore(StrictFirestore):
         if name not in self.root:
             self.root[name] = _FakeCollectionReference(name, self)
         return self.root[name]
+
+    def transaction(self, max_attempts=None):
+        assert max_attempts is None
+        transaction = _CascadeTransaction(self)
+        self.transactions.append(transaction)
+        return transaction
 
     def batch(self) -> _FakeBatch:
         return _FakeBatch(self)
@@ -166,8 +183,16 @@ def _seed_conversation(store: _FakeFirestore) -> _FakeDocumentReference:
 
 @pytest.fixture
 def store(monkeypatch) -> _FakeFirestore:
+    from database import batch_pipeline_purge
+
     fake = _FakeFirestore()
     monkeypatch.setattr(conversations_db, 'db', fake)
+
+    def purge_batch(uid, *, conversation_id):
+        owner = fake.collection('users').document(uid)
+        assert owner.collection('deleted_conversations').document(conversation_id).exists
+
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', purge_batch)
     return fake
 
 
@@ -204,7 +229,32 @@ def test_delete_conversation_without_children_still_deletes_the_document(store):
     conversations_db.delete_conversation('uid-1', 'conv-1')
 
     assert not conversation.exists
-    assert store.deleted == ['users/uid-1/conversations/conv-1', 'users/uid-1/transcript_corrections/conv-1']
+    # The sibling lifecycle-ledger row goes with its conversation.
+    assert store.deleted == [
+        'users/uid-1/conversations/conv-1',
+        'users/uid-1/transcript_corrections/conv-1',
+        'users/uid-1/summary_auto_retry/conv-1',
+        'users/uid-1/pipeline_ledger/conv-1',
+    ]
+
+
+def test_a_failed_ledger_row_delete_fails_the_conversation_delete(store, monkeypatch):
+    _seed_conversation(store)
+    original = _FakeDocumentReference.delete
+
+    def delete(self):
+        if '/pipeline_ledger/' in self.path:
+            raise RuntimeError('synthetic ledger delete failure')
+        original(self)
+
+    monkeypatch.setattr(_FakeDocumentReference, 'delete', delete)
+    with pytest.raises(RuntimeError, match='ledger delete failure'):
+        conversations_db.delete_conversation('uid-1', 'conv-1')
+    assert 'users/uid-1/pipeline_ledger/conv-1' not in store.deleted
+    # The delete is idempotent: the retry removes the row.
+    monkeypatch.setattr(_FakeDocumentReference, 'delete', original)
+    conversations_db.delete_conversation('uid-1', 'conv-1')
+    assert 'users/uid-1/pipeline_ledger/conv-1' in store.deleted
 
 
 def test_delete_conversation_purges_only_its_owner_scoped_correction_overlay(store):
@@ -225,6 +275,7 @@ def test_delete_capture_cascades_retained_bridge_sources(store, monkeypatch):
     removed = []
     # The donor intent write goes through its own module-level client; bind it
     # to the same fake store so the purge stays hermetic.
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
     monkeypatch.setattr(
         merge_conversations, '_delete_conversation_and_related_data', lambda uid, cid, **kw: removed.append(cid)
@@ -255,6 +306,7 @@ def test_failed_ancestor_purge_keeps_survivor_for_retry(store, monkeypatch):
     conversation = _seed_conversation(store)
     # The donor intent write goes through its own module-level client; bind it
     # to the same fake store so the purge stays hermetic.
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda *a: {'sync_merged_from': ['donor']})
 

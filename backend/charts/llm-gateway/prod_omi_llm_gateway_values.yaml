@@ -32,6 +32,9 @@ podAnnotations:
   prometheus.io/path: "/metrics"
 podLabels: {}
 
+podMonitoring:
+  enabled: true
+
 service:
   type: ClusterIP
   backendConfig: prod-llm-gateway-backend-config
@@ -54,6 +57,9 @@ ingress:
   tls: []
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
   # proactivity_v2 is served from the Omi flag store, so the gateway no longer reads PostHog.
   - name: OMI_FLAGS_FIRESTORE_PROJECT
     value: "based-hardware"
@@ -108,6 +114,24 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: OMI_LLM_GATEWAY_SERVICE_TOKEN
+  - name: ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET
+        optional: true
+  - name: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-llm-gateway-idempotency-keys
+        key: LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET
+        optional: true
   - name: LLM_GATEWAY_ALLOWED_CALLERS
     value: "backend,omi-web,omi-admin-dashboard"
   - name: OPENAI_API_KEY
@@ -135,6 +159,10 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: METRICS_SECRET
+  - name: LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT
+    value: "prod"
+  - name: LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT
+    value: "based-hardware"
   - name: GOOGLE_CLOUD_PROJECT
     value: "based-hardware"
   - name: GCP_LOCATION

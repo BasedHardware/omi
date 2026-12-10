@@ -1,0 +1,451 @@
+/**
+ * Omi TV cost and margin frames from the one margin ledger (SCA-5490): the
+ * `cost` frame (Cost vs revenue) and the `variableMargin` series (Variable
+ * margin tile) read `omi_finops.spend_daily` and `omi_finops.margin_daily`
+ * only (`lib/services/finops-ledger.ts`). No billing-export sum, vendor API,
+ * dated constant or one-time-spike rule is applied here: the ledger owns the
+ * method (basis 2026-11-28.1, David's rulings 2026-11-28).
+ *
+ * Kill switch `OMI_TV_COST_SOURCE`: `ledger` (default) or `legacy`, which keeps
+ * the previous all-in model (`lib/wall-cost.ts`) byte for byte.
+ *
+ * A day whose rows are not all on the current basis, or that margin_daily does
+ * not call complete, renders as a gap (null fields), never with old-method
+ * numbers and never as $0.
+ */
+import {
+  LEDGER_BASIS,
+  LedgerHistory,
+  LedgerLine,
+  LedgerMarginDay,
+} from "./services/finops-ledger";
+import { isoDay, shiftDay } from "./qualified-activity";
+
+export { LEDGER_BASIS };
+/** Month factor of the ledger contract (margin_daily's revenue_day_usd). */
+export const LEDGER_DAYS_PER_MONTH = 30.44;
+
+/** Per-day tolerance between the summed line rows and margin_daily's totals. */
+export const LEDGER_RECONCILE_USD = 0.01;
+/** The ledger leg is re-read this often all day, not once per UTC day: the
+ * finops job loads D−2 around 15:30Z and may publish a corrected run later
+ * the same day (review r2). One date-bounded statement, well under 1 MB
+ * scanned, capped at 200 MiB billed: about 32 reads a day. */
+export const LEDGER_REFRESH_MS = 45 * 60_000;
+
+export type TvCostSource = "ledger" | "legacy";
+/** `legacy` only when set to exactly that (case and spaces ignored). */
+export function tvCostSource(
+  env: Record<string, string | undefined> = process.env
+): TvCostSource {
+  return env.OMI_TV_COST_SOURCE?.trim().toLowerCase() === "legacy"
+    ? "legacy"
+    : "ledger";
+}
+
+/** Stacked TV groups, variable first (the board's stack order). */
+export const VARIABLE_GROUPS = [
+  "gcpUsage",
+  "llm",
+  "stt",
+  "feesPinecone",
+  "otherVariable",
+] as const;
+export const FIXED_GROUPS = ["gcpFixed", "saasInfra", "otherFixed"] as const;
+export type LedgerGroup =
+  | (typeof VARIABLE_GROUPS)[number]
+  | (typeof FIXED_GROUPS)[number];
+const VARIABLE = new Set<string>(VARIABLE_GROUPS);
+
+/** Named non-GCP-service lines → their TV group (contract table). `gcp:*`
+ * service lines go by class: variable = GCP usage, fixed = GCP fixed; every
+ * all-in `saas_*` class line (product runtime, engineering tooling, unknown,
+ * PostHog, …) is SaaS & infra. */
+const LINE_GROUP: Record<string, LedgerGroup> = {
+  gcp_vertex_ai: "llm",
+  gcp_gemini_api: "llm",
+  llm_openai: "llm",
+  llm_anthropic_api: "llm",
+  openrouter_run_rate: "llm",
+  stt_soniox: "stt",
+  stt_deepgram: "stt",
+  stt_modulate_run_rate: "stt",
+  stripe_fees_subscription: "feesPinecone",
+  pinecone: "feesPinecone",
+  infra_non_gcp: "saasInfra",
+  // Basis 2026-11-28.1 (the serving writer) flags these four SaaS lines fixed
+  // and in_all_in. They stack in SaaS & infra and count in the totals, exactly
+  // as the writer sums them; a basis that makes them memo (Option A writer)
+  // returns them through lineClass = memo and never reaches this table.
+  saas_product_runtime: "saasInfra",
+  saas_engineering_tooling: "saasInfra",
+  saas_unknown: "saasInfra",
+  saas_posthog: "saasInfra",
+};
+
+/** Per-vendor tooltip fields (never stacked). Memo lines are in no total. */
+export const LEDGER_DETAIL: Record<string, string> = {
+  llm_openai: "openai",
+  llm_anthropic_api: "anthropic",
+  gcp_vertex_ai: "vertexPaygo",
+  gcp_gemini_api: "vertexPaygo",
+  stt_soniox: "soniox",
+  stt_modulate_run_rate: "modulate",
+  stripe_fees_subscription: "stripeSubscription",
+  pinecone: "pinecone",
+  saas_engineering_tooling: "engineeringTooling",
+  saas_coding_plans: "codingPlansMemo",
+  gcp_vertex_provisioned_throughput: "ptMemo",
+  gcp_dev: "devMemo",
+  // basis_class `crosscheck`: a model beside a measured line, never a cost.
+  stt_modulate_modelled: "modulateModelled",
+};
+const DETAIL_FIELDS = Array.from(new Set(Object.values(LEDGER_DETAIL)));
+
+export type LineClass = "variable" | "fixed" | "memo" | "crosscheck";
+/** The flags decide, not the line name: in_margin_basis = variable cost,
+ * in_all_in only = fixed, neither = memo. A `crosscheck` row (e.g. the
+ * Modulate volume model) is never a cost, whatever its flags. */
+export function lineClass(
+  l: Pick<LedgerLine, "inAllIn" | "inMarginBasis"> &
+    Partial<Pick<LedgerLine, "basisClass">>
+): LineClass {
+  if (l.basisClass === "crosscheck") return "crosscheck";
+  return l.inMarginBasis ? "variable" : l.inAllIn ? "fixed" : "memo";
+}
+
+/** The TV group of a line, or null for a memo or crosscheck line. A known line whose flags
+ * no longer match its group, and any unknown line, fall back by its flags to
+ * Other variable / Other fixed: never dropped. */
+export function ledgerGroup(
+  l: Pick<LedgerLine, "line" | "inAllIn" | "inMarginBasis"> &
+    Partial<Pick<LedgerLine, "basisClass">>
+): LedgerGroup | null {
+  const cls = lineClass(l);
+  if (cls === "memo" || cls === "crosscheck") return null;
+  if (l.line.startsWith("gcp:"))
+    return cls === "variable" ? "gcpUsage" : "gcpFixed";
+  // The serving basis flags four saas_* lines fixed and in_all_in: they are
+  // SaaS & infra and count in the totals, matching the writer. A basis that
+  // makes all SaaS memo returns them from lineClass as memo before this point.
+  const known = LINE_GROUP[l.line];
+  if (known && VARIABLE.has(known) === (cls === "variable")) return known;
+  return cls === "variable" ? "otherVariable" : "otherFixed";
+}
+
+export type Row = Record<string, number | string | null>;
+
+const round = (v: number | null | undefined, digits = 2) =>
+  v == null || !Number.isFinite(v)
+    ? null
+    : Math.round(v * 10 ** digits) / 10 ** digits;
+const ts = (day: string) => `${day}T00:00:00Z`;
+
+export interface LedgerDayState {
+  day: string;
+  margin: LedgerMarginDay | null;
+  lines: LedgerLine[];
+  /** Null when the day renders; else why it is a gap. */
+  gap: string | null;
+}
+
+/** Why a ledger day is not usable, or null when it is. ONE rule for every
+ * ledger consumer (the cost chart, All-in/day, Cost / user, Margin by plan and
+ * the Variable margin tile): current basis, complete, spend rows that
+ * reconcile with margin_daily within $0.01, and a 7-day
+ * margin exists. */
+export function ledgerDayGap(
+  margin: LedgerMarginDay | null,
+  lines: LedgerLine[]
+): string | null {
+  if (!margin && !lines.length) return "no ledger rows";
+  if (!margin) return "no margin_daily row";
+  if (!lines.length) return "no spend_daily rows";
+  const versions = new Set(
+    [
+      ...(margin.basisVersion ?? "none").split(","),
+      ...lines.flatMap((l) => l.basisVersion.split(",")),
+    ].map((v) => v.trim())
+  );
+  versions.delete(LEDGER_BASIS);
+  // margin_daily marks a current-version day not current only while it still
+  // holds pre-Option-A saas_* cost rows (not restated since 2026-12-06).
+  if (!margin.currentBasis && !versions.size)
+    return "old method (pre-Option A SaaS rows, not yet restated)";
+  if (!margin.currentBasis || versions.size)
+    return `old method (basis ${
+      Array.from(versions).sort().join(", ") || margin.basisVersion || "none"
+    })`;
+  if (!margin.complete)
+    return "incomplete (billing_export, llm_openai, mercury or stripe_fees_subscription missing)";
+  // in_margin_basis implies in_all_in from this basis on; a row breaking that
+  // would stack variable cost outside the all-in total.
+  if (
+    lines.some(
+      (l) => lineClass(l) !== "crosscheck" && l.inMarginBasis && !l.inAllIn
+    )
+  )
+    return "contract violation (variable line outside all-in)";
+  if (margin.allInUsd == null || margin.variableUsd == null)
+    return "no cost total";
+  // The stack must be the totals it claims: sum the unrounded line dollars
+  // (rounding is display-only) and compare with margin_daily, read in the same
+  // statement. A mismatch is a gap with its reason, never a drawn stack.
+  let allIn = 0;
+  let variable = 0;
+  for (const l of lines) {
+    const group = ledgerGroup(l);
+    if (!group) continue;
+    allIn += l.usd;
+    if (VARIABLE.has(group)) variable += l.usd;
+  }
+  const usd = (v: number) => "$" + v.toFixed(2);
+  if (Math.abs(allIn - margin.allInUsd) > LEDGER_RECONCILE_USD)
+    return `stack ≠ margin_daily all-in (${usd(allIn)} vs ${usd(
+      margin.allInUsd
+    )})`;
+  if (Math.abs(variable - margin.variableUsd) > LEDGER_RECONCILE_USD)
+    return `stack ≠ margin_daily variable (${usd(variable)} vs ${usd(
+      margin.variableUsd
+    )})`;
+  if (margin.variableMarginPct7d == null)
+    return "no 7-day margin (a day in its window is missing or incomplete)";
+  return null;
+}
+
+/** The ledger as read, or undefined when it cannot stand behind a number:
+ * not read, or margin_daily returned no rows (spend rows alone are not a
+ * ledger, review r2). Every consumer goes through this. */
+export function usableLedger(
+  ledger: LedgerHistory | undefined
+): LedgerHistory | undefined {
+  return ledger && ledger.margin.length > 0 ? ledger : undefined;
+}
+
+function linesByDay(ledger: LedgerHistory | undefined) {
+  const lines = new Map<string, LedgerLine[]>();
+  for (const l of ledger?.lines ?? [])
+    lines.set(l.day, [...(lines.get(l.day) ?? []), l]);
+  return lines;
+}
+
+/** Newest ledger day that renders (no gap), or null. Displayed freshness is
+ * this date, never the day the ledger was read. */
+export function ledgerThrough(ledger: LedgerHistory | undefined) {
+  return Array.from(ledgerAllInByDay(ledger).keys()).sort().at(-1) ?? null;
+}
+
+/** Every calendar day from `days − 1` before the newest ledger day to it, each
+ * with its rows and gap reason. A day with no row at all is a gap. */
+export function ledgerDays(
+  ledger: LedgerHistory | undefined,
+  days: number
+): LedgerDayState[] {
+  ledger = usableLedger(ledger);
+  if (!ledger) return [];
+  const all = [
+    ...ledger.margin.map((m) => m.day),
+    ...ledger.lines.map((l) => l.day),
+  ].sort();
+  const last = all.at(-1);
+  if (!last) return [];
+  const margin = new Map(ledger.margin.map((m) => [m.day, m]));
+  const lines = linesByDay(ledger);
+  const end = new Date(ts(last));
+  return Array.from({ length: days }, (_, i) => {
+    const day = isoDay(shiftDay(end, i - days + 1));
+    const m = margin.get(day) ?? null;
+    const l = lines.get(day) ?? [];
+    return { day, margin: m, lines: l, gap: ledgerDayGap(m, l) };
+  });
+}
+
+/** Ledger all-in USD per renderable day (gap days absent, never 0). */
+export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const out = new Map<string, number>();
+  for (const m of ledger?.margin ?? [])
+    if (ledgerDayGap(m, lines.get(m.day) ?? []) == null)
+      out.set(m.day, m.allInUsd!);
+  return out;
+}
+
+/** Option A Prod Fixed Cloud USD/day per renderable day (gap days absent, never 0).
+ * Reads `margin_daily.fixed_cloud_usd`. When the explicit column is absent on an
+ * older view, sums only permitted fixed cloud lines (`gcp:*` and `infra_non_gcp`),
+ * and omits the day (unavailable, never $0) when none are present. */
+export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const out = new Map<string, number>();
+  for (const m of ledger?.margin ?? []) {
+    const dayLines = lines.get(m.day) ?? [];
+    if (ledgerDayGap(m, dayLines) != null) continue;
+    if (m.fixedCloudUsd != null) {
+      out.set(m.day, m.fixedCloudUsd);
+      continue;
+    }
+    const permitted = dayLines.filter(
+      (l) =>
+        lineClass(l) === "fixed" &&
+        (l.line.startsWith("gcp:") || l.line === "infra_non_gcp")
+    );
+    if (permitted.length === 0) continue;
+    out.set(
+      m.day,
+      permitted.reduce((sum, l) => sum + l.usd, 0)
+    );
+  }
+  return out;
+}
+
+/** The `cost` frame: one row per ledger day, last `days` days. Stacked fields
+ * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
+ * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),
+ * `revenuePerDay`, and per-vendor detail (crosscheck lines here only). A gap day keeps its
+ * date (and revenue, which no cost basis changes) with every cost field null. A
+ * group with no spend lines stays null on a complete day too — never a
+ * fabricated $0; `gap: null` is what tells a consumer the groups are final, and
+ * the recorded Grafana fixture consumes exactly that shape. */
+export function ledgerCostFrame(
+  ledger: LedgerHistory | undefined,
+  days: number
+): Row[] {
+  return ledgerDays(ledger, days).map(({ day, margin, lines, gap }) => {
+    const row: Row = {
+      date: ts(day),
+      live: 0,
+      costSource: "ledger",
+      basisVersion: margin?.basisVersion ?? null,
+      gap,
+    };
+    for (const g of [...VARIABLE_GROUPS, ...FIXED_GROUPS]) row[g] = null;
+    for (const f of DETAIL_FIELDS) row[f] = null;
+    row.variableTotal = null;
+    row.allInTotal = null;
+    row.total = null;
+    row.memoTotal = null;
+    row.revenuePerDay = round(margin?.revenueDayUsd);
+    if (gap) return row;
+    const add = (field: string, usd: number) =>
+      (row[field] = ((row[field] as number | null) ?? 0) + usd);
+    for (const l of lines) {
+      const group = ledgerGroup(l);
+      if (group) add(group, l.usd);
+      const detail = LEDGER_DETAIL[l.line];
+      if (detail) add(detail, l.usd);
+    }
+    for (const k of Object.keys(row))
+      if (typeof row[k] === "number" && k !== "live")
+        row[k] = round(row[k] as number);
+    row.variableTotal = round(margin!.variableUsd);
+    row.allInTotal = round(margin!.allInUsd);
+    row.total = row.allInTotal;
+    row.memoTotal = round(margin!.memoUsd);
+    return row;
+  });
+}
+
+export interface LedgerMargin {
+  rows: Row[];
+  /** The visible source line under the tile. */
+  source: string;
+  /** Longer status (API only). */
+  status: string;
+  /** The usable day the tile headlines (null: unavailable). */
+  headlineDay: string | null;
+}
+
+const shortDay = (day: string) =>
+  new Date(ts(day)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
+/**
+ * The Variable margin tile (ruling, review r2): the headline is ALWAYS the
+ * latest usable day's margin_daily `variable_margin_pct_7d` (reported, cash
+ * MRR), usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
+ * meter never supplies it and never adds a point. The series ends at that
+ * day; its source line names the date, and a newer day that is not usable is
+ * named as a gap. No usable day, or no readable ledger, is no headline.
+ */
+export function ledgerVariableMargin(
+  ledger: LedgerHistory | undefined,
+  opts: { days: number; targetPct: number }
+): LedgerMargin {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const margin = [...(ledger?.margin ?? [])]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((m) => ({ m, gap: ledgerDayGap(m, lines.get(m.day) ?? []) }));
+  const headline = margin.filter((d) => d.gap == null).at(-1)?.m ?? null;
+  const newest = margin.at(-1) ?? null;
+  const rows: Row[] = headline
+    ? margin
+        .filter(({ m }) => m.day <= headline.day)
+        .slice(-opts.days)
+        .map(({ m, gap }) => {
+          const ok = gap == null;
+          const mrr = m.mrrUsd;
+          return {
+            date: ts(m.day),
+            marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
+            trialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct7d, 1)
+              : null,
+            allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
+            dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
+            dayTrialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct, 1)
+              : null,
+            live: 0,
+            costPerMonth:
+              ok && m.variableUsd7d != null
+                ? round(m.variableUsd7d * LEDGER_DAYS_PER_MONTH, 0)
+                : null,
+            allInPerMonth:
+              ok && m.allInUsd7d != null
+                ? round(m.allInUsd7d * LEDGER_DAYS_PER_MONTH, 0)
+                : null,
+            mrr: round(mrr, 0),
+            goalCost:
+              mrr != null && mrr > 0
+                ? round(mrr * (1 - opts.targetPct / 100), 0)
+                : null,
+            basisVersion: m.basisVersion,
+            gap,
+          };
+        })
+    : [];
+  const newerGap =
+    headline && newest && newest.m.day > headline.day ? newest : null;
+  const source = !ledger
+    ? "Ledger unavailable"
+    : !headline
+    ? "No usable ledger day"
+    : `Settled · ${shortDay(headline.day)}${
+        newerGap ? ` · ${shortDay(newerGap.m.day)} gap` : ""
+      }`;
+  const pct = (v: number | null | undefined) =>
+    v == null ? "—" : `${v.toFixed(1)}%`;
+  const unusable = margin.filter((d) => d.gap != null).length;
+  const status = !ledger
+    ? "Ledger unavailable: omi_finops.margin_daily not read or returned no rows"
+    : [
+        `Ledger basis ${LEDGER_BASIS}: omi_finops.spend_daily via margin_daily`,
+        "reported variable margin on cash MRR, 7-day",
+        headline
+          ? `headline ${headline.day}: variable ${pct(
+              headline.variableMarginPct7d
+            )}, all-in ${pct(headline.allInMarginPct7d)}`
+          : "no usable day",
+        newerGap ? `${newerGap.m.day} not usable: ${newerGap.gap}` : null,
+        `${unusable} of ${margin.length} ledger days not usable (gaps)`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  return { rows, source, status, headlineDay: headline?.day ?? null };
+}

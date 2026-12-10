@@ -21,6 +21,7 @@ from typing import Any, cast
 from database._client import db
 from database.announcements import compare_versions
 from database.cache import get_memory_cache
+from utils.other.list_budget import ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,8 @@ def _fetch_review_config(platform: object) -> dict[str, Any]:
             return {}
         raw: object = doc.to_dict()
         return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+    except ListReadBudgetExhausted:
+        raise
     except Exception as e:
         logger.warning(f"Error fetching app_review_config for platform '{platform}': {e}")
         return {}
@@ -54,7 +57,7 @@ def get_review_config(platform: object) -> dict[str, Any]:
     return cast(dict[str, Any], fetched) if isinstance(fetched, dict) else {}
 
 
-_SUPPORTED_PLATFORMS = {"ios", "macos"}
+_SUPPORTED_PLATFORMS = {"ios", "android", "macos"}
 
 
 def should_hide_subscription_ui(uid: object, platform: object, app_version: object) -> bool:

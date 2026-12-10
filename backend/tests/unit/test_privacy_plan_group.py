@@ -16,13 +16,18 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 
 UID = 'synthetic-plan-owner'
 TOKEN = ('batch_pipeline_privacy', privacy.privacy_owner_key(UID))
+MARKER = ('account_deletions', UID)
 
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    # These contracts pin the live/id-set read sequences; the owner-level memo
+    # (bpp_owner_memo, default on) has its own coverage in test_privacy_ttl_cache.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_owner_memo": 0}')
+    privacy.PROCESS_OWNERS.clear()
     token = tier._request_owner.set(None)
     yield
+    privacy.PROCESS_OWNERS.clear()
     tier._request_owner.reset(token)
 
 
@@ -134,7 +139,11 @@ def test_batch_labels_all_existing_reads_and_decision(world, monkeypatch, plan, 
     db, reads = world
     db.rows[('users', UID)] = {'subscription': {'plan': plan}} if plan is not None else {}
     flags = {'shadow': ['privacy_checks_shadow'], 'memo_miss': ['bpp_generation_memo']}.get(path, [])
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps(dict.fromkeys(flags, 100)))
+    levers = dict.fromkeys(flags, 100)
+    # These paths pin the id-set/live read sequences; the owner-level memo
+    # (bpp_owner_memo, default on) has its own coverage below.
+    levers['bpp_owner_memo'] = 0
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps(levers))
     before = {result: read_value('batch', 'live', result, group) for result in ('hit', 'miss')}
     checks = metrics.CHECKS.labels('batch', 'live', 'allow', group)._value.get()
     shadow_before = {result: read_value('batch', 'shadow', result, group) for result in ('hit', 'miss')}
@@ -169,11 +178,13 @@ def test_memo_hit_uses_only_matching_request_plan(world, monkeypatch, request_pl
     with batch_privacy_attempt():
         assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
         reads.clear()
-        before = read_value('batch', 'live', 'hit', group)
+        hits = read_value('batch', 'live', 'hit', group)
+        misses = read_value('batch', 'live', 'miss', group)
         with tier_owner(request_plan):
             assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
-        assert reads == [TOKEN]
-        assert read_value('batch', 'live', 'hit', group) == before + 1
+        assert reads == [TOKEN, MARKER]
+        assert read_value('batch', 'live', 'hit', group) == hits + 1
+        assert read_value('batch', 'live', 'miss', group) == misses + 1
 
 
 def test_process_memo_does_not_reuse_prior_plan_observation(world, monkeypatch):
@@ -184,10 +195,12 @@ def test_process_memo_does_not_reuse_prior_plan_observation(world, monkeypatch):
     try:
         assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
         reads.clear()
-        before = read_value('batch', 'live', 'hit', 'unattributed')
+        hits = read_value('batch', 'live', 'hit', 'unattributed')
+        misses = read_value('batch', 'live', 'miss', 'unattributed')
         assert privacy.assert_batch_write_allowed(db, db.transaction(), UID) == 7
-        assert reads == [TOKEN]
-        assert read_value('batch', 'live', 'hit', 'unattributed') == before + 1
+        assert reads == [TOKEN, MARKER]
+        assert read_value('batch', 'live', 'hit', 'unattributed') == hits + 1
+        assert read_value('batch', 'live', 'miss', 'unattributed') == misses + 1
     finally:
         privacy.PROCESS_DECISIONS.clear()
 

@@ -4,11 +4,15 @@ This deployment drains already admitted work; it never admits uploads or enables
 a cohort. All storage and model construction happens after the explicit switch.
 """
 
+from database.batch_coalescing_capabilities import advertise
+from utils.executors import db_executor, run_blocking
+
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import os
+from contextlib import nullcontext
 import signal
 import subprocess
 import sys
@@ -24,26 +28,47 @@ from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
 
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
+from utils.other.private_sync_get_metrics import OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
 from utils.observability.firestore_probe_export import register_probe_collectors
+from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
+from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
+from config.go_batch import compute_endpoint
+from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
 from config.batch_pipeline_providers import provider_config
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_store import FirestoreStore
-from database.privacy_check_metrics import NEGATIVE_LOOKUPS
+from database import batch_privacy_write_audit, batch_privacy_write_cache
+from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_ORIGIN
+from database.privacy_check_metrics import (
+    NEGATIVE_LOOKUPS,
+    COMPARISONS,
+    OWNER_COMPARISONS,
+    OWNER_SHADOW_ERRORS,
+    TTL_KILL,
+    TTL_SWITCH_READS,
+    DECISION_MISMATCH,
+    SHADOW_CHECKS,
+    MEMO_REQUESTS,
+)
 from database.batch_pipeline_shadow_hook import shadow_from_env, shadow_parity_collectors
+from diarizer.asr_spend import AsrSpend
 from diarizer.batch_pipeline import is_fatal_cuda_error
 from diarizer.batch_pipeline_startup import ChainMemoryProbe, load_worker, synchronize_gpu
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.capacity import PoolCapacity
+from utils.batch_pipeline.commit_wake_sender import sender_from_env as commit_wake_sender_from_env
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.language_metrics import ROUTES as LANGUAGE_ROUTES
 from utils.batch_pipeline.correctness_metrics import TRANSITIONS, DURATION, LABELS
 from utils.batch_pipeline.gpu_skip_metrics import register_on as register_gpu_skip_counters
-from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS
+from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS, commit_wake as commit_wake_count
 from utils.batch_pipeline.errors import FatalGpuError
+from utils.batch_pipeline.merge_wait import COLLECTORS as MERGE_WAIT_COLLECTORS
 from utils.batch_pipeline.leader import PUMP_RECOVERY, LeaderLease
 from utils.batch_pipeline.pump import Pump
+from utils.batch_pipeline.result_protocol import REFUSED as RESULT_PROTOCOL_REFUSED
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.batch_pipeline.stage_timings import StageTimings
 from database.batch_pipeline_shadow import ShadowStore
@@ -76,12 +101,14 @@ class SynchronizedWorker:
         on_fatal: Callable[[], None] | None = None,
         memory_probe: Any = None,
         timings: StageTimings | None = None,
+        asr_spend: AsrSpend | None = None,
     ):
         self.worker = worker
         self.synchronize = synchronize
         self.on_fatal = on_fatal
         self.memory_probe = memory_probe
         self.timings = timings or StageTimings()
+        self.asr_spend = asr_spend
         self._unavailable = False
 
     def process_batch(self, items, **kwargs):
@@ -90,6 +117,18 @@ class SynchronizedWorker:
     def prepare_first(self, items):
         prepare = getattr(self.worker, 'prepare_first', None)
         return prepare(items) if prepare is not None else None
+
+    def offer_vad(self, prepared, valid):
+        offer = getattr(self.worker, 'offer_vad', None)
+        if offer:
+            offer(prepared, valid)
+
+    def dispatch_vad_candidate(self):
+        candidate = getattr(self.worker, 'dispatch_vad_candidate', None)
+        return candidate() if candidate else None
+
+    def run_prepared_vad(self, candidate, pending):
+        return self.worker.run_prepared_vad(candidate, pending, self.synchronize)
 
     def process_batch_deferred(self, items, **kwargs):
         process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
@@ -101,22 +140,23 @@ class SynchronizedWorker:
         pending = None
         try:
             baseline = self.memory_probe.begin() if self.memory_probe else None
-            try:
-                pending = process(items, **kwargs)
-                return pending
-            finally:
-                # Python completion is not CUDA completion. Never publish before
-                # quiescence, even for a dedicated GPU with no live reservation.
-                # Profiling times the existing synchronize; it adds no new one.
-                self.timings.call('cuda_sync', self.synchronize)
-                if self.memory_probe:
-                    sample = self.memory_probe.finish(baseline)
-                    logger.info(
-                        'event=batch_chain_memory items=%d audio_seconds=%.3f sample=%s',
-                        len(items),
-                        sum(item.duration_seconds for item in items),
-                        sample,
-                    )
+            with self.asr_spend.flight() if self.asr_spend is not None else nullcontext():
+                try:
+                    pending = process(items, **kwargs)
+                    return pending
+                finally:
+                    # Python completion is not CUDA completion. Never publish before
+                    # quiescence, even for a dedicated GPU with no live reservation.
+                    # Profiling times the existing synchronize; it adds no new one.
+                    self.timings.call('cuda_sync', self.synchronize)
+                    if self.memory_probe:
+                        sample = self.memory_probe.finish(baseline)
+                        logger.info(
+                            'event=batch_chain_memory items=%d audio_seconds=%.3f sample=%s',
+                            len(items),
+                            sum(item.duration_seconds for item in items),
+                            sample,
+                        )
         except Exception as error:
             # Synchronization can fail after compute handed off writes. Fatal
             # CUDA must not leave those writes running beyond the receipt.
@@ -137,19 +177,44 @@ def health_server(
 ) -> ThreadingHTTPServer:
     register_runtime_percent(registry)
     register_probe_collectors(registry)  # Every child exports before the pod's merge_metrics.
+    registry.register(FIRESTORE_BILLED_READS_BY_ORIGIN)
+    registry.register(OBJECT_GETS)
     registry.register(LANGUAGE_ROUTES)
+    registry.register(RESULT_PROTOCOL_REFUSED)
     for collector in WORKER_IO_COLLECTORS:
         registry.register(collector)
     for collector in SHADOW_COLLECTORS:
         registry.register(collector)
+    for collector in MERGE_WAIT_COLLECTORS:
+        registry.register(collector)
     if cap_dispatch_enabled() or offline_enforcement_enabled('batch'):
         registry.register(AUDIO_SECONDS)
+    for collector in ALLOWANCE_WATCH_COLLECTORS:  # batch_gpu observations live in the default registry
+        registry.register(collector)
+    for collector in UPLOAD_COLLECTORS:
+        registry.register(collector)
     registry.register(TRANSITIONS)
     registry.register(DURATION)
     registry.register(LABELS)
-    registry.register(NEGATIVE_LOOKUPS)
+    for collector in (
+        NEGATIVE_LOOKUPS,
+        COMPARISONS,
+        OWNER_COMPARISONS,
+        OWNER_SHADOW_ERRORS,
+        TTL_KILL,
+        TTL_SWITCH_READS,
+        DECISION_MISMATCH,
+        SHADOW_CHECKS,
+        MEMO_REQUESTS,
+        batch_privacy_write_cache.TOKENLESS,
+        batch_privacy_write_cache.TOKENLESS_SHADOW,
+        batch_privacy_write_audit.AUDIT_BY_ROLE,
+        batch_privacy_write_audit.AUDIT,
+        batch_privacy_write_audit.INCOMPLETE,
+    ):
+        registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
-    for collector in shadow_parity_collectors():  # A2 shadow only; empty (no jobstore import) otherwise
+    for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.
         registry.register(collector)
 
     class Handler(BaseHTTPRequestHandler):
@@ -213,6 +278,10 @@ async def supervise(pump: Any, state: RuntimeState, stop_event: asyncio.Event, s
 
 
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:
+    try:
+        await run_blocking(db_executor, advertise, store)
+    except Exception:
+        logger.warning('event=batch_coalescing outcome=capability_unavailable')
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
         raise ValueError('worker deployment requires the dedicated batch GPU pool')
@@ -243,19 +312,31 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         def shadow_recover(segment):
             return shadow_from_env().shadow_recover(segment)
 
+        pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
         metrics = QueueMetrics(
             registry,
             worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
+            live_ready_leader=pump_leader,
+            # SCA-6363: one pod (the pump leader) takes the 300 s uncapped ready count for dashboards.
+            uncapped_leader=pump_leader,
             # The sampler heartbeat gates per-pod GPU busy-time in the adapter;
             # electing only one pod would hide healthy workers. Bound these
             # fleet queries independently; lever 0 restores the 15s sampler.
             oldest_min_refresh_seconds=60,
         )
-        pump = Pump(
-            Scheduler(store, metrics=metrics, pool='batch'),
-            SynchronizedWorker(worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings),
+        pump_factory = Pump
+        go_endpoint = compute_endpoint()
+        if go_endpoint is not None:
+            from utils.batch_pipeline.remote_scheduler import mixed_pump_factory
+
+            pump_factory = mixed_pump_factory(artifacts, *go_endpoint)
+        pump = pump_factory(
+            Scheduler(store, metrics=metrics),
+            SynchronizedWorker(
+                worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings, asr_spend=AsrSpend(registry)
+            ),
             metrics=metrics,
             timings=timings,
             batch_size=config.batch_size,
@@ -265,9 +346,11 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             ),
             # One replica runs recovery/drain per tick; a holder stuck in a long
             # GPU batch hands over after the TTL. Fails open on store errors.
-            leader=LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30),
+            leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
             shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()),
+            # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
+            on_committed=commit_wake_sender_from_env(count=commit_wake_count),
         )
         # Sibling processes share the pod's queue view: one sampler per pod
         # keeps Firestore reads and the HPA's per-pod series as with one process.
@@ -468,7 +551,16 @@ def main() -> None:
     processes = worker_processes()
     if processes > 1 and PROCESS_INDEX_ENV not in os.environ:
         logger.info('event=batch_worker outcome=supervising processes=%d', processes)
-        raise SystemExit(supervise_processes(processes, int(os.getenv('PORT', '8080'))))
+        with mps_daemon(processes) as mps_env:
+            previous = {key: os.environ.pop(key) for key in MPS_DIRECTORY_ENV if key in os.environ}
+            try:
+                os.environ.update(mps_env)
+                code = supervise_processes(processes, int(os.getenv('PORT', '8080')))
+            finally:
+                for key in MPS_DIRECTORY_ENV:
+                    os.environ.pop(key, None)
+                os.environ.update(previous)
+        raise SystemExit(code)
     # Namespace validation is mandatory before either cloud client is touched.
     namespace = os.environ['BATCH_PIPELINE_NAMESPACE']
     store = FirestoreStore(namespace)

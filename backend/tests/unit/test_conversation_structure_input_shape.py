@@ -161,33 +161,54 @@ def _blank_capture(stack):
     )
 
 
-def test_empty_capture_is_rule_discarded_before_the_notes_model(stack, processing, monkeypatch):
+@pytest.mark.parametrize(
+    'trigger_name, icon',
+    [
+        ('CAPTURE_END', {}),
+        ('SYNC_UPDATE', {}),
+        ('SYNC_UPDATE', {'emoji': '🎙️'}),
+    ],
+    ids=['capture-end', 'sync-default-icon', 'sync-stored-icon'],
+)
+def test_empty_capture_is_rule_discarded_before_the_notes_model(stack, processing, monkeypatch, trigger_name, icon):
     from unittest.mock import Mock
 
+    from models import conversation_emoji
     from utils.conversations import transcript_for_llm
     from utils.conversations.relevance import decide_relevance
+    from utils.home_feed import projection
+
+    choose = Mock(side_effect=['🧠'])
+    monkeypatch.setattr(conversation_emoji, 'choice', choose)
+    monkeypatch.setattr(projection, 'seal_display', lambda _uid, card: card)
 
     conversation = stack.models.Conversation(
         id='empty-capture',
         created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
         started_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
         finished_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
-        structured=stack.structured.Structured(),
+        structured=stack.structured.Structured(**icon),
         transcript_segments=[],
         source='omi',
         status='processing',
     )
     monkeypatch.setattr(transcript_for_llm, 'get_user_name', lambda *_args, **_kwargs: 'User')
     monkeypatch.setattr(processing, 'decide_relevance', decide_relevance)
-    monkeypatch.setattr(processing, '_calendar_overlap_retains_conversation', lambda *_args: False)
+    monkeypatch.setattr(processing, 'calendar_overlap_retains_conversation', lambda *_args: False)
     notes = Mock(side_effect=AssertionError('empty capture reached the notes model'))
     monkeypatch.setattr(processing, 'get_conversation_notes', notes)
     decisions = []
-    _structured, discarded = processing._get_structured(
-        'synthetic-uid', 'en', conversation, relevance_observer=decisions.append
+    structured, discarded = processing._get_structured(
+        'synthetic-uid',
+        'en',
+        conversation,
+        trigger=getattr(processing.ProcessingTrigger, trigger_name),
+        relevance_observer=decisions.append,
     )
 
     assert discarded is True
+    assert [set(call.args[0]) for call in choose.call_args_list] == [{'🧠', '🎉'}]
+    assert structured.emoji == '🧠'
     notes.assert_not_called()
     assert [(d.verdict, d.decided_by, d.reason) for d in decisions] == [('discard', 'rule', 'empty_transcript')]
 
@@ -206,7 +227,7 @@ def test_restored_blank_capture_keeps_deterministic_title_without_a_model_call(s
     monkeypatch.setattr(transcript_for_llm, 'get_user_name', lambda *_args, **_kwargs: 'User')
     monkeypatch.setattr(processing, 'decide_relevance', decide_relevance)
     monkeypatch.setattr(processing, 'relevance_arm', lambda *_args: 'nano')
-    monkeypatch.setattr(processing, '_calendar_overlap_retains_conversation', lambda *_args: False)
+    monkeypatch.setattr(processing, 'calendar_overlap_retains_conversation', lambda *_args: False)
     get_llm = Mock(side_effect=AssertionError('content-free capture reached the notes model'))
     monkeypatch.setattr(notes_module, 'get_llm', get_llm)
 
@@ -276,3 +297,27 @@ def test_completed_boundary_finalizes_salience(stack, processing, monkeypatch, m
 def _isolated_relevance_policy(monkeypatch):
     # This legacy model/input fixture has no episode or neighbor database.
     monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+
+
+@pytest.mark.parametrize('marked', [False, True])
+def test_first_open_summary_replaces_preview_in_returned_conversation(stack, processing, monkeypatch, marked):
+    now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    speech = 'We should review the pilot budget before Friday'
+    row = stack.models.Conversation(
+        id='synthetic-preview',
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        transcript_segments=[stack.segments.TranscriptSegment(text=speech, is_user=False, start=0, end=5)],
+        structured=stack.structured.Structured(
+            title=' '.join(speech.split()[:8]),
+            **({'title_provenance': 'server_minimum'} if marked else {}),
+        ),
+    )
+    monkeypatch.setattr(processing, 'finish_home_salience', lambda uid, note, *args, **kw: note)
+    note = stack.structured.Structured(title='Pilot budget approval', overview='Approval is due Friday.')
+    result = processing._get_conversation_obj('synthetic-account', note, row, relevance_discarded=False)
+    assert result.structured.title == 'Pilot budget approval'
+    changed = stack.structured.Structured(title='New headline wording', overview='Approval is due Friday.')
+    result = processing._get_conversation_obj('synthetic-account', changed, result, relevance_discarded=False)
+    assert result.structured.title == 'Pilot budget approval'

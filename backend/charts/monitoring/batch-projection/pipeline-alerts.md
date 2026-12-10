@@ -14,7 +14,7 @@ recover through the false threshold. Unfilled vanished held-leg series resolve a
 
 | UID | Signal | Strict threshold | Pending |
 | --- | --- | --- | --- |
-| `omi-pipeline-upload-503-storm` | backend-sync POST `/v2/sync-local-files`, status 503, responseSize 266 | >100 entries in each trailing minute | 10m |
+| `omi-pipeline-upload-503-storm` | backend-sync POST `/v2/sync-local-files`, status 503 (any body size) | >100 entries in each trailing minute | 10m |
 | `omi-pipeline-firestore-contention` | `FirestoreContentionExhausted` log entries, fleet sum | >20 entries in each trailing minute | 10m |
 | `omi-pipeline-projection-drain-stall` | completed owner_drain turns: claim_busy turns / all turns OR advanced rows / wall second, trailing 5m | >50% OR <10/s, while fresh pending projection debt exists | 15m |
 | `omi-pipeline-held-row-age` | oldest all-epoch held row, independently by leg | >21600 seconds (6h) | 10m |
@@ -26,9 +26,11 @@ recover through the false threshold. Unfilled vanished held-leg series resolve a
 An operator must provision them separately before importing rules. This PR neither provisions nor verifies them.
 
 The upload filter uses platform request logs, the upload route (with optional query string/trailing slash),
-method POST, status 503 and exactly 266 response bytes. The size is a custody-wait **proxy**, not captured response
-body proof; 259-byte `sync_batch_unavailable` responses and polling requests are excluded. `out-t8.md` gives the
-size-class attribution but does not contain a literal full filter or an explicit contention service list. We
+method POST and status 503, whatever the response body size. It used to pin exactly 266 response bytes as a
+custody-wait **proxy**; that byte class stopped occurring when the wait body moved to 271 bytes (and the
+`sync_batch_unavailable` answer to 259), so the rule read zero while most of the service answered 503 and its
+`noDataState: OK` kept it green. Route plus status on the unsampled request log is the predicate now; polling
+requests stay out of scope. `out-t8.md` gives the size-class attribution but does not contain a literal full filter or an explicit contention service list. We
 scope contention to backend-sync, backend-sync-backfill and backend-integration. The paired owner-drain
 metrics cover those serving services plus backend-projection-pump, preserving the claim_busy numerator and
 turn denominator scope and the existing metric names/queries. This filter extension requires a separately
@@ -194,3 +196,50 @@ before importing. Undo an incorrect import using the provisioner's backup; do
 not restore the known 120s false-page arm as a rollout shortcut. Reverting these
 definitions requires another authorized provisioning apply; source edits alone
 do not change production Grafana.
+
+## SCA-2116 five-page alarm disposition
+
+The 2026-11-08 import left five page alarms paused. The authenticated Grafana
+baseline at 2026-12-01T12:54:59Z confirmed all five were still paused with the
+same thresholds, freshness gates, datasources and Telegram routing as source.
+The minute-resolution counts-only replay ran from November 30 at 12:55 UTC to
+December 1 at 12:55 UTC. All five rules stayed qualified through the end after
+their pending windows. At the source 24h repeat, the replay estimates one
+notification per rule group for that sustained pattern. This estimate covers
+the observed window. Delivery requires a separate drill.
+
+The source definitions enable the five rules at page tier with a 24h repeat.
+Release must use the reviewed five-rule apply path to activate them in Grafana.
+By December 8, the named owners review fresh aggregate firing and delivery
+counts and reassess the 24h repeat against the twice-daily limit.
+
+| UID | Repeat | Owner | Disposition review |
+| --- | --- | --- | --- |
+| `omi-batch-unit-unpublished-2h` | 24h | two-lane-lead | 2026-12-08 |
+| `omi-record-pending-dwell` | 24h | two-lane-lead | 2026-12-08 |
+| `omi-enrichment-fresh-dwell` | 24h | two-lane-lead | 2026-12-08 |
+| `omi-pipeline-projection-drain-stall` | 24h | omi-pipeline | 2026-12-08 |
+| `omi-pipeline-held-row-age` | 24h | omi-pipeline | 2026-12-08 |
+
+### `omi-batch-unit-unpublished-2h`
+
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,436 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. This rule covers the lateness the Japanese provider-STT incident exposed. Owner: two-lane-lead. Review/expiry: 2026-12-08.
+
+### `omi-record-pending-dwell`
+
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.
+
+### `omi-enrichment-fresh-dwell`
+
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.
+
+### `omi-pipeline-projection-drain-stall`
+
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.
+
+### `omi-pipeline-held-row-age`
+
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes across three simultaneous held-leg episodes in one notification group. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.
+
+Rollback restores only the five targets from the pre-apply live backup through
+the same approved scoped path.

@@ -4,14 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: 'Exact merged main SHA with a successful first-attempt Release Eligibility proof'
-        required: true
+        description: 'Exact merged main SHA with a successful first-attempt Release Eligibility proof (deployment mode only)'
+        required: false
+        default: ''
       confirm:
-        description: 'Type deploy-desktop-backend-prod'
-        required: true
+        description: 'Type deploy-desktop-backend-prod (deployment mode only)'
+        required: false
+        default: ''
       reason:
-        description: 'Operator reason for this production deployment'
-        required: true
+        description: 'Operator reason for this production deployment (deployment mode only)'
+        required: false
+        default: ''
+      verification_only:
+        description: 'Run only one authenticated GET against the current serving endpoint'
+        required: false
+        default: false
+        type: boolean
       skip_eligibility_proof:
         description: 'Break-glass: deploy a merged main SHA without Release Eligibility proof'
         required: false
@@ -46,6 +54,7 @@ env:
 
 jobs:
   deploy:
+    if: github.event.inputs.verification_only != 'true'
     environment: prod
     permissions:
       actions: 'read'
@@ -74,6 +83,7 @@ jobs:
           cp .workflow-source/backend/scripts/attach_cloud_run_gmp_sidecar.py "$controls/backend/scripts/"
           cp .workflow-source/backend/scripts/render_backend_runtime_env.py "$controls/backend/scripts/"
           cp .workflow-source/backend/scripts/runtime_env_compat.py "$controls/backend/scripts/"
+          cp .workflow-source/backend/scripts/runtime_env_canary_ops.py "$controls/backend/scripts/"
           cp .workflow-source/backend/deploy/runtime_env.yaml "$controls/backend/deploy/"
           cp .workflow-source/backend/scripts/firebase_release_probe_token.py "$controls/backend/scripts/"
           cp .workflow-source/backend/scripts/resolve_cloud_run_tagged_url.py "$controls/backend/scripts/"
@@ -183,12 +193,14 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ steps.admitted-source.outputs.source_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: omi-uc1
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -364,9 +376,10 @@ jobs:
             --vpc-egress=private-ranges-only
             --remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,OMI_DESKTOP_RELEASE_TAG,OMI_DESKTOP_RELEASE_SHA,OMI_DESKTOP_RELEASE_CHANNEL,AGENT_VM_TRUSTED_HEALTH_CHANNEL,AGENT_GCS_BUCKET,GCE_SERVICE_ACCOUNT,GCE_RUNTIME_SERVICE_ACCOUNT,GCE_PROJECT_ID,AGENT_VM_BOOT_IMAGE,AGENT_VM_STARTUP_URI,AGENT_VM_RELEASE_ID,AGENT_VM_IMAGE_DIGEST,AGENT_VM_STARTUP_SHA256,AGENT_VM_STOP_AUDIENCE
             --service-account=desktop-backend-runtime@based-hardware.iam.gserviceaccount.com
-            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,/secrets/firebase/service-account.json
+            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json
           env_vars: |
             STT_CAP_DISPATCH_ENFORCEMENT=false
+            DELETION_MARKER_FOUND_CACHE=false
             STT_CAP_DISPATCH_COHORT=
             STT_CAP_DISPATCH_LANES=live
             DEMAND_PROCESSING_ENABLED=false
@@ -390,6 +403,7 @@ jobs:
             OMI_DESKTOP_BACKEND_RELEASE_SHA=${{ steps.admitted-source.outputs.source_sha }}
             OMI_DESKTOP_BACKEND_RELEASE_CHANNEL=production
             OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD=12435
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false
             OMI_LLM_GATEWAY_URL=${{ steps.gateway-serving.outputs.gateway_url }}
             OMI_LLM_GATEWAY_FEATURE_MODE=gateway
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE=true
@@ -405,6 +419,8 @@ jobs:
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
+            ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}
+            ${{ steps.desktop-expected-env.outputs.firestore_database_env_vars }}
           secrets: |
             ${{ vars.DESKTOP_SCREEN_VECTOR_STRIPE_READ_SECRET && format('SCREEN_VECTOR_STRIPE_API_KEY={0}:latest', vars.DESKTOP_SCREEN_VECTOR_STRIPE_READ_SECRET) || '' }}
             GEMINI_API_KEY=DESKTOP_GEMINI_API_KEY:latest
@@ -415,7 +431,6 @@ jobs:
             REDIS_DB_PORT=DESKTOP_REDIS_DB_PORT:latest
             FIREBASE_API_KEY=DESKTOP_FIREBASE_API_KEY:latest
             ANTHROPIC_API_KEY=DESKTOP_ANTHROPIC_API_KEY:latest
-            DESKTOP_LEGACY_ANTHROPIC_KEY=DESKTOP_LEGACY_ANTHROPIC_KEY:latest
             GOOGLE_CALENDAR_API_KEY=DESKTOP_GOOGLE_CALENDAR_API_KEY:latest
             OMI_LLM_GATEWAY_SERVICE_TOKEN=OMI_LLM_GATEWAY_SERVICE_TOKEN:latest
             METRICS_SECRET=METRICS_SECRET:latest
@@ -440,6 +455,7 @@ jobs:
             --final-revision="${{ steps.admitted-source.outputs.revision }}" \
             --ingress-container=desktop-backend-1 \
             --config="$DESKTOP_BACKEND_CONTROLS/backend/deploy/cloud_run_gmp_sidecar.yaml" \
+            --config-env \
             --expected-env-state="$RUNNER_TEMP/desktop-backend-runtime-env-state.json" \
             "${liveness_args[@]}" \
             --tag="$CANDIDATE_TAG"
@@ -680,3 +696,113 @@ jobs:
             echo "- Chat contract: \`$CHAT_CONTRACT_VERSION\`"
             echo "- Previous revision: \`${{ steps.previous-traffic.outputs.revision }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  verify-serving:
+    if: github.event.inputs.verification_only == 'true'
+    environment: prod
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the production workflow to run from main
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "ERROR: production serving verification must run from main." >&2
+            exit 1
+          fi
+
+      - name: Checkout probe helper
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Google Auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Mint serving probe identity
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$PROJECT_ID" != "$EXPECTED_GCP_PROJECT_ID" ]]; then
+            echo "ERROR: production environment resolved project $PROJECT_ID, expected $EXPECTED_GCP_PROJECT_ID." >&2
+            exit 1
+          fi
+          token_file="$(mktemp /dev/shm/omi-desktop-backend-probe.XXXXXX)"
+          chmod 600 "$token_file"
+          echo "DESKTOP_BACKEND_PROBE_TOKEN_FILE=$token_file" >> "$GITHUB_ENV"
+          python3 backend/scripts/firebase_release_probe_token.py \
+            --secret-project "$PROJECT_ID" \
+            --firebase-project "$FIREBASE_AUTH_PROJECT_ID" \
+            --token-output "$token_file" >/dev/null
+
+      - name: Read serving API-key field
+        env:
+          BASE_URL: ${{ env.PRODUCTION_DESKTOP_BACKEND_URL }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          token = Path(os.environ["DESKTOP_BACKEND_PROBE_TOKEN_FILE"]).read_text(encoding="utf-8").strip()
+          request = urllib.request.Request(
+              f"{os.environ['BASE_URL'].rstrip('/')}/v1/config/api-keys",
+              headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+              method="GET",
+          )
+          status = None
+          body = b""
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
+                  status = response.status
+                  if 200 <= status < 300:
+                      body = response.read()
+          except urllib.error.HTTPError as error:
+              status = error.code
+              error.close()
+          except Exception:
+              status = None
+          token = ""
+
+          present = "unknown"
+          if status is not None and 200 <= status < 300:
+              try:
+                  payload = json.loads(body)
+              except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+                  pass
+              else:
+                  if isinstance(payload, dict):
+                      present = str("anthropic_api_key" in payload).lower()
+                      payload.clear()
+
+          print(f"http_status={status if status is not None else 'unavailable'}")
+          print(f"anthropic_api_key_present={present}")
+          if status is None or not 200 <= status < 300 or present != "false":
+              sys.exit(1)
+          PY
+
+      - name: Remove serving probe token
+        if: always()
+        run: |
+          if [[ -n "${DESKTOP_BACKEND_PROBE_TOKEN_FILE:-}" ]]; then
+            rm -f "$DESKTOP_BACKEND_PROBE_TOKEN_FILE"
+          fi

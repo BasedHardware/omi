@@ -1,16 +1,31 @@
 """Bounded, retryable erasure of top-level batch state and referenced objects."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Set as AbstractSet
 from datetime import datetime, timedelta, timezone
+import json
+import math
 from config.batch_pipeline import scheduler_control_key
 from typing import Any
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
+from database.batch_engine_pin import pin_fields
 from database._client import get_data_plane_firestore_client
 from database import batch_pipeline_privacy_queries as queries
-from database.batch_pipeline_privacy import advance_privacy_generation, finish_privacy_purge, privacy_owner_key
+from database import record_wal_capacity
+from database.privacy_check_metrics import PURGE_COMPLETED, PURGE_ROWS
+from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
+from database.batch_pipeline_privacy import (
+    PRIVACY_COLLECTION,
+    begin_privacy_purge,
+    finish_privacy_purge,
+    privacy_owner_key,
+)
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
+from database.batch_pipeline_staging import artifact_id
+from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD, OWNERS as ALLOWANCE_OWNERS
 
 NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
 PAGE_SIZE = 100
@@ -27,7 +42,11 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
         (data.get('projection_binding') or {}).get('target_conversation_id'),
         *(data.get('conversation_ids') or []),
         *(data.get('source_conversation_ids') or []),
+        *((data.get('source_alias_fallback') or {}).get('prior_dependencies') or []),
     }
+    entries = data.get('entries')
+    if isinstance(entries, list):
+        identities.update(entry.get('conversation_id') for entry in entries if isinstance(entry, dict))
     if binding and 'capture_at' in data:
         from utils.sync.capture import chunk_identity
 
@@ -49,46 +68,201 @@ def _references(data: dict) -> set[str]:
     return {uri for uri in (data.get('audio_uri'), result.get('result_uri'), data.get('uri')) if uri}
 
 
-def _delete_job(client: Any, namespace: str, snapshot: Any, *, retain_ordering: bool) -> None:
-    """Unlink one job while contending on scheduler control/queue fences."""
+# A capture_span upload shares one intake row across units that project into
+# different conversations (utils/batch_pipeline/intake.py, unit_kind). A
+# conversation purge that holds only some of its units trims those units out of
+# the row instead of deleting it, so the surviving units keep their intake.
+# Every intake field keyed by, aligned with or derived from a unit:
+INTAKE_SEGMENT_MAPS = (
+    'repair_languages',  # {segment_id: frozen language proof} (accept_upload)
+    'language_receipts',  # {segment_id: admission receipt} (record/live intakes)
+    'frame_outcome_text_v1',  # {segment_id: {part: {of, uri, spans}}} (frame_outcomes.TEXT_FIELD)
+)
+INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (frame_outcomes.RUNS_FIELD)
+INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
+INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
+
+
+def intake_purge_scope(data: dict, segments: AbstractSet[str]) -> str | None:
+    """``'all'`` when every unit of an intake is being purged, ``'some'`` for a strict subset, else None."""
+    ids = set(data.get('segment_ids') or [])
+    if not ids & segments:
+        return None
+    return 'all' if ids <= segments else 'some'
+
+
+def _positive_seconds(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if math.isfinite(value) and value > 0 else 0.0
+
+
+def trimmed_intake(intake: dict, purged: AbstractSet[str], durations: dict[str, float]) -> dict:
+    """``intake`` without anything about the ``purged`` units; ``durations`` are the survivors' own.
+
+    ``total_audio_seconds`` (the backfill admission upper bound) is recomputed
+    from the surviving units' job durations; a survivor whose job is gone
+    contributes nothing because it can no longer be admitted. Upload-level
+    fields (content id, file count, lane, capture paths, lineage, clocks)
+    describe the shared upload, not one unit, and stay.
+    """
+    ids = list(intake.get('segment_ids') or [])
+    keep = [segment for segment in ids if segment not in purged]
+    trimmed = dict(intake)
+    trimmed['segment_ids'] = keep
+    trimmed['total_audio_seconds'] = sum(durations.get(segment, 0.0) for segment in keep)
+    for field in INTAKE_SEGMENT_MAPS:
+        value = trimmed.get(field)
+        if field not in trimmed:
+            continue
+        if not isinstance(value, dict):
+            trimmed.pop(field)  # Unreadable per-unit data cannot prove it holds no purged unit.
+            continue
+        trimmed[field] = {key: entry for key, entry in value.items() if key not in purged}
+        if not trimmed[field] and field != 'repair_languages':
+            trimmed.pop(field)  # Writers omit these when empty; accept_upload always writes repair_languages.
+    if INTAKE_SEGMENT_JSON_MAP in trimmed:
+        try:
+            runs = json.loads(trimmed[INTAKE_SEGMENT_JSON_MAP])
+        except (TypeError, ValueError):
+            runs = None
+        runs = {key: value for key, value in runs.items() if key not in purged} if isinstance(runs, dict) else {}
+        if runs:
+            trimmed[INTAKE_SEGMENT_JSON_MAP] = json.dumps(runs, allow_nan=False, sort_keys=True, separators=(',', ':'))
+        else:
+            trimmed.pop(INTAKE_SEGMENT_JSON_MAP)
+    if INTAKE_SEGMENT_ALIGNED in trimmed:
+        ranges = trimmed[INTAKE_SEGMENT_ALIGNED]
+        if isinstance(ranges, list) and len(ranges) == len(ids):
+            trimmed[INTAKE_SEGMENT_ALIGNED] = [entry for segment, entry in zip(ids, ranges) if segment not in purged]
+        else:
+            trimmed.pop(INTAKE_SEGMENT_ALIGNED)  # Misaligned: no entry can be attributed to a survivor.
+    if trimmed.get('record_partial_parent') in purged:
+        trimmed.pop('record_partial_parent')
+    return trimmed
+
+
+def erase_intake_segments(
+    client: Any,
+    namespace: str,
+    reference: Any,
+    segments: AbstractSet[str],
+    *,
+    fence: Callable[[Any], None] | None = None,
+    in_transaction: Callable[[Callable[[Any], Any]], Any] | None = None,
+) -> str | None:
+    """Remove the purged units from one shared intake in a single transaction.
+
+    Deletes the row when no unit survives, otherwise rewrites it with
+    ``trimmed_intake``. ``fence`` re-proves the caller's deletion authority
+    inside the same transaction; ``in_transaction`` is the caller's transaction
+    runner (default: a new Firestore transaction on ``client``). The row and the
+    surviving jobs are read before the one write. Returns ``'deleted'``,
+    ``'trimmed'`` or None when the row is gone or holds none of ``segments``
+    (an idempotent replay).
+    """
+
+    def trim(transaction):
+        if fence is not None:
+            fence(transaction)
+        intake = reference.get(transaction=transaction).to_dict() or {}
+        ids = list(intake.get('segment_ids') or [])
+        if not segments & set(ids):
+            return None
+        keep = list(dict.fromkeys(segment for segment in ids if segment not in segments))
+        if not keep:
+            transaction.delete(reference)
+            return 'deleted'
+        durations = {}
+        for segment in keep:
+            job = client.collection(f'{namespace}_jobs').document(segment).get(transaction=transaction)
+            durations[segment] = _positive_seconds((job.to_dict() or {}).get('duration_seconds'))
+        transaction.set(reference, trimmed_intake(intake, segments, durations))
+        return 'trimmed'
+
+    if in_transaction is None:
+        outcome = firestore.transactional(trim)(client.transaction())
+    else:
+        outcome = in_transaction(trim)
+    mirror_refresh(namespace, [('intakes', reference.id)])
+    return outcome
+
+
+def result_document(client: Any, namespace: str, segment_id: str) -> Any:
+    return client.collection(f'{namespace}_results').document(segment_id)
+
+
+def _detach_job(client, namespace, segment_id, job, transaction):
+    key = job['owner_key']
+    control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
+    control = control_ref.get(transaction=transaction).to_dict() or {'rings': {}}
+    queue_key = f"{job['priority']}_{key}"
+    queue_ref = client.collection(f'{namespace}_queues').document(queue_key)
+    queue = queue_ref.get(transaction=transaction).to_dict() or {}
+    # Segment IDs are globally unique; this needs only a single-field index.
+    predecessors = queries.predecessor_documents(client, namespace, segment_id, transaction)
+    hold_ref = client.collection(f'{namespace}_{ALLOWANCE_OWNERS}').document(key)
+    hold = hold_ref.get(transaction=transaction).to_dict() if job.get('state') == ALLOWANCE_HELD else None
+    if predecessors and (predecessors[0].to_dict() or {}).get('owner_key') != key:
+        raise RuntimeError('batch queue ownership mismatch')
+    touched = [('queues', queue_key)]
+    touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
+    if hold:
+        hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
+        hold['active'] = hold['held_count'] > 0
+        transaction.set(hold_ref, hold)
+        touched.append((ALLOWANCE_OWNERS, key))
+    if queue.get('head') == segment_id:
+        queue['head'] = job.get('next', '')
+    if queue.get('tail') == segment_id:
+        queue['tail'] = predecessors[0].id if predecessors else ''
+    if queue and not queue.get('head'):
+        for ring in control.get('rings', {}).values():
+            while queue_key in ring:
+                ring.remove(queue_key)
+        transaction.delete(queue_ref)
+    elif queue:
+        transaction.set(queue_ref, queue)
+    for predecessor in predecessors:
+        transaction.update(predecessor.reference, {'next': job.get('next', '')})
+    transaction.set(control_ref, control)
+    return touched
+
+
+def _delete_job(
+    client: Any,
+    namespace: str,
+    snapshot: Any,
+    *,
+    retain_ordering: bool,
+    fence: Callable[[Any], None] | None = None,
+) -> None:
+    """Unlink one job while contending on scheduler control/queue fences.
+
+    ``fence`` re-proves the caller's deletion authority inside this same
+    transaction, so the erase cannot commit after that authority is lost.
+    """
     touched: list[tuple[str, str]] = []  # A2 shadow: documents to re-copy after commit
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def remove(transaction):
         touched.clear()
+        if fence is not None:
+            fence(transaction)
         job = snapshot.reference.get(transaction=transaction).to_dict() or {}
         if not job:
             return
         key = job['owner_key']
-        result_ref = client.collection(f'{namespace}_results').document(snapshot.id)
+        result_ref = result_document(client, namespace, snapshot.id)
         result = result_ref.get(transaction=transaction).to_dict() or {}
+        flow.stage_job(transaction, job, {})
+        flow.stage_projection(transaction, result, 'erased')
+        if retain_ordering and not result:
+            result = (job.get('source_alias_fallback') or {}).get('log_slot') or {}
         owner_ref = client.collection(f'{namespace}_owners').document(key)
         owner = owner_ref.get(transaction=transaction).to_dict() or {}
-        control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
-        control = control_ref.get(transaction=transaction).to_dict() or {'rings': {}}
-        queue_key = f"{job['priority']}_{key}"
-        queue_ref = client.collection(f'{namespace}_queues').document(queue_key)
-        queue = queue_ref.get(transaction=transaction).to_dict() or {}
-        # Segment IDs are globally unique; this needs only a single-field index.
-        predecessors = queries.predecessor_documents(client, namespace, snapshot.id, transaction)
-        if predecessors and (predecessors[0].to_dict() or {}).get('owner_key') != key:
-            raise RuntimeError('batch queue ownership mismatch')
-        touched.extend([('jobs', snapshot.id), ('results', snapshot.id), ('owners', key), ('queues', queue_key)])
-        touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
-        if queue.get('head') == snapshot.id:
-            queue['head'] = job.get('next', '')
-        if queue.get('tail') == snapshot.id:
-            queue['tail'] = predecessors[0].id if predecessors else ''
-        if queue and not queue.get('head'):
-            for ring in control.get('rings', {}).values():
-                while queue_key in ring:
-                    ring.remove(queue_key)
-            transaction.delete(queue_ref)
-        elif queue:
-            transaction.set(queue_ref, queue)
-        for predecessor in predecessors:
-            transaction.update(predecessor.reference, {'next': job.get('next', '')})
-        transaction.set(control_ref, control)
+        touched.extend([('jobs', snapshot.id), ('results', snapshot.id), ('owners', key)])
+        touched.extend(_detach_job(client, namespace, snapshot.id, job, transaction))
         transaction.delete(snapshot.reference)
         if retain_ordering and result:
             _write_erased_result(transaction, result_ref, result, owner_ref, owner)
@@ -99,30 +273,98 @@ def _delete_job(client: Any, namespace: str, snapshot: Any, *, retain_ordering: 
     mirror_refresh(namespace, touched)
 
 
+def retire_recording_audio_job(client, namespace, transaction, artifact, segment_id, pinned_uri, now):
+    """Revoke the exact erased input before its object can disappear."""
+    receipt = artifact.to_dict()
+    job_ref = client.collection(f'{namespace}_jobs').document(segment_id)
+    job = job_ref.get(transaction=transaction).to_dict() or {}
+    audio_uri = job.get('audio_uri')
+    if (
+        job.get('owner_id') != receipt['owner_id']
+        or job.get('owner_key') != privacy_owner_key(receipt['owner_id'])
+        or job.get('state')
+        not in {'ready', 'leased', 'retry', ALLOWANCE_HELD, 'privacy_blocked', 'quarantined', 'dead'}
+        or job.get('audio_erased_at') is not None
+        or not isinstance(audio_uri, str)
+        or not audio_uri
+    ):
+        return
+
+    erased_uri = pinned_uri or receipt.get('uri')
+    if erased_uri is None:
+        # Retention removes the URI from a settled receipt but preserves its
+        # attempt-scoped document ID. A replacement upload uses a new name.
+        if artifact.id != artifact_id(segment_id, audio_uri):
+            return
+    else:
+        path, _, generation = audio_uri.partition('#')
+        erased_path, _, erased_generation = erased_uri.partition('#')
+        if path != erased_path or (generation and erased_generation and generation != erased_generation):
+            return
+
+    flow.stage_job(transaction, job, {**job, 'state': 'privacy_blocked'})
+    if job['state'] in {'ready', ALLOWANCE_HELD}:
+        _detach_job(client, namespace, segment_id, job, transaction)
+    transaction.update(
+        job_ref,
+        {
+            'state': 'privacy_blocked',
+            'audio_erased_at': now,
+            'merge_pending': False,
+            'next': '',
+            'token': '',
+            'lease_until': 0.0,
+            'compute_admission_token': firestore.DELETE_FIELD,
+        },
+    )
+
+
 def _erase_artifact(
-    uid: str, namespace: str, snapshot: Any, data: dict[str, Any], delete_uri: Callable[[str, str], None]
-) -> None:
+    uid: str,
+    namespace: str,
+    snapshot: Any,
+    data: dict[str, Any],
+    delete_uri: Callable[[str, str], None],
+    fence: Callable[[Any], None] | None = None,
+    client: Any = None,
+) -> bool:
+    """Erase an artifact, returning whether its upload receipt had to stay."""
     # The default deleter enforces the requested owner's configured storage
     # prefix before any metadata repair. A foreign URI raises, so the purge
     # cannot acknowledge erasure or transfer deletion authority to that row.
     for uri in _references(data):
         delete_uri(uid, uri)
     pending_until = data.get('write_pending_until', datetime.min.replace(tzinfo=timezone.utc))
-    if pending_until > datetime.now(timezone.utc):
-        # Privacy intent is authoritative, even if routine cleanup parked this
-        # row. Keep late-upload erasure reachable and clear any racing TTL.
-        snapshot.reference.update(
-            {
-                'owner_id': uid,
-                'owner_key': privacy_owner_key(uid),
-                'erasure_requested': True,
-                'cleanup_after': pending_until,
-                'expires_at': firestore.DELETE_FIELD,
-            }
-        )
+    pending = pending_until > datetime.now(timezone.utc)
+    # Privacy intent is authoritative, even if routine cleanup parked this
+    # row. Keep late-upload erasure reachable and clear any racing TTL.
+    repair = {
+        'owner_id': uid,
+        'owner_key': privacy_owner_key(uid),
+        'erasure_requested': True,
+        'cleanup_after': pending_until,
+        'expires_at': firestore.DELETE_FIELD,
+    }
+    if fence is None:
+        if pending:
+            snapshot.reference.update(repair)
+        else:
+            snapshot.reference.delete()
     else:
-        snapshot.reference.delete()
+
+        @firestore.transactional
+        def fenced(transaction):
+            fence(transaction)  # authority re-proven in the erasing transaction
+            if pending:
+                transaction.update(snapshot.reference, repair)
+            else:
+                transaction.delete(snapshot.reference)
+
+        if client is None:
+            raise ValueError('a fenced artifact erase needs the client that owns the row')
+        fenced(client.transaction())
     mirror_refresh(namespace, [('artifacts', snapshot.id)])
+    return pending
 
 
 def purge_batch_owner(
@@ -131,6 +373,7 @@ def purge_batch_owner(
     firestore_client: Any = None,
     conversation_id: str | None = None,
     reason: str = 'deleted',
+    protection_generation: int | None = None,
     namespaces: Iterable[str] = NAMESPACES,
     delete_uri: Callable[[str, str], None] | None = None,
 ) -> int:
@@ -151,10 +394,20 @@ def purge_batch_owner(
             FirestoreStore(namespace, firestore_client=client)
     key = privacy_owner_key(uid)
     generation = 0
+    opened_at_version = None
     if reason not in {'deleted', 'data_protection'}:
         raise ValueError('bounded privacy reason required')
-    if conversation_id is None:
-        generation = advance_privacy_generation(client, uid, blocked=reason == 'deleted')
+    if protection_generation is not None:
+        if conversation_id is not None or reason != 'data_protection' or protection_generation < 1:
+            raise ValueError('expected an account protection purge intent')
+        row = client.collection(PRIVACY_COLLECTION).document(key).get().to_dict() or {}
+        if row.get('generation', 0) < protection_generation:
+            raise RuntimeError('missing committed protection purge intent')
+        if row.get('generation') != protection_generation or row.get('purging') is not True:
+            return 0  # This intent already completed or a newer purge owns cleanup.
+        generation = protection_generation
+    elif conversation_id is None:
+        generation, opened_at_version = begin_privacy_purge(client, uid, blocked=reason == 'deleted')
     else:
         tombstone = (
             client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
@@ -166,10 +419,26 @@ def purge_batch_owner(
         from utils.batch_pipeline.retention import delete_batch_object
 
         delete_uri = delete_batch_object
+    # Sweep before deleting reservations: crash orphans have no receipt URI.
+    # Failure leaves metadata and quota reachable and the purge incomplete.
+    if default_storage_cleanup:
+        purge_record_wal_owner(uid, conversation_id)
     deleted = 0
     for namespace in namespaces:
         segments = set()
-        for table in ('jobs', 'results', 'artifacts', 'projections', 'intakes', 'shadow_jobs'):
+        for table in (
+            'jobs',
+            'results',
+            'artifacts',
+            'projections',
+            'intakes',
+            'shadow_jobs',
+            'coalesce_groups',
+            'coalesce_sources',
+            'coalesce_heads',
+            'allowance_holds',
+            'language_decisions',
+        ):
             after = None
             while True:
                 rows = queries.owner_documents(client, namespace, table, key, after=after)
@@ -180,15 +449,22 @@ def purge_batch_owner(
                     data = snapshot.to_dict() or {}
                     result = {}
                     if table == 'jobs':
-                        result_ref = client.collection(f'{namespace}_results').document(snapshot.id)
+                        result_ref = result_document(client, namespace, snapshot.id)
                         result = result_ref.get().to_dict() or {}
                     matched = _belongs(
                         {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
                     )
+                    scope = intake_purge_scope(data, segments) if table == 'intakes' else None
                     if not matched and not (
-                        (table == 'artifacts' and data.get('segment_id') in segments)
-                        or (table == 'intakes' and segments.intersection(data.get('segment_ids') or []))
+                        (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
                     ):
+                        continue
+                    if not matched and scope == 'some' and data.get('kind') not in INTAKE_RECORD_WAL_KINDS:
+                        # A conversation purge reached a shared intake through some of its units:
+                        # erase those units from it; the other conversations' units keep it.
+                        # (An owner purge matches every row, so it never takes this branch.)
+                        erase_intake_segments(client, namespace, snapshot.reference, segments)
+                        deleted += 1
                         continue
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
@@ -204,6 +480,12 @@ def purge_batch_owner(
                         _delete_job(client, namespace, snapshot, retain_ordering=conversation_id is not None)
                     elif table == 'results' and conversation_id is not None:
                         _erase_result(client, namespace, snapshot)
+                    elif table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
+                        record_wal_capacity.erase_file(client, snapshot.reference, uid)
+                    elif table == 'coalesce_groups':
+                        from database.batch_pipeline_coalescing import purge_group
+
+                        purge_group(client, namespace, snapshot.id, uid)
                     else:
                         snapshot.reference.delete()
                     if table != 'jobs':
@@ -227,37 +509,45 @@ def purge_batch_owner(
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1
         if conversation_id is None:
-            _purge_owner_fairness(client, namespace, key)
+            _purge_owner_fairness(client, namespace, key, preserve_pin=reason == 'data_protection')
             if default_storage_cleanup:
                 from utils.batch_pipeline.retention import purge_batch_storage_owner
 
                 purge_batch_storage_owner(uid, namespace)
         # A5: the Postgres copy (A2 shadow) is erased in the same retryable flow, before the purge is
-        # recorded as finished; a failure raises and the caller retries. No-op outside shadow mode.
+        # recorded as finished; a failure raises and the caller retries, even outside shadow mode.
         purge_jobstore_owner(namespace, uid)
     if conversation_id is None:
-        finish_privacy_purge(client, uid, generation)
+        finish_privacy_purge(client, uid, generation, opened_at_version=opened_at_version)
+    scope = 'conversation' if conversation_id is not None else reason
+    PURGE_COMPLETED.labels(scope).inc()
+    PURGE_ROWS.labels(scope).inc(deleted)
     return deleted
 
 
-def _purge_owner_fairness(client: Any, namespace: str, key: str) -> None:
+def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin: bool = False) -> None:
     @firestore.transactional
     def remove(transaction):
         control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
         snapshot = control_ref.get(transaction=transaction)
         control = snapshot.to_dict() or {'rings': {}}
-        queue_keys = {f'{priority}_{key}' for priority in range(3)}
+        owner_ref = client.collection(f'{namespace}_owners').document(key)
+        pin = pin_fields(owner_ref.get(transaction=transaction).to_dict() or {}) if preserve_pin else {}
+        queue_keys = {f'{priority}_{key}' for priority in range(4)}
         for priority, ring in control.get('rings', {}).items():
             control['rings'][priority] = [value for value in ring if value not in queue_keys]
         if snapshot.exists:
             transaction.set(control_ref, control)
         for queue_key in queue_keys:
             transaction.delete(client.collection(f'{namespace}_queues').document(queue_key))
-        transaction.delete(client.collection(f'{namespace}_owners').document(key))
+        if pin:
+            transaction.set(owner_ref, pin)
+        else:
+            transaction.delete(owner_ref)
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
     remove(client.transaction())
-    queues = [('queues', f'{priority}_{key}') for priority in range(3)]
+    queues = [('queues', f'{priority}_{key}') for priority in range(4)]
     mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
 
 
@@ -281,16 +571,28 @@ def _write_erased_result(transaction: Any, result_ref: Any, result: dict, owner_
     transaction.set(result_ref, erased)
 
 
-def _erase_result(client: Any, namespace: str, snapshot: Any) -> None:
-    @firestore.transactional
+def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[Any], None] | None = None) -> None:
+    @track_queue_transaction(firestore.transactional)
     def erase(transaction):
+        if fence is not None:
+            fence(transaction)
         result = snapshot.reference.get(transaction=transaction).to_dict() or {}
         if not result:
             return
         owner_ref = client.collection(f'{namespace}_owners').document(result['owner_key'])
         owner = owner_ref.get(transaction=transaction).to_dict() or {}
+        flow.stage_projection(transaction, result, 'erased')
         _write_erased_result(transaction, snapshot.reference, result, owner_ref, owner)
 
     erase(client.transaction())
     owner_key = (snapshot.to_dict() or {}).get('owner_key')
     mirror_refresh(namespace, [('results', snapshot.id), *([('owners', owner_key)] if owner_key else [])])
+
+
+# Shared with the resumable conversation purge (database.batch_pipeline_conversation_purge),
+# which must match and erase rows exactly as this pass does.
+row_belongs = _belongs
+row_references = _references
+delete_job = _delete_job
+erase_artifact = _erase_artifact
+erase_result = _erase_result

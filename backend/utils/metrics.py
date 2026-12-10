@@ -1,8 +1,8 @@
-import os
 import re
 import threading
 from typing import TYPE_CHECKING, Any
 
+from config.backend_sync_workers import sidecar_port, worker_directory
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -18,7 +18,12 @@ from prometheus_client import (
 )
 from utils import omi_flag_metrics as _omi_flag_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
 from utils.conversations import phase_shadow as _phase_shadow  # pyright: ignore[reportUnusedImport]  # noqa: F401
-from utils.episodes import metrics as _episode_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
+from utils.conversations import (
+    processing_metrics as _retry_metrics,  # pyright: ignore[reportUnusedImport]  # noqa: F401
+)
+from utils.observability import (
+    speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
+)
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
 
 if TYPE_CHECKING:
@@ -88,7 +93,14 @@ PUSHER_STORAGE_PCM_BUDGET_LIMIT_BYTES = Gauge(
     'Pusher storage PCM byte budget limit; zero means no budget is enforced',
 )
 
-from utils.observability.reasons import PusherPcmErrorReason, PusherPcmStage, ReasonFamily, reason_label
+from utils.observability.reasons import (
+    AppReviewConfigOutcome,
+    AppReviewConfigReason,
+    PusherPcmErrorReason,
+    PusherPcmStage,
+    ReasonFamily,
+    reason_label,
+)
 
 PUSHER_STORAGE_PCM_REFUSALS_TOTAL = Counter(
     'omi_pusher_storage_pcm_refusals_total',
@@ -236,10 +248,6 @@ OMI_AUDIO_TIMELINE_ELAPSED_VALIDATION_TOTAL = Counter(
     'omi_audio_timeline_elapsed_validation_total',
     'Mapped capture windows compared with raw VAD speech decisions',
     ['provider', 'outcome'],
-)
-OMI_AUDIO_TIMELINE_ELAPSED_SHADOW_ERRORS_TOTAL = Counter(
-    'omi_audio_timeline_elapsed_shadow_errors_total',
-    'Failures in validation-only Soniox elapsed-axis bookkeeping',
 )
 AUDIO_TIMELINE_SEND_PATHS = (
     'vad_gate_active',
@@ -570,8 +578,6 @@ JEV_DECISION_LABELS = {
             'capture_same_scene',
             'capture_resummary',
             'conversation_smart_merge',
-            'episode_boundary',
-            'episode_boundary_f',
         }
     ),
     'outcome': frozenset(
@@ -846,6 +852,51 @@ OMI_ERROR_CLASS_LAST_FIRED_TIMESTAMP = Gauge(
     ['fingerprint', 'service'],
 )
 
+OMI_APP_REVIEW_CONFIG_ALERT_TOTAL = Counter(
+    'omi_app_review_config_alert_total',
+    'App-review hide lifecycle alerts by platform and bounded reason',
+    ['platform', 'reason'],
+)
+OMI_APP_REVIEW_CONFIG_LAST_ALERT_TIMESTAMP = Gauge(
+    'omi_app_review_config_last_alert_timestamp_seconds',
+    'Unix time of the latest app-review hide lifecycle alert by platform and reason',
+    ['platform', 'reason'],
+)
+OMI_APP_REVIEW_CONFIG_SWEEP_TOTAL = Counter(
+    'omi_app_review_config_sweep_total',
+    'App-review lifecycle sweep ticks by overall outcome',
+    ['outcome'],
+)
+OMI_APP_REVIEW_CONFIG_LAST_SWEEP_TIMESTAMP = Gauge(
+    'omi_app_review_config_last_sweep_timestamp_seconds',
+    'Unix time of the most recent completed app-review lifecycle sweep',
+)
+for _app_review_platform in ('ios', 'android'):
+    for _app_review_reason in (
+        AppReviewConfigReason.CREDENTIALS_UNAVAILABLE,
+        AppReviewConfigReason.STORE_API_ERROR,
+        AppReviewConfigReason.RECONCILIATION_REPAIR,
+        AppReviewConfigReason.LIVE_HIDE_CLEARED,
+        AppReviewConfigReason.SUBMISSION_TOKEN_UNAVAILABLE,
+        AppReviewConfigReason.SUBMISSION_TOKEN_REJECTED,
+    ):
+        OMI_APP_REVIEW_CONFIG_ALERT_TOTAL.labels(
+            platform=_app_review_platform,
+            reason=reason_label(ReasonFamily.APP_REVIEW_CONFIG, _app_review_reason, AppReviewConfigReason),
+        )
+        OMI_APP_REVIEW_CONFIG_LAST_ALERT_TIMESTAMP.labels(
+            platform=_app_review_platform,
+            reason=reason_label(ReasonFamily.APP_REVIEW_CONFIG, _app_review_reason, AppReviewConfigReason),
+        )
+for _app_review_outcome in (
+    AppReviewConfigOutcome.OK,
+    AppReviewConfigOutcome.PARTIAL,
+    AppReviewConfigOutcome.ERROR,
+):
+    OMI_APP_REVIEW_CONFIG_SWEEP_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.APP_REVIEW_CONFIG, _app_review_outcome, AppReviewConfigOutcome)
+    )
+
 
 LISTEN_FINALIZATION_JOB_STATUS = Gauge(
     'listen_finalization_jobs',
@@ -903,7 +954,7 @@ FINALIZATION_DEAD_LETTER_CAUSES = (  # closed set; mirror smart_merge._INCOMPLET
 OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL = Counter(
     'omi_conversation_finalization_dead_letter_total',
     'Terminal listen finalization jobs by bounded cause class',
-    ['cause'],
+    ['cause', 'engine', 'population'],
 )
 OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     'omi_conversation_finalization_budget_requeues_total',
@@ -911,10 +962,10 @@ OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     ['cause'],
 )
 
-# Zero-initialize the closed cause set so an idle process exports every
-# series, distinguishing no dead-letters yet from a missing scrape target.
+# Pre-create the bounded label combinations so idle scrapes report zero.
 for _cause in FINALIZATION_DEAD_LETTER_CAUSES:
-    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause)
+    for _population in ('ordinary_sync', 'other'):
+        OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause, engine='python', population=_population)
     OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL.labels(cause=_cause)
 
 LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL = Counter(
@@ -1041,11 +1092,39 @@ OMI_SYNC_CAPTURE_TIME_TOTAL = Counter(
     ['outcome'],
 )
 
+OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL = Counter(
+    'omi_pipeline_record_wait_answers_total',
+    'Registered-record upload waits answered by bounded reason',
+    ['reason'],
+)
+
+OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL = Counter(
+    'omi_pipeline_record_wait_memo_hits_total',
+    'Registered-record upload wait memo hits by bounded memo kind',
+    ['memo'],
+)
+
+OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL = Counter(
+    'omi_sync_coverage_multipart_waits_total',
+    'Multipart uploads answered by a recording audio coverage wait',
+    ['protocol'],
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL = Counter(
+    'omi_sync_coverage_precheck_deferrals_total',
+    'WAL multipart uploads deferred by an exact coverage precheck',
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL = Counter(
+    'omi_sync_coverage_precheck_avoided_audio_bytes_total',
+    'Signed original audio bytes represented by deferred WAL multipart attempts',
+)
+
 OMI_SYNC_RECORDING_AGE_SECONDS = Histogram(
     'omi_sync_recording_age_seconds',
     'Oldest recording age at sync admission by lane',
     ['lane'],
-    buckets=(300, 1800, 3600, 21600, 86400, 259200, 604800, 1209600, 2592000),
+    buckets=(300, 1800, 3600, 21600, 86400, 259200, 604800, 1209600, 2592000, 5184000),
 )
 
 OMI_SYNC_QUEUE_WAIT_SECONDS = Histogram(
@@ -1116,6 +1195,17 @@ OMI_SYNC_BRIDGE_RETRACTION_TOTAL = Counter(
         'Never labeled by uid, conversation id, or exception text.'
     ),
     ['outcome', 'reason'],
+)
+
+OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL = Counter(
+    'omi_sync_bridge_contained_donor_shadow_total',
+    (
+        'Shadow-mode outcomes for a processed sync donor the contained-donor bridge merge would consider. '
+        'Labels are a closed set: '
+        'outcome=would_absorb|partial_overlap|no_segment_span|unplaced_donor|donor_ineligible|open_target|no_overlap|error. '
+        'Never labeled by uid, conversation id, or content.'
+    ),
+    ['outcome'],
 )
 
 # Counted alongside omi_sync_transcription_*_total{outcome="internal_error"}:
@@ -1192,14 +1282,6 @@ OMI_VAD_GATE_SESSIONS_TOTAL = Counter(
     'omi_vad_gate_sessions_total',
     'Live VAD gate sessions by mode',
     ['mode'],
-)
-
-# D2 edge shadow mirrors (utils/stt/edge_shadow.py). outcome: completed,
-# queue_full, connect_failed, send_failed, edge_closed.
-OMI_LISTEN_EDGE_SHADOW_SESSIONS_TOTAL = Counter(
-    'omi_listen_edge_shadow_sessions_total',
-    'Listen sessions mirrored to listen-edge by how the mirror ended',
-    ['outcome'],
 )
 
 OMI_LIVE_STT_TERMINAL_TOTAL = Counter(
@@ -1674,7 +1756,14 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    registry = REGISTRY
+    if directory := worker_directory():
+        # Shared metrics imports must stay usable without the Prometheus subpackages
+        # and worker runtime. Only the opted-in scrape needs the group registry.
+        from utils.sync.worker_metrics import worker_group_registry
+
+        registry = worker_group_registry(directory)
+    return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()
@@ -1684,15 +1773,8 @@ _sidecar_server_thread: threading.Thread | None = None
 
 def start_metrics_sidecar_server() -> None:
     """Expose the process registry only on loopback for the Cloud Run sidecar."""
-    raw_port = os.environ.get('PROMETHEUS_SIDECAR_PORT', '').strip()
-    if not raw_port:
+    if (port := sidecar_port()) is None:
         return
-    try:
-        port = int(raw_port)
-    except ValueError as exc:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be an integer') from exc
-    if not 1 <= port <= 65535:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be between 1 and 65535')
 
     global _sidecar_server, _sidecar_server_thread
     with _sidecar_server_lock:

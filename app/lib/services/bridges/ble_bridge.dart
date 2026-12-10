@@ -14,6 +14,9 @@ import 'package:omi/services/devices/models.dart';
 /// Callback signature for characteristic value updates.
 typedef CharacteristicValueCallback = void Function(String serviceUuid, String characteristicUuid, Uint8List value);
 
+/// Resolves a normalized characteristic route once for one native batch.
+typedef CharacteristicBatchRouter = ValueChanged<Uint8List> Function(String serviceUuid, String characteristicUuid);
+
 /// Callback signature for connection state changes
 typedef ConnectionStateCallback = void Function(bool connected, String? error);
 
@@ -36,6 +39,7 @@ class BleBridge implements BleFlutterApi {
   }
 
   final Map<String, CharacteristicValueCallback> _characteristicCallbacks = {};
+  final Map<String, CharacteristicBatchRouter> _characteristicBatchRouters = {};
   final Map<String, ConnectionStateCallback> _disconnectCallbacks = {};
   final Map<String, DeviceReadyCallback> _deviceReadyCallbacks = {};
   final Map<String, Object> _peripheralOwners = {};
@@ -43,10 +47,12 @@ class BleBridge implements BleFlutterApi {
   final Map<String, CaptureIngressHealth> _ingressHealth = {};
   final Set<String> _nativeIngressOwners = {};
   final Set<String> _recoveryDisconnects = {};
+  final Set<String> _unexpectedDisconnects = {};
   final Map<String, int> _connectionRevisions = {};
 
   bool nativeOwnsIngress(String deviceId) => _nativeIngressOwners.contains(deviceId.toUpperCase());
   bool preservesCaptureIntent(String deviceId) => _recoveryDisconnects.contains(deviceId.toUpperCase());
+  bool allowsRecordingReconnect(String deviceId) => _unexpectedDisconnects.contains(deviceId.toUpperCase());
 
   void setNativeIngressOwner(String deviceId, bool authorized) {
     final key = deviceId.toUpperCase();
@@ -152,6 +158,7 @@ class BleBridge implements BleFlutterApi {
   VoidCallback registerPeripheral({
     required String peripheralUuid,
     CharacteristicValueCallback? onCharacteristicValue,
+    CharacteristicBatchRouter? prepareCharacteristicBatch,
     ConnectionStateCallback? onConnectionState,
     DeviceReadyCallback? onDeviceReady,
   }) {
@@ -159,9 +166,11 @@ class BleBridge implements BleFlutterApi {
     final owner = Object();
     _peripheralOwners[key] = owner;
     _characteristicCallbacks.remove(key);
+    _characteristicBatchRouters.remove(key);
     _disconnectCallbacks.remove(key);
     _deviceReadyCallbacks.remove(key);
     if (onCharacteristicValue != null) _characteristicCallbacks[key] = onCharacteristicValue;
+    if (prepareCharacteristicBatch != null) _characteristicBatchRouters[key] = prepareCharacteristicBatch;
     if (onConnectionState != null) _disconnectCallbacks[key] = onConnectionState;
     if (onDeviceReady != null) _deviceReadyCallbacks[key] = onDeviceReady;
     return () {
@@ -184,10 +193,12 @@ class BleBridge implements BleFlutterApi {
     _peripheralOwners.remove(key);
     _connectionRevisions[key] = (_connectionRevisions[key] ?? 0) + 1;
     _characteristicCallbacks.remove(key);
+    _characteristicBatchRouters.remove(key);
     _disconnectCallbacks.remove(key);
     _deviceReadyCallbacks.remove(key);
     _nativeIngressOwners.remove(key);
     _recoveryDisconnects.remove(key);
+    _unexpectedDisconnects.remove(key);
     _invalidateIngress(key);
   }
 
@@ -215,6 +226,7 @@ class BleBridge implements BleFlutterApi {
     final key = peripheralUuid.toUpperCase();
     _connectionRevisions[key] = (_connectionRevisions[key] ?? 0) + 1;
     _recoveryDisconnects.remove(key);
+    _unexpectedDisconnects.remove(key);
     if (_ingressHealth[key]?.reason != CaptureIngressHealth.cccdRecoveryReason) _invalidateIngress(key);
     _deviceReadyCallbacks[key]?.call(services);
   }
@@ -223,6 +235,20 @@ class BleBridge implements BleFlutterApi {
   Future<void> onPeripheralDisconnected(String peripheralUuid, String? error) async {
     final key = peripheralUuid.toUpperCase();
     final cccdRecovery = error == 'cccd_timeout' || error == 'cccd_timeout_exhausted';
+    // Native supplies stable iOS reasons; Android carries the HCI status.
+    // Unknown, manual, adapter-off and pairing failures never retain identity.
+    const reconnectReasons = {
+      'connection_timeout',
+      'remote_device_terminated',
+      'gatt_status_8',
+      'gatt_status_34',
+      'gatt_status_19',
+    };
+    if (reconnectReasons.contains(error)) {
+      _unexpectedDisconnects.add(key);
+    } else {
+      _unexpectedDisconnects.remove(key);
+    }
     if (error == 'capture_recovery' || cccdRecovery) {
       _recoveryDisconnects.add(key);
     } else {
@@ -267,6 +293,34 @@ class BleBridge implements BleFlutterApi {
   @override
   void onRssiUpdate(String peripheralUuid, int rssi) {
     _rssiCallbacks[peripheralUuid.toUpperCase()]?.call(rssi);
+  }
+
+  @override
+  void onCharacteristicValuesBatched(
+    String peripheralUuid,
+    String serviceUuid,
+    String characteristicUuid,
+    List<Uint8List> values,
+  ) {
+    if (values.isEmpty) return;
+    final key = peripheralUuid.toUpperCase();
+    final owner = _peripheralOwners[key];
+    final characteristicKey = characteristicUuid.toLowerCase();
+    final receiveBatchValue = _characteristicBatchRouters[key]?.call(serviceUuid.toLowerCase(), characteristicKey);
+    final receiveValue = _characteristicCallbacks[key];
+    var shouldRecordRecovery = characteristicKey == audioDataStreamCharacteristicUuid;
+    for (final value in values) {
+      if (!identical(_peripheralOwners[key], owner)) return;
+      if (shouldRecordRecovery && value.length >= 3) {
+        shouldRecordRecovery = false;
+        unawaited(DeviceHealthTelemetry.recordRecovery(peripheralUuid));
+      }
+      if (receiveBatchValue != null) {
+        receiveBatchValue(value);
+      } else {
+        receiveValue?.call(serviceUuid, characteristicUuid, value);
+      }
+    }
   }
 
   @override

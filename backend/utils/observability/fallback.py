@@ -187,7 +187,6 @@ ALLOWED_STT_FAILURE_SUBTYPES = frozenset(
 
 ALLOWED_COMPONENTS = frozenset(
     {
-        'episode_f_join',
         'screen_task_gate',
         'sync_dispatch',
         'pusher',
@@ -197,6 +196,7 @@ ALLOWED_COMPONENTS = frozenset(
         'stt_live_session',
         'vad',
         'audio_merge',
+        'audio_custody',
         'webhook',
         'realtime_hub',
         'ptt_cascade',
@@ -208,15 +208,21 @@ ALLOWED_COMPONENTS = frozenset(
         'redis_ratelimit',
         'silent_mic',
         'firestore_read',
+        'app_review_config',
         'usage_publication',
         'knowledge_graph',
         'agent_tools',
+        'calendar_read',
         'conversation_relevance',
         'conversation_finalization',
         'conversation_notes',
         'speaker_assignments',
         'daily_summary',
+        'mcp_daily_rollup',
+        'capture_day_mark',
         'feature_flags',
+        'play_billing',
+        'conversations_v3',
         'other',
     }
 )

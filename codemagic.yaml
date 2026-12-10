@@ -84,6 +84,10 @@ workflows:
         script: |
           dart run build_runner build --delete-conflicting-outputs
 
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Installs pod
         script: |
           cd ios && pod install --repo-update
@@ -287,6 +291,10 @@ workflows:
         script: |
           dart run build_runner build --delete-conflicting-outputs
 
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Resolve next version from TestFlight + App Store + Play Store
         script: |
           set -euo pipefail
@@ -369,8 +377,18 @@ workflows:
             --flavor prod \
             $PROVENANCE_ARGS
 
+      # Play keeps flipping whether changesNotSentForReview is required or
+      # rejected, so publish here instead of the built-in google_play block:
+      # try without it, retry with it only on Play's held instruction.
+      - name: Publish to Google Play internal (self-healing review mode)
+        script: |
+          python3 scripts/play_internal_publish.py \
+            --bundle-dir build/app/outputs/bundle/prodRelease \
+            --out-dir build/play-internal-publish
+
     artifacts:
       - build/**/outputs/**/*.aab
+      - build/play-internal-publish/*.json
       - flutter_drive.log
     publishing:
       email:
@@ -383,16 +401,6 @@ workflows:
         notify:
           success: true
           failure: true
-      google_play:
-        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
-        track: "internal"
-        submit_as_draft: false
-        # Codemagic android-internal-auto builds on 2026-10-28 at 03:18Z,
-        # 05:55Z and 06:24Z uploaded bundles but failed at Publishing:
-        # "Changes cannot be sent for review automatically. Please set the
-        # query parameter changesNotSentForReview to true." Hold for the
-        # required Play Console Send changes for review press.
-        changes_not_sent_for_review: true
 
   # ============================================
   # PRODUCTION RELEASE WORKFLOWS (Triggered by tags)
@@ -478,6 +486,10 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
 
       - name: Installs pod
         script: |
@@ -596,9 +608,9 @@ workflows:
         submit_to_testflight: true
         # Internal-type TestFlight groups auto-receive every processed build;
         # Apple rejects explicit assignment ("Cannot add internal group to a
-        # build"). Only external groups (Discord Folks) are named here.
-        beta_groups:
-          - Discord Folks
+        # build"). External promotion (TestFlight `Everyone`) is owned by the
+        # daily mobile-daily-train promote-beta pass, which gates it on PostHog
+        # sampling and starts the 20h soak, so no external group is named here.
         submit_to_app_store: false
 
   macos-prod-appstore:
@@ -766,9 +778,9 @@ workflows:
         submit_to_testflight: true
         # Internal-type TestFlight groups auto-receive every processed build;
         # Apple rejects explicit assignment ("Cannot add internal group to a
-        # build"). Only external groups (Discord Folks) are named here.
-        beta_groups:
-          - Discord Folks
+        # build"). External promotion (TestFlight `Everyone`) is owned by the
+        # daily mobile-daily-train promote-beta pass, which gates it on PostHog
+        # sampling and starts the 20h soak, so no external group is named here.
         submit_to_app_store: false
 
   android-prod-internal:
@@ -878,6 +890,11 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Build AAB with Flutter
         script: |
           set -euo pipefail
@@ -1077,6 +1094,10 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
 
       - name: Installs pod
         script: |
@@ -1736,6 +1757,11 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Patch Android app with Shorebird
         script: |
           set -euo pipefail
@@ -2726,7 +2752,7 @@ workflows:
           fi
           set -euo pipefail
 
-          CHANGELOG_MD=$(python3 ../../.github/scripts/desktop-changelog.py latest-release --format markdown || echo "- Bug fixes and improvements")
+          CHANGELOG_MD=$(python3 ../../.github/scripts/desktop-changelog.py latest-release --format markdown --runtime-smoke-result "$BUILD_DIR/desktop-smoke-result.json")
 
           # Build changelog as pipe-separated string for KEY_VALUE_START
           CHANGELOG_PIPE=$(echo "$CHANGELOG_MD" | sed 's/^- //' | tr '\n' '|' | sed 's/|$//')
@@ -2985,6 +3011,7 @@ workflows:
     environment:
       groups:
         - google_play
+        - app_review_config
       # Per-run inputs, overridden by the API trigger's environment.variables (Codemagic only injects
       # overrides for declared variables). The placeholders are rejected by mobile_store_promote.py,
       # so a run without explicit inputs fails closed; empty-string defaults fail yaml validation.
@@ -3014,12 +3041,20 @@ workflows:
           [ "${PROMOTE_IOS_BUILD:-}" = "0" ] && PROMOTE_IOS_BUILD=""
           [ "${PROMOTE_ANDROID_BUILD:-}" = "0" ] && PROMOTE_ANDROID_BUILD=""
           echo "promotion inputs: platform=${PROMOTE_PLATFORM:-} version=${PROMOTE_VERSION:-} ios=${PROMOTE_IOS_BUILD:-} android=${PROMOTE_ANDROID_BUILD:-} confirm_set=$([ "${CONFIRM:-}" = "submit-for-review" ] && echo yes || echo no)"
+          receipt="$(mktemp)"
+          export APP_REVIEW_CONFIG_SUBMISSION_RECEIPT="$receipt"
+          submit_status=0
           python3 scripts/mobile_store_promote.py \
             --confirm "${CONFIRM:-}" \
             --platform "${PROMOTE_PLATFORM:-}" \
             --version "${PROMOTE_VERSION:-}" \
             --ios-build "${PROMOTE_IOS_BUILD:-}" \
-            --android-build "${PROMOTE_ANDROID_BUILD:-}"
+            --android-build "${PROMOTE_ANDROID_BUILD:-}" || submit_status=$?
+          hook_status=0
+          python3 scripts/app_review_config_hook.py --receipt "$receipt" || hook_status=$?
+          rm -f "$receipt"
+          if [ "$submit_status" -ne 0 ]; then exit "$submit_status"; fi
+          exit "$hook_status"
 
   mobile-daily-train:
     name: Daily Mobile Store Train (self-driving store release)
@@ -3030,32 +3065,44 @@ workflows:
     environment:
       groups:
         - google_play
+        - app_review_config
+        # Dedicated iOS beta soak receipt bucket + scoped writer credential
+        # (.github/agent-docs/mobile-ios-beta-soak-access-review.md). Only this
+        # workflow gets it; missing values make iOS admission HOLD.
+        - mobile_ios_beta_soak_receipts
       vars:
         # "true" reads store state and prints the plan without submitting or drafting anything.
         TRAIN_DRY_RUN: "false"
+        # "true" promotes the exact newest processed iOS build to TestFlight external group Everyone.
+        TRAIN_PROMOTE_BETA: "false"
     working_directory: app
     scripts:
       - name: Release the newest internal builds through the stores
         script: |
           set -euo pipefail
-          # Dispatched daily by the operator release gate (.github/workflows/mobile_daily_train.yml)
-          # and advanced every 4 hours by .github/workflows/mobile_rollout_watch.yml.
-          # iOS: submit the newest processed TestFlight build for review with release type
-          # AFTER_APPROVAL and the phased rollout enabled (pausable in App Store Connect); one
-          # submission in flight at a time; an approved-but-unreleased version is released via
-          # appStoreVersionReleaseRequests with the phased rollout attached (never rejected);
-          # the live phased rollout jumps to 100% after its 12-hour observation window.
-          # Android: start a staged production rollout at 1% from the newest internal/alpha build
-          # (haltable in Play Console) and hop the ladder (1% -> 10% -> 50% -> 100%) one step per
-          # 4-hour observation window. Nothing here bypasses store approval or the operator brakes.
-          # TRAIN_PIN_IOS / TRAIN_PIN_ANDROID (X.Y.Z/build, or none = audited
-          # no-candidate; optional): the gate's audited verdicts; when set, the
-          # train fails closed if the store moved on after the audit.
+          # Dispatched by .github/workflows/mobile_daily_train.yml:
+          # - Daily (TRAIN_PROMOTE_BETA=true): auto-promote newest processed iOS internal
+          #   build to TestFlight external group `Everyone` + sync PostHog canaryBuilds.
+          # - Tue/Thu (TRAIN_PROMOTE_BETA=false): run unified health gate (Play Vitals +
+          #   Crashlytics BQ + reweighted capture health) and release clean candidates
+          #   independently on iOS (AFTER_APPROVAL + phased) and Android (1% staged rollout).
           DRY_RUN_FLAG=""
           if [ "${TRAIN_DRY_RUN:-false}" = "true" ]; then
             DRY_RUN_FLAG="--dry-run"
           fi
-          python3 scripts/mobile_daily_train.py --platform both $DRY_RUN_FLAG
+          if [ "${TRAIN_PROMOTE_BETA:-false}" = "true" ]; then
+            python3 scripts/mobile_daily_train.py --promote-beta $DRY_RUN_FLAG
+            exit 0
+          fi
+          receipt="$(mktemp)"
+          export APP_REVIEW_CONFIG_SUBMISSION_RECEIPT="$receipt"
+          submit_status=0
+          python3 scripts/mobile_daily_train.py --platform both $DRY_RUN_FLAG || submit_status=$?
+          hook_status=0
+          python3 scripts/app_review_config_hook.py --receipt "$receipt" || hook_status=$?
+          rm -f "$receipt"
+          if [ "$submit_status" -ne 0 ]; then exit "$submit_status"; fi
+          exit "$hook_status"
 
   mobile-rollout-advance:
     name: Mobile Rollout Advance (intraday exposure ladder)
@@ -3076,19 +3123,12 @@ workflows:
       - name: Advance the live rollouts along the exposure ladder
         script: |
           set -euo pipefail
-          # Dispatched daily by the operator release gate (.github/workflows/mobile_daily_train.yml)
-          # and advanced every 4 hours by .github/workflows/mobile_rollout_watch.yml.
-          # iOS: submit the newest processed TestFlight build for review with release type
-          # AFTER_APPROVAL and the phased rollout enabled (pausable in App Store Connect); one
-          # submission in flight at a time; an approved-but-unreleased version is released via
-          # appStoreVersionReleaseRequests with the phased rollout attached (never rejected);
-          # the live phased rollout jumps to 100% after its 12-hour observation window.
-          # Android: start a staged production rollout at 1% from the newest internal/alpha build
-          # (haltable in Play Console) and hop the ladder (1% -> 10% -> 50% -> 100%) one step per
-          # 4-hour observation window. Nothing here bypasses store approval or the operator brakes.
-          # TRAIN_PIN_IOS / TRAIN_PIN_ANDROID (X.Y.Z/build, or none = audited
-          # no-candidate; optional): the gate's audited verdicts; when set, the
-          # train fails closed if the store moved on after the audit.
+          # Dispatched every 4 hours by .github/workflows/mobile_rollout_watch.yml (SCA-6956).
+          # Never submits or stages a new candidate: evaluates the unified deterministic
+          # health gate (Play Vitals + Crashlytics BQ hook + reweighted capture health)
+          # on active rollouts — auto-halting (Play) / auto-pausing (ASC) on confirmed
+          # regression, holding on transient read errors, and advancing clean rollouts
+          # (Android 1% -> 10% -> 50% -> 100% per 4h; iOS phased -> 100% after 12h).
           DRY_RUN_FLAG=""
           if [ "${TRAIN_DRY_RUN:-false}" = "true" ]; then
             DRY_RUN_FLAG="--dry-run"

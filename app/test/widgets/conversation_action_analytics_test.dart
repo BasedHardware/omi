@@ -2,6 +2,7 @@
 /// surface it came from (David, 2026-09-24: learn which actions earn their place).
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
@@ -19,6 +21,7 @@ import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -67,6 +70,41 @@ void main() {
       expect(properties.keys.toSet(), {'action', 'surface'});
     }
     expect(events.first, {'action': 'ask_omi', 'surface': 'top_bar'});
+  });
+
+  test('Ask opened carries only the state the conversation was in', () async {
+    ServerConversation of(ConversationStatus status, [ConversationTileState? tile]) => ServerConversation(
+          id: 'c',
+          createdAt: DateTime(2026, 9, 20, 10),
+          structured: Structured('Design review', 'Overview', emoji: '🧠'),
+          status: status,
+          v3: tile == null ? null : ConversationV3Fields(kind: 'conversation', tileState: tile),
+        );
+    const live = ConversationAskOpenedConversationState.live;
+    const finishing = ConversationAskOpenedConversationState.finishing;
+    const finished = ConversationAskOpenedConversationState.finished;
+    // On a v3 account the tile state decides.
+    expect(conversationAskState(of(ConversationStatus.in_progress, ConversationTileState.live), v3: true), live);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.transcribing), v3: true),
+        finishing);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.writing), v3: true), finishing);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.done), v3: true), finished);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.failed), v3: true), finished);
+    // Off v3 a stale tile state is ignored and the conversation's own status decides.
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.live), v3: false), finished);
+    expect(conversationAskState(of(ConversationStatus.in_progress), v3: false), live);
+    expect(conversationAskState(of(ConversationStatus.processing), v3: true), finishing);
+    expect(conversationAskState(of(ConversationStatus.completed), v3: true), finished);
+
+    trackConversationAskOpened(live);
+    await AnalyticsManager.flushPending(force: true);
+    final sent = adapter.events.where((e) => e.$1 == 'Conversation Ask Opened').toList();
+    expect(sent, hasLength(1));
+    expect(
+      Map.fromEntries(
+          sent.single.$2.entries.where((p) => !p.key.startsWith('app_') && p.key != 'platform' && p.key != 'trigger')),
+      {'conversation_state': 'live'},
+    );
   });
 
   group('conversation page', () {
@@ -128,6 +166,40 @@ void main() {
         {'action': 'share', 'surface': 'top_bar'},
         {'action': 'rename', 'surface': 'overflow'},
       ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+    testWidgets('experimental design, iPhone: the overflow opens the hold menu\'s card under the button',
+        (tester) async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await pumpPage(tester);
+
+      final more = find.byKey(const Key('conversation_more'));
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('glass_button_menu'));
+      expect(card, findsOneWidget);
+      // Under the button, ending on its right edge; Delete is listed last.
+      expect(tester.getTopLeft(card).dy, greaterThan(tester.getBottomLeft(more).dy));
+      expect(tester.getTopRight(card).dx, tester.getTopRight(more).dx);
+      expect(find.descendant(of: card, matching: find.text('Delete')), findsOneWidget);
+
+      // A tap elsewhere closes it and does nothing.
+      await tester.tapAt(const Offset(5, 400));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: card, matching: find.text('Rename')));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+      final events = await tester.runAsync(actions);
+      expect(events, [
+        {'action': 'rename', 'surface': 'overflow'},
+      ]);
+      debugDefaultTargetPlatformOverride = null;
       await tester.pumpWidget(const SizedBox());
     });
   });

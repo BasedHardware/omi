@@ -30,6 +30,7 @@ ROW = {
 def database(monkeypatch):
     client = StrictFirestore({CONV_PATH: ROW})
     monkeypatch.setattr(store, 'db', client)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(routes, 'db', client)
     monkeypatch.setattr(store.firestore, 'transactional', lambda fn: fn)
 
@@ -80,7 +81,7 @@ def test_resolution_predicate(resolved):
 def test_concurrent_retry_one_paid_call(database, http_client, monkeypatch):
     item_id = create_item(database)
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda _: http_client.post(f'/v1/attention-items/{item_id}/retry'), range(2)))
     assert [r.status_code for r in responses] == [200, 200]
@@ -100,13 +101,13 @@ def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, 
     monkeypatch.setattr(
         store,
         'list_items',
-        lambda uid: [
+        lambda uid, **kwargs: [
             {'id': item_id, 'conversation_id': 'c1', 'retryable': True},
             {'id': second, 'conversation_id': 'c2', 'retryable': True},
         ],
     )
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     first = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
     replay = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
     assert first.status_code == replay.status_code == 200
@@ -200,20 +201,302 @@ def test_list_resolves_deleted_and_summarized_and_keeps_fallback_title(monkeypat
         conv = Mock(exists=row is not None)
         conv.to_dict.return_value = row
         conv.reference.collection.return_value.document.return_value.get.return_value = Mock(exists=False)
-        conversations[cid] = SimpleNamespace(get=lambda conv=conv: conv)
+        conversations[cid] = Mock()
+        conversations[cid].get.return_value = conv
+        conversations[cid].collection.return_value.document.return_value.get.return_value = Mock(exists=False)
     collection.stream.return_value = items
-    monkeypatch.setattr(store, 'items_ref', lambda uid: collection)
+    monkeypatch.setattr(store, 'items_ref', lambda uid, **kwargs: collection)
     client = Mock()
     client.collection.return_value.document.return_value.collection.return_value.document.side_effect = (
         conversations.get
     )
-    monkeypatch.setattr(store, 'db', client)
-    result = store.list_items(UID)
+    result = store.list_items(UID, firestore_client=client)
     assert [item['id'] for item in result] == ['failed']
     assert result[0]['title'] == 'Minimum title'
     for snapshot in items[:3]:
         snapshot.reference.update.assert_called_once()
     items[3].reference.update.assert_not_called()
+
+
+def attention_query(database, monkeypatch, ids):
+    """Use strict document/transaction semantics; the query only supplies frozen snapshots."""
+    snapshots = []
+    for item_id in ids:
+        ref = database.collection('users').document(UID).collection('processing_attention_items').document(item_id)
+        snapshot = ref.get()
+        snapshot.reference = ref
+        snapshots.append(snapshot)
+    query = Mock()
+    query.where.return_value = query
+    query.limit.return_value = query
+    query.start_after.return_value = query
+    query.stream.return_value = snapshots
+    query.document.side_effect = (
+        database.collection('users').document(UID).collection('processing_attention_items').document
+    )
+    monkeypatch.setattr(store, 'items_ref', lambda uid, **kwargs: query)
+    monkeypatch.setattr(store, 'now_utc', lambda: NOW)
+    monkeypatch.delenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', raising=False)
+    return snapshots
+
+
+def permanent_item(database, conversation_id='c1', **overrides):
+    item_id = create_item(database, conversation_id)
+    path = ('users', UID, 'processing_attention_items', item_id)
+    database.rows[path].update(
+        retryable=False, failure_code='recovery_structure_unavailable', created_at=NOW - store.NON_RETRYABLE_ITEM_TTL
+    )
+    database.rows[path].update(overrides)
+    return item_id, path
+
+
+@pytest.mark.parametrize('expiry_enabled', [True, False])
+def test_list_expires_only_old_non_retryable_items(database, monkeypatch, expiry_enabled):
+    ids = []
+    paths = []
+    for cid, overrides in [
+        ('expired', {}),
+        ('retryable', {'retryable': True}),
+        ('recent', {'created_at': NOW - store.NON_RETRYABLE_ITEM_TTL + timedelta(seconds=1)}),
+        ('transient', {'failure_code': 'processing_failed'}),
+        ('running', {'retry': {'state': 'in_progress'}}),
+    ]:
+        database.rows[('users', UID, 'conversations', cid)] = dict(ROW)
+        item_id, path = permanent_item(database, cid, **overrides)
+        ids.append(item_id)
+        paths.append(path)
+    attention_query(database, monkeypatch, ids)
+    if not expiry_enabled:
+        monkeypatch.setenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', 'false')
+    result = store.list_items(UID, firestore_client=database)
+    assert [item['id'] for item in result] == (ids[1:] if expiry_enabled else ids)
+    assert database.rows[paths[0]]['active'] is not expiry_enabled
+    assert all(database.rows[path]['active'] for path in paths[1:])
+    if expiry_enabled:
+        assert database.rows[paths[0]]['expired_at'] == NOW
+        assert database.rows[paths[0]]['expiry_reason'] == 'non_retryable_ttl'
+    else:
+        monkeypatch.setenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', 'true')
+        assert [item['id'] for item in store.list_items(UID, firestore_client=database)] == ids[1:]
+
+
+@pytest.mark.parametrize(
+    'created_at, expires',
+    [
+        (datetime(2026, 10, 1), True),
+        ('2026-10-01T00:00:00Z', True),
+        ('2026-10-01T02:00:00+02:00', True),
+        (None, False),
+        ('invalid', False),
+    ],
+)
+def test_expiry_normalizes_legacy_created_at(database, monkeypatch, created_at, expires):
+    item_id, path = permanent_item(database, created_at=created_at)
+    attention_query(database, monkeypatch, [item_id])
+    assert bool(store.list_items(UID, firestore_client=database)) is not expires
+    assert database.rows[path]['active'] is not expires
+
+
+@pytest.mark.parametrize('failure_code', ['processing_failed', 'final_attempt_failed', 'durable_attempts_exhausted'])
+def test_transient_non_retryable_items_do_not_expire(database, monkeypatch, failure_code):
+    item_id, path = permanent_item(database, failure_code=failure_code)
+    attention_query(database, monkeypatch, [item_id])
+    assert len(store.list_items(UID, firestore_client=database)) == 1
+    assert database.rows[path]['active']
+
+
+def test_failed_claim_repairs_retryability_before_expiry(database, monkeypatch):
+    item_id, path = permanent_item(database, retry={'state': 'failed'})
+    claim_ref = (
+        database.collection('users')
+        .document(UID)
+        .collection('conversations')
+        .document('c1')
+        .collection('processing_retry_claims')
+        .document(store.claim_id('c1', store.generation(ROW)))
+    )
+    database.rows[claim_ref.path] = {'state': 'failed', 'operation_id': 'legacy'}
+    attention_query(database, monkeypatch, [item_id])
+    result = store.list_items(UID, firestore_client=database)
+    assert result[0]['retryable'] is True
+    assert result[0]['retry'] == {'state': 'failed', 'operation_id': 'legacy'}
+    assert database.rows[path]['active']
+    assert not any(tx.updates for tx in database.transactions)
+
+
+@pytest.mark.parametrize('claim_first', [True, False])
+def test_stale_poll_cannot_expire_concurrent_retry(database, monkeypatch, claim_first):
+    item_id, path = permanent_item(database)
+    attention_query(database, monkeypatch, [item_id])
+    original_run = store.run_transactional
+    operations = []
+
+    def interleave(client, fn, *args, **kwargs):
+        if fn is store.expire_in_transaction:
+            if claim_first:
+                # The normal reprocess path can claim without an attention id.
+                operations.append(store.claim(UID, 'c1')[0])
+            result = original_run(client, fn, *args, **kwargs)
+            if not claim_first:
+                with pytest.raises(store.ClaimRejected, match='not_retryable'):
+                    store.claim(UID, 'c1', item_id)
+            return result
+        return original_run(client, fn, *args, **kwargs)
+
+    monkeypatch.setattr(store, 'run_transactional', interleave)
+    result = store.list_items(UID, firestore_client=database)
+    assert bool(result) is claim_first
+    assert database.rows[path]['active'] is claim_first
+    if claim_first:
+        assert store.finish(UID, operations[0], 'failed', item_id)
+        assert database.rows[path]['active']  # A failed retry remains visible.
+
+
+@pytest.mark.parametrize('change', ['retry', 'delete', 'version'])
+def test_expiry_refuses_changed_snapshot(database, monkeypatch, change):
+    item_id, path = permanent_item(database)
+    observed = attention_query(database, monkeypatch, [item_id])[0]
+    if change == 'retry':
+        database.rows[path]['retryable'] = True
+        store.claim(UID, 'c1', item_id)
+    elif change == 'delete':
+        database.rows.pop(path)
+    else:
+        # Same data written again is still a different Firestore document version.
+        observed.update_time = NOW - timedelta(seconds=1)
+    assert len(store.list_items(UID, firestore_client=database)) == 1
+    assert not any('expired_at' in patch for tx in database.transactions for _, patch in tx.updates)
+
+
+def test_attention_limit_is_after_expiry_filter(database, http_client, monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
+    ids = []
+    for index in range(5):
+        cid = f'c{index}'
+        database.rows[('users', UID, 'conversations', cid)] = dict(ROW)
+        item_id, _ = permanent_item(database, cid, **({'retryable': True} if index >= 3 else {}))
+        ids.append(item_id)
+    attention_query(database, monkeypatch, ids)
+    assert [item['id'] for item in store.list_items(UID, limit=2, firestore_client=database)] == ids[3:]
+    # Rebuild the query with the remaining active set for the HTTP badge.
+    attention_query(database, monkeypatch, ids[3:])
+    monkeypatch.setattr(store, 'LIMIT', 2)
+    monkeypatch.setattr(store, 'pending_conversations', lambda uid: [])
+    monkeypatch.setattr(routes.sync_jobs, 'pending_sync_jobs', lambda uid: [])
+    monkeypatch.setattr(routes, 'ownership_enabled', lambda uid: False)
+    assert http_client.get('/v1/pending-work').json()['attention_unseen_count'] == 2
+
+
+def test_attention_zero_limit_returns_nothing(database, monkeypatch):
+    item_id, path = permanent_item(database)
+    attention_query(database, monkeypatch, [item_id])
+    assert store.list_items(UID, limit=0, firestore_client=database) == []
+    assert store.list_items(UID, limit=-1, firestore_client=database) == []
+    assert database.rows[path]['active'] is True
+    assert not any(tx.updates for tx in database.transactions)
+
+
+def test_attention_scan_is_bounded_and_paginates(database, monkeypatch):
+    item_id, _ = permanent_item(database)
+    attention_query(database, monkeypatch, [item_id])
+    query = store.items_ref(UID, firestore_client=database)
+    cursor = object()
+    assert store.list_items(UID, start_after=cursor, firestore_client=database) == []
+    query.limit.assert_called_once_with(store.SCAN_LIMIT)
+    query.start_after.assert_called_once_with(cursor)
+
+
+class _PagingRef:
+    def __init__(self, database, path):
+        self._database = database
+        self.path = path
+        self.id = path[-1]
+
+    def update(self, patch):
+        self._database.rows[self.path].update(patch)
+
+
+class _PagingQuery:
+    """Ordered-by-id query double that honors ``start_after`` and ``limit``."""
+
+    def __init__(self, database, path):
+        self._database = database
+        self._path = path
+        self._after = None
+        self.after = None
+        self._limit = None
+        self._filters = []
+
+    def where(self, *, filter):
+        self._filters.append((filter.field_path, filter.value))
+        return self
+
+    def start_after(self, cursor):
+        self._after = cursor.id
+        self.after = cursor.id
+        return self
+
+    def limit(self, count):
+        self._limit = count
+        return self
+
+    def stream(self):
+        rows = []
+        for path, value in sorted(self._database.rows.items()):
+            if path[:-1] != self._path:
+                continue
+            if self._after is not None and path[-1] <= self._after:
+                continue
+            if not all(value.get(field) == expected for field, expected in self._filters):
+                continue
+            rows.append(
+                SimpleNamespace(
+                    id=path[-1],
+                    to_dict=lambda value=value: dict(value),
+                    reference=_PagingRef(self._database, path),
+                )
+            )
+        return iter(rows[: self._limit])
+
+
+def test_attention_pages_past_scan_limit_without_skipping(database, monkeypatch):
+    expected = []
+    for index in range(620):
+        cid = f'c{index:04d}'
+        # Resolve the last document of the first page so the cursor must advance on
+        # the last *scanned* snapshot, not the last *returned* item.
+        resolved = index % 6 == 0 or index == store.SCAN_LIMIT - 1
+        database.rows[('users', UID, 'conversations', cid)] = dict(
+            ROW, structured={'title': 't', 'overview': 'done' if resolved else ''}
+        )
+        item_id = f'item-{index:04d}'
+        database.rows[('users', UID, 'processing_attention_items', item_id)] = {
+            'id': item_id,
+            'conversation_id': cid,
+            'generation': store.generation(ROW),
+            'active': True,
+            'seen': False,
+            'retry': {'state': 'none', 'operation_id': None},
+        }
+        if not resolved:
+            expected.append(item_id)
+    queries = []
+
+    def _items_ref(uid, **kwargs):
+        query = _PagingQuery(database, ('users', UID, 'processing_attention_items'))
+        queries.append(query)
+        return query
+
+    monkeypatch.setattr(store, 'items_ref', _items_ref)
+    monkeypatch.setattr(store, 'now_utc', lambda: NOW)
+    monkeypatch.delenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', raising=False)
+    ids = [item['id'] for item in store.list_items(UID, firestore_client=database)]
+    assert len(expected) > store.SCAN_LIMIT
+    assert ids == expected
+    assert len(ids) == len(set(ids))
+    # The second page must resume after the last scanned document, even though that
+    # document was filtered out and never returned.
+    assert [query.after for query in queries] == [None, f'item-{store.SCAN_LIMIT - 1:04d}']
 
 
 def test_pending_sync_excludes_terminal_missing_and_foreign(monkeypatch):
@@ -324,7 +607,7 @@ def test_not_retryable_and_completed_claim_replay(database, http_client, monkeyp
     database.rows[claim_path]['state'] = 'succeeded'
     database.rows[item_path]['active'] = False
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     response = http_client.post(f'/v1/attention-items/{item_id}/retry')
     assert response.status_code == 200
     assert response.json() == {'operation_id': operation['operation_id'], 'state': 'succeeded'}
@@ -341,7 +624,7 @@ def test_retry_after_failure_new_key_and_original_key_replay(database, http_clie
         assert store.finish(uid, operation, state, item_id)
         operation['state'] = state
 
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     url = f'/v1/attention-items/{item_id}/retry'
     first = http_client.post(url, headers={'Idempotency-Key': 'first'}).json()
     assert first['state'] == 'failed'
@@ -394,7 +677,7 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
     first, _ = store.claim(UID, 'c1', item_id)
     store.finish(UID, first, 'failed', item_id)
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     url = f'/v1/attention-items/{item_id}/retry'
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda key: http_client.post(url, headers={'Idempotency-Key': key}), ['a', 'b']))
@@ -405,7 +688,9 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
 
 def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client, monkeypatch):
     item_id = create_item(database)
-    monkeypatch.setattr(store, 'list_items', lambda uid: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}])
+    monkeypatch.setattr(
+        store, 'list_items', lambda uid, **kwargs: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}]
+    )
     calls = []
 
     def paid(uid, item_id, operation, background_tasks):
@@ -413,7 +698,7 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
         store.finish(uid, operation, 'failed', item_id)
         operation['state'] = 'failed'
 
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     url = '/v1/attention-items/retry-all'
     first = http_client.post(url, json={'idempotency_key': 'batch-a'}).json()
     assert http_client.post(url, json={'idempotency_key': 'batch-a'}).json() == first
@@ -509,9 +794,7 @@ def test_pending_sync_dedupes_only_fully_listed_recordings(monkeypatch, enabled)
     else:
         monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', str(enabled).lower())
     redis = Mock()
-    from utils.episodes import home_processing
 
-    monkeypatch.setattr(home_processing, 'live_owner', lambda uid: None)
     redis.zrevrange.return_value = ['covered', 'partial', 'unknown', 'outside']
     monkeypatch.setattr(sync_jobs, 'r', redis)
 
@@ -537,61 +820,11 @@ def test_pending_sync_dedupes_only_fully_listed_recordings(monkeypatch, enabled)
     redis.zrem.assert_not_called()
 
 
-@pytest.mark.parametrize('attached', [False, True])
-def test_live_owner_hides_recordings_and_observes_attach_gap(caplog, attached):
-    caplog.set_level('INFO')
-    from utils.episodes import home_processing, metrics
-
-    owner = {
-        'id': 'e',
-        'status': 'live',
-        'started_at': NOW,
-        'last_activity_at': NOW + timedelta(minutes=10),
-        'conversation_ids': ['c1'] if attached else [],
-    }
-    row = {'id': 'c1', 'recorded_start': NOW + timedelta(minutes=1), 'recorded_end': NOW + timedelta(minutes=2)}
-    before = metrics.EPISODE_HOME_ATTACH_GAP_TOTAL._value.get()
-    assert home_processing.owns_recording(owner, row)
-    assert metrics.EPISODE_HOME_ATTACH_GAP_TOTAL._value.get() - before == (0 if attached else 1)
-    assert ('event=episode_attach_gap' in caplog.text) is not attached
-    if not attached:
-        assert not home_processing.owns_recording(owner, dict(row, episode_id='closed-owner'))
-    assert not home_processing.owns_recording(None, row)
-    assert not home_processing.owns_recording(owner, dict(row, id='outside', recorded_start=NOW - timedelta(days=1)))
-
-
-def test_live_owner_flag_off_does_not_read_episode(monkeypatch):
-    from utils.episodes import home_processing
-
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'false')
-    read = Mock(side_effect=AssertionError('flag off must not read Firestore'))
-    monkeypatch.setattr(home_processing.episodes, 'get_current_episode', read)
-    assert home_processing.live_owner(UID) is None
-    read.assert_not_called()
-
-
-def test_live_owner_enabled_by_default(monkeypatch):
-    from utils.episodes import home_processing
-
-    monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_ENABLED', raising=False)
-    monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_UIDS', raising=False)
-    monkeypatch.setattr(home_processing, 'episodes_enabled_for', lambda uid: True)
-    monkeypatch.setattr(home_processing.client_gate, 'client_seen_cached', lambda uid: True)
-    owner = {'id': 'live', 'status': 'live', 'conversation_ids': ['c1']}
-    read = Mock(return_value=owner)
-    monkeypatch.setattr(home_processing.episodes, 'get_current_episode', read)
-    assert home_processing.live_owner(UID) == owner
-    read.assert_called_once_with(UID, firestore_client=None)
-
-
-@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED', 'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED'])
+@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED'])
 def test_home_kill_switches_are_independent_and_keep_optional_cohort(monkeypatch, flag):
-    from config.home_processing import ownership_enabled, live_member_notes_enabled
+    from config.home_processing import ownership_enabled
 
-    readers = {
-        'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled,
-        'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED': live_member_notes_enabled,
-    }
+    readers = {'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled}
     for key in readers:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_UIDS', raising=False)
@@ -605,62 +838,13 @@ def test_home_kill_switches_are_independent_and_keep_optional_cohort(monkeypatch
     assert not any(read('outside') for read in readers.values())
 
 
-def test_pending_work_endpoint_dedupes_live_and_listed_owners(http_client, monkeypatch):
-    monkeypatch.setenv('HOME_STEP_PROJECTION', 'off')
-    from database import sync_jobs
-    from utils.episodes import home_processing
-
-    monkeypatch.setattr(home_processing.conversations, 'get_conversations_by_id_without_photos', lambda *a: [])
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true')
-    monkeypatch.setattr(store, 'list_items', lambda *args, **kwargs: [])
-    monkeypatch.setattr(
-        home_processing,
-        'live_owner',
-        lambda *args, **kwargs: {
-            'id': 'live',
-            'status': 'live',
-            'conversation_ids': ['c1'],
-        },
-    )
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    query = Mock()
-    query.where.return_value = query
-    query.limit.return_value = query
-    query.stream.return_value = [
-        SimpleNamespace(id=cid, to_dict=lambda: dict(ROW, status='processing', finalization_status='queued'))
-        for cid in ['c1', 'outside']
-    ]
-    client = Mock()
-    client.collection.return_value.document.return_value.collection.return_value = query
-    monkeypatch.setattr(store, 'db', client)
-    redis = Mock()
-    redis.zrevrange.return_value = ['live', 'listed', 'unowned']
-    monkeypatch.setattr(sync_jobs, 'r', redis)
-    monkeypatch.setattr(
-        sync_jobs,
-        'get_sync_job',
-        lambda jid: {
-            'uid': UID,
-            'status': 'processing',
-            'created_at': NOW.timestamp(),
-            'updated_at': NOW.timestamp(),
-            'result': {'new_memories': {'live': ['c1'], 'listed': ['outside'], 'unowned': ['new']}[jid]},
-        },
-    )
-    response = http_client.get('/v1/pending-work', headers={'X-Omi-App-Channel': 'beta', 'X-Omi-Home-Ownership': '1'})
-    assert response.status_code == 200
-    assert [item['id'] for item in response.json()['items']] == ['conv:outside', 'sync:unowned']
-
-
 @pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('metadata', ['present', 'empty', 'missing'])
 def test_inflight_sync_uses_admission_target_and_recording_count(monkeypatch, enabled, metadata):
     from database import sync_jobs
-    from utils.episodes import home_processing
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', str(enabled).lower())
-    monkeypatch.setattr(home_processing, 'live_owner', lambda uid: None)
     redis = Mock()
     redis.zrevrange.return_value = ['job']
     monkeypatch.setattr(sync_jobs, 'r', redis)
@@ -689,6 +873,7 @@ def test_inflight_sync_uses_admission_target_and_recording_count(monkeypatch, en
 
 @pytest.mark.parametrize('mode', ['on', 'off'])
 def test_pending_conversations_fills_visible_page_after_owned_page(monkeypatch, mode):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', mode)
     query = Mock()
     query.where.return_value = query
@@ -728,18 +913,6 @@ def test_pending_sync_default_reader_retains_live_writer_jobs(monkeypatch):
     )
     assert len(sync_jobs.pending_sync_jobs(UID)) == 1  # Rehome lease probes must see writers.
     assert sync_jobs.pending_sync_jobs(UID, listed_conversation_ids={'c1'}) == []
-
-
-def test_unlinked_sync_target_inside_live_window_never_reappears_as_a_job(monkeypatch, caplog):
-    from utils.episodes import home_processing
-
-    caplog.set_level('INFO')
-    owner = {'id': 'e', 'started_at': NOW, 'last_activity_at': NOW + timedelta(minutes=10), 'conversation_ids': []}
-    row = {'id': 'gap', 'recorded_start': NOW + timedelta(minutes=1), 'recorded_end': NOW + timedelta(minutes=2)}
-    monkeypatch.setattr(home_processing.conversations, 'get_conversations_by_id_without_photos', lambda *a: [row])
-    item = {'id': 'sync:job', 'conversation_ids': ['gap']}
-    assert home_processing.suppress_owned_syncs(UID, [item], owner, set()) == []
-    assert 'event=episode_attach_gap' in caplog.text
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -855,6 +1028,7 @@ def test_pending_exposes_existing_home_kill_switch(http_client, monkeypatch, set
 
 
 def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candidates(monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     old = dict(ROW, status='processing', summary_retryable=False)
     queued = SimpleNamespace(id='queued', to_dict=lambda: old)
@@ -878,6 +1052,7 @@ def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candi
 
 
 def test_pending_on_fills_after_stored_terminal_page(monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     query = Mock()
     query.where.return_value = query

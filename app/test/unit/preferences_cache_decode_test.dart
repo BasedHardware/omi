@@ -80,7 +80,7 @@ void main() {
     });
 
     test('cachedConversations', () async {
-      final prefs = await _prefs();
+      final prefs = await _prefs({'uid': 'fixture-owner'});
       prefs.cachedConversations = [_conversation('c1')];
       await _appendUnreadable(prefs, 'cachedConversations');
       expect(prefs.cachedConversations.map((c) => c.id), ['c1']);

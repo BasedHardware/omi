@@ -9,18 +9,18 @@ on:
         type: string
         required: false
         default: ''
-  push:
-    branches: main
   pull_request:
     branches: main
 
 concurrency:
   group: backend-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
-  # A newer PR push supersedes that PR's older run. A newer main push must not
-  # cancel the running one: with cancel-in-progress false GitHub replaces only
-  # the pending run in the group, so the running SHA finishes and the newest
-  # pending SHA runs next — main always gets a complete run.
+  # A newer PR push supersedes that PR's older run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
 
 env:
   # Abort a stalled git HTTP transfer instead of hanging. Hosted-runner fetches
@@ -46,6 +46,16 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
+          # Detection reads the commit graph, the scripts below, and changed files from HEAD.
+          # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          sparse-checkout: |
+            /.github/actions/detect-changes/
+            /scripts/changed-files
+            /scripts/pre_push_ci_prediction.py
+            /.github/scripts/plan-desktop-release.py
+            /desktop/macos/scripts/desktop_flow_contract.py
+          sparse-checkout-cone-mode: false
 
       - name: Detect changed paths
         id: changes
@@ -61,7 +71,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -69,11 +79,11 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches backend/Dockerfile UV_VERSION.
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml

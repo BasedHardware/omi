@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
+import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/billing/superwall_service.dart';
+import 'package:omi/services/experiments/superwall_paywall_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -18,6 +23,11 @@ import 'package:omi/utils/platform/platform_manager.dart';
 abstract final class PaywallRouter {
   /// True when a variant paywall was shown and the opener must not open the `PlansSheet`.
   /// [record] replaces the exposure sink for tests.
+  /// [firstPresentation]: for an offer that is presented once and comes back after the app was
+  /// killed on it. Asked when a page is about to open, right where the impression is counted: true
+  /// counts it, false is the same presentation coming back (no second impression), null means it
+  /// could not be kept and nothing is shown. Openers without it count every open, as before.
+  /// [onOfferPresented] (trial page): the page rendered an offer the reader can buy.
   static Future<bool> openVariant(
     BuildContext context, {
     required String source,
@@ -25,6 +35,8 @@ abstract final class PaywallRouter {
     PaywallExperimentConfig? config,
     bool Function(String key, String variant)? record,
     void Function(Object? result)? onResult,
+    Future<bool?> Function()? firstPresentation,
+    VoidCallback? onOfferPresented,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
@@ -41,23 +53,70 @@ abstract final class PaywallRouter {
     // The reader is about to see a paywall: the variant page below, or the sheet the opener shows
     // right after a false return. Either way they count for their arm.
     PaywallExperiment.recordExposure(resolved, record: record);
-    const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
-    if (resolved.isControl || trialBlocked) return false;
+    final opensPage = !resolved.isControl && !trialBlocked;
+    // The onboarding placement's Superwall experiment: null (not enrolled) keeps today's page. Only
+    // an account the cached flag enrolls waits, for one bounded read.
+    final superwallArm = opensPage && resolved.variant == PaywallVariant.trial && source == 'onboarding'
+        ? await _superwallArm(context)
+        : null;
+    if (!context.mounted) return false;
+    var counted = true;
+    if (opensPage && firstPresentation != null) {
+      final first = await firstPresentation();
+      if (first == null || !context.mounted) return false;
+      counted = first;
+    }
+    if (superwallArm != null) SuperwallPaywallExperiment.recordExposure(superwallArm);
+    final superwall = superwallArm == SuperwallPaywallExperiment.superwall;
+    if (counted) {
+      final variant = superwall ? PaywallVariantShownVariant.superwall : variantWire(resolved.variant);
+      const TypedEvents().emit(PaywallVariantShown(variant: variant, source: sourceWire(source)));
+    }
+    if (!opensPage) return false;
 
-    if (trackOpen) {
+    if (trackOpen && counted) {
       final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
       PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
     }
     final page = switch (resolved.variant) {
       PaywallVariant.outline => OutlinePaywallPage(source: source),
+      // The hosted page renders its own (Stripe) pricing: never for a Google Play purchaser.
+      PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
+        OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      PaywallVariant.trial => TrialPaywallPage(source: source),
+      // The Superwall page loads the catalog and the SDK behind its own spinner, and hands the slot
+      // to today's trial page when they are not ready.
+      PaywallVariant.trial => superwall
+          ? SuperwallPaywallPage(source: source, onOfferPresented: onOfferPresented)
+          : TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
       PaywallVariant.control => null,
     };
     if (page == null) return false;
     final result = await routeToPage(context, page);
     onResult?.call(result);
+    // Closed without buying: the one-time new-owner price, once the page has fully closed. Onboarding
+    // places it itself, in the slot of its 30-day trial downsell (`OnboardingWrapper`).
+    if (resolved.variant == PaywallVariant.trial && result != true && source != 'onboarding' && context.mounted) {
+      await NewOwnerCloseOffer.showAfterClose(context, source: source);
+    }
     return true;
+  }
+
+  /// The Superwall experiment arm of the signed-in reader, or null when they are not eligible or
+  /// not enrolled. Eligibility is checked before any flag read.
+  static Future<String?> _superwallArm(BuildContext context) async {
+    final usage = context.read<UsageProvider>();
+    final eligible = SuperwallPaywallExperiment.eligible(
+      showSubscriptionUI: usage.showSubscriptionUI,
+      paid: usage.subscription?.subscription.plan.isPaid == true,
+      trialEligible: usage.subscription?.trialEligible == true,
+      buysThroughPlay: usage.buysThroughPlay,
+      playBilledPurchaser: usage.playBilledPurchaser,
+      billingProviderUnknown: usage.billingProviderUnknown,
+      platformSupported: SuperwallService.platformSupported,
+    );
+    if (!eligible) return null;
+    return SuperwallPaywallExperiment.arm(SharedPreferencesUtil().uid);
   }
 
   static PaywallVariantShownVariant variantWire(PaywallVariant variant) => switch (variant) {

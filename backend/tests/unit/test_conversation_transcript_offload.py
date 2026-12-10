@@ -1,10 +1,13 @@
 """Pointer-mode domain refusals, reader surfaces and C1 review follow-ups."""
 
+import base64
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
+from functools import lru_cache
 import hashlib
 import inspect
 import json
+import random
 from types import SimpleNamespace
 from unittest.mock import Mock
 import zlib
@@ -21,16 +24,13 @@ from database import (
     owner_confirmation,
     review_overlay_merge,
     review_store,
-    episodes,
     speaker_resolution_updates,
     review_transcript_changes,
     speaker_learning_jobs,
 )
 from database import smart_merge, recurring_voice_privacy, review_changes, conversation_terminal_title
 from database import recording_sessions, conversation_finalization_jobs as jobs, users, speaker_auto_enroll as auto
-from database import episode_attach_memo as memo, episode_timeline as timeline, episode_recorded_components
 from utils.speakers import auto_enroll as policy
-from utils.conversations.episode_attach_key import content_key
 from utils.sync.assignment import assign_in_transaction
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from models.review import ReviewChange, ChangeRef
@@ -114,9 +114,39 @@ def test_public_chat_rejects_pointer_and_wire_model_fails_loud(lake_world):
     assert lake_world.calls['get'] == 0
 
 
-def test_oversize_inline_transcript_fits_after_offload(lake_world):
-    segments = speech(1100000)
+@pytest.fixture
+def oversized_transcript():
+    # Random base64 is denser than random hex: cross the real compressed-document
+    # boundary without making the codec repeatedly process twice as much text.
+    segments = speech(1)
+    segments[0]['text'] = base64.b64encode(random.Random(71).randbytes(930000)).decode('ascii')
     assert len(zlib.compress(json.dumps(segments).encode())) > 900 * 1024
+    return segments
+
+
+@pytest.fixture
+def document_limit_transcript(monkeypatch, level):
+    monkeypatch.setattr(db.encryption, 'encrypt', lambda value, uid: 'encrypted:' + value)
+    segments = speech(1)
+    segments[0]['text'] = base64.b64encode(
+        random.Random(71).randbytes(1040000 if level == 'standard' else 525000)
+    ).decode('ascii')
+    # Compression is pure setup, not the transaction/offload contract under test.
+    # Cache the real codec's exact bytes for this input (including the lake's
+    # explicit level=6 call); changed inputs still run the real compressor.
+    compress = lru_cache(maxsize=8)(zlib.compress)
+    monkeypatch.setattr(zlib, 'compress', compress)
+    compress(json.dumps(segments).encode(), level=6)
+    inline = db._protect_json_value(segments, UID, level)
+    # The production 1 MiB bound stays unchanged, for both protection levels.
+    assert estimate_firestore_document_bytes({'transcript_segments': inline}, '/'.join(PATH)) > (
+        FIRESTORE_MAX_DOCUMENT_BYTES
+    )
+    return segments
+
+
+def test_oversize_inline_transcript_fits_after_offload(lake_world, oversized_transcript):
+    segments = oversized_transcript
     doc = encode(segments)
     assert isinstance(doc['transcript_segments'], dict)
     assert len(json.dumps(doc)) < 1024
@@ -125,10 +155,11 @@ def test_oversize_inline_transcript_fits_after_offload(lake_world):
 
 @pytest.mark.parametrize('admitted', [False, True])
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
-def test_live_in_progress_transcript_crosses_document_limit(lake_world, monkeypatch, admitted, level):
+def test_live_in_progress_transcript_crosses_document_limit(
+    lake_world, monkeypatch, admitted, level, document_limit_transcript
+):
     monkeypatch.setenv('OBJECT_LAKE_WRITE_ENABLED', str(admitted).lower())
-    monkeypatch.setattr(db.encryption, 'encrypt', lambda value, uid: 'encrypted:' + value)
-    segments = speech(1100000)
+    segments = document_limit_transcript
     doc = {
         'id': CID,
         'status': 'in_progress',
@@ -137,10 +168,6 @@ def test_live_in_progress_transcript_crosses_document_limit(lake_world, monkeypa
         'visibility': 'shared',
     }
     lake_world.store.rows[PATH] = deepcopy(doc)
-    inline = db._protect_json_value(segments, UID, level)
-    assert estimate_firestore_document_bytes({**doc, 'transcript_segments': inline}, '/'.join(PATH)) > (
-        FIRESTORE_MAX_DOCUMENT_BYTES
-    )
     original_update = StrictFirestoreTransaction.update
     writes = []
 
@@ -276,18 +303,6 @@ def test_review_merge_cold_pointer_mapping(lake_world, monkeypatch, state):
         review_overlay_merge.transfer(UID, [], CID, firestore_client=lake_world.store)
     if state == 'present':
         assert lake_world.calls['get'] == 1
-
-
-@pytest.mark.parametrize('failure', [lake.LakeObjectAbsent, space_keys.SpaceKeyDestroyed])
-def test_episode_retained_bounds_skips_deleted_blob(lake_world, monkeypatch, failure):
-    pointer_doc(lake_world)
-    monkeypatch.setattr(lake, 'get_space_object', Mock(side_effect=failure('synthetic')))
-    raw = {'conversation_ids': [CID], 'started_at': NOW}
-    merged = deepcopy(raw)
-    pointer.run_preloaded_transactional(
-        lake_world.store, lambda txn: episodes.retained_bounds(txn, lake_world.store, UID, raw, merged)
-    )
-    assert merged['discarded_conversation_ids'] == [CID]
 
 
 @pytest.mark.parametrize('failure', [lake.LakeObjectAbsent, space_keys.SpaceKeyDestroyed])
@@ -646,12 +661,21 @@ def test_nontransactional_update_offloads_without_id_in_patch(lake_world, monkey
     }
     monkeypatch.setattr(db, 'db', lake_world.store)
     monkeypatch.setattr(db, '_sync_conversation_search_index', lambda *args: None)
+    original_get = StrictFirestoreDocument.get
 
-    def update(ref, payload):
+    def get(ref, *args, **kwargs):
+        snapshot = original_get(ref, *args, **kwargs)
+        snapshot.update_time = NOW
+        return snapshot
+
+    def update(ref, payload, *, option):
+        assert option == NOW
         assert isinstance(payload['transcript_segments'], dict)
         assert lake_world.calls['put'] == 1  # upload completed before the doc write
         lake_world.store.rows[ref.path].update(deepcopy(payload))
 
+    monkeypatch.setattr(lake_world.store, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
     monkeypatch.setattr(StrictFirestoreDocument, 'update', update, raising=False)
     assert db.update_conversation.__wrapped__(UID, CID, {'transcript_segments': speech()})
     assert (
@@ -766,6 +790,7 @@ def test_level_migration_keeps_lake_envelope_without_fetch(lake_world, monkeypat
     monkeypatch.setattr(StrictFirestoreDocument, 'collection', collection)
     monkeypatch.setattr(db, 'db', lake_world.store)
     monkeypatch.setattr(db, '_sync_conversation_search_index', lambda *args: None)
+    monkeypatch.setattr(db.conversations_v3_backfill_runs, '_live_run_ids', lambda *a, **kw: [])
     db.migrate_conversations_level_batch(UID, [CID], 'enhanced')
     assert lake_world.store.rows[PATH]['transcript_segments'] == doc['transcript_segments']
     assert lake_world.store.rows[PATH]['data_protection_level'] == 'enhanced'
@@ -1047,57 +1072,6 @@ def test_finalization_admission_preloads_before_outbox_writes(lake_world, monkey
         assert result['created'] is (state == 'present')
         if state == 'present':
             assert lake_world.calls['get'] == 1
-
-
-@pytest.mark.parametrize('site', ['memo_check', 'memo_finish', 'timeline'])
-@pytest.mark.parametrize('state', ['present', 'absent', 'shredded', 'outage'])
-def test_episode_memo_owners_preload(lake_world, monkeypatch, site, state):
-    doc = pointer_doc(lake_world)
-    doc.update(source='omi', started_at=NOW, finished_at=NOW + timedelta(seconds=12), episode_id='episode')
-    lake_world.store.rows[PATH] = doc
-    row = {**doc, 'transcript_segments': speech()}
-    key = content_key(row)
-    assert key
-    link_path = ('users', UID, 'episode_links', CID)
-    lake_world.store.rows[link_path] = dict(
-        episode_id='episode',
-        attach_owner_id='episode',
-        attach_revision=key,
-        attach_completed=key if site == 'memo_check' else None,
-    )
-    monkeypatch.setattr(memo, 'content_gate_enabled', lambda: True)
-    monkeypatch.setattr(timeline, 'content_gate_enabled', lambda: True)
-    monkeypatch.setattr(episode_recorded_components, 'attach', lambda *a, **kw: {'id': 'episode'})
-    _pointer_failure(monkeypatch, state)
-    if site == 'memo_check':
-        operation = lambda: memo.matches(UID, CID, row, firestore_client=lake_world.store)
-    elif site == 'memo_finish':
-        operation = lambda: memo.complete(UID, CID, row, {'id': 'episode'}, firestore_client=lake_world.store)
-    else:
-        operation = lambda: timeline.attach_recorded(
-            UID,
-            CID,
-            'omi',
-            NOW,
-            NOW + timedelta(seconds=12),
-            choose=lambda *a: None,
-            new_episode={},
-            attach_row=row,
-            firestore_client=lake_world.store,
-        )
-    if state == 'outage':
-        with pytest.raises(pointer.TranscriptPointerFetchError):
-            operation()
-    else:
-        result = operation()
-        if site == 'memo_check':
-            assert result is (state == 'present')
-        else:
-            assert (lake_world.store.rows[link_path].get('attach_completed') == key) is (
-                state == 'present' and site == 'memo_finish'
-            )
-    if state == 'present':
-        assert lake_world.calls['get'] == 1
 
 
 @pytest.mark.parametrize('site', ['profile', 'auto_enroll'])

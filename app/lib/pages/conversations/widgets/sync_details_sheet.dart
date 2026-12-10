@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/wal_syncs.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -26,10 +30,9 @@ Future<void> showSyncDetailsSheet(BuildContext context, {required VoidCallback o
   );
 }
 
-/// Where unsynced audio is right now. Transfer speed, file and server-job counts
-/// and the firmware version are diagnostics, not progress: they are not shown,
-/// only included in the text the copy button puts on the clipboard for support.
-class SyncDetailsSheet extends StatelessWidget {
+/// Where unsynced audio is right now. The copy button includes diagnostics
+/// for support: transfer speed, file counts, and the firmware version.
+class SyncDetailsSheet extends StatefulWidget {
   const SyncDetailsSheet({super.key, required this.sync, required this.device, required this.onHowSyncingWorks});
 
   final SyncProvider sync;
@@ -37,28 +40,75 @@ class SyncDetailsSheet extends StatelessWidget {
   final VoidCallback onHowSyncingWorks;
 
   @override
+  State<SyncDetailsSheet> createState() => _SyncDetailsSheetState();
+}
+
+class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
+  Timer? _freshness;
+
+  @override
+  void initState() {
+    super.initState();
+    _freshness = Timer.periodic(const Duration(seconds: 15), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _freshness?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final sync = widget.sync;
+    final device = widget.device;
     final l = context.l10n;
-    final amounts = SyncPipelineAmounts.of(sync.allWals);
+    final amounts = SyncPipelineAmounts.fromPending(sync.derivedWals.pendingWork);
     final state = sync.syncState;
-    final jobs = sync.offlineServerProcessingCounts;
+    final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
-    final speed = state.isSyncing && state.phase == SyncPhase.downloadingFromDevice ? state.speedKBps : null;
-    final onDevice = amounts.onDeviceBytes > 0
-        ? '${dur(amounts.onDeviceSeconds)} · ${WavBytesUtil.formatBytes(amounts.onDeviceBytes, decimals: 1)}'
-        : dur(amounts.onDeviceSeconds);
+    final firmware = WalSyncs.resolveDiscoveryFirmware(
+      device.currentFirmwareVersion,
+      SharedPreferencesUtil().btDevice.firmwareRevision,
+    );
+    final isRing = WalSyncs.isRingBufferFirmware(firmware);
+    final speed = isRing && sync.isRingDownloading
+        ? sync.ringDownloadSpeedKBps
+        : state.isSyncing && state.phase == SyncPhase.downloadingFromDevice
+            ? state.speedKBps
+            : null;
+    final backlog = isRing
+        ? (device.isConnected ? sync.freshRingBacklog : null)
+        : (seconds: amounts.onDeviceSeconds, bytes: amounts.onDeviceBytes);
+    final String onDevice;
+    if (backlog == null) {
+      onDevice = l.unknown;
+    } else if (backlog.bytes > 0) {
+      onDevice = '${dur(backlog.seconds)} · ${WavBytesUtil.formatBytes(backlog.bytes, decimals: 1)}';
+    } else {
+      onDevice = dur(backlog.seconds);
+    }
 
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
       (l.syncDetailsWaitingOnOmi, onDevice),
-      (l.syncDetailsWaitingOnPhone, dur(amounts.onPhoneSeconds)),
+      // Copies of conversations the server already created are their own calm line, so a
+      // backlog of copies never reads as hours of missing audio. A server or account error is
+      // named as one instead of reading as audio waiting on the phone.
+      (
+        sync.uploadsFailing && amounts.waitingOnPhoneSeconds > 0
+            ? l.syncDetailsCouldNotUpload
+            : l.syncDetailsWaitingOnPhone,
+        dur(amounts.waitingOnPhoneSeconds)
+      ),
+      if (amounts.checkingSeconds > 0) (l.syncDetailsBeingChecked, dur(amounts.checkingSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
     ];
     final forSupport = <(String, String)>[
       if (speed != null && speed > 0) (l.syncDetailsTransferSpeed, '${speed.toStringAsFixed(speed < 10 ? 1 : 0)} KB/s'),
       (l.syncDetailsAudioFiles, '${sync.allWals.length}'),
-      if (jobs.total > 0) (l.syncDetailsServerJobs, '${jobs.processed} / ${jobs.total}'),
+      if (uploadedFiles > 0) (l.syncDetailsUploadedFilesAwaitingResults, '$uploadedFiles'),
       (l.firmware, device.currentFirmwareVersion),
     ];
 
@@ -75,13 +125,19 @@ class SyncDetailsSheet extends StatelessWidget {
           OmiButton(
             label: l.syncDetailsCopy,
             expand: true,
+            maxLines: null,
             onPressed: () => OmiClipboard.copy(
               context,
               [...rightNow, ...forSupport].map((e) => '${e.$1}: ${e.$2}').join('\n'),
             ),
           ),
           const SizedBox(height: OmiSpacing.sm),
-          OmiButton.secondary(label: l.howSyncingWorks, expand: true, onPressed: onHowSyncingWorks),
+          OmiButton.secondary(
+            label: l.howSyncingWorks,
+            expand: true,
+            maxLines: null,
+            onPressed: widget.onHowSyncingWorks,
+          ),
         ],
       ),
     );

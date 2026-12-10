@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -156,7 +158,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (generation != _recordingGeneration) return;
 
     // Configure audio session for Bluetooth before starting recorder.
-    if (Platform.isIOS) {
+    if (Platform.isIOS && MicrophoneAccess.available) {
       try {
         await _audioSessionChannel.invokeMethod('configureForBluetooth');
       } catch (e) {
@@ -290,6 +292,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
       if (pcmLength < minAudioBytes) {
         Logger.debug('Audio too short ($pcmLength bytes), closing without error');
         close();
+        // The note vanishes, so say why (H5).
+        final l10n = globalNavigatorKey.currentContext?.l10n;
+        if (l10n != null) AppSnackbar.showSnackbar(l10n.voiceNoteTooShort);
         return;
       }
 

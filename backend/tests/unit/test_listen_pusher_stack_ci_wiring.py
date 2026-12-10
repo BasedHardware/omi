@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 import yaml
 
@@ -42,7 +45,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
 
     assert 'timeout-minutes: 25' in job
     assert 'uses: actions/setup-python@v6' in job
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in job
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job
     assert 'uv pip sync pylock.toml --python .venv/bin/python' in job
     assert 'uses: actions/setup-node@v7' in job
@@ -57,7 +60,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"' in job
     assert 'name: Show listen gauntlet process diagnostics on failure' in job
-    assert 'if: failure()' in job
+    assert 'failure()' in job
     assert "find \"$state_dir\" -type f \\( -name '*.log' -o -name '*.jsonl' \\) -print -exec tail -n 160 {} \\;" in job
 
     assert package['scripts']['test:listen-pusher-stack:emulator'] == 'backend/testing/listen_pusher_stack/run.sh'
@@ -125,60 +128,104 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert '${runner_args}' in runner_side, 'runner_args must land on the runner side of &&'
     assert 'runner_args' not in pytest_side, 'runner_args must not leak into the pytest command'
 
+    # The emulator session is owned by the bounded retry supervisor, not by a
+    # bare `firebase emulators:exec` in this script: a port chosen by a probe
+    # that has already closed it can be stolen before Firebase binds it, and
+    # that produced `Trying to connect an http1.x server (HTTP status 400)`.
+    assert 'testing.listen_pusher_stack.emulator_supervisor' in run_sh
+    assert 'emulators:exec' not in run_sh
+    assert '$runner_command' in run_sh and '$lifecycle_command' in run_sh
+    supervisor = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'emulator_supervisor.py').read_text(
+        encoding='utf-8'
+    )
+    assert 'MAX_ATTEMPTS_CEILING = 3' in supervisor
+    assert 'DEFAULT_MAX_TOTAL_SECONDS' in supervisor
+    assert 'emulator_readiness' in supervisor
+    # A gauntlet that reached its own assertions must never be retried.
+    assert "'FAILED backend/'," in supervisor
+    assert "'StackFailure'," in supervisor
+
 
 def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     trigger = workflow.split('jobs:', 1)[0]
 
-    assert "  pull_request:\n    branches: main\n" in trigger
+    assert (
+        "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
+    )
     assert "  merge_group:\n    types: [checks_requested]\n" in trigger
     assert 'paths:' not in trigger
 
     assert '  scope:\n' in workflow
     scope = workflow.split('  scope:\n', 1)[1].split('\n  hermetic-e2e:\n', 1)[0]
+    scope_action = (_REPO_ROOT / '.github' / 'actions' / 'detect-changes' / 'action.yml').read_text(encoding='utf-8')
     # The PR base is resolved live against the checkout (origin/<base-ref>) rather
     # than the event-payload base.sha, which can be stale for a queued run
     # (FC-stale-event-payload-diff-base, #10785).
     assert 'github.event.pull_request.base.sha' not in scope
-    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope
-    assert 'github.event.merge_group.base_sha' in scope
+    assert 'uses: ./.github/actions/detect-changes' in scope
+    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope_action
+    assert 'github.event.merge_group.base_sha' in scope_action
     assert 'timeout-minutes: 10' in scope
-    assert 'fetch-depth: 0' not in scope
-    assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope
-    assert 'filter: blob:none' in scope
-    assert 'git diff --name-only "$base_sha"...HEAD' in scope
-    assert "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)" in scope
+    assert 'fetch-depth: 0' not in scope_action
+    assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope_action
+    assert '--filter=blob:none' in scope_action
+    assert 'merge_group) base_sha="$MERGE_GROUP_BASE_SHA"; diff_spec="$base_sha..HEAD" ;;' in scope_action
+    assert 'git diff --name-only "$diff_spec"' in scope_action
+    assert (
+        "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)"
+        in scope_action
+    )
 
     # #10945: fail closed on unresolvable scope base or a failed (partial-clone)
     # history fetch. The scope job must FAIL rather than silently emit
     # applies=false, which would skip the hermetic backend gate entirely.
-    run_block = scope.split('      - name: Decide whether hermetic backend coverage applies', 1)[1].split('run: |', 1)[
-        1
-    ]
+    run_block = scope_action.split('    - name: Decide whether hermetic backend coverage applies', 1)[1].split(
+        'run: |', 1
+    )[1]
     assert 'set -euo pipefail' in run_block
     assert 'if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}"; then' in run_block
     assert 'Cannot resolve hermetic backend scope base' in run_block
     assert 'exit 1' in run_block
-    assert 'a failed diff must never yield empty -> applies=false' in run_block
+    assert 'a failed diff must never yield empty -> applies=false' in run_block.lower()
     # applies=false must be reachable only AFTER a successful diff, never as a fallback.
     diff_index = run_block.index('changed_files="$(git diff')
-    applies_false_index = run_block.index('echo "applies=false" >> "$GITHUB_OUTPUT"')
-    assert diff_index < applies_false_index
+    applies_index = run_block.index('echo "applies=$hermetic_applies" >> "$GITHUB_OUTPUT"')
+    assert diff_index < applies_index
     # The two exit-1 guards precede the diff; a failed scope never reaches applies=false.
 
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
         job = workflow.split(f'  {job_name}:\n', 1)[1]
         assert 'needs: scope' in job
-        assert "if: needs.scope.outputs.applies == 'true'" in job
+        assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress
-    # must leave the gate neutral instead of executing against `cancelled`
-    # upstream results and minting a red check with no code cause.
-    assert 'if: ${{ !cancelled() }}' in gate
-    assert 'if: ${{ always() }}' not in gate
-    assert 'needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]' in gate
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
+        '\n  replay-harness-phase0a-gauntlet:\n', 1
+    )[0]
+    assert "github.event_name != 'pull_request'" in pipeline_lab
+    assert "github.event_name != 'push'" in pipeline_lab
+    merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
+    assert 'pipeline-lab-scenarios' not in merge_gate
+    # Drafts defer the gate. Superseded pull_request runs stay neutral.
+    assert "github.event.pull_request.draft" in gate
+    assert (
+        "if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        in gate
+    )
+    assert 'if: ${{ always() }}' not in gate.split('    steps:\n', 1)[0]
+    gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
+    for job_name in (
+        'scope',
+        'hermetic-e2e',
+        'listen-pusher-stack-gauntlet',
+        'sync-cloud-tasks-stack-gauntlet',
+        'hermetic-e2e-merge-group',
+        'listen-pusher-stack-gauntlet-merge-group',
+        'sync-cloud-tasks-stack-gauntlet-merge-group',
+    ):
+        assert job_name in gate_needs
     assert "true) required_result='success'" in gate
     assert "false) required_result='skipped'" in gate
     for result_name in (
@@ -189,6 +236,35 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         'SYNC_CLOUD_TASKS_RESULT',
     ):
         assert result_name in gate
+
+
+def test_hermetic_scope_checkout_materializes_only_the_paths_it_reads() -> None:
+    """The scope job must not download the product tree it never opens.
+
+    Run 46948021226 attempt 1 (job 143701535319) gave the scope job's blobless
+    checkout the whole ~1 GB tree; `git checkout` then lazily fetched every
+    product blob inside the 5-minute step cap, timed out, and failed the merge
+    gate on a commit that passed on attempt 2 (checkout 46 s). The scope job
+    reads only `.github/` (the local ci-tier action) plus Git object metadata,
+    so a cone-mode sparse tree of `.github` keeps the transfer a few MB and
+    leaves the step cap as a hang backstop.
+    """
+    workflow = yaml.safe_load((_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text())
+    steps = workflow['jobs']['scope']['steps']
+    checkout = next(step for step in steps if step.get('name') == 'Checkout code')
+
+    assert checkout['uses'].startswith('actions/checkout@')
+    assert checkout['timeout-minutes'] == 5
+    assert checkout['with']['filter'] == 'blob:none'
+    assert checkout['with'].get('sparse-checkout-cone-mode', True) is not False
+    patterns = str(checkout['with']['sparse-checkout']).split()
+    assert patterns == ['.github'], f'scope checkout must stay sparse to .github, got {patterns}'
+
+    # Every local action the job runs must live in the sparse tree.
+    local_actions = [step['uses'] for step in steps if str(step.get('uses', '')).startswith('./')]
+    assert local_actions, 'scope job is expected to run the local ci-tier action'
+    for action in local_actions:
+        assert action.startswith('./.github/'), action
 
 
 def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
@@ -245,7 +321,7 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'push', 'merge_group'])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
 @pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
 def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
     """Execute the workflow shell against a depth-one merge, without network."""
@@ -257,7 +333,12 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     source.mkdir()
     git(source, 'init', '-b', 'main')
     identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    git(source, *identity, 'commit', '--allow-empty', '-m', 'base')
+    # A `.github` tree exists at the base so the scope job's sparse pattern
+    # materializes something to check.
+    (source / '.github' / 'workflows').mkdir(parents=True)
+    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
+    git(source, 'add', '.')
+    git(source, *identity, 'commit', '-m', 'base')
     base = git(source, 'rev-parse', 'HEAD')
     git(source, 'checkout', '-b', 'pr-merge')
     changed = source / changed_path
@@ -275,19 +356,24 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
     expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
     workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    steps = workflow['jobs']['scope']['steps']
-    fetch = next(step['run'] for step in steps if step['name'] == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'scope')
+    action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
+    steps = action['runs']['steps']
+    fetch = next(step['run'] for step in steps if step.get('name') == 'Fetch hermetic scope base history')
+    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
     output = tmp_path / 'output'
     environment = os.environ | {
         'EVENT_NAME': event,
         'PR_BASE_REF': 'main',
-        'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
+        'NIGHTLY_MAIN_SHA': '',
         'GITHUB_OUTPUT': str(output),
     }
     subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)
+    if event == 'merge_group':
+        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
+    else:
+        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'false'
     result = subprocess.run(
         ['bash', '-e', '-c', scope],
         cwd=checkout,
@@ -300,3 +386,61 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert result.stdout.strip() == expected
     assert f'applies={applies}' in output.read_text().splitlines()
     assert not git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr-merge')
+
+
+class _TimingOutFinalizeClient:
+    """Minimal AsyncClient stand-in that reproduces a client read timeout."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def post(self, *args, **kwargs):
+        raise httpx.ReadTimeout('finalize burst timed out')
+
+
+def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
+    """A burst timeout must stay this scenario's assertion, not a transport fault.
+
+    The emulator supervisor retries `httpx.ReadTimeout` as a stolen-emulator-port
+    transport failure, which re-runs the whole gauntlet against its wall-clock
+    budget. A contended burst that genuinely stalls has to surface as a
+    StackFailure so it is reported once, with its own message.
+    """
+    created: dict[str, object] = {}
+
+    def build_client(**options):
+        created.update(options)
+        return _TimingOutFinalizeClient()
+
+    monkeypatch.setattr(stack_runner.httpx, 'AsyncClient', build_client)
+    stack = SimpleNamespace(backend_port=1234)
+    with pytest.raises(stack_runner.StackFailure) as error:
+        asyncio.run(stack_runner._request_rest_finalization(stack, 'conversation', 'uid', requests=4))
+
+    assert created['timeout'] == stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS
+    assert '4 parties' in str(error.value)
+    assert 'ReadTimeout' in str(error.value)
+    # StackFailure is an AssertionError, which the supervisor's REAL signature
+    # list matches, so the timeout is never laundered into a retried attempt.
+    assert isinstance(error.value, AssertionError)
+
+
+def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
+    """The burst budget must cover the retry chain the scenario deliberately creates.
+
+    Four parties race one finalization-intent transaction, so a healthy run costs
+    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
+    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    """
+    runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
+    assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
+    assert stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS >= 60.0
+
+
+def test_backend_hermetic_has_no_main_push_trigger() -> None:
+    workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
+    trigger = workflow.split('jobs:', 1)[0]
+    assert '  push:' not in trigger

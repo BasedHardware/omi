@@ -466,7 +466,7 @@ class _ConversationActionItemsSectionState extends State<ConversationActionItems
                   const SizedBox(width: OmiSpacing.xs),
                   Flexible(
                     child: Text(
-                      l10n.meetingActionItemsTitle,
+                      l10n.tasks,
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -580,7 +580,7 @@ class _ActionItemRow extends StatelessWidget {
       spans.add(TextSpan(
         text: text.substring(match.start, match.end),
         style: style.copyWith(
-          backgroundColor: matchBase + i == currentMatchInRow ? OmiColors.warning : OmiColors.textTertiary,
+          backgroundColor: matchBase + i == currentMatchInRow ? OmiColors.highlight : OmiColors.surface3,
           color: OmiColors.textPrimary,
         ),
       ));

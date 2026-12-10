@@ -18,6 +18,26 @@ def test_spaces_policies_declare_auth_byok_validation():
     assert all(route['policy']['byok'] == 'validated_when_headers_present' for route in spaces)
 
 
+def test_app_review_lifecycle_routes_have_scoped_auth_and_billing_policy():
+    manifest = inventory.load_manifest(Path(__file__).parents[2] / 'route_policy_manifest.yaml')
+    policies = {route['path']: route['policy'] for route in manifest['routes']}
+
+    submission = policies['/v2/internal/app-review-config/submissions']
+    assert submission['auth'] == {
+        'mechanisms': ['codemagic_submission_token'],
+        'placement': 'handler',
+        'scopes': [],
+    }
+    assert submission['surface'] == 'internal_task'
+    assert submission['visibility'] == 'internal'
+    assert submission['data_domain'] == 'billing'
+
+    sweep = policies['/v2/app-review-config/sweep']
+    assert sweep['auth']['mechanisms'] == ['service_oidc']
+    assert sweep['timeout_class'] == 'sync_job'
+    assert sweep['data_domain'] == 'billing'
+
+
 def _policy(**overrides):
     policy = {
         'review_status': 'reviewed',
@@ -135,21 +155,21 @@ def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_rout
     ]
 
 
-def test_plugin_capability_routes_declare_the_conversation_audio_scope(shipped_manifest):
-    manifest = shipped_manifest
-    routes = [
-        route
-        for route in manifest['routes']
+def test_plugin_capability_routes_declare_their_required_scopes(shipped_manifest):
+    routes = {
+        (route['method'], route['path']): route['policy']['auth']
+        for route in shipped_manifest['routes']
         if 'plugin_capability' in route.get('policy', {}).get('auth', {}).get('mechanisms', [])
-    ]
-    assert [(route['method'], route['path']) for route in routes] == [
-        ('GET', '/v1/apps/{app_id}/backup-audio/{conversation_id}'),
-        ('HEAD', '/v1/apps/{app_id}/backup-audio/{conversation_id}'),
-    ]
-    assert all(
-        route['policy']['auth'] == {'mechanisms': ['plugin_capability'], 'placement': 'handler', 'scopes': ['audio']}
-        for route in routes
-    )
+    }
+    scopes = {
+        ('GET', '/v1/apps/{app_id}/backup-audio/{conversation_id}'): ['audio'],
+        ('HEAD', '/v1/apps/{app_id}/backup-audio/{conversation_id}'): ['audio'],
+        ('POST', '/v1/apps/{app_id}/zapier-connection'): ['setup'],
+    }
+    assert routes == {
+        route: {'mechanisms': ['plugin_capability'], 'placement': 'handler', 'scopes': required}
+        for route, required in scopes.items()
+    }
 
 
 def test_beta_breakglass_routes_reuse_existing_admin_key_authority(shipped_manifest):

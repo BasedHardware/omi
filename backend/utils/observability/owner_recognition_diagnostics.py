@@ -6,10 +6,17 @@ import time
 from collections import deque
 from contextvars import ContextVar
 from functools import wraps
-from typing import Any
+from typing import Any, cast
 
 import config.owner_recognition_diagnostics as contract
 from utils.observability.owner_identity_retry import resolver_trace
+from utils.observability.reasons import (
+    OwnerRecognitionBatchEmbeddingOutcome,
+    OwnerRecognitionFinalPassOutcome,
+    OwnerRecognitionProofReason,
+    ReasonFamily,
+    reason_label,
+)
 
 logger = logging.getLogger(__name__)
 _LIVE_PROGRESS = frozenset(('enqueued', 'published', 'profile_loaded', 'scores_generated', 'comparison'))
@@ -221,6 +228,12 @@ def live_comparison(distances, evidence_seconds):
 
 
 def resolver_reason(reason):
+    if reason in contract.PROOF_REASONS:
+        PROOF_REFUSALS.labels(
+            reason=reason_label(
+                ReasonFamily.OWNER_RECOGNITION, OwnerRecognitionProofReason(reason), OwnerRecognitionProofReason
+            )
+        ).inc()
     row = _RESOLVER.get()
     if row is not None:
         row['reason'] = reason if reason in contract.REASONS else 'other'
@@ -230,6 +243,41 @@ def resolver_counts(**counts):
     row = _RESOLVER.get()
     if row is not None:
         row.update(contract.summary(counts))
+
+
+def resolver_gate(skip_automatic, batch_authoritative, final_record, enabled):
+    if skip_automatic:
+        gate = 'skip_automatic_non_claimed'
+    elif batch_authoritative:
+        gate = 'batch_authoritative'
+    elif final_record:
+        gate = 'final_record_bypass'
+    elif not enabled:
+        gate = 'global_disabled'
+    else:
+        return None
+    resolver_counts(gate=gate)
+    return gate
+
+
+def owner_matches(resolution):
+    resolver_counts(
+        coverage=resolution.coverage if resolution else 0,
+        qualified_owner_matches=(
+            sum(identity.is_user for identity in resolution.voice_identities.values()) if resolution else 0
+        ),
+    )
+
+
+def inventory_counts(conversation_id, files, expected_count, actual_count):
+    from collections.abc import Mapping
+
+    ids = (f.get('recording_id') if isinstance(f, Mapping) else getattr(f, 'recording_id', None) for f in files)
+    resolver_counts(
+        expected_count=expected_count,
+        actual_count=actual_count,
+        recording_id_mismatch=sum(bool(rid and rid != conversation_id) for rid in ids),
+    )
 
 
 def observe_resolver(fn):
@@ -244,6 +292,8 @@ def observe_resolver(fn):
         try:
             segments = getattr(conversation, 'transcript_segments', None) or []
             row['segments'] = len(segments)
+            row['claim_state'] = kwargs.get('claim_state')
+            row['scopes_count'] = len({s.speaker_id_scope for s in segments if s.speaker_id_scope})
             row['scopes'] = []
             for segment in segments:
                 scope = contract.identifier(getattr(segment, 'speaker_id_scope', ''))
@@ -270,7 +320,11 @@ def observe_resolver(fn):
                 log_summary('resolver_exit', row)
                 if row['pass'] == 'first' and hasattr(conversation, 'owner_recognition_diagnostics'):
                     conversation.owner_recognition_diagnostics = contract.merge(
-                        conversation.owner_recognition_diagnostics, {'first_resolver': row}
+                        conversation.owner_recognition_diagnostics, {'first_resolver': row, 'current_resolver': row}
+                    )
+                elif hasattr(conversation, 'owner_recognition_diagnostics'):
+                    conversation.owner_recognition_diagnostics = contract.merge(
+                        conversation.owner_recognition_diagnostics, {'current_resolver': row}
                     )
             except Exception:
                 pass  # Optional diagnostics cannot alter the function's result or exception.
@@ -278,3 +332,73 @@ def observe_resolver(fn):
                 _RESOLVER.reset(token)
 
     return observed
+
+
+# Per-attempt diagnostics, deliberately separate from committed revision counts.
+from prometheus_client import REGISTRY, Counter
+
+
+def _counter(name, description, label) -> Counter:
+    try:
+        return Counter(name, description, [label])
+    except ValueError:
+        return cast(Counter, REGISTRY._names_to_collectors[name])  # type: ignore[attr-defined]
+
+
+PROOF_REFUSALS = _counter(
+    'omi_owner_recognition_proof_refusals_total', 'Resolver proof refusals by closed reason.', 'reason'
+)
+FINAL_PASS_AVAILABILITY = _counter(
+    'omi_owner_recognition_final_pass_availability_total',
+    'Final-pass admission and dependency availability per invocation.',
+    'outcome',
+)
+for _reason in contract.PROOF_REASONS:
+    PROOF_REFUSALS.labels(
+        reason=reason_label(
+            ReasonFamily.OWNER_RECOGNITION, OwnerRecognitionProofReason(_reason), OwnerRecognitionProofReason
+        )
+    )
+for _outcome in ('disabled', 'ineligible', 'admitted', 'dependency_unavailable'):
+    FINAL_PASS_AVAILABILITY.labels(
+        outcome=reason_label(
+            ReasonFamily.OWNER_RECOGNITION, OwnerRecognitionFinalPassOutcome(_outcome), OwnerRecognitionFinalPassOutcome
+        )
+    )
+
+
+def final_pass_availability(outcome):
+    if outcome in {'disabled', 'ineligible', 'admitted', 'dependency_unavailable'}:
+        FINAL_PASS_AVAILABILITY.labels(
+            outcome=reason_label(
+                ReasonFamily.OWNER_RECOGNITION,
+                OwnerRecognitionFinalPassOutcome(outcome),
+                OwnerRecognitionFinalPassOutcome,
+            )
+        ).inc()
+
+
+BATCH_EMBEDDINGS = _counter(
+    'omi_owner_recognition_batch_embeddings_total',
+    'Replacement batch-label embedding work, not GPU seconds.',
+    'outcome',
+)
+for _outcome in ('attempted', 'successful', 'cached'):
+    BATCH_EMBEDDINGS.labels(
+        outcome=reason_label(
+            ReasonFamily.OWNER_RECOGNITION,
+            OwnerRecognitionBatchEmbeddingOutcome(_outcome),
+            OwnerRecognitionBatchEmbeddingOutcome,
+        )
+    )
+
+
+def batch_embedding(outcome):
+    if outcome in {'attempted', 'successful', 'cached'}:
+        BATCH_EMBEDDINGS.labels(
+            outcome=reason_label(
+                ReasonFamily.OWNER_RECOGNITION,
+                OwnerRecognitionBatchEmbeddingOutcome(outcome),
+                OwnerRecognitionBatchEmbeddingOutcome,
+            )
+        ).inc()

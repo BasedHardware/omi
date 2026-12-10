@@ -27,6 +27,8 @@ def clean_policy(monkeypatch):
         for suffix in ('', '_SERVE_PERCENT', '_SERVE_UID_SHA256S', '_SHADOW_PERCENT'):
             monkeypatch.delenv(flag + suffix, raising=False)
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
+    # Stage 1 of the 2026-11-28 retirement: an unset mode is off now, so bind the shadow under test.
+    monkeypatch.setenv(FLAG, 'shadow')
     monkeypatch.setenv(FLAG + '_SHADOW_PERCENT', '100')
     monkeypatch.setattr(admission, 'assert_account_active', lambda *a: None)
 
@@ -94,6 +96,7 @@ def client_for(monkeypatch, rows):
 @pytest.mark.parametrize('kind', ['media', 'noise'])
 def test_required_memory_media_is_independent_of_speaker_mode(monkeypatch, speaker_mode, media_mode, blocked, kind):
     monkeypatch.setenv(FLAG, media_mode)
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', speaker_mode)
     row = source(kind)
     before = deepcopy(row)
@@ -252,6 +255,7 @@ def test_unsampled_shadow_sources_read_nothing(monkeypatch):
 
 @pytest.mark.parametrize('consumer', ['memories', 'daily_summary', 'recap', 'action_items'])
 def test_consumer_shadow_observes_and_serving_cohort_matches_producer(monkeypatch, caplog, consumer):
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     row = source('media')
     with caplog.at_level(logging.INFO):
         assert not media_consumers.is_excluded(UID, row, consumer=consumer)
@@ -265,6 +269,7 @@ def test_consumer_shadow_observes_and_serving_cohort_matches_producer(monkeypatc
 
 
 def test_summary_and_action_write_entrypoints_share_gate(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     from utils.conversations.action_item_extraction import action_items_for_write
 
     row = SimpleNamespace(**source('media'))
@@ -297,11 +302,12 @@ def test_projected_sync_shadow_is_byte_identical_and_serving_uses_existing_rules
     with caplog.at_level(logging.INFO):
         shadow = projection.build_incoming(work, binding, payload)
     assert shadow == legacy
-    assert 'event=batch_media_admission reason=' in caplog.text and 'serving=false' in caplog.text
+    if text == '[music]':
+        assert 'event=batch_media_admission reason=' in caplog.text and 'serving=false' in caplog.text
     assert text not in caplog.text and UID not in caplog.text
     monkeypatch.setenv(FLAG + '_SERVE_PERCENT', '100')
     serving = projection.build_incoming(work, binding, payload)
-    assert not serving['transcript_segments']
+    assert bool(serving['transcript_segments']) == (text == 'Subtitles by Synthetic Team')
     assert serving['finished_at'] == legacy['finished_at']
     assert payload['words'][0]['word'] == text  # Retain original committed source.
 

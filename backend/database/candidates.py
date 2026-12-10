@@ -18,8 +18,10 @@ from database._client import db
 from database.action_items_cache import bump_action_items_list_version
 from database.firestore_index_registry import CANDIDATES_COMPATIBILITY_QUERY
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict, parse_snapshots
 from database.summary_task_links import read_summary_task_row, SummaryTaskConflictError, SummaryTaskNotFoundError
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 from models.action_item import EvidenceRef, TaskChangePayload, TaskCreatePayload, TaskOwner, TaskPriority, TaskStatus
 from models.candidate import (
     CandidateAction,
@@ -731,8 +733,8 @@ def create_candidate(
     return run_with_transaction_contention_retry(db.transaction, apply, operation_name='candidate_create')
 
 
-def get_candidate(uid: str, candidate_id: str) -> Optional[CandidateRecord]:
-    snapshot = _candidate_ref(uid, candidate_id).get()
+def get_candidate(uid: str, candidate_id: str, *, budget: Optional[ListReadBudget] = None) -> Optional[CandidateRecord]:
+    snapshot = budgeted_document_get(_candidate_ref(uid, candidate_id), budget)
     if not snapshot.exists:
         return None
     return parse_snapshot_or_none(CandidateRecord, snapshot)
@@ -918,7 +920,7 @@ def resolve_task_candidate(
 
     candidate_ref = _candidate_ref(uid, candidate_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         tasks = action_items_db.FirestoreActionItems(uid, firestore_client=db, transaction=write_transaction)
         control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
@@ -1083,6 +1085,7 @@ def resolve_task_candidate(
             candidate_patch['creation_receipt'] = creation_receipt
         write_transaction.update(candidate_ref, candidate_patch)
         if candidate.proposed_action == CandidateAction.create:
+            stage_queue_rows(write_transaction, 'candidate_integration_outbox', 'in')
             write_transaction.set(
                 _integration_outbox_ref(uid, candidate_id),
                 {

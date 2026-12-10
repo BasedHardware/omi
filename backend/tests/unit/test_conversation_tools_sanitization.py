@@ -165,6 +165,7 @@ def _ensure_optional_deps():
     except ImportError:
         _fa = _mod("fastapi")
         _fa.Response = MagicMock
+        _fa.HTTPException = type("HTTPException", (Exception,), {})
 
 
 _ensure_optional_deps()

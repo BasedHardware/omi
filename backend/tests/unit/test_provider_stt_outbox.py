@@ -1,5 +1,6 @@
 """Provider-STT Firestore outbox: contract (b) invariants on an in-memory CAS fake (synthetic only)."""
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ from google.api_core.exceptions import AlreadyExists, FailedPrecondition
 
 from google.cloud import firestore  # noqa: F401  # warm the CAS path's lazy import outside the call budget
 
+from config.batch_pipeline_retention import LIFECYCLE_DAYS
 from database import outbox_firestore
 from database.outbox import Claim, OutboxKind, Outcome
 from utils import cloud_tasks, provider_stt_tasks
@@ -38,7 +40,8 @@ class Doc:
     def update(self, data, option=None):
         if option is not None and getattr(option, '_last_update_time') != self.store.versions.get(self.key):
             raise FailedPrecondition('stale')
-        self.store.write(self.key, {**self.store.rows[self.key], **data})
+        merged = {**self.store.rows[self.key], **data}
+        self.store.write(self.key, {key: value for key, value in merged.items() if value is not firestore.DELETE_FIELD})
 
 
 class Query:
@@ -235,14 +238,19 @@ def test_wake_task_shape(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'age,setting,skipped', [(15, 'on', True), (1, 'on', False), (14, 'on', False), (15, 'off', False)]
+    'age,setting,skipped',
+    [
+        (LIFECYCLE_DAYS + 1, 'on', True),
+        (1, 'on', False),
+        (LIFECYCLE_DAYS, 'on', False),
+        (LIFECYCLE_DAYS + 1, 'off', False),
+    ],
 )
 def test_sweep_age_gate_preserves_old_rows_and_counts(box, monkeypatch, age, setting, skipped):
     from copy import deepcopy
     from utils.observability.sweep_age import SKIPPED
 
     monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', setting)
-    monkeypatch.delenv('BATCH_PIPELINE_PROVIDER_STT_SWEEP_MAX_AGE_DAYS', raising=False)
     enqueue(box, now=100)
     box.woken.clear()
     before = deepcopy(row(box))
@@ -268,7 +276,7 @@ def test_ancient_sweep_keeps_existing_privacy_discard(box, monkeypatch):
     box.woken.clear()
     counter = SKIPPED.labels(queue='provider-stt', reason='max_age')
     before = counter._value.get()
-    counts = box.outbox.sweep(now=100 + 15 * 86400)
+    counts = box.outbox.sweep(now=100 + (LIFECYCLE_DAYS + 1) * 86400)
     assert counts.discarded == 1 and counts.rewoken == 0
     assert row(box)['closed_reason'] == 'privacy_blocked'
     assert not box.woken and counter._value.get() == before
@@ -278,7 +286,7 @@ def test_sweep_advances_past_ancient_page_and_wraps(box, monkeypatch):
     from copy import deepcopy
 
     monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
-    now = 2_000_000.0
+    now = (LIFECYCLE_DAYS + 2) * 86400.0
     collection = 'batch_pipeline_test_provider_stt_outbox'
     ids = [f'{i:064x}' for i in range(4)]
     for key in ids:
@@ -297,7 +305,73 @@ def test_sweep_advances_past_ancient_page_and_wraps(box, monkeypatch):
 def test_sweep_cursor_wraps_an_exactly_full_last_page(box, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
     enqueue(box, now=100)
-    assert box.outbox.sweep(now=2_000_000, limit=1).rewoken == 0
+    assert box.outbox.sweep(now=(LIFECYCLE_DAYS + 2) * 86400, limit=1).rewoken == 0
     assert box.outbox._sweep_cursor is not None
-    assert box.outbox.sweep(now=2_000_000, limit=1).rewoken == 0
+    assert box.outbox.sweep(now=(LIFECYCLE_DAYS + 2) * 86400, limit=1).rewoken == 0
     assert box.outbox._sweep_cursor is None
+
+
+def test_terminal_ttl_and_flow_are_fenced_across_reopen_and_hold(box, monkeypatch):
+    from database import outbox_provider_stt
+
+    events = []
+    monkeypatch.setattr(
+        outbox_provider_stt, 'record_queue_rows', lambda queue, event, **age: events.append((event, age))
+    )
+    token = enqueue(box).wake_token
+    enqueue(box)
+    claim = box.outbox.claim_key(ROW, token, 100, now=101)
+    held = box.outbox.defer(claim, 110, 'funding_hold', now=102)
+    claim = box.outbox.claim_key(ROW, held, 100, now=111)
+    released = box.outbox.defer(claim, 120, 'not_due', now=112)
+    claim = box.outbox.claim_key(ROW, released, 100, now=121)
+    assert box.outbox.ack(claim, 'processed', now=125)
+    assert not box.outbox.ack(claim, 'processed', now=140)
+    assert row(box)['expires_at'] == datetime.fromtimestamp(125, timezone.utc) + timedelta(days=14)
+    token = enqueue(box, now=150).wake_token
+    assert 'expires_at' not in row(box)
+    box.blocked.add(ROW)
+    assert box.outbox.claim_key(ROW, token, 100, now=160) is Outcome.DISCARDED
+    assert row(box)['expires_at'] == datetime.fromtimestamp(160, timezone.utc) + timedelta(days=14)
+    assert events == [
+        ('in', {}),
+        ('parked', {}),
+        ('released', {}),
+        ('done', {'accepted_at': 100.0, 'disposition': 'done'}),
+        ('in', {}),
+        ('done', {'accepted_at': 150, 'disposition': 'deleted'}),
+    ]
+
+
+@pytest.mark.parametrize('hold', ['funding_hold', 'vendor_hold'])
+def test_processed_ack_proves_direct_release_after_held_policy_poll(box, monkeypatch, hold):
+    from database import outbox_provider_stt
+
+    events = []
+    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event, **kwargs: events.append(event))
+    token = enqueue(box).wake_token
+    first = box.outbox.claim_key(ROW, token, 100, now=101)
+    token = box.outbox.defer(first, 110, hold, now=102)
+    assert events == ['in', 'parked']
+    poll = box.outbox.claim_key(ROW, token, 100, now=110)
+    token = box.outbox.defer(poll, 120, hold, now=111)
+    assert events == ['in', 'parked', 'noop']
+    final = box.outbox.claim_key(ROW, token, 100, now=120)
+    assert not box.outbox.ack(poll, 'processed', now=121)
+    assert events == ['in', 'parked', 'noop']
+    assert box.outbox.ack(final, 'processed', now=122)
+    assert not box.outbox.ack(final, 'processed', now=123)
+    assert events == ['in', 'parked', 'noop', 'released', 'done']
+
+
+@pytest.mark.parametrize('reason', ['privacy_blocked', 'superseded'])
+def test_administrative_closure_of_parked_work_does_not_claim_runnable_progress(box, monkeypatch, reason):
+    from database import outbox_provider_stt
+
+    events = []
+    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event, **kwargs: events.append(event))
+    first = box.outbox.claim_key(ROW, enqueue(box).wake_token, 100, now=101)
+    token = box.outbox.defer(first, 110, 'funding_hold', now=102)
+    final = box.outbox.claim_key(ROW, token, 100, now=110)
+    assert box.outbox.ack(final, reason, now=111)
+    assert events == ['in', 'parked']

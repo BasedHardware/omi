@@ -8,8 +8,11 @@ its first read is pending; after a confirmed read error or missing config, it ma
 caller's env_default. A value is never raised above LKG on error. The bucket functions in
 config/ are untouched; only the percent source moves here.
 
-Legacy retirement is stricter: a read error serves mode on until a successful
-read, while the other admission percents retain their last-known-good values.
+Legacy retirement keeps its last-known-good mode on a read error, like the other
+percents. It used to serve mode on until a successful read, which re-created a
+few hundred legacy jobs a week from transient read errors after legacy went dark
+(SCA-2965, 2026-11-27); batch, not legacy, is now the known-good lane. A process
+that never read the document still serves on.
 """
 
 from __future__ import annotations
@@ -87,6 +90,7 @@ class RampSnapshot:
     updated_by: str | None = None
     reason: str | None = None
     error_seconds: float = 0.0
+    expires: float = float('inf')
 
 
 class RampEnvironmentError(ValueError):
@@ -201,6 +205,7 @@ class _RampCache:
         with self.lock:
             loaded, error_since = self.loaded, self.error_since
             pending = self.inflight is not None
+            expires = self.expires
         error_seconds = 0.0 if error_since is None else max(0.0, time.monotonic() - error_since)
         if loaded is None:
             return RampSnapshot(
@@ -230,6 +235,7 @@ class _RampCache:
             updated_by=doc['updated_by'],
             reason=doc['reason'],
             error_seconds=error_seconds,
+            expires=expires,
         )
 
     def invalidate(self) -> None:
@@ -275,6 +281,9 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
     except ValueError:
         owner_default = math.nan
     return {
+        store.GO_BATCH_BUCKET_PERCENT: percent(
+            store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source in ('firestore', 'lkg') else 0.0
+        ),
         'batch-pipeline': batch,
         # First-summary deadlines graduated to every owner on 2026-11-09.
         'first-summary': 100.0,
@@ -284,6 +293,9 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
             percent('batch-vendor-routing', parse_percent(os.getenv('BATCH_VENDOR_ROUTING_PERCENT', '0'))), batch
         ),
         'new-owner-cell1': percent('new-owner-cell1', owner_default),
+        # Telemetry only. Go ordinary-sync admission is retired (Wave B2); nothing reads these to decide.
+        'go-finalization': percent('go-finalization', 0.0),
+        store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
     }
 
 
@@ -380,6 +392,10 @@ def runtime_percent(name: str, *, env_default: float) -> float:
 
 
 def _snapshot_percent(snapshot: RampSnapshot, name: str, env_default: float) -> float:
+    if name == store.GO_BATCH_BUCKET_PERCENT and (
+        snapshot.source != 'firestore' or time.monotonic() >= snapshot.expires
+    ):
+        return env_default
     if snapshot.source == 'pending':
         return 0.0
     return snapshot.percents.get(name, env_default)
@@ -389,7 +405,9 @@ def legacy_sync_mode(uid: str | None = None) -> LegacySyncMode:
     """Retire only the stable cohort; absent/invalid scope keeps legacy on.
 
     Ownerless maintenance may stop globally only at an explicit 100%. The mode
-    and percent come from one snapshot, so rollback remains one mode write.
+    and percent come from one snapshot, so rollback remains one mode write. A
+    read error keeps the last-known-good snapshot (source ``lkg``), so a
+    transient error never re-opens legacy admission once it is dark.
     """
     try:
         snapshot = ramp_snapshot()
@@ -397,7 +415,7 @@ def legacy_sync_mode(uid: str | None = None) -> LegacySyncMode:
         percent = snapshot.percents.get('legacy-sync', 0.0)
         batch_percent = snapshot.percents.get('batch-pipeline', 0.0)
         if (
-            snapshot.source != 'firestore'
+            snapshot.source not in ('firestore', 'lkg')
             or mode not in LEGACY_SYNC_MODES
             or any(
                 isinstance(value, bool) or not math.isfinite(value) or not 0 <= value <= 100

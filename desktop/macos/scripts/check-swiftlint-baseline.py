@@ -6,6 +6,8 @@ Two checks:
 1. **Baseline ratchet**: candidate baseline entries must be a semantic subset of
    the merge-base baseline.  Additions are rejected; removals are allowed.  One
    bootstrap mode is permitted when the base baseline does not exist yet.
+   Entries for a Swift file that no longer exists are rejected as stale, so a
+   deleted file's grandfathered violations cannot linger in the baseline.
 
 2. **swiftlint:disable policy**: every ``// swiftlint:disable`` must name a
    rule, have a local reason (``-- ...``), and not be a blanket disable.  Net
@@ -115,6 +117,35 @@ def check_baseline(base_ref: str, bootstrap: bool = False) -> list[str]:
   return errors
 
 
+def _desktop_relative(file_url: str) -> str:
+  """Path beneath the final ``Desktop/`` component, as prepare-swiftlint-baseline.py rebases it."""
+  path = unquote(urlparse(file_url).path) if file_url.startswith("file://") else file_url
+  parts = Path(path).parts
+  indices = [index for index, part in enumerate(parts) if part == "Desktop"]
+  if not indices:
+    return path
+  return str(Path(*parts[indices[-1] + 1:]))
+
+
+def check_stale_files(entries: list[dict], desktop_dir: Path) -> list[str]:
+  """Reject baseline entries whose Swift file no longer exists under ``desktop_dir``."""
+  missing: dict[str, int] = {}
+  for entry in entries:
+    loc = entry.get("violation", entry).get("location", {})
+    relative = _desktop_relative(loc.get("file", ""))
+    if not (desktop_dir / relative).is_file():
+      missing[relative] = missing.get(relative, 0) + 1
+  errors: list[str] = []
+  if missing:
+    errors.append(
+      f"STALE BASELINE: {sum(missing.values())} entr(ies) name {len(missing)} deleted file(s). "
+      "Remove them from desktop/macos/Desktop/.swiftlint-baseline.json."
+    )
+    for relative, count in sorted(missing.items()):
+      errors.append(f"  - {relative} ({count})")
+  return errors
+
+
 def find_swift_files() -> list[Path]:
   files = []
   for root in [SOURCES_ROOT, TESTS_ROOT]:
@@ -178,6 +209,7 @@ def main() -> int:
   args = parser.parse_args()
   errors: list[str] = []
   errors.extend(check_baseline(args.base, bootstrap=args.bootstrap))
+  errors.extend(check_stale_files(load_baseline(BASELINE_PATH), BASELINE_PATH.parent))
   errors.extend(check_disable_policy(args.base))
   if errors:
     for e in errors:

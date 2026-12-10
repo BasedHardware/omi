@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Read the B5 `prod-train` lock: is any prod deploy or config-train running or queued?
 
-Every prod deploy writer (backend train, listen Helm, LLM gateway, pusher, GPU
-workers, config-train) takes the GitHub Actions concurrency group `prod-train`.
+The shared backend-stack writers (backend train, listen Helm, LLM gateway,
+config-train, sync cutover) take the GitHub Actions concurrency group `prod-train`.
+Since 2026-12-02 (David, per-surface prod locks) Pusher, the batch/GPU workers and
+Parakeet serialize on their own release's lock instead, but they still hold this
+lock read: the ramp controller refuses while any prod writer runs.
 GitHub exposes no API for a concurrency group, so the lock is read from its
 holders: active runs of those workflows whose environment is prod. A run's
 environment comes from the deployment GitHub records for its `environment:`
@@ -11,6 +14,10 @@ reported as a holder (fail closed), because the group is taken when the run
 starts, before any environment job.
 
     prod_train_lock.py status [--json]     exit 0 free, 10 held, 1 unknown
+
+A prod build-only run of gcp_backend.yml writes no prod surface and takes its own
+per-commit build group, not `prod-train` (David, 2026-12-01). Its run title says
+`prod build-only ... lock=build`, so it is not a holder when it runs main's workflow.
 
 The ramp controller (contract (g), lane 6) must refuse while `held` is true or
 the read fails. Dispatchers should also check before dispatching: GitHub keeps
@@ -42,11 +49,15 @@ PROD_TRAIN_WORKFLOWS = frozenset(
         '.github/workflows/gcp_diarizer.yml',
         '.github/workflows/gcp_llm_gateway.yml',
         '.github/workflows/gcp_parakeet.yml',
+        '.github/workflows/sync_ledger_fence_cutover.yml',
     }
 )
 ACTIVE_RUN_STATES = ('in_progress', 'queued', 'waiting', 'requested', 'pending')
 ACTIVE_DEPLOYMENT_STATES = frozenset({'queued', 'in_progress', 'pending', 'waiting'})
 RUN_URL = re.compile(r'/actions/runs/(\d+)')
+# The run title's lock label comes from the same mode test as the concurrency group, so any source value
+# (even one the workflow later rejects) takes the build group, not prod-train.
+BUILD_ONLY_TITLE = re.compile(r'Deploy Backend \(prod build-only service=\S+ source=\S* lock=build ')
 EXIT_FREE, EXIT_UNKNOWN, EXIT_HELD = 0, 1, 10
 RUN_PAGE_SIZE, MAX_RUN_PAGES = 100, 10
 
@@ -160,6 +171,22 @@ def _active_runs(api: Api, workflow_id: int, workflow: str, state: str) -> list[
     return out
 
 
+def _outside_lock(run: Mapping[str, Any]) -> bool:
+    """A build-only run of main's gcp_backend.yml, titled with its own build group, never holds prod-train.
+
+    The title is the workflow's run-name, so only a run of the workflow on main is trusted: a branch copy
+    could title a deploying run build-only."""
+
+    path = str(run.get('path', ''))
+    workflow, _, ref = path.partition('@')
+    return (
+        workflow == '.github/workflows/gcp_backend.yml'
+        and ref in ('', 'refs/heads/main')
+        and run.get('head_branch') == 'main'
+        and bool(BUILD_ONLY_TITLE.match(str(run.get('display_title') or '')))
+    )
+
+
 def read_status(api: Api = gh_api) -> LockStatus:
     """Return the prod-train lock state. Raises LockReadError when GitHub cannot be read."""
 
@@ -170,7 +197,7 @@ def read_status(api: Api = gh_api) -> LockStatus:
             for run in _active_runs(api, registered[workflow], workflow, state):
                 # Prod is reachable only through workflow_dispatch (environment input); push and
                 # workflow_run entry points always target development.
-                if run.get('event') == 'workflow_dispatch':
+                if run.get('event') == 'workflow_dispatch' and not _outside_lock(run):
                     runs[int(run['id'])] = run
     if not runs:
         return LockStatus(held=False)

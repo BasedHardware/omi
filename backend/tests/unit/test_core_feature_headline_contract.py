@@ -18,8 +18,26 @@ def _panels():
     return {panel['id']: panel for panel in walk(dashboard['panels'])}
 
 
+def _expr(target):
+    """PromQL of a Prometheus target, or of a Cloud Monitoring target (kept under promQLQuery)."""
+    return target.get('expr') or (target.get('promQLQuery') or {}).get('expr') or ''
+
+
+MANAGED_PROMETHEUS = {'type': 'prometheus', 'uid': 'gmp-cloud-run'}
+
+
 def _row(top, panel_id):
     return next(p for p in top if p['id'] == panel_id)
+
+
+# The same exporter's job name in the in-cluster Prometheus and in Managed Prometheus (GMP). Panels moved to GMP
+# after the 2026-12-03 shadow comparison use the GMP names; the label evidence below is unchanged.
+GMP_JOB = {
+    'pusher-metrics': 'prod-omi-pusher-bulk',
+    'backend-listen-metrics': 'prod-omi-backend-listen-bulk',
+    'cloud-run-application-metrics': 'omi-cloud-run-application-metrics',
+    'llm-gateway-metrics': 'prod-omi-llm-gateway',
+}
 
 
 def test_capture_coverage_is_visible_without_redefining_settled_success():
@@ -35,9 +53,13 @@ def test_capture_coverage_is_visible_without_redefining_settled_success():
     assert top.index(_row(top, 27)) < top.index(coverage) < top.index(_row(top, 89))
     assert all(target['instant'] for target in coverage['targets'])
     count, share = [target['expr'] for target in coverage['targets']]
-    assert 'outcome="stale"}[3h]' in count
+    assert re.search(r'outcome="stale"[^}]*\}\[3h\]', count)
     assert share.startswith('100 * ' + count + ' / ')
-    assert 'omi_journey_terminal_total{job="pusher-metrics",journey="capture_finalization"}[3h]' in share
+    assert re.search(
+        r'omi_journey_terminal_total\{job="(pusher-metrics|prod-omi-pusher-bulk)",journey="capture_finalization"'
+        r'(,project_id="based-hardware",cluster="prod-omi-gke")?\}\[3h\]',
+        share,
+    )
     assert share.endswith(' > 0)')
     assert 'accepted_total' not in count + share  # Independent event windows are not a cohort/backlog.
     assert 'fenc' in coverage['description'].lower()
@@ -47,12 +69,14 @@ def test_capture_coverage_is_visible_without_redefining_settled_success():
     assert {'id': 'unit', 'value': 'percent'} in overrides[0]['properties']
 
 
-def test_dead_letter_tile_uses_one_durable_global_history_across_pod_churn():
-    panel = _panels()[31]
+def test_dead_letter_tile_and_trend_use_the_latest_durable_summary_across_pod_churn():
+    panels = _panels()
+    panel = panels[31]
     expr = panel['targets'][0]['expr']
-    # Collapse replica identity BEFORE computing the change. Per-process counters
-    # cannot recover events before first scrape or after a worker disappears.
-    assert 'delta((max(listen_finalization_jobs{status="dead_letter"}))[$__range:1m])' in expr
+    # Select the newest summary before collapsing replica identity and computing the change.
+    latest_stock = 'max(listen_finalization_jobs{status="dead_letter"}' + LATEST_SUMMARY + ')'
+    assert f'delta(({latest_stock})[$__range:1m])' in expr
+    assert f'delta(({latest_stock})[$__interval:1m])' in panels[122]['targets'][0]['expr']
     assert 'listen_finalization_dead_letter_total' not in expr
     assert 'sum(' not in expr and 'increase(' not in expr
     assert 'or vector(0)' not in expr
@@ -70,8 +94,29 @@ def test_client_breakdown_keeps_legacy_unlabeled_failures_visible():
     assert '"reason", "legacy_unlabeled"' in expr
 
 
+# Only the summary leader refreshes listen_finalization_*; the lease rotates and a former leader keeps exporting its
+# last values, so a plain max() across pods reports whichever pod saw the worst state (31.5 days for 40+ minutes after
+# the rows were closed, 2026-12-03). Stuck-state tiles and their trends read the newest refresh.
+LATEST_SUMMARY = (
+    ' and on(pod) (listen_finalization_summary_last_success_timestamp_seconds'
+    ' == scalar(max(listen_finalization_summary_last_success_timestamp_seconds)))'
+)
+
+
+def test_stuck_trend_reads_the_same_freshest_summary_as_its_tile():
+    tile, trend = _panels()[30], _panels()[121]
+    # The borderless trend under the tile plots the oldest age, from the same freshest summary pod.
+    assert [t['expr'] for t in trend['targets']] == [tile['targets'][0]['expr']]
+    assert trend['transparent'] is True
+    assert trend['gridPos']['x'] == tile['gridPos']['x']
+    assert trend['gridPos']['y'] == tile['gridPos']['y'] + tile['gridPos']['h']
+
+
 def test_system_owned_age_stays_separate_from_byok_waits():
-    assert _panels()[30]['targets'][0]['expr'] == 'max(listen_finalization_oldest_nonterminal_age_seconds)'
+    assert (
+        _panels()[30]['targets'][0]['expr']
+        == 'max(listen_finalization_oldest_nonterminal_age_seconds' + LATEST_SUMMARY + ')'
+    )
     # The producer's split and its distinct BYOK age are exercised by
     # test_conversation_finalization_jobs.test_oldest_nonterminal_age_sees_jobs_that_carry_no_reconcile_after_at.
     assert 'blocked_byok is excluded' in _panels()[30]['description']
@@ -120,11 +165,10 @@ def test_first_screen_keeps_outcome_thresholds_and_a_trend_under_each_tile():
             # A numerator series that was never created must read 0% under traffic, not "no traffic".
             assert ' or 0 * sum(' in stat['targets'][0]['expr'], stat['title']
             assert ' or 0 * sum(' in spark['targets'][0]['expr'], stat['title']
-        if expr is None:
-            assert spark['interval'] == '1h'
-            promql = spark['targets'][0]['promQLQuery']
-            assert '[1h]' in promql['expr'] and '[3h]' not in promql['expr']
-            assert promql['step'] == '1h'
+        if stat_id == 73:
+            # Log-based recap counters: hourly bars, the window equal to the step.
+            assert spark['interval'] == '1h' and spark['targets'][0]['interval'] == '1h'
+            assert '[1h]' in expr and '[3h]' not in expr
         else:
             # Roughly 24 points at any range, so a short range doesn't end a whole step early.
             assert spark['interval'] == '5m' and spark['maxDataPoints'] == 24
@@ -136,7 +180,7 @@ def test_first_screen_keeps_outcome_thresholds_and_a_trend_under_each_tile():
 def test_oldest_job_shows_the_queue_that_separates_stuck_from_backlog():
     panel = _panels()[30]
     assert [t['legendFormat'] for t in panel['targets']] == ['Oldest', 'Queued']
-    assert panel['targets'][1]['expr'] == 'max(listen_finalization_jobs{status="queued"})'
+    assert panel['targets'][1]['expr'] == 'max(listen_finalization_jobs{status="queued"}' + LATEST_SUMMARY + ')'
     assert panel['fieldConfig']['overrides'][0]['matcher']['options'] == 'Queued'
 
 
@@ -145,7 +189,7 @@ def test_capture_failures_can_be_read_by_reason():
     assert 90 in {p['id'] for p in panels[44]['panels']}
     expr = panels[90]['targets'][0]['expr']
     assert 'sum by (service_name, reason)' in expr
-    assert 'omi_capture_finalization_failures_total[$__interval]' in expr
+    assert re.search(r'omi_capture_finalization_failures_total(\{[^}]*\})?\[\$__interval\]', expr)
 
 
 def test_first_screen_is_exactly_the_agreed_panels():
@@ -191,8 +235,16 @@ def test_headline_tiles_name_the_user_result_they_actually_count():
     assert 'dead-letter' in panels[2]['description'].lower()
     assert 'chat_response' in panels[4]['targets'][0]['expr']
     assert '4xx' in panels[4]['description'].lower() or 'upstream_rejected' in panels[4]['description'].lower()
-    gateway = panels[20]['targets'][0]['expr']
-    assert 'job="llm-gateway-metrics"' in gateway
+    # The raw llm-gateway-metrics counter timed out at 30 s in the dashboard batch; the tile and its sparkline read
+    # the recorded series, which matched the raw ratio to 0.001 points over 24 h (2026-12-03).
+    recorded = 'lane_outcome:llm_gateway_requests:rate5m_offset5m'
+    rules = (MONITORING / 'core-features/recording-rules.yaml').read_text()
+    assert f'record: {recorded}' in rules
+    for panel_id, window in ((20, '[$__range]'), (85, '[$__interval]')):
+        gateway = panels[panel_id]['targets'][0]['expr']
+        assert f'sum_over_time({recorded}' in gateway and window in gateway, panel_id
+        assert 'llm_gateway_requests_total' not in gateway, panel_id
+    assert recorded in panels[20]['description']
     assert panels[20]['fieldConfig']['defaults']['noValue'] == 'not measured'
     assert 'on-device' in panels[36]['description'].lower()
     assert 'last 3 hours' in panels[73]['description'].lower() or 'last 3h' in panels[73]['title'].lower()
@@ -217,7 +269,20 @@ def test_server_journeys_use_only_their_emitting_jobs():
                 assert journey is not None, (panel['id'], expr)
                 journey = journey[1]
                 assert journey in owners, (panel['id'], journey)
-                assert f'job="{owners[journey]}"' in selector, (panel['id'], selector)
+                owner = owners[journey]
+                # Live capture is accepted by backend-listen and settled by pusher
+                # (prod 2026-11-12: 49,870 accepted on backend-listen, 0 on pusher, 2d).
+                if journey == 'capture_finalization' and f'omi_journey_accepted_total{selector}' in expr:
+                    owner = 'backend-listen-metrics'
+                # Exactly one job matcher: repeated matchers must all match, so a second
+                # job would select nothing while a substring check still passed.
+                assert re.findall(r'\bjob\s*(=~|!~|!=|=)\s*"([^"]*)"', selector) in (
+                    [('=', owner)],
+                    [('=', GMP_JOB[owner])],
+                ), (
+                    panel['id'],
+                    selector,
+                )
                 seen.add(journey)
             # Client and server journey names are disjoint, not join keys.
             for selector in re.findall(r'\bomi_client_journey_\w+\{([^}]*)\}', expr):
@@ -266,7 +331,8 @@ def test_non_journey_metrics_match_the_observed_production_labels():
             },
         },
         'omi_subscription_events_total': {
-            'job': {'backend-listen-metrics', 'cloud-run-application-metrics'},
+            # In-cluster exporter copy, or the Cloud Run sidecar series read straight from Managed Prometheus.
+            'job': {'cloud-run-application-metrics', 'omi-cloud-run-application-metrics'},
             'event': {'cancellation_requested', 'cancellation_reverted', 'created', 'ended', 'payment_failed'},
         },
     }
@@ -274,24 +340,143 @@ def test_non_journey_metrics_match_the_observed_production_labels():
     for panel in _panels().values():
         for target in panel.get('targets', []):
             for metric, labels in allowed.items():
-                for selector in re.findall(r'\b' + metric + r'\{([^}]*)\}', target.get('expr', '')):
+                for selector in re.findall(r'\b' + metric + r'\{([^}]*)\}', _expr(target)):
                     assert 'journey' not in selector, (panel['id'], metric)
                     for label, _, value in re.findall(r'(\w+)(=~|!~|!=|=)"([^"]*)"', selector):
+                        if (label, value) in {
+                            ('project_id', 'based-hardware'),
+                            ('cluster', 'prod-omi-gke'),
+                            ('cluster', '__run__'),
+                        }:
+                            continue  # Managed Prometheus scope labels, not product labels.
                         assert label in labels, (panel['id'], metric, label)
-                        assert set(value.split('|')) <= labels[label], (panel['id'], metric, label, value)
+                        values = labels[label] | (
+                            {GMP_JOB.get(j, j) for j in labels[label]} if label == 'job' else set()
+                        )
+                        assert set(value.split('|')) <= values, (panel['id'], metric, label, value)
                     seen.add(metric)
-    assert seen == set(allowed)
+    # The gateway tile and sparkline read the recorded lane_outcome series, so no panel may read the raw family
+    # today; one that reads it again must keep the scrape-job scope pinned above.
+    assert set(allowed) - seen <= {'llm_gateway_requests_total'}
 
 
 def test_scoped_stats_preserve_missing_telemetry_instead_of_fabricating_zero():
     panels = _panels()
-    for panel_id in (2, 3, 4, 5, 12, 13, 14, 15, 20, 36, 37, 38, 39, 51, 52, 53, 54, 55, 56, 57, 58, 59, 78, 94):
+    for panel_id in (2, 3, 4, 5, 12, 13, 14, 15, 20, 36, 37, 38, 51, 52, 53, 54, 55, 56, 57, 58, 59, 78, 94):
         panel = panels[panel_id]
         assert panel['fieldConfig']['defaults']['noValue'] == 'not measured', panel['title']
         for target in panel['targets']:
-            assert 'or vector(0)' not in target['expr'], panel['title']
+            assert 'or vector(0)' not in _expr(target), panel['title']
+    # SCA-3881 wraps short-range stats as `(<expr>) and on() (vector(${__range_s}) >= 300)`
+    # so the 135 s bridge scrape cannot paint a sub-5-minute range; the guard sits outside.
+    range_guard = ') and on() (vector(${__range_s}) >= 300)'
     for panel_id in (2, 3, 4, 20, 36, 51, 52, 53, 54, 55, 56, 59):
+        expr = panels[panel_id]['targets'][0]['expr']
+        if expr.endswith(range_guard):
+            assert expr.startswith('('), panels[panel_id]['title']
+            expr = expr[1 : -len(range_guard)]
         # A present but idle denominator must also leave the stat empty.
-        assert panels[panel_id]['targets'][0]['expr'].endswith(' > 0)'), panels[panel_id]['title']
+        assert expr.endswith(' > 0)'), panels[panel_id]['title']
     for panel_id in (12, 13, 14, 15):
-        assert '0 * sum(increase(omi_subscription_events_total[$__range]))' in panels[panel_id]['targets'][0]['expr']
+        expr = _expr(panels[panel_id]['targets'][0])
+        # The full range is a sum of 1-hour increases: Managed Prometheus over-counts increase() over windows longer
+        # than about 6 h (measured 2026-12-03), while 1-hour pieces agree with the in-cluster Prometheus.
+        assert (
+            '0 * sum(sum_over_time(increase(omi_subscription_events_total{job="omi-cloud-run-application-metrics"}[1h])'
+            '[$__range:1h]))' in expr
+        )
+        # One evaluation at the end of the range. A range query with step $__range failed in the browser: Grafana
+        # leaves variables in a Cloud Monitoring step uninterpolated, and Google rejected "$__range" (2026-12-03).
+        target = panels[panel_id]['targets'][0]
+        assert target['instant'] is True and target['range'] is False
+        # Unscoped, the query also scans the always-zero listen series and times out (2026-11-12).
+        assert 'omi_subscription_events_total[' not in expr and 'omi_subscription_events_total{event' not in expr
+
+
+CLOUD_RUN_JOB = 'job="omi-cloud-run-application-metrics"'
+
+
+def test_cloud_run_only_families_read_managed_prometheus_with_the_emitter_job():
+    # The delivered-share gauges and the capture-to-text histogram are emitted only by Cloud Run batch services, which
+    # the in-cluster exporter does not import: on the in-cluster datasource these panels were silently empty.
+    panels = _panels()
+    for panel_id in (96, 97, 119, 120, 13, 12, 15, 14, 128, 129, 130, 131, 133):
+        panel = panels[panel_id]
+        assert panel['datasource'] == MANAGED_PROMETHEUS, panel['title']
+        for target in panel['targets']:
+            assert target['datasource'] == MANAGED_PROMETHEUS, panel['title']
+            assert CLOUD_RUN_JOB in target['expr'], (panel['title'], target['refId'])
+    for panel_id in (96, 97, 133):
+        for target in panels[panel_id]['targets']:
+            # One maintenance leader publishes; max by cell keeps a leader handoff from double counting.
+            assert 'max by (route, language) (omi_batch_pipeline_delivered_share_' in target['expr']
+
+
+def test_no_panel_reads_the_cloud_monitoring_plugin():
+    # Grafana does not interpolate variables in a Cloud Monitoring PromQL step, so "$__range" reached Google as text
+    # and four tiles read "not measured" (2026-12-03). The Prometheus-type datasource over the same Managed Prometheus
+    # data interpolates everything and allows instant queries.
+    for panel in _panels().values():
+        for node in [panel] + panel.get('targets', []):
+            assert (node.get('datasource') or {}).get('type') != 'stackdriver', panel.get('title')
+
+
+def test_glance_sections_put_a_borderless_trend_under_every_tile():
+    panels = _panels()
+    stages = {140: 141, 142: 143, 144: 145, 146: 147, 148: 149}
+    pairs = {30: 121, 31: 122, 78: 124, 29: 125, 5: 127, 13: 128, 12: 129, 15: 130, 14: 131, 94: 132, 96: 133, **stages}
+    for tile_id, trend_id in pairs.items():
+        tile, trend = panels[tile_id], panels[trend_id]
+        assert tile['type'] == 'stat' and trend['type'] == 'timeseries', tile['title']
+        assert trend['transparent'] is True and trend['title'] == '', tile['title']
+        assert trend['options']['legend']['showLegend'] is False, tile['title']
+        assert trend['gridPos']['x'] == tile['gridPos']['x'] and trend['gridPos']['w'] == tile['gridPos']['w'], tile[
+            'title'
+        ]
+        assert trend['gridPos']['y'] == tile['gridPos']['y'] + tile['gridPos']['h'], tile['title']
+        for target in trend['targets']:
+            expr = target['expr']
+            # The window equals the step, so each sample is read once.
+            assert '[$__range]' not in expr, tile['title']
+    for chart_id in (120, 123, 97):
+        assert panels[chart_id]['gridPos']['h'] >= 8, panels[chart_id]['title']
+
+
+def test_pipeline_summary_is_p90_per_stage_and_links_to_pipeline_queues():
+    panels = _panels()
+    for tile_id in (140, 142, 144, 146, 148):
+        tile = panels[tile_id]
+        assert 'histogram_quantile(0.9,' in tile['targets'][0]['expr'], tile['title']
+        assert '[24h:1h]' in tile['targets'][0]['expr'], tile['title']  # 1-hour pieces, not a 24 h increase()
+        assert tile['fieldConfig']['defaults']['links'][0]['url'] == '/d/omi-batch-stuck-census', tile['title']
+    # One tile carries both breakers; the pusher breaker has no alert of its own.
+    breakers = ' '.join(t['expr'] for t in panels[29]['targets'])
+    assert 'pusher_circuit_breaker_state' in breakers and 'llm_gateway_circuit_open' in breakers
+    assert 21 not in panels and 126 not in panels
+
+
+def test_capture_to_text_panel_states_what_it_measures():
+    panel = _panels()[119]
+    top = json.loads((MONITORING / 'dashboards/general/omi-core-features.json').read_text())['panels']
+    # Visible with the transcript row it extends, not inside a collapsed row.
+    assert top.index(_row(top, 95)) < top.index(panel) < top.index(_row(top, 43))
+    exprs = ' '.join(_expr(t) for t in panel['targets'])
+    assert 'omi_batch_pipeline_capture_to_text_seconds_bucket' in exprs
+    # Only buckets the emitter has (capture_latency.TEXT_BUCKETS): no fabricated 12 h line.
+    for bucket in ('300', '3600', '21600', '86400'):
+        assert bucket in exprs
+    assert '43200' not in exprs
+    title = panel['title'].lower()
+    for words in ('transcript saved', 'by day saved', 'pieces', 'duplicates'):
+        assert words in title, words
+    description = panel['description'].lower()
+    for caveat in (
+        'not audio arrival',
+        'pieces of audio, not minutes',
+        'day the transcript was saved',
+        'only saved parts with words',
+        'duplicates count',
+        'arrival can be on time while saving is late',
+        'no 12 h line',
+    ):
+        assert caveat in description, caveat

@@ -134,6 +134,7 @@ extension AppState {
     let detector = MeetingDetector(
       mode: mode,
       calendarEventIDs: { await SystemCalendarMeetingContextService.shared.activeEventIDs() },
+      calendarMeetings: { await SystemCalendarMeetingContextService.shared.activeMeetings() },
       onInitialStateObserved: { [weak self] in
         Task { @MainActor in
           guard let self, let detector = self.meetingDetector else { return }
@@ -217,8 +218,6 @@ extension AppState {
         meetingActive: active,
         callChanged: callChanged)
     else { return }
-
-    reportMeetingBoundaryEvidence(active: active, callChanged: callChanged)
 
     // Starting a meeting already opens a fresh conversation for whichever call is on.
     if active { meetingDetector?.clearPendingCallChange() }

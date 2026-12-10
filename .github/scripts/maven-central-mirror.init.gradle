@@ -1,0 +1,67 @@
+// CI-only: resolve Maven Central through Google's mirror.
+//
+// Maven Central answers the shared GitHub-hosted runner egress with HTTP 429.
+// Mobile PR Checks has died on it repeatedly: run 47567234494 job 145821981299
+// (Kotlin plugin classpath) and run 47689365217 job 146209601359
+// (org.robolectric:nativeruntime-dist-compat on the JVM test runtime
+// classpath). Both reran green on the same commit, so the failure is the
+// throttled host, not a build defect.
+//
+// The checked-in retry window in app/android/gradle.properties only makes each
+// throttled request wait longer. A cold build resolves many artifacts, so the
+// job either multiplies the wait across them (26 minutes in job 145821981299)
+// or exhausts the budget and fails (job 146209601359). The durable answer is
+// to stop reading from the throttled host.
+//
+// This init script is installed into $GRADLE_USER_HOME/init.d by the Android
+// jobs in .github/workflows/mobile-app-checks.yml. An init script is the one
+// repo-owned hook that reaches every build in the tree, including Flutter's
+// included `:gradle` plugin build, whose plugin classpath otherwise falls back
+// to the Gradle Plugin Portal and from there to repo.maven.apache.org.
+//
+// It rewrites the Maven Central URL in place, so repository order and content
+// filters stay exactly as each build declared them: google() still serves the
+// Android artifacts, the Kotlin mirror still serves org.jetbrains.kotlin, and
+// everything Central would have served now comes from Google's mirror. An
+// artifact the mirror lacks still falls through to the next declared
+// repository.
+//
+// CI-only by construction: the script lives outside the app build files, so
+// local and Codemagic builds keep the canonical repositories and acquire no
+// dependency on Google Cloud Storage.
+
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org'] as Set
+
+def routeCentralToMirror = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repository ->
+        def host = repository.url?.host
+        if (host in centralHosts) {
+            logger.lifecycle("[maven-central-mirror] ${repository.name}: ${repository.url} -> ${mirrorUrl}")
+            repository.url = mirrorUrl
+        }
+    }
+}
+
+beforeSettings { settings ->
+    // Included builds (Flutter's packages/flutter_tools/gradle) declare no
+    // pluginManagement repositories, so Gradle otherwise uses the Plugin
+    // Portal and follows its redirect to Central. Give them the mirror first,
+    // then the portal for plugins that Central does not host. The application
+    // build declares its own order, which is left alone.
+    if (settings.gradle.parent != null) {
+        settings.pluginManagement.repositories.maven {
+            name = 'mavenCentralMirror'
+            url = mirrorUrl
+        }
+        settings.pluginManagement.repositories.gradlePluginPortal()
+        logger.lifecycle("[maven-central-mirror] ${settings.settingsDir}: included build reads plugins through ${mirrorUrl}")
+    }
+    routeCentralToMirror(settings.pluginManagement.repositories)
+    routeCentralToMirror(settings.dependencyResolutionManagement.repositories)
+}
+
+beforeProject { project ->
+    routeCentralToMirror(project.buildscript.repositories)
+    routeCentralToMirror(project.repositories)
+}

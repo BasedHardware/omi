@@ -14,14 +14,18 @@ from database.fsr_read_cache import fresh_reader
 from dataclasses import dataclass
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
 
 from fastapi import HTTPException
 import stripe
-from utils import screen_vector_entitlements
+
+from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
+from database.firestore_read_scope import request_read_budget
+from utils import screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
+import database.play_subscriptions as play_subscriptions_db
 from database._client import get_customer_firestore_client
 from database.announcements import compare_versions
 from config.plan_catalog import (
@@ -46,7 +50,10 @@ from utils.transcription_allowance import TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
+from config import prepaid_code_redeem
+from config.refactor_modes import default_on as refactor_default_on
 from utils import ladder_v1
+from utils.support_credit import UNREAD as SUPPORT_CREDIT_UNREAD, after_plan as support_credit_after_plan
 
 logger = logging.getLogger(__name__)
 
@@ -622,7 +629,14 @@ def is_purchasable_price_id(price_id: str) -> bool:
 
 
 def validate_stripe_price_ids():
-    """Validate configured Stripe price IDs at startup outside the dev environment."""
+    """Check that each configured Stripe price ID resolves, outside the dev environment.
+
+    Operator/test use only. Do not call this at import or startup: every booting container would
+    issue one ``stripe.Price.retrieve`` per configured price, and a fleet-wide Cloud Run rollout
+    exhausts the account's shared Stripe rate limit (429s that also reach user requests). Plan
+    identity comes from the local catalog, and ``/v1/payments/available-plans`` handles Stripe
+    errors per request.
+    """
     if os.getenv('OMI_ENV_STAGE', '').strip().lower() == 'dev':
         record_fallback(
             component='other',
@@ -644,8 +658,8 @@ def validate_stripe_price_ids():
                 stripe.Price.retrieve(price_id)
             except Exception as e:
                 logger.error(
-                    f"STARTUP: Stripe price validation failed for {definition['plan_id']} {interval} "
-                    f"(price_id={price_id}): {sanitize(str(e))} — this plan will be invisible to users"
+                    f"Stripe price validation failed for {definition['plan_id']} {interval} "
+                    f"(price_id={price_id}): {sanitize(str(e))}"
                 )
 
 
@@ -1154,15 +1168,39 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    return _find_active_paid_subscription_for_customer(uid, customer_id)
+
+
+def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
-        subs = stripe.Subscription.list(customer=customer_id, status='active', limit=10)
+        subs = stripe_read(
+            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
+        )
     except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
+    found = _first_active_paid(uid, subs.data)
+    return found[0] if found else None
 
-    for sub in subs.data:
+
+def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        subs = stripe_uid_heal.search_active(uid)
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return _first_active_paid(uid, subs)
+
+
+def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
+    for sub in subs:
         d: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
         sub_uid = d.get('metadata', {}).get('uid')
         if sub_uid and sub_uid != uid:
@@ -1177,16 +1215,18 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
             continue
         if not is_paid_plan(plan):
             continue
-        return Subscription(
+        subscription = Subscription(
             plan=plan,
             status=SubscriptionStatus.active,
             stripe_subscription_id=d.get('id'),
             current_price_id=price_id,
-            current_period_end=d.get('current_period_end'),
+            current_period_end=prepaid_code_redeem.prepaid_end(d) or d.get('current_period_end'),
             current_period_start=d.get('current_period_start'),
-            cancel_at_period_end=d.get('cancel_at_period_end', False),
+            cancel_at_period_end=prepaid_code_redeem.prepaid_end(d) is not None or d.get('cancel_at_period_end', False),
+            prepaid=True if prepaid_code_redeem.prepaid_end(d) is not None else None,
             limits=get_plan_limits(plan),
         )
+        return subscription, d.get('customer')
     return None
 
 
@@ -1300,6 +1340,43 @@ def new_buyer_single_plan_violation(uid: str, target_price_id: Optional[str]) ->
     return NEW_BUYER_SINGLE_PLAN_ERROR
 
 
+PLAY_ON_HOLD_STATES = frozenset({'SUBSCRIPTION_STATE_ON_HOLD', 'SUBSCRIPTION_STATE_PAUSED'})
+PLAY_PENDING_REASON = "Your Google Play purchase is still being processed. Try again once it completes."
+PLAY_BILLED_REASON = "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."
+PLAY_ON_HOLD_REASON = "You have a Google Play subscription on hold. Fix the payment in Google Play."
+PLAY_CHECK_UNAVAILABLE_REASON = "We could not check your Google Play subscription. Try again in a minute."
+# Typed codes for the refusals added with the Play guards (released clients read ``detail`` only).
+PLAY_REFUSAL_CODES = {
+    PLAY_ON_HOLD_REASON: 'play_subscription_on_hold',
+    PLAY_CHECK_UNAVAILABLE_REASON: 'play_check_unavailable',
+}
+
+
+def play_admission_refusal(uid: str, fields: Optional[dict] = None) -> Optional[str]:
+    """Why a new Stripe agreement must wait for a Google Play one, or None.
+
+    ``fields`` are the user's Play fields when the caller already read them; otherwise they are read here
+    (the read the pending check always made). A user with no Play history gets no further read. Otherwise
+    every purchase they own that is not provably ended, pending included, is re-read from Google.
+    Independent of ``ANDROID_BILLING``: a rollback keeps it.
+    """
+    if fields is None:
+        fields = play_subscriptions_db.get_user_fields(uid)
+    if not play_subscriptions_db.has_play_history(fields):
+        return None
+    from utils import play_publisher
+
+    try:
+        state = play_publisher.recoverable_play_purchase(uid)
+    except play_publisher.PlayStateUnavailable:
+        return PLAY_CHECK_UNAVAILABLE_REASON
+    if state in PLAY_ON_HOLD_STATES:
+        return PLAY_ON_HOLD_REASON
+    if state == 'SUBSCRIPTION_STATE_PENDING':
+        return PLAY_PENDING_REASON
+    return PLAY_BILLED_REASON if state else None
+
+
 @fresh_reader
 def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tuple[bool, str]:
     """
@@ -1319,6 +1396,12 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
         if campaign_enabled()
         else users_db.get_user_valid_subscription(uid)
     )
+    # A live Google Play subscription is managed in Play; never start a second (Stripe) one.
+    if subscription is not None and subscription.provider == 'play' and is_paid_plan(subscription.plan):
+        return False, "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."
+    play_refusal = play_admission_refusal(uid)
+    if play_refusal:
+        return False, play_refusal
     if target_price_id in configured_ladder_prices() and subscription is not None:
         if subscription.plan != PlanType.basic and ladder_policy.entitlements(subscription) is None:
             return False, "Legacy subscriptions keep their current plan"
@@ -1403,7 +1486,15 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
     return True, "User can make payment"
 
 
-def get_monthly_usage_for_subscription(uid: str) -> Dict[str, Any]:
+@overload
+def get_monthly_usage_for_subscription(uid: str, *, ready_only: Literal[False] = False) -> Dict[str, Any]: ...
+
+
+@overload
+def get_monthly_usage_for_subscription(uid: str, *, ready_only: Literal[True]) -> Dict[str, Any] | None: ...
+
+
+def get_monthly_usage_for_subscription(uid: str, *, ready_only: bool = False) -> Dict[str, Any] | None:
     """
     Gets the current monthly usage for subscription purposes, considering the launch date from env variables.
     The launch date format is expected to be YYYY-MM-DD.
@@ -1418,7 +1509,7 @@ def get_monthly_usage_for_subscription(uid: str) -> Dict[str, Any]:
         raise ValueError('missing subscription launch date')
     if not subscription_launch_date_str:
         # Subscription not launched, so no usage is counted against limits.
-        return {}
+        return None if ready_only else {}
 
     try:
         # Use strptime to enforce YYYY-MM-DD format
@@ -1429,13 +1520,15 @@ def get_monthly_usage_for_subscription(uid: str) -> Dict[str, Any]:
             logger.error('event=stt_cap_launch_config outcome=invalid reason=invalid')
             raise
         # Invalid date format, treat as not launched.
-        return {}
+        return None if ready_only else {}
 
     now = datetime.now(timezone.utc)
     if now < launch_date:
         # Launch date is in the future, so no usage is counted yet.
-        return {}
+        return None if ready_only else {}
 
+    if ready_only:
+        return user_usage_db.get_ready_monthly_usage_stats_since(uid, now, launch_date)
     return user_usage_db.get_monthly_usage_stats_since(uid, now, launch_date)
 
 
@@ -1504,6 +1597,8 @@ def resolve_transcription_allowance(
     omi_funded: bool = False,
     usage_cache: Any = None,
     provision_subscription: bool = True,
+    ready_usage_only: bool = False,
+    support_credit: Any = SUPPORT_CREDIT_UNREAD,
 ) -> TranscriptionAllowance:
     """Resolve the managed-transcription allowance for one uid, once. Never raises.
 
@@ -1566,7 +1661,12 @@ def resolve_transcription_allowance(
         if allowance is None:
             return TranscriptionAllowance(TRANSCRIPTION_MODE_MANAGED, None, 'plan_unlimited', limit_seconds=None)
         if usage is _UNRESOLVED:
-            usage = get_monthly_usage_for_subscription(uid)
+            if ready_usage_only:
+                usage = get_monthly_usage_for_subscription(uid, ready_only=True)
+                if usage is None:
+                    return _closed('allowance_unavailable', limit_seconds=allowance)
+            else:
+                usage = get_monthly_usage_for_subscription(uid)
         used = _usage_seconds(usage)
         if used is None:
             logger.warning('transcription allowance: untrusted usage record for uid=%s', uid)
@@ -1576,9 +1676,11 @@ def resolve_transcription_allowance(
             return TranscriptionAllowance(
                 TRANSCRIPTION_MODE_MANAGED, remaining, 'plan_within_allowance', limit_seconds=allowance
             )
-        return TranscriptionAllowance(
+        # Spent finite plan: a support credit may fund it (utils/support_credit.py); none keeps today's answer.
+        exhausted = TranscriptionAllowance(
             TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=allowance
         )
+        return support_credit_after_plan(uid, support_credit, used=used, allowance=allowance) or exhausted
     except Exception as exc:  # fail closed: a billed socket is never the default
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         return _closed('allowance_unavailable', limit_seconds=known_limit_seconds)
@@ -1621,6 +1723,19 @@ def _processing_closed(reason: str) -> ConversationProcessingAllowance:
     return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_SKIPPED, 0, reason)
 
 
+# Ops kill (default on): once a plan's monthly listening allowance is spent,
+# transcripts made on the phone (on-device / custom STT) still get Omi's
+# summary, memories and tasks. David 2026-11-16: keep summaries on for free
+# users past the cap until free-user cost is re-measured. false/0/off/no
+# restores the cap (`plan_allowance_exhausted` skip).
+PROCESSING_PAST_CAP_ENV = 'CONVERSATION_PROCESSING_PAST_CAP_ENABLED'
+PROCESSING_PAST_CAP_REASON = 'plan_allowance_exhausted_kept_on'
+
+
+def conversation_processing_past_cap_enabled() -> bool:
+    return refactor_default_on(PROCESSING_PAST_CAP_ENV)
+
+
 def _usage_speech_seconds(usage: Any) -> Optional[int]:
     """Speech seconds attributed this month, or ``None`` when the record is not trustworthy.
 
@@ -1658,7 +1773,11 @@ def resolve_conversation_processing_allowance(
             return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'marketplace_reviewer')
         if byok_active is _UNRESOLVED:
             byok_active = users_db.is_byok_active(uid)
-        if byok_active and _request_has_llm_byok_key():
+        from utils.stt.allowance_watch import observe
+
+        customer_funded = bool(byok_active and _request_has_llm_byok_key())
+        observe(uid, 'processing', 'llm', customer_funded=customer_funded)
+        if customer_funded:
             return ConversationProcessingAllowance(CONVERSATION_PROCESSING_MODE_ALLOWED, None, 'llm_byok')
         if subscription is _UNRESOLVED:
             subscription = users_db.get_user_valid_subscription(uid)
@@ -1690,6 +1809,10 @@ def resolve_conversation_processing_allowance(
         if remaining > 0:
             return ConversationProcessingAllowance(
                 CONVERSATION_PROCESSING_MODE_ALLOWED, remaining, 'plan_within_allowance'
+            )
+        if conversation_processing_past_cap_enabled():
+            return ConversationProcessingAllowance(
+                CONVERSATION_PROCESSING_MODE_ALLOWED, None, PROCESSING_PAST_CAP_REASON
             )
         return _processing_closed('plan_allowance_exhausted')
     except Exception as exc:
@@ -1758,7 +1881,13 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def reconcile_basic_plan_with_stripe(
+def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
+    if customer_id and isinstance(customer_id, str):
+        users_db.set_stripe_customer_id(uid, customer_id)
+    users_db.update_user_subscription(uid, subscription.model_dump())
+
+
+async def reconcile_basic_plan_with_stripe(
     uid: str, subscription: Subscription | None, *, stripe_snapshot: Optional[Dict[str, Any]] = None
 ) -> Subscription | None:
     """
@@ -1777,11 +1906,19 @@ def reconcile_basic_plan_with_stripe(
     try:
         if subscription.stripe_subscription_id:
             try:
-                stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
-            except Exception as e:
-                logger.warning(
-                    f"[reconcile_basic_plan_with_stripe] Could not retrieve sub {subscription.stripe_subscription_id}: {e}"
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
                 )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
                 stripe_sub = None
             stripe_sub_dict: Optional[Dict[str, Any]] = (
                 stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
@@ -1813,19 +1950,29 @@ def reconcile_basic_plan_with_stripe(
                                 subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
                                 subscription.current_price_id = price_id
                                 subscription.limits = get_plan_limits(plan_type)
-                                customer_id = stripe_sub_dict.get('customer')
-                                if customer_id and isinstance(customer_id, str):
-                                    users_db.set_stripe_customer_id(uid, customer_id)
-                                users_db.update_user_subscription(uid, subscription.model_dump())
+                                await read_billing_db(
+                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
+                                )
                                 return subscription
 
-        active = find_active_paid_subscription_for_user(uid)
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        if not customer_id:
+            return subscription
+        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
         if active:
-            users_db.update_user_subscription(uid, active.model_dump())
+            await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
+        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
+        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
+        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
+        if elsewhere:
+            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
+            return elsewhere[0]
 
     except Exception as e:
-        # Don't break user flows on reconciliation issues; just log and continue with existing data.
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
         logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
 
     return subscription

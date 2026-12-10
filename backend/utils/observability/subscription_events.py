@@ -166,6 +166,10 @@ def emit_billing_product_event(
     raw_price_id = price.get('id')
     price_id = raw_price_id[:128] if isinstance(raw_price_id, str) and raw_price_id else 'unknown'
     mrr_cents = _monthly_mrr_cents(price, interval, obj.get('status'))
+    currency_wire = _currency_wire(price)
+    if isinstance(obj.get('currency'), str) and obj.get('currency') != price.get('currency'):
+        # Billed in another currency than the item Price (a currency option): its base USD amount is not this charge.
+        mrr_cents, currency_wire = None, _currency_wire({'currency': obj.get('currency')})
     try:
         occurred_at = None
         # Initial activation deduplicates checkout/created/updated delivery
@@ -199,7 +203,7 @@ def emit_billing_product_event(
                 'interval': interval,
                 'reason': reason,
                 'price_id': price_id,
-                'currency': _currency_wire(price),
+                'currency': currency_wire,
                 'price_generation': price_catalog_generation(price_id if price_id != 'unknown' else None),
                 **({'mrr_cents': mrr_cents} if mrr_cents is not None else {}),
             },
@@ -321,9 +325,16 @@ def _resolve_interval(subscription_obj: Mapping[str, Any]) -> str:
     return interval if interval in _INTERVALS else 'unknown'
 
 
+# Stripe's cancellation_details.reason enum spells the dunning cancel
+# `payment_failed`; the bounded label (and dashboards) keep `payment_failure`.
+_STRIPE_REASON_ALIASES = {'payment_failed': 'payment_failure'}
+
+
 def _resolve_cancellation_reason(subscription_obj: Mapping[str, Any]) -> str:
     details = subscription_obj.get('cancellation_details')
     reason = details.get('reason') if isinstance(details, Mapping) else None
+    if isinstance(reason, str):
+        reason = _STRIPE_REASON_ALIASES.get(reason, reason)
     return reason if reason in _REASONS else 'none'
 
 
@@ -408,6 +419,9 @@ def emit_billing_plan_changed(
     previous_status = previous_attributes.get('status', subscription_obj.get('status'))
     before_mrr = _monthly_mrr_cents(before, _resolve_interval(previous_attributes), previous_status)
     after_mrr = _monthly_mrr_cents(after, interval, subscription_obj.get('status'))
+    if isinstance(subscription_obj.get('currency'), str) and subscription_obj.get('currency') != after.get('currency'):
+        before_mrr, after_mrr = None, None
+        currency = _currency_wire({'currency': subscription_obj.get('currency')})
     occurred_at = None
     if isinstance(stripe_event_created, (int, float)):
         occurred_at = datetime.fromtimestamp(stripe_event_created, timezone.utc).isoformat().replace('+00:00', 'Z')

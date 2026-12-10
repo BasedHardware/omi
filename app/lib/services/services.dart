@@ -9,15 +9,15 @@ import 'package:flutter_sound/flutter_sound.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/devices.dart';
-import 'package:omi/services/mic/mic_arbiter.dart';
-import 'package:omi/services/mic/native_mic_recorder_service.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/sockets.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 
 class ServiceManager {
   late IMicRecorderService _mic;
-  late IMicRecorderService _phoneMic;
   late DeviceService _device;
   late ISocketService _socket;
   late IWalService _wal;
@@ -25,29 +25,20 @@ class ServiceManager {
 
   static ServiceManager _create() {
     ServiceManager sm = ServiceManager();
-    final micArbiter = MicArbiter();
-    sm._mic = ArbitratedMic(
-      inner: MicRecorderBackgroundService(runner: BackgroundService()),
-      arbiter: micArbiter,
-      owner: 'mic',
-    );
-    // Conversation capture uses the native recorder on iOS (AVAudioEngine) and
-    // Android (AudioRecord); chat voice memos and the speech profile stay on the
-    // flutter_sound path via [mic]. The shared arbiter keeps the two stacks from
-    // contending for the microphone.
-    // iOS lengthens the healthy-state watchdog poll (5s, deadline-capped).
-    // Android keeps the 1s poll; its native heartbeat also does mode checks
-    // that this flag must not slow down.
-    sm._phoneMic = (Platform.isIOS || Platform.isAndroid)
-        ? ArbitratedMic(
-            inner: NativeMicRecorderService(paceHealthyChecks: Platform.isIOS),
-            arbiter: micArbiter,
-            owner: 'conversation',
-          )
-        : sm._mic;
+    sm._mic = MicRecorderBackgroundService(runner: BackgroundService());
     sm._device = DeviceService();
+    // iOS 18+: saved devices move to Apple's accessory setup on the first launch after the update;
+    // reconnect the saved one as soon as that finishes rather than waiting for the next trigger.
+    AccessorySetup.instance.events.listen((event) {
+      if (event.name == 'migrationFinished' && event.ids('migrated').isNotEmpty) {
+        unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
+      }
+      final migration = event.migrationTelemetry;
+      if (migration != null) const TypedEvents().emit(migration);
+    });
+    AccessorySetup.instance.listen();
     sm._socket = SocketServicePool();
-    sm._wal = WalService();
+    sm._wal = WalService(fleetConnection: sm._device.connectionFor);
 
     return sm;
   }
@@ -61,10 +52,6 @@ class ServiceManager {
   }
 
   IMicRecorderService get mic => _mic;
-
-  /// The recorder for conversation capture: native on iOS and Android,
-  /// flutter_sound elsewhere. Chat voice memos and speech profile keep using [mic].
-  IMicRecorderService get phoneMic => _phoneMic;
 
   DeviceService get device => _device;
 
@@ -87,14 +74,15 @@ class ServiceManager {
     _wal.start();
   }
 
-  void deinit() async {
+  Future<void> deinit() async {
     ConnectivityService().dispose();
-    await _wal.stop();
-    _mic.stop();
-    if (!identical(_phoneMic, _mic)) {
-      _phoneMic.stop();
+    if (!LocalWalSyncImpl.stopTailDrainEnabled) await _wal.stop();
+    try {
+      _mic.stop();
+      await _device.stop();
+    } finally {
+      if (LocalWalSyncImpl.stopTailDrainEnabled) await _wal.stop();
     }
-    await _device.stop();
   }
 }
 
@@ -111,7 +99,8 @@ Future<bool> onIosBackground(ServiceInstance service) async {
 Future onStart(ServiceInstance service) async {
   // Recorder
   MicRecorderService? recorder;
-  service.on('recorder.start').listen((event) async {
+  Future<void>? opening;
+  Future<void> openRecorder() async {
     recorder = MicRecorderService(isInBG: Platform.isAndroid ? true : false);
     try {
       await recorder?.start(
@@ -133,18 +122,22 @@ Future onStart(ServiceInstance service) async {
     } catch (e) {
       service.invoke("recorder.ui.stateUpdate", {"state": 'error', "error": e.toString()});
     }
+  }
+
+  service.on('recorder.start').listen((_) {
+    opening = openRecorder();
   });
 
-  service.on('recorder.stop').listen((event) async {
-    service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
-    recorder?.stop();
-  });
+  Future<void> closeRecorder() async {
+    await opening;
+    final active = recorder;
+    if (active == null || active.status == RecorderServiceStatus.stop) return;
+    await active.stopAndClose();
+  }
 
-  service.on('stop').listen((event) async {
-    if (recorder?.status != RecorderServiceStatus.stop) {
-      recorder?.stop();
-    }
-    service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
+  service.on('recorder.stop').listen((_) => closeRecorder());
+  service.on('stop').listen((_) async {
+    await closeRecorder();
     service.stopSelf();
   });
 
@@ -155,11 +148,8 @@ Future onStart(ServiceInstance service) async {
   });
   Timer.periodic(const Duration(seconds: 5), (timer) async {
     if (pongAt.isBefore(DateTime.now().subtract(const Duration(seconds: 15)))) {
-      // retire
-      if (recorder?.status != RecorderServiceStatus.stop) {
-        recorder?.stop();
-      }
-      service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
+      timer.cancel();
+      await closeRecorder();
       service.stopSelf();
       return;
     }
@@ -248,7 +238,7 @@ class BackgroundService {
         if (onInitializing != null) {
           onInitializing();
         }
-      } else if (event['state'] == 'stopped') {
+      } else if (event['state'] == 'stopped' || event['state'] == 'error') {
         // Close streams
         recordAudioByteStream.cancel();
         recordStalledStream?.cancel();
@@ -266,7 +256,6 @@ class BackgroundService {
   }
 
   void stopRecorder() {
-    if (_status == null) return;
     _service.invoke("recorder.stop");
   }
 }
@@ -280,18 +269,12 @@ abstract class IMicRecorderService {
     Function()? onStop,
     Function()? onInitializing,
     Function()? onStalled,
-    // Fired with began=true/false around an audio-session interruption. Only
-    // NativeMicRecorderService emits it — capture resumes natively; Dart just
-    // mirrors the state.
+    // Optional audio-session interruption callback used by recorder implementations that report it.
     Function(bool began)? onInterruption,
   });
 
-  // Transcribe Later capture: audio is opus-encoded and written to WAL-compatible
-  // .bin files natively (no onByteReceived — nothing streams to Dart). onBatchStalled
-  // fires when the native liveness feed (onBatchProgress) goes silent; onError
-  // forwards non-fatal native failures (e.g. batch_storage_full). Requires the native
-  // recorder (`ServiceManager.phoneMic` on iOS/Android); the flutter_sound
-  // implementations throw UnsupportedError.
+  // Legacy recorder interface used by capture fixtures. Production Transcribe
+  // Later writes wearable audio through its device-specific batch route.
   Future<void> startBatch({
     Function()? onStop,
     Function(bool began)? onInterruption,
@@ -301,15 +284,14 @@ abstract class IMicRecorderService {
 
   void stop();
 
-  /// Soft-rearm frame/progress liveness after the app returns to foreground.
-  /// iOS may suspend Dart timers while Stage Manager lets another app steal
-  /// the mic (#4706). Must not immediately escalate — that races native rebuild
-  /// and false-restarts healthy sessions. No-op on flutter_sound stacks.
+  /// Optional recorder liveness probe after the app returns to foreground.
   void probeStallAfterForeground();
 }
 
 class MicRecorderBackgroundService implements IMicRecorderService {
   late BackgroundService _runner;
+  Object? _lease;
+  bool _sentStart = false;
 
   MicRecorderBackgroundService({required BackgroundService runner}) {
     _runner = runner;
@@ -324,17 +306,32 @@ class MicRecorderBackgroundService implements IMicRecorderService {
     Function()? onStalled,
     Function(bool began)? onInterruption,
   }) async {
-    await _runner.ensureRunning();
+    final lease = MicrophoneAccess.acquire();
+    _lease = lease;
+    try {
+      await _runner.ensureRunning();
+      if (!identical(_lease, lease)) return;
+      _sentStart = true;
 
-    _runner.startRecorder(
-      onByteReceived: onByteReceived,
-      onRecording: onRecording,
-      onStop: onStop,
-      onInitializing: onInitializing,
-      onStalled: onStalled,
-    );
-
-    return;
+      _runner.startRecorder(
+        onByteReceived: onByteReceived,
+        onRecording: onRecording,
+        onStop: () {
+          MicrophoneAccess.release(lease);
+          if (identical(_lease, lease)) {
+            _lease = null;
+            _sentStart = false;
+          }
+          onStop?.call();
+        },
+        onInitializing: onInitializing,
+        onStalled: onStalled,
+      );
+    } catch (_) {
+      MicrophoneAccess.release(lease);
+      if (identical(_lease, lease)) _lease = null;
+      rethrow;
+    }
   }
 
   @override
@@ -349,7 +346,13 @@ class MicRecorderBackgroundService implements IMicRecorderService {
 
   @override
   void stop() {
-    _runner.stopRecorder();
+    if (_lease == null) return;
+    if (_sentStart) {
+      _runner.stopRecorder();
+    } else {
+      MicrophoneAccess.release(_lease);
+      _lease = null;
+    }
   }
 
   @override
@@ -403,6 +406,7 @@ class MicRecorderService implements IMicRecorderService {
       throw Exception("Recorder is initialising");
     }
 
+    _closing = null;
     _status = RecorderServiceStatus.initialising;
 
     // callback
@@ -481,15 +485,23 @@ class MicRecorderService implements IMicRecorderService {
   }
 
   @override
-  void stop() {
+  void stop() => unawaited(stopAndClose());
+
+  Future<void>? _closing;
+  Future<void> stopAndClose() => _closing ??= _closeRecorder();
+
+  Future<void> _closeRecorder() async {
     _stallTimer?.cancel();
     _stallTimer = null;
     _lastByteAt = null;
     _stallReported = false;
 
-    _recorder.stopRecorder();
-    _recorder.closeRecorder();
-    _controller?.close();
+    try {
+      await _recorder.stopRecorder();
+    } finally {
+      await _recorder.closeRecorder();
+    }
+    await _controller?.close();
 
     // callback
     _status = RecorderServiceStatus.stop;

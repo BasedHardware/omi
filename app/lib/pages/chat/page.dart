@@ -351,7 +351,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 },
                 child: Column(
                   children: [
-                    if (provider.historyProblem != null)
+                    // Hidden while its retry runs: the loading state below is the one indicator.
+                    if (provider.historyProblem != null && !provider.isLoadingMessages)
                       OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
                     if (provider.hasOlderMessages)
                       TextButton(
@@ -486,12 +487,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
             // Selected images display above the composer
             const ChatSelectedFilesStrip(),
             if (!connectivityProvider.isConnected) const _OfflineHint(),
-            // Scope chip (#4515) — clears an active conversation scope (Ask about this)
+            // Scope chip (#4515) — clears an active conversation scope (Ask about this) or a run of
+            // days chosen in Your days.
             Builder(
               builder: (context) {
                 final scope = _chatScope;
                 final hasConversation = scope?.type == 'conversation' && (scope?.id?.isNotEmpty ?? false);
-                if (!hasConversation) return const SizedBox.shrink();
+                final hasDays = scope != null && (scope.startDate != null || scope.endDate != null);
+                if (!hasConversation && !hasDays) return const SizedBox.shrink();
                 final l10n = context.l10n;
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -1062,6 +1065,11 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   Future<void> _showClearChatDialog() async {
     if (!mounted) return;
     final l10n = context.l10n;
+    // While Omi answers the chat cannot be cleared; say why instead of ignoring the tap (H3).
+    if (!context.read<MessageProvider>().canSwitchChat) {
+      OmiFeedback.info(context, l10n.waitForOmiToFinish);
+      return;
+    }
     // Clearing cannot be undone: confirm every time, with the verb on the button.
     final confirmed = await showOmiConfirm(
       context,
@@ -1128,7 +1136,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // Store references before async operation
     final messageProvider = mounted ? context.read<MessageProvider>() : null;
-    if (messageProvider == null || !messageProvider.canSwitchChat || context.read<VoiceRecorderProvider>().isActive) {
+    if (messageProvider == null) return;
+    if (!messageProvider.canSwitchChat || context.read<VoiceRecorderProvider>().isActive) {
+      // A switch now would mix two chats; say why the tap did nothing (H3).
+      OmiFeedback.info(context, context.l10n.waitForOmiToFinish);
       return;
     }
 

@@ -1672,15 +1672,17 @@ def test_main_refuses_numeric_alias_and_emulator_before_clients(tmp_path, monkey
     assert built == []
 
 
-def test_main_allows_explicit_prod_flag_with_fake_factories(tmp_path, monkeypatch):
+@pytest.mark.parametrize("database_args", [[], ["--database", "omi-uc1"]])
+def test_main_allows_explicit_prod_flag_with_fake_factories(tmp_path, monkeypatch, database_args):
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
+    monkeypatch.delenv("FIRESTORE_DATABASE_ID", raising=False)
     tracked = {}
-    default_name = "projects/based-hardware/databases/(default)/collectionGroups/__default__/fields/*"
+    default_name = "projects/based-hardware/databases/omi-uc1/collectionGroups/__default__/fields/*"
 
     admin = FakeAdmin(
         indexes=[
             firestore_admin_v1.Index(
-                name="projects/based-hardware/databases/(default)/collectionGroups/conversations/indexes/i",
+                name="projects/based-hardware/databases/omi-uc1/collectionGroups/conversations/indexes/i",
                 query_scope="COLLECTION",
                 state="READY",
                 fields=[_asc("discarded"), _asc("created_at"), _asc("__name__")],
@@ -1692,7 +1694,7 @@ def test_main_allows_explicit_prod_flag_with_fake_factories(tmp_path, monkeypatc
                 _index_config(
                     [
                         firestore_admin_v1.Index(
-                            name="projects/based-hardware/databases/(default)/collectionGroups/__default__/indexes/_",
+                            name="projects/based-hardware/databases/omi-uc1/collectionGroups/__default__/indexes/_",
                             query_scope="COLLECTION",
                             fields=[_asc("x"), _asc("__name__")],
                         )
@@ -1703,7 +1705,7 @@ def test_main_allows_explicit_prod_flag_with_fake_factories(tmp_path, monkeypatc
     )
 
     def client_factory(**kwargs):
-        tracked["client_project"] = kwargs.get("project")
+        tracked["client_target"] = kwargs
         fake = FakeClient()
 
         def collection_group(group):
@@ -1712,7 +1714,7 @@ def test_main_allows_explicit_prod_flag_with_fake_factories(tmp_path, monkeypatc
                 collection=group,
                 scope="COLLECTION_GROUP",
                 project="based-hardware",
-                database=DATABASE,
+                database="omi-uc1",
             )
             return _ProbeBuilder(group, [], _precondition(token), tracked)
 
@@ -1732,15 +1734,38 @@ def test_main_allows_explicit_prod_flag_with_fake_factories(tmp_path, monkeypatc
             str(export_path),
             "--project",
             "based-hardware",
-            "--database",
-            DATABASE,
+            *database_args,
             "--output-dir",
             str(tmp_path / "out"),
             "--allow-prod-read-only",
         ]
     )
     assert code == 0
-    assert tracked["client_project"] == "based-hardware"
+    assert tracked["client_target"] == {"project": "based-hardware", "database": "omi-uc1"}
+
+
+def test_main_rejects_legacy_prod_database_even_with_read_only_opt_in(tmp_path, monkeypatch, capsys):
+    def unexpected_client(**_kwargs):
+        pytest.fail("legacy production database reached the client factory")
+
+    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
+    monkeypatch.setattr(oracle, "Client", unexpected_client)
+    with pytest.raises(SystemExit) as error:
+        oracle.main(
+            [
+                "--export",
+                str(tmp_path / "unused.json"),
+                "--project",
+                "based-hardware",
+                "--database",
+                "(default)",
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--allow-prod-read-only",
+            ]
+        )
+    assert error.value.code == 2
+    assert "requires a named Firestore database" in capsys.readouterr().err
 
 
 def test_hydration_preserves_root_collection_path(sdk_client):

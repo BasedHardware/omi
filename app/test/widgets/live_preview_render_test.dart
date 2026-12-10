@@ -21,9 +21,9 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/conversations/widgets/processing_capture.dart';
+import 'package:omi/pages/conversations/home/home_live_rows.dart';
+import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
-import 'package:omi/pages/episodes/live_episode_row.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -38,6 +38,7 @@ import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_notes.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/utils/enums.dart';
@@ -57,6 +58,9 @@ const _evidence = String.fromEnvironment('OMI_LIVE_PREVIEW_EVIDENCE_DIR');
 const _largestTextScale = 3.1;
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   static final _pendant = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
   BtDevice? get connectedDevice => _pendant;
@@ -66,6 +70,12 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   bool get isConnecting => false;
   @override
   int get batteryLevel => 0;
+
+  @override
+  int get displayBatteryLevel => batteryLevel;
+
+  @override
+  bool get batteryReadingStuck => false;
   @override
   bool get isCharging => false;
   @override
@@ -118,8 +128,13 @@ class _Wal implements IWalService {
 /// A real CaptureProvider recording from the pendant, with the admission and
 /// the preview model injected (the socket path is covered by the routing tests).
 class _Capture extends CaptureProvider {
-  _Capture({this.preview, this.admitted = false, int inFlightSeconds = 0})
-      : super(
+  _Capture({
+    this.preview,
+    this.admitted = false,
+    this.source = 'omi',
+    this.verified = true,
+    int inFlightSeconds = 0,
+  }) : super(
           walService: _Wal(_Syncs()..phone.inFlightSeconds = inFlightSeconds),
           connectivity: CaptureConnectivityBoundary(
               initiallyConnected: true, changes: const Stream.empty(), isConnected: () => true),
@@ -130,6 +145,9 @@ class _Capture extends CaptureProvider {
 
   final LivePreviewController? preview;
   final bool admitted;
+  final String source;
+  final bool verified;
+  late final BtDevice _omi = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
   @override
   LivePreviewController? get livePreview => preview;
@@ -138,15 +156,17 @@ class _Capture extends CaptureProvider {
   @override
   DateTime? get liveTranscriptStartedAt => DateTime.utc(2026, 10, 27);
   @override
-  String? get liveCaptureSource => 'omi';
+  String? get liveCaptureSource => source;
   @override
-  bool get pendantCaptureVerified => true;
+  bool get pendantCaptureVerified => verified;
   @override
   bool get transcriptServiceReady => true;
   @override
   RecordingState get recordingState => RecordingState.deviceRecord;
   @override
   bool get havingRecordingDevice => true;
+  @override
+  BtDevice? get recordingDevice => source == 'omi' ? _omi : null;
 }
 
 enum _State { streaming, starting, listening, noEngine, hybrid, cloud, notes, notesUnavailable }
@@ -213,8 +233,14 @@ void main() {
     return (preview, engine);
   }
 
-  _Capture captureFor(_State state, LivePreviewController? preview, {int inFlightSeconds = 0}) {
-    final capture = _Capture(preview: preview, admitted: state != _State.cloud, inFlightSeconds: inFlightSeconds);
+  _Capture captureFor(_State state, LivePreviewController? preview,
+      {int inFlightSeconds = 0, String source = 'omi', bool verified = true}) {
+    final capture = _Capture(
+        preview: preview,
+        admitted: state != _State.cloud,
+        source: source,
+        verified: verified,
+        inFlightSeconds: inFlightSeconds);
     if (state == _State.cloud || state == _State.hybrid) {
       capture.segments = [
         TranscriptSegment(
@@ -328,6 +354,7 @@ void main() {
     'transcript-catching-up': 12,
     'home-unspaced-preview': 13,
     'summary-continues-hit-area': 14,
+    'home-placeholder-preview': 15,
   };
   String? name(String slug, bool light) {
     if (android) return null;
@@ -705,51 +732,60 @@ void main() {
       expect(find.byKey(const Key('episode_notes_unavailable')), findsNothing);
     });
 
-    Widget homeRow() => Builder(
+    Widget placeholderRow() => Builder(
           builder: (context) => Scaffold(
             backgroundColor: OmiColors.surface0,
             body: SafeArea(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
-                child: ListView(children: const [LiveEpisodeRow()]),
+                child: ListView(children: const [HomeLiveRowView(row: HomeLiveRow(HomeLiveKind.capture))]),
               ),
             ),
           ),
         );
 
-    for (final (slug, title, state, textScale) in [
-      ('home-title-preview', 'Meeting Prep', _State.streaming, 1.0),
-      ('home-before-title', '', _State.streaming, 1.0),
-      ('home-no-preview', 'Meeting Prep', _State.listening, 1.0),
-      ('home-largest-type', 'Meeting Prep', _State.streaming, _largestTextScale),
+    for (final (slug, state, source, verified, showsPreview) in [
+      ('admitted verified pendant', _State.streaming, 'omi', true, true),
+      ('unverified pendant', _State.streaming, 'omi', false, false),
+      ('phone capture', _State.streaming, 'phone', true, false),
+      ('canonical text already present', _State.hybrid, 'omi', true, false),
+      ('no local admission', _State.cloud, 'omi', true, false),
     ]) {
-      testWidgets('home live row: $slug ($theme)', (tester) async {
+      testWidgets('Home v3 placeholder preview requires $slug ($theme)', (tester) async {
         android = onAndroid;
         final (preview, _) = await tester.runAsync(() => previewIn(state)) ?? (null, null);
-        final capture = captureFor(state, preview);
+        final capture = captureFor(state, preview, source: source, verified: verified);
         addTearDown(capture.dispose);
-        final episodes = episodesWith(episodeWith(title: title), now: DateTime.utc(2026, 10, 22, 2, 26, 24));
-        addTearDown(episodes.dispose);
-        await shoot(tester, name(slug, light),
-            light: light, home: homeRow(), capture: capture, episodes: episodes, textScale: textScale);
-        expect(find.byKey(const Key('home_live_episode_row')), findsOneWidget);
-        // The tile carries the same session length the page counts, in whole minutes.
-        expect(find.text('8m'), findsOneWidget);
-        expect(find.text(title.isEmpty ? en.episodeListeningNow : title), findsOneWidget);
-        // Newest on-device words stay visible on line two; an empty preview keeps Listening.
-        if (state == _State.streaming) {
-          expect(find.byKey(const Key('home_live_episode_preview')), findsOneWidget);
-          expect(find.textContaining('we can', findRichText: true), findsOneWidget);
+        await shoot(tester, name('home-placeholder-preview', light),
+            light: light, home: placeholderRow(), capture: capture);
+
+        final subtitle = tester.widget<Text>(find.byKey(const Key('home_live_row_subtitle')));
+        if (showsPreview) {
+          expect(subtitle.data, contains('overnight run looks clean'));
         } else {
-          expect(find.byKey(const Key('home_live_episode_preview')), findsNothing);
-          expect(find.text(title.isEmpty ? en.live : en.listening), findsOneWidget);
-        }
-        // The row keeps its size: the tile never outgrows it.
-        if (textScale == 1) {
-          expect(tester.getSize(find.byKey(const Key('home_live_episode_row'))).height, lessThan(80));
+          expect(subtitle.data, startsWith(en.live), reason: 'ineligible or canonical sessions stay status-only');
+          expect(find.textContaining('overnight run looks clean', findRichText: true), findsNothing);
         }
       });
     }
+
+    testWidgets('Home live row stays status-only while the pendant reconnects, under live_words_cascade ($theme)',
+        (tester) async {
+      android = onAndroid;
+      ReliabilityExperiments.overrideForTesting({'live_words_cascade', 'vendor_recognizer_on_opened_app'});
+      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      final (preview, _) = await tester.runAsync(() => previewIn(_State.streaming)) ?? (null, null);
+      final capture = captureFor(_State.streaming, preview, source: 'omi', verified: false);
+      addTearDown(capture.dispose);
+      await shoot(tester, name('home-placeholder-preview-connecting', light),
+          light: light, home: placeholderRow(), capture: capture);
+
+      // The title says the link is being verified; the words heard so far stay under it.
+      expect(find.text(en.captureConnecting), findsOneWidget);
+      final subtitle = tester.widget<Text>(find.byKey(const Key('home_live_row_subtitle')));
+      expect(subtitle.data, en.live);
+      expect(find.textContaining('overnight run looks clean', findRichText: true), findsNothing);
+    });
 
     testWidgets('Continues pill keeps its compact visual inside the larger hit area ($theme)', (tester) async {
       android = onAndroid;
@@ -767,29 +803,6 @@ void main() {
       await shoot(tester, name('summary-continues-hit-area', light),
           light: light, home: const LiveEpisodePage(), capture: capture, episodes: episodes);
       expect(find.text('Continues “Earlier plans”'), findsOneWidget);
-    });
-
-    testWidgets('home capture card shows the newest preview line in its last-line slot ($theme)', (tester) async {
-      android = onAndroid;
-      final (preview, _) = await tester.runAsync(() => previewIn(_State.streaming)) ?? (null, null);
-      final capture = captureFor(_State.streaming, preview);
-      addTearDown(capture.dispose);
-      await shoot(tester, null,
-          light: light,
-          // Read the palette at build time, after shoot() selects light or dark.
-          home: Builder(
-            builder: (context) => Scaffold(
-              backgroundColor: OmiColors.surface0,
-              body: const SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.all(OmiSpacing.md),
-                  child: Align(alignment: Alignment.topCenter, child: ConversationCaptureWidget(showsCall: true)),
-                ),
-              ),
-            ),
-          ),
-          capture: capture);
-      expect(find.textContaining('and if the overnight run looks clean we can', findRichText: true), findsOneWidget);
     });
   }
 }

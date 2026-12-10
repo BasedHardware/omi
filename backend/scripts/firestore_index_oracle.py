@@ -28,6 +28,8 @@ from google.protobuf.json_format import MessageToDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from database.firestore_target import resolve_database_id  # noqa: E402
+
 from tests.support.firestore_index_rules import is_served, required_index, resolved_candidate_index
 from tests.support.firestore_shape_recorder import (
     Aggregation,
@@ -723,7 +725,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--export', type=Path, required=True)
     parser.add_argument('--project', default='based-hardware-dev')
-    parser.add_argument('--database', default='(default)')
+    parser.add_argument('--database')
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--allow-prod-read-only', action='store_true')
     parser.add_argument('--concurrency', type=int, default=8)
@@ -735,10 +737,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('production is refused without --allow-prod-read-only')
     if os.environ.get('FIRESTORE_EMULATOR_HOST'):
         parser.error('the emulator is not an index-planner oracle; unset FIRESTORE_EMULATOR_HOST')
-    if not re.fullmatch(r'[a-z][a-z0-9-]{4,61}[a-z0-9]', args.project) or not re.fullmatch(
-        r'[A-Za-z0-9()-]+', args.database
-    ):
-        parser.error('project must be a project ID (not a numeric alias), and database must be a resource ID')
+    if not re.fullmatch(r'[a-z][a-z0-9-]{4,61}[a-z0-9]', args.project):
+        parser.error('project must be a project ID (not a numeric alias)')
+    try:
+        args.database = resolve_database_id(args.project, args.database)
+    except ValueError as error:
+        parser.error(str(error))
     if not (
         1 <= args.concurrency <= 32
         and 0 < args.queries_per_second <= 50

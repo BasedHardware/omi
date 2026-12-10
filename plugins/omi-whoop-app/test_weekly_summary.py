@@ -11,7 +11,7 @@ except ModuleNotFoundError:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 if TestClient is not None:
-    from main import app
+    from main import app, require_tool_call
 
 
 def _page(records, next_token=None):
@@ -34,6 +34,9 @@ def _record(value_path, value):
 @unittest.skipIf(TestClient is None, "fastapi/httpx test dependencies are not installed")
 class WeeklySummaryPaginationTests(unittest.TestCase):
     def setUp(self):
+        # Signed-call verification has its own suite; these tests exercise the handler.
+        app.dependency_overrides[require_tool_call] = lambda: None
+        self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app)
         patcher = patch("main.get_valid_access_token", return_value="test-token")
         self.addCleanup(patcher.stop)

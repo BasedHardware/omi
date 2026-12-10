@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import os
+import subprocess
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -310,7 +312,6 @@ def test_deploy_contract_routes_both_backfill_budget_alerts():
     )
     assert 'provision_budget_alerts: ${{ inputs.sync_backfill_budget_alerts }}' in composite
     assert 'for THRESHOLD in 70 90' in action
-    assert '.github/scripts/ensure_monitoring_metric_alert_policy.py' in action
     assert 'reconcile_sync_backfill_alert_policy.py' in action
     assert 'verify_sync_backfill_alert_policy.py' in action
     assert '--notification-channels="$ALERT_CHANNELS"' in action
@@ -318,26 +319,15 @@ def test_deploy_contract_routes_both_backfill_budget_alerts():
     assert 'The request was aborted because there was no available instance' in action
 
 
-def test_sync_backfill_lifecycle_alerts_on_scheduler_failure_and_missing_sweep():
+def test_sync_backfill_lifecycle_no_longer_owns_the_retired_sequencer():
+    # SCA-2965: the legacy UID sequencer is dark. The deploy action must not re-create
+    # its Scheduler job (it did, after SCA-3023 deleted it) or re-provision its alerts.
     action = (REPOSITORY_ROOT / '.github/actions/sync-backfill-lifecycle/action.yml').read_text()
-    assert 'sync_backfill_uid_sequencer_scheduler_failure' in action or 'scheduler_${KIND}' in action
-    assert 'resource.labels.job_id=\"sync-backfill-uid-sequencer\"' in action
-    assert 'AttemptFinished' in action
-    assert 'action=sweep_summary outcome=done' in action
-    assert "CONDITION='absent'" in action
-    assert "DURATION='600s'" in action
-
-
-def test_sequencer_scheduler_alerts_page_only_on_sustained_failure():
-    # Live prod policies (set by the alert owner on 2026-10-15/16) wait 10 minutes for
-    # both kinds; the deploy verifier must expect the same, or every prod deploy fails.
-    action = (REPOSITORY_ROOT / '.github/actions/sync-backfill-lifecycle/action.yml').read_text()
-    step = action.split('Provision backfill sequencer Scheduler execution alerts', 1)[1]
-    step = step.split('\n    - name:', 1)[0]
-    assert step.count("DURATION='600s'") == 2
-    assert "DURATION='0s'" not in step
-    assert step.count('DURATION_SECONDS=600') == 2
-    assert 'DURATION_SECONDS=0' not in step
+    assert '--jobs sync-backfill-uid-sequencer' not in action
+    assert "METRIC='sync_backfill_uid_sequencer" not in action
+    assert 'METRIC="sync_backfill_uid_sequencer' not in action
+    jobs = (REPOSITORY_ROOT / 'backend/deploy/scheduler/jobs.yaml').read_text()
+    assert 'sync-backfill-uid-sequencer' not in jobs
 
 
 def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
@@ -352,7 +342,7 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
         assert 'id: sync-backfill' in workflow
         assert 'mode: worker' in workflow
         assert "'platform' || 'dispatch'" in workflow
-        assert '${{ steps.sync-backfill.outputs.sync_backfill_env_vars }}' in workflow
+        assert '${{ steps.sync-routing.outputs.sync_backfill_env_vars }}' in workflow
         assert '${{ steps.sync-backfill.outputs.revision }}' in workflow
         assert 'provision_sync_ledger_ttl: \'true\'' in workflow
         assert 'firestore_project_id: ${{ inputs.runtime_gcp_project_id }}' in composite
@@ -388,7 +378,10 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     # Runtime ops owns the cap; both deploy paths preserve it rather than reset it.
     stack = DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
     sync_step = stack.split('id: deploy-backend-sync\n', 1)[1].split('- name:', 1)[0]
-    assert '--max-instances=${{ steps.live-max-scale.outputs.max_scale }}' in sync_step
+    assert (
+        '--max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}'
+        in sync_step
+    )
     assert 'gcloud tasks queues create "$BACKFILL_QUEUE"' in action
     # The reconcile step manages the manifest-selected queue (prod: sync-backfill-fresh).
     reconcile = next(
@@ -397,7 +390,11 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
         if step.get('name') == 'Reconcile bounded sync backfill queue'
     )
     assert reconcile['env']['BACKFILL_ENV'] == '${{ inputs.backfill_env_vars }}'
-    assert 'backfill_env_vars: ${{ steps.runtime-env.outputs.backend_sync_backfill_env_vars }}' in stack
+    worker = next(step for step in yaml.safe_load(stack)['runs']['steps'] if step.get('id') == 'sync-backfill')
+    assert worker['with']['backfill_env_vars'].splitlines() == [
+        '${{ steps.runtime-env.outputs.backend_sync_backfill_env_vars }}',
+        'OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}',
+    ]
     assert '--max-concurrent-dispatches="$BACKFILL_MAX_CONCURRENT_DISPATCHES"' in action
     assert '--max-dispatches-per-second=15' in action
     assert '--max-backoff=60s' in action
@@ -427,12 +424,39 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     assert "inputs.provision_budget_alerts == 'true'" in action
 
 
+@pytest.mark.parametrize('project,database', [('based-hardware', 'omi-uc1'), ('based-hardware-dev', '(default)')])
+def test_sync_backfill_ttl_uses_database_for_the_runtime_project(project, database):
+    composite = yaml.safe_load(DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8'))
+    provision = next(step for step in composite['runs']['steps'] if step.get('name') == 'Provision sync-backfill lane')
+    assert provision['with']['firestore_project_id'] == '${{ inputs.runtime_gcp_project_id }}'
+    lifecycle = yaml.safe_load(
+        (REPOSITORY_ROOT / '.github/actions/sync-backfill-lifecycle/action.yml').read_text(encoding='utf-8')
+    )
+    step = next(step for step in lifecycle['runs']['steps'] if step['name'] == 'Provision and verify sync ledger TTL')
+    stub_gcloud = 'gcloud() { echo "$*" >&2; echo "stub/fields/expires_at"; }\n'
+    result = subprocess.run(
+        ['bash', '-c', stub_gcloud + step['run']],
+        env={**os.environ, 'FIRESTORE_PROJECT_ID': project},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    commands = result.stderr.splitlines()
+    assert len(commands) == 4
+    assert all(f'--database={database}' in line and f'--project={project}' in line for line in commands)
+
+
 def test_sync_backfill_dispatch_mode_reconciles_queue_without_platform_mutation():
     """cloud-run-only deploys keep the bounded lane without IAM/TTL writes."""
     composite = yaml.safe_load(DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8'))
     steps = composite['runs']['steps']
     lane = next(step for step in steps if step.get('name') == 'Provision sync-backfill lane')
-    assert 'if' not in lane
+    # Integration-only restoration cannot mutate the consumer lane. Normal
+    # all-service successful deploys still reconcile it in their existing dispatch mode;
+    # a selected service never reconfigures the shared queue.
+    assert (
+        lane['if'] == "${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (success())) }}"
+    )
     mode = lane['with']['mode']
     assert "deploy_profile == 'auto-dev'" in mode
     assert "deploy_targets == 'all'" in mode
@@ -450,13 +474,25 @@ def test_sync_backfill_dispatch_mode_reconciles_queue_without_platform_mutation(
 
     assert 'dispatch' not in iam['if'] and 'platform' in iam['if']
     assert 'dispatch' not in ttl['if'] and 'platform' in ttl['if']
+    # One platform step provisions and then verifies the TTL policy for both
+    # ledgers. The capture lifecycle ledger is content-free and derived; its rows
+    # carry their own expires_at, and without the policy nothing removes them.
+    for group in ('sync_content_ledger', 'pipeline_ledger'):
+        assert ttl['run'].count(f'--collection-group={group}') == 2, group  # enable, then verify
+    assert ttl['run'].count('--enable-ttl') == 2
+    assert ttl['run'].count("grep '/fields/expires_at$'") == 2
+    assert 'delete' not in ttl['run'] and '--disable-ttl' not in ttl['run']
     assert 'dispatch' not in budget['if'] and 'platform' in budget['if']
     assert 'dispatch' in queue['if'] and 'platform' in queue['if']
     assert 'dispatch' in abort['if'] and 'platform' in abort['if']
     assert "provision_budget_alerts == 'true'" in abort['if']
 
     resolver = next(step for step in lifecycle['runs']['steps'] if step.get('id') == 'live-max-scale')
-    assert 'if' not in resolver  # Also resolve for platform/dispatch, not just the worker deploy.
+    # Platform/dispatch retain their existing scaling read; the new read-only
+    # routing producer must not inspect or configure the omitted worker.
+    assert resolver['if'] == (
+        "${{ inputs.mode == 'worker' || inputs.mode == 'platform' || inputs.mode == 'dispatch' }}"
+    )
     assert lifecycle['runs']['steps'].index(resolver) < lifecycle['runs']['steps'].index(queue)
     assert queue['env']['BACKFILL_MAX_CONCURRENT_DISPATCHES'] == (
         '${{ steps.live-max-scale.outputs.max_concurrent_dispatches }}'
@@ -521,10 +557,16 @@ def test_production_cloud_run_only_smokes_the_promoted_serving_api():
     by_name = {step.get('name'): step for step in steps}
 
     public_probe = by_name['Gate backend candidate on known audio']
-    assert public_probe['if'] == "${{ inputs.deploy_profile == 'manual' && inputs.environment == 'development' }}"
+    assert public_probe['if'] == (
+        "${{ inputs.integration_only != 'true' && "
+        "(inputs.deploy_profile == 'manual' && inputs.environment == 'development') }}"
+    )
 
     serving_smoke = by_name['Smoke promoted production serving API']
-    assert serving_smoke['if'] == "${{ inputs.deploy_profile == 'manual' && inputs.environment == 'prod' }}"
+    assert serving_smoke['if'] == (
+        "${{ success() && !cancelled() && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && "
+        "(inputs.deploy_profile == 'manual' && inputs.environment == 'prod') }}"
+    )
     assert 'https://api.omi.me/v2/desktop/beta/candidates/reserve' in serving_smoke['run']
     assert '--candidate-api-url https://api.omi.me' in serving_smoke['run']
     assert 'firebase-production-serving-token' in serving_smoke['run']
@@ -549,17 +591,6 @@ def test_production_cloud_run_only_smokes_the_promoted_serving_api():
         in by_name['Restore Cloud Run traffic snapshot after failed promotion']['if']
     )
 
-    development_smoke = by_name['Smoke What Matters Now datastore query']
-    assert development_smoke['if'] == "${{ inputs.deploy_profile == 'manual' && inputs.environment == 'development' }}"
-    assert development_smoke.get('id') == 'smoke-what-matters-now-datastore-query'
-    assert steps.index(by_name['Verify serving backend release vector']) < steps.index(development_smoke)
-    assert steps.index(development_smoke) < steps.index(
-        by_name['Restore Cloud Run traffic snapshot after failed promotion']
-    )
-    assert (
-        "steps.smoke-what-matters-now-datastore-query.outcome == 'failure'"
-        in by_name['Restore Cloud Run traffic snapshot after failed promotion']['if']
-    )
     assert (
         'gcloud run services describe backend --project=${{ inputs.project_id }}'
         in by_name['Verify validated revisions are still current']['run']
@@ -1230,10 +1261,15 @@ def test_backfill_deploy_preserves_every_reviewed_cohort_binding():
     deploy_step = next(step for step in steps if step.get('id') == 'deploy-backend-sync-backfill')
     assert '${{ inputs.backfill_env_vars }}' in clone_step['env']['ENV_OVERLAY']
     assert deploy_step['with']['env_vars'] == '${{ steps.backfill-runtime.outputs.env_vars }}'
-    assert (
-        'backfill_env_vars: ${{ steps.runtime-env.outputs.backend_sync_backfill_env_vars }}'
-        in DEPLOY_BACKEND_STACK_ACTION.read_text()
+    worker = next(
+        step
+        for step in yaml.safe_load(DEPLOY_BACKEND_STACK_ACTION.read_text())['runs']['steps']
+        if step.get('id') == 'sync-backfill'
     )
+    assert worker['with']['backfill_env_vars'].splitlines() == [
+        '${{ steps.runtime-env.outputs.backend_sync_backfill_env_vars }}',
+        'OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}',
+    ]
     source = {
         'spec': {
             'template': {

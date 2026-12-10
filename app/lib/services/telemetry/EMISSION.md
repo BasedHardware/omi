@@ -4,9 +4,15 @@ Migration and PostHog retirement default off. Delete-class changes are active:
 routine `Mobile Render Observation` is not sent to PostHog, and
 `wal_transcript_coverage` is debug-log only.
 
-PostHog ingestion-side sampling is also active; see the [sampling table](../../../../web/admin/docs/posthog-events.md#ingestion-sampling-since-2026-10-17).
-New events default to 2% unless added to the explicit keep-list or matched by
-its keep rules. Cloud Run server events stay dark.
+PostHog is for product analytics only (David Zhang, 2026-11-23, SCA-3665).
+Debugging and health signals belong in the client telemetry collector (#21449)
+and Prometheus, not PostHog. PostHog ingestion sampling is configured in
+`contracts/analytics/posthog.json`: new events default to 2%, and readers
+weight rows by `100 / omi_sample_pct` (see
+[Ingestion sampling](../../../../web/admin/docs/posthog-events.md#ingestion-sampling)).
+Changing a rate means editing that file in a PR; CI prints the cost and
+`scripts/posthog/apply.py` applies it after merge. Cloud Run server events
+stay dark.
 
 `Pendant Frames Dropped` and `WAL Reconcile Poll Summary` are typed, count-only
 WAL health observations with no client sampling. Drops aggregate by closed
@@ -20,10 +26,12 @@ No content, account/device/job/WAL identifiers or raw errors are properties.
 `disk_space_unknown` and `storage_write_failed` remain distinct from
 `disk_reserve`; `count_cap` should be zero after the capture hotfix.
 
-These two new names require the observability owner to add them to PostHog's
-**100% ingestion keep-list before fleet counts are treated as complete**.
-This repository change does not apply that external configuration, deploy an
-alert, bypass consent, or guarantee SDK delivery. The executable consumer is
+These are health signals: their fleet counts belong in the collector, not in
+PostHog. Since SCA-3665 (2026-11-23) PostHog drops both at ingestion
+(`contracts/analytics/posthog.json`), so the WAL backlog consumer reads
+nothing from PostHog until it moves to the collector. Do not add them back. This
+repository change does not deploy an alert, bypass consent, or guarantee SDK
+delivery. The executable consumer is
 `contracts/analytics/consumers/wal-backlog-health.json`.
 
 `Recording Requested` stays on PostHog. It means capture-session preparation,
@@ -31,6 +39,24 @@ not a confirmed user attempt and not audio start. `request_origin` is
 `explicit_user` only for `PhoneStartRequested` and explicit Transcribe Later,
 `automatic_roll` only for a batch-mode phone session roll, and `unknown`
 otherwise.
+
+`Capture Stall Episode` is the SCA-6567 shadow measurement of the two
+zero-progress capture-stall conditions (A: kept audio waiting on the phone with
+a network and no upload progress for 6 h; B: audio stuck on a connected capture
+device with no drain progress for 6 h). It is sent only by a client whose
+`capture-stall-nudge-v1` resolved to `shadow`: one entry and one clear per
+episode, each at most once per user per local day and condition, judged only at
+the existing inventory refresh, upload and connectivity events (no timer, BLE
+read or request). A clear follows only an entry that was sent: an episode
+opened while the flag was unresolved, or past that day's cap, sends neither.
+Properties are closed: transition, condition, a
+pending-audio bucket (upper bound exclusive), whole hours without progress,
+network up and device connected. No recording, WAL or device identifier, and
+nothing is shown (SCA-6567 ruling 15). It stays at the 2% default: each (user,
+day, condition, transition) holds at most one row, so sampled users times
+`100 / omi_sample_pct` estimates the users entering or clearing a condition a
+day. The executable consumer is
+`contracts/analytics/consumers/capture-stall-prevalence.json`.
 
 The `mobile_lag_*` lag capture (`lib/utils/analytics/lag_recorder.dart`) is
 local debug-log only, behind the same Debug logs switch, and never transmitted.
@@ -66,9 +92,9 @@ Device Session Ended deliberately remains on PostHog with retirement enabled:
 its client-batch replacement lacks those adoption dimensions. Missing metadata
 is `unknown`. The reconnect owner refreshes DIS before emitting Connected.
 
-The ingestion sampling table linked above documents Device Connected at 2%,
-Device Paired/Session Ended in the keep-list, and unlisted long-tail events at
-2%. Firmware events need an explicit ingestion keep-list entry before raw
-funnel counts can represent the fleet. This app change does not update or
-verify that external PostHog configuration. No collector schema, production
-account, or remote flag is changed.
+`contracts/analytics/posthog.json` keeps Device Paired/Session Ended in the
+keep-list; Device Connected and unlisted long-tail events, including the
+firmware funnel, are at 2%. Firmware funnel counts weight rows by
+`omi_sample_pct` instead of asking for a keep-list entry; keeping one at 100%
+takes a PR with a measured estimate and a reader. No collector schema,
+production account, or remote flag is changed.

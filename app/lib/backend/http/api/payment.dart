@@ -2,21 +2,27 @@ import 'dart:convert';
 
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/schema/gen/misc_wire.g.dart' as misc_wire;
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as subscription_wire;
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/storefront_region.dart';
+import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/models/paywall_decline_offer.dart';
 
 Future<Map<String, dynamic>?> createCheckoutSession({
   required String priceId,
   String? promotionCode,
   int? trialDays,
+  String? currency,
 }) async {
   final body = <String, dynamic>{'price_id': priceId};
   if (promotionCode != null && promotionCode.trim().isNotEmpty) {
     body['promotion_code'] = promotionCode.trim();
   }
   if (trialDays != null && trialDays > 0) body['trial_days'] = trialDays;
+  // The currency the reader was shown; the server refuses a checkout in any other.
+  if (currency != null && currency.isNotEmpty) body['currency'] = currency.toLowerCase();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/checkout-session',
     headers: {},
@@ -24,7 +30,7 @@ Future<Map<String, dynamic>?> createCheckoutSession({
     body: jsonEncode(body),
   );
   if (response == null) return null;
-  if (response.statusCode == 409 || response.statusCode == 400) {
+  if (response.statusCode == 409 || response.statusCode == 400 || response.statusCode == 403) {
     return _paymentError(response);
   }
   if (response.statusCode == 200) {
@@ -46,17 +52,62 @@ Future<Map<String, dynamic>?> createCheckoutSession({
     }
     return {'url': generated.url, 'session_id': generated.sessionId};
   }
-  return null;
+  return _codedRefusal(response);
 }
 
-Map<String, dynamic> _paymentError(dynamic response) {
-  try {
-    final errorBody = misc_wire.GeneratedErrorResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return {'error': true, 'status_code': response.statusCode, 'detail': errorBody.detail};
-  } catch (_) {
-    return {'error': true, 'status_code': response.statusCode};
-  }
+/// Any other status that still carries a coded refusal (e.g. a retryable Google Play check); else null.
+Map<String, dynamic>? _codedRefusal(dynamic response) {
+  final refusal = _paymentError(response);
+  return refusal['code'] == null ? null : refusal;
 }
+
+Map<String, dynamic> _paymentError(dynamic response) =>
+    paymentErrorFromBody(response.statusCode as int, response.body as String);
+
+final _bareCode = RegExp(r'^[a-z0-9_]{1,64}$');
+
+/// A refused payment call: `error`, `status_code`, `detail` (only readable text, never JSON or a bare
+/// code) and `code`. A coded refusal such as `{"detail": "Subscribe with Google Play in the app.", "code":
+/// "use_google_play"}` (or `{"detail": {"code", "message"}}`) gives its sentence as `detail` and its code.
+Map<String, dynamic> paymentErrorFromBody(int statusCode, String body) {
+  String? code;
+  String? message;
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is Map) {
+      final detail = decoded['detail'];
+      if (decoded['code'] is String) code = decoded['code'] as String;
+      if (detail is String) {
+        message = detail;
+      } else {
+        final source = detail is Map ? detail : decoded;
+        if (source['code'] is String) code = source['code'] as String;
+        if (source['message'] is String) message = source['message'] as String;
+      }
+    }
+  } catch (_) {
+    // Not JSON: the caller shows its own text.
+  }
+  message = message?.trim();
+  if (message != null && _bareCode.hasMatch(message)) {
+    code ??= message;
+    message = null;
+  }
+  return {
+    'error': true,
+    'status_code': statusCode,
+    if (message != null && message.isNotEmpty) 'detail': message,
+    if (code != null) 'code': code,
+  };
+}
+
+/// The server's own sentence for a coded refusal (Google Play readers, a Play subscription on hold), shown
+/// as is in place of the surface's generic refusal text. Null for any other result.
+/// The server's refusal for a client that must buy through Google Play; the subscription read then carries Play.
+const useGooglePlayCode = 'use_google_play';
+
+String? paymentRefusalMessage(Map<String, dynamic>? result) =>
+    result != null && result['error'] == true && result['code'] is String ? result['detail'] as String? : null;
 
 Future<bool> cancelSubscription({String? reason, String? reasonDetails}) async {
   var response = await makeApiCall(
@@ -85,6 +136,45 @@ Future<wire.GeneratedRetentionOfferResponse?> getRetentionOffer() async {
   if (response == null || response.statusCode != 200) return null;
   try {
     return wire.GeneratedRetentionOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The one-time new-owner price as this reader sees it now; null when it cannot be read. Never
+/// starts the offer's window.
+Future<NewOwnerOffer?> getNewOwnerOffer() => _newOwnerOffer('GET', 'v1/payments/new-owner-offer');
+
+/// Opens the new-owner window as the offer is shown (idempotent: the same date every time); null
+/// when it cannot be read, and then the offer is not shown.
+Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/payments/new-owner-offer/start');
+
+/// The decline-moment arm for this reader, asked once they are back from the yearly checkout without
+/// buying. The server assigns it (and opens the new-owner window for the first-year arm); null when it
+/// cannot be read, and then the shipped monthly sheet runs.
+Future<PaywallDeclineOffer?> getPaywallDeclineOffer() async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/paywall-decline-offer',
+      headers: {},
+      method: 'POST',
+      body: '',
+    );
+    if (response == null || response.statusCode != 200) return null;
+    final generated = wire.GeneratedPaywallDeclineOfferResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    return PaywallDeclineOffer.fromWire(generated);
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<NewOwnerOffer?> _newOwnerOffer(String method, String path) async {
+  try {
+    final response = await makeApiCall(url: '${Env.apiBaseUrl}$path', headers: {}, method: method, body: '');
+    if (response == null || response.statusCode != 200) return null;
+    return NewOwnerOffer.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   } catch (_) {
     return null;
   }
@@ -150,10 +240,35 @@ Future<Map<String, dynamic>?> upgradeSubscription({
     Logger.debug('upgradeSubscription response: ${response.body}');
     return generated.toJson();
   }
-  if (response.statusCode == 400 || response.statusCode == 402 || response.statusCode == 409) {
+  if (response.statusCode == 400 ||
+      response.statusCode == 402 ||
+      response.statusCode == 403 ||
+      response.statusCode == 409) {
     return _paymentError(response);
   }
-  return null;
+  return _codedRefusal(response);
+}
+
+/// Moves a declined yearly renewal to the same plan's monthly price, charged now (backend
+/// `utils/monthly_switch.py`). The server charges only [expectedAmount]. Returns the response map on
+/// success, `error`/`status_code` on 402 (declined, nothing changed) or 409 (not available), else null.
+Future<Map<String, dynamic>?> switchPaymentIssueToMonthly(
+    {required String priceId, required int expectedAmount}) async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/payments/payment-issue/monthly-switch',
+    headers: {},
+    method: 'POST',
+    body: jsonEncode({'price_id': priceId, 'expected_amount': expectedAmount}),
+  );
+  if (response == null) return null;
+  if (response.statusCode == 200) {
+    return wire.GeneratedPaymentStatusMessageResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>)
+        .toJson();
+  }
+  if (response.statusCode == 402 || response.statusCode == 403 || response.statusCode == 409) {
+    return _paymentError(response);
+  }
+  return _codedRefusal(response);
 }
 
 Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
@@ -167,13 +282,13 @@ Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('getAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;
 }
 
 Future<Map<String, dynamic>?> getAvailablePlans() async {
+  await loadPlayStorefrontRegion();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/available-plans',
     headers: {'X-Omi-Billing-Currency': '1'},
@@ -218,7 +333,6 @@ Future<Map<String, dynamic>?> cancelAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionCancelResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('cancelAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;
@@ -245,6 +359,42 @@ Future<ApiResult<bool>> redeemSubscriptionCode(String code, {ApiSend? send, bool
         throw const FormatException('Expected applied redemption');
       }
       return true;
+    },
+  );
+}
+
+/// A fully prepaid Omi Pro code redeemed with no card. [endsAt] is when the prepaid term ends.
+class PrepaidCodeRedemption {
+  const PrepaidCodeRedemption({required this.plan, required this.endsAt, required this.months});
+  final String plan;
+  final DateTime endsAt;
+  final int months;
+}
+
+/// Redeems a prepaid code for the signed-in user. Failures carry the server's reason code in
+/// `problem.detail` (invalid_code, code_used, code_expired, has_plan, not_prepaid, not_eligible, try_again).
+Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend? send}) async {
+  final trimmed = code.trim();
+  if (trimmed.isEmpty || trimmed.length > 64) {
+    return const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code'));
+  }
+  return executeApi<PrepaidCodeRedemption>(
+    request: ApiRequest(
+      url: '${Env.apiBaseUrl}v1/payments/prepaid-code/redeem',
+      method: 'POST',
+      body: jsonEncode({'code': trimmed}),
+    ),
+    send: send,
+    decode: (body) {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) throw const FormatException('prepaid code response');
+      final response = subscription_wire.GeneratedRedeemPrepaidCodeResponse.fromJson(decoded);
+      if (response.status != 'redeemed') throw const FormatException('Expected redeemed prepaid code');
+      return PrepaidCodeRedemption(
+        plan: response.plan,
+        endsAt: DateTime.fromMillisecondsSinceEpoch(response.endsAt * 1000),
+        months: response.months,
+      );
     },
   );
 }

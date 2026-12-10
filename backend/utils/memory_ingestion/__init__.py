@@ -9,9 +9,8 @@ Product extraction and persistence live elsewhere:
   - utils/llm/working_observations.py
   - utils/memory/
 
-The only inbound edge from outside this subtree is
-``migrations/007_genesis_ledger_backfill.py``, which imports rollout helpers
-for offline genesis-ledger backfill tooling.
+No production module outside this subtree imports it. Offline genesis-ledger
+helpers live in ``rollout.py`` and are exercised by unit tests.
 """
 
 from utils.memory_ingestion.config import DEFAULT_MEMORY_PIPELINE_CONFIG

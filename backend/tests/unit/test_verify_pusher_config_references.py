@@ -30,6 +30,21 @@ def dev_pusher_contract_baseline() -> tuple[dict, tuple]:
     return module.rendered_pusher_deployment("dev"), module.dev_pusher_binding_contract()
 
 
+@pytest.fixture(autouse=True)
+def fast_safe_yaml_for_contract_fixtures(monkeypatch):
+    # Identical safe schema; avoid Python tokenization of full chart/manifests.
+    monkeypatch.setattr(yaml, 'safe_load', lambda stream: yaml.load(stream, Loader=yaml.CSafeLoader))
+
+
+@pytest.fixture(scope='module')
+def intake_priority_bindings():
+    root = SCRIPT.parents[2]
+    manifest = yaml.safe_load((root / 'backend/deploy/runtime_env.yaml').read_text())['environments']
+    classification = json.loads(CLASSIFICATION.read_text())['kinds']['config']
+    cohost = runpy.run_path(str(root / 'backend/scripts/verify_pusher_cohost_env_diff.py'))
+    return manifest, classification, cohost['_BATCH_PIPELINE_LISTEN_ONLY']
+
+
 def deployment(refs: list[dict]) -> list[dict]:
     return [{"kind": "Deployment", "spec": {"template": {"spec": {"containers": [{"envFrom": refs}]}}}}]
 
@@ -180,6 +195,22 @@ def test_standalone_pusher_reconciles_non_secret_config_before_preflight():
     assert "secrets." not in reconcile
 
 
+def test_rendered_prod_pusher_carries_only_admitted_firestore_switches(preflight: SimpleNamespace):
+    deployment = preflight.rendered_pusher_deployment("prod")
+    literals = preflight.literal_pusher_values(deployment)
+    expected = {
+        "PUSHER_CREATOR_FILTER_FIRST": "true",
+        "LISTEN_LIFECYCLE_EPOCH": "on",
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+    }
+    assert {key: literals.get(key) for key in expected} == expected
+    entries = preflight.pusher_env_entries(deployment)
+    assert "BATCH_READY_COUNT_CAP_ENABLED" not in entries
+    assert "DELETION_MARKER_FOUND_CACHE" not in entries
+
+
 def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: SimpleNamespace):
     deployment = preflight.rendered_pusher_deployment("dev")
     expected, literals, clear_historical_secret = preflight.dev_pusher_binding_contract()
@@ -189,12 +220,38 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
     assert preflight.direct_pusher_bindings(deployment) == expected
     assert {name: preflight.literal_pusher_values(deployment)[name] for name in literals} == literals
     assert literals == {
+        "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED": "true",
+        "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true",
+        "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
         # Dev-only canary (lead2 2afa3e); prod stays "0".
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
+        # SCA-6366: the listen lifecycle epoch ships on (kill switch: shadow or off).
+        "LISTEN_LIFECYCLE_EPOCH": "on",
+        # SCA-3508 L1 ships shadow; tombstone reuse and found-status caching ship off.
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+        "DELETION_MARKER_FOUND_CACHE": "false",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "PUSHER_CREATOR_FILTER_FIRST": "true",
+        "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": "true",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "BATCH_READY_COUNT_CAP_ENABLED": "true",
         "SYNC_RECORD_COVERAGE_WAIT_MEMO": "true",
+        "SYNC_RECORD_WAIT_MEMO_FIRST": "true",
+        "SYNC_RECORD_DECODE_FAILURE_MEMO": "true",
         "HOME_TRANSCRIPTION_PRESENTATION_GATE": "true",
         "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "7200",
+        "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED": "true",
+        "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "86400",
+        "PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED": "true",
+        "PUSHER_RECORD_CLOSE_NOTIFY_ENABLED": "false",
+        "PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT": "100",
+        "PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S": "",
+        "PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED": "true",
+        "PUSHER_RECORD_SEAL_WAKE_ENABLED": "true",
         "HOME_PROCESSING_MAX_AGE_SECONDS": "21600",
         "RECORD_SEAL_OVERLAP_TRIM_ENABLED": "true",
         "LISTEN_QUIET_FINALIZATION_ENABLED": "true",
@@ -214,18 +271,12 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "DEMAND_PROCESSING_UID_ALLOWLIST": "",
         "DEMAND_PROCESSING_PERCENT": "0",
         "PLAYBACK_ON_DEMAND_ENABLED": "true",
-        "SYNC_POLL_BACKOFF_ENABLED": "false",
         "AUDIO_ARCHIVE_LIVE_ENABLED": "true",
         "AUDIO_ARCHIVE_READ_ENABLED": "true",
-        "AUDIO_ARCHIVE_STOP_PCM_ENABLED": "false",
-        "AUDIO_ARCHIVE_SYNC_ENABLED": "false",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED": "false",
-        "AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED": "false",
         "AUDIO_ARCHIVE_PERCENT": "0",
-        "AUDIO_ARCHIVE_STOP_PCM_PERCENT": "0",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT": "0",
         "BUCKET_AUDIO_DERIVED": "",
-        "AUDIO_MERGE_WORKER_URL": "",
         "ACTION_ITEM_REFRESH_PRESERVE_ENABLED": "true",
         "BUCKET_SCREEN_FRAMES": "based-hardware-prod-screen-frames",
         "BUCKET_OBJECT_LAKE": "omi-dev-object-lake-uc1",
@@ -240,7 +291,9 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "DREAM_ON_DEMAND_ENABLED": "true",
         "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED": "true",
         "OMI_SHAPED_AGENT_MODE": "on",
-        "CAPTURE_GROUP_CONTAINMENT_MODE": "shadow",
+        "CAPTURE_GROUP_CONTAINMENT_MODE": "off",
+        "NOTES_PACKET_V2_MODE": "off",
+        "CALLS_RECAP_MODE": "off",
         "CLIENT_SUMMARIES_AT_CAP_ENABLED": "true",
         "FIRESTORE_READ_LEVERS": '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
         "FSR_QUEUE_AGE_PUBLISHER": "0",
@@ -259,15 +312,15 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "HOSTED_PARAKEET_API_URL": "http://parakeet.omiapi.com",
         "HOSTED_SPEAKER_EMBEDDING_API_URL": "http://diarizer.omiapi.com:80",
         "LLM_GATEWAY_ACCOUNTING_ENABLED": "true",
-        "LIVE_CAPTURE_WINDOW_MERGE_PRESERVATION": "false",
         "LIVE_CAPTURE_WINDOW_MERGE_UNION": "false",
         "LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS": "false",
         "SONIOX_CAPTURE_AXIS_DIAGNOSTICS": "false",
         "SONIOX_WIRE_LEDGER": "false",
-        "SONIOX_ORDERED_FINALIZE": "false",
         "MEETING_NOTES_EVIDENCE_WAIT_SECONDS": "25",
         "MEMORY_ENABLED": "on",
         "OMI_CUSTOMER_DATA_PROJECT": "based-hardware",
+        # SCA-6184: dev Pusher reads the single-region Firestore data plane (#27379).
+        "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID": "omi-uc1",
         "OMI_ENV_STAGE": "dev",
         "OMI_LLM_CHAT_AGENT_ROUTE": "gateway",
         "OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION": "false",
@@ -504,3 +557,40 @@ def test_accepts_referenced_secret_key_from_key_only_output(monkeypatch, preflig
 
     monkeypatch.setattr(preflight.subprocess, "run", fake_run)
     assert preflight.verify("safe-ns", {("secret", "safe-name", "REQUIRED_KEY")}) == []
+
+
+@pytest.mark.parametrize('environment', ['dev', 'prod'])
+def test_post_seal_controls_are_listen_only_rendered_bindings(environment, preflight):
+    root = SCRIPT.parents[2]
+    flags = [
+        'RECORD_FRESH_MERGE_ENABLED',
+        'RECORD_NOTES_EAGER_ENABLED',
+        'RECORD_FOLLOWUP_WAKE_ENABLED',
+        'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
+    ]
+    module = runpy.run_path(str(root / 'backend/scripts/verify_pusher_cohost_env_diff.py'))
+    for key in flags:
+        assert key in module['LISTEN_ONLY_ALLOWED'][environment]
+    values = yaml.safe_load(
+        (root / f'backend/charts/backend-listen/{environment}_omi_backend_listen_values.yaml').read_text()
+    )
+    listen = {entry['name']: entry.get('value') for entry in values['env']}
+    pusher = yaml.safe_load((root / f'backend/charts/pusher/{environment}_omi_pusher_values.yaml').read_text())
+    assert set(flags).isdisjoint(entry['name'] for entry in pusher['env'])
+    assert set(flags).isdisjoint(preflight.literal_pusher_values(preflight.rendered_pusher_deployment(environment)))
+    expected = dict.fromkeys(flags, 'true')
+    expected['RECORD_FRESH_MERGE_ENABLED'] = 'false'
+    expected['RECORD_NOTES_EAGER_ENABLED'] = 'false'
+    assert {key: listen[key] for key in flags} == expected
+
+
+@pytest.mark.parametrize('environment', ['dev', 'prod'])
+def test_native_record_intake_priority_binding_is_owned_by_listen(environment, intake_priority_bindings):
+    manifests, classification, listen_only = intake_priority_bindings
+    manifest = manifests[environment]
+    key = 'RECORD_INTAKE_AGE_PRIORITY_ENABLED'
+    assert key in classification
+    for host in [manifest['gke']['backend-listen'], *manifest['cloud_run']['services'].values()]:
+        assert host['env'][key] == {'value': 'true', 'category': 'ops_kill'}
+    assert key not in manifest['gke']['pusher']['env']
+    assert key in listen_only

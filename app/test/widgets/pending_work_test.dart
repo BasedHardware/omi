@@ -8,9 +8,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -32,9 +30,10 @@ class _IdleSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-AttentionItem _item(String id, {String? title, bool seen = false}) => AttentionItem(
+AttentionItem _item(String id, {String? title, bool seen = false, String kind = 'conversation_summary_failed'}) =>
+    AttentionItem(
       id: id,
-      kind: 'conversation_summary_failed',
+      kind: kind,
       conversationId: 'c-$id',
       title: title,
       retryable: true,
@@ -47,6 +46,7 @@ Future<PendingWorkStore> _store({
   List<AttentionItem> attention = const [],
   List<String>? retried,
   List<String>? retriedAll,
+  List<String>? dismissed,
 }) async {
   final store = PendingWorkStore(
     loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending, attentionUnseenCount: 0)),
@@ -60,6 +60,10 @@ Future<PendingWorkStore> _store({
       return const ApiSuccess([]);
     },
     markSeen: (_) async => const ApiSuccess(null),
+    dismiss: (id) async {
+      dismissed?.add(id);
+      return const ApiSuccess(null);
+    },
   );
   await store.refresh();
   return store;
@@ -117,7 +121,8 @@ void main() {
         retriedAll: retriedAll,
       );
       await tester.pumpWidget(_app(NeedsAttentionSection(store: store, syncProvider: _IdleSync())));
-      expect(find.text('NEEDS ATTENTION'), findsOneWidget);
+      // Quiet history in the Activity log: no alarm header of its own.
+      expect(find.text('NEEDS ATTENTION'), findsNothing);
       expect(find.text('Launch planning'), findsOneWidget);
       expect(find.text("Couldn't summarize this conversation"), findsNWidgets(2));
       expect(find.text('Try Again'), findsNWidgets(2));
@@ -137,38 +142,22 @@ void main() {
       await tester.pump();
       expect(retriedAll, hasLength(1));
     });
-  });
 
-  group('bell', () {
-    testWidgets('catch-up alone never lights either bell dot', (tester) async {
-      final store = await _store(pending: const [
-        PendingWorkItem(id: 'sync:j', kind: 'sync_job', state: 'transcribing', conversationIds: ['a', 'b']),
-      ]);
-      var stored = DateTime.now().millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-      await tester.pumpWidget(_app(ActivityBellButton(seen: seen, pendingWork: store)));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
-      expect(find.byKey(const ValueKey('home_activity_dot')), findsNothing);
-    });
+    testWidgets('swiping a server row left dismisses it; VoiceOver gets the same action', (tester) async {
+      final dismissed = <String>[];
+      final store = await _store(attention: [_item('x', title: 'Launch planning'), _item('y')], dismissed: dismissed);
+      await tester.pumpWidget(_app(NeedsAttentionSection(store: store, syncProvider: _IdleSync())));
 
-    testWidgets('unseen attention lights the warning dot; no recap needed', (tester) async {
-      final store = await _store(attention: [_item('x')]);
-      var stored = DateTime.now().millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-      await tester.pumpWidget(_app(ActivityBellButton(seen: seen, pendingWork: store)));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
-      await store.markSeen();
-      await tester.pump();
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
-    });
+      final semantics = tester.ensureSemantics();
+      final node = tester.getSemantics(find.byKey(const ValueKey('activity_attention_dismiss_y')));
+      expect(node.getSemanticsData().customSemanticsActionIds, isNotEmpty);
+      semantics.dispose();
 
-    testWidgets('seen attention items do not light it', (tester) async {
-      final store = await _store(attention: [_item('x', seen: true)]);
-      var stored = DateTime.now().millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-      await tester.pumpWidget(_app(ActivityBellButton(seen: seen, pendingWork: store)));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
-      expect(find.byKey(const ValueKey('home_activity_dot')), findsNothing);
+      await tester.drag(find.text('Launch planning'), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(dismissed, ['x']);
+      expect(find.text('Launch planning'), findsNothing);
+      expect(find.text("Couldn't summarize this conversation"), findsOneWidget);
     });
   });
 }

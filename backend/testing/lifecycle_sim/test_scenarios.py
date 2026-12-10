@@ -474,6 +474,9 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
     if ending in {'aged_fenced', 'pressure_fenced', 'tail'}:
         row['record_upload_sessions'] = {'live': True}
     ref.set(row)
+    # Full source writes mint their own Home version. Compare subsequent
+    # housekeeping against the committed source, including that version.
+    row = ref.get().to_dict()
     # CI shares this collection with earlier stack scenarios. Include a clear
     # peer locally too, so the test cannot assume aggregate counts belong only
     # to its fenced owner. Only clear candidates may be pressure-evicted.
@@ -481,6 +484,7 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
     peer_ref = sim.ref.parent.document(peer_cid)
     peer_row = {**row, 'id': peer_cid, 'record_upload_sessions': {}}
     peer_ref.set(peer_row)
+    peer_row = peer_ref.get().to_dict()
     peer_marker = sim.stack.firestore.collection(jobs.COLLECTION).document(jobs.marker_id(sim.uid, peer_cid))
     jobs.mark_due(sim.uid, peer_cid, firestore_client=sim.stack.firestore)
     marker = sim.stack.firestore.collection(jobs.COLLECTION).document(jobs.marker_id(sim.uid, cid))
@@ -496,7 +500,7 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
         assert 2 <= marker_count <= consumer.MAX_PER_PASS
         monkeypatch.setattr(consumer, 'MAX_COLLECTION_MARKERS', marker_count - 1)
     rebuild = consumer.rebuild
-    retire = jobs.retire_empty
+    retire = jobs.retire_stale
     decisions = []
 
     def checked_retirement(uid, conversation_id, **kwargs):
@@ -505,7 +509,7 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
             decisions.append(result)
         return result
 
-    monkeypatch.setattr(jobs, 'retire_empty', checked_retirement)
+    monkeypatch.setattr(jobs, 'retire_stale', checked_retirement)
 
     def after_discovery(uid, conversation_id):
         result = rebuild(uid, conversation_id)
@@ -531,11 +535,14 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
             assert not marker.get().exists and ref.get().to_dict() == row
             assert decisions == ['retired_no_objects']
             return
-        assert marker.get().exists
-        assert marker.get().update_time != observed.update_time
+        remaining = marker.get()
+        assert remaining.exists
         if ending == 'marker_race':
+            assert remaining.update_time != observed.update_time
             assert decisions == ['changed']
         else:
+            assert remaining.update_time == observed.update_time
+            assert remaining.get('requested_at') == observed.get('requested_at')
             assert decisions == ['producer_fenced']
             assert ref.get().to_dict()['record_upload_sessions']
         if ending == 'pressure_fenced':

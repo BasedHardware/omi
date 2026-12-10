@@ -84,6 +84,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       onConnectionState: _handleConnectionState,
       onDeviceReady: _handleDeviceReady,
       onCharacteristicValue: _handleCharacteristicValue,
+      prepareCharacteristicBatch: _prepareCharacteristicBatch,
     );
   }
 
@@ -300,6 +301,10 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   bool hasCharacteristic(String serviceUuid, String characteristicUuid) =>
       _hasCharacteristic(serviceUuid, characteristicUuid);
 
+  /// True once native has reported the GATT table for the current link.
+  /// Until then [hasCharacteristic] cannot tell an absent characteristic.
+  bool get servicesDiscovered => _services.isNotEmpty;
+
   /// A connected pendant can leave a GATT read or write unanswered (and older
   /// native code orphaned a second same-characteristic read). Every awaited
   /// operation is bounded so a capture or sync pass can never wait forever.
@@ -378,12 +383,10 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     _streamControllers.clear();
   }
 
-  void _addToStream(String serviceUuid, String characteristicUuid, List<int> data) {
-    final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
-    final controller = _streamControllers[key];
+  void _deliverCharacteristicValue(StreamController<List<int>>? controller, bool isOmiAudio, Uint8List data) {
     if (controller != null && !controller.isClosed && controller.hasListener) {
       controller.add(data);
-    } else if (characteristicUuid.toLowerCase() == audioDataStreamCharacteristicUuid) {
+    } else if (isOmiAudio) {
       // Native stays subscribed after capture cancels its listener, and the
       // pendant then streams instead of storing. Never drop those packets.
       OrphanAudioRoute.deliver(deviceId, data);
@@ -502,13 +505,39 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     }
   }
 
+  void _resetAudioLiveness() {
+    _audioSilenceResubscribes = 0;
+    _audioLivenessTimer?.cancel();
+  }
+
   void _handleCharacteristicValue(String serviceUuid, String characteristicUuid, Uint8List value) {
-    if (isBleAudioCharacteristicUuid(characteristicUuid) && value.isNotEmpty) {
-      _audioSilenceResubscribes = 0;
-      _audioLivenessTimer?.cancel();
+    final characteristicKey = characteristicUuid.toLowerCase();
+    if (isBleAudioCharacteristicUuid(characteristicKey) && value.isNotEmpty) {
+      _resetAudioLiveness();
       ingressByteObserver?.call(deviceId, value.length);
     }
-    _addToStream(serviceUuid, characteristicUuid, value);
+    final controller = _streamControllers['${serviceUuid.toLowerCase()}:$characteristicKey'];
+    _deliverCharacteristicValue(controller, characteristicKey == audioDataStreamCharacteristicUuid, value);
+  }
+
+  ValueChanged<Uint8List> _prepareCharacteristicBatch(String serviceKey, String characteristicKey) {
+    final key = '$serviceKey:$characteristicKey';
+    var controller = _streamControllers[key];
+    final isOmiAudio = characteristicKey == audioDataStreamCharacteristicUuid;
+    final isAudio = isBleAudioCharacteristicUuid(characteristicKey);
+    var resetLiveness = false;
+    return (value) {
+      if (isAudio && value.isNotEmpty) {
+        if (!resetLiveness) {
+          _resetAudioLiveness();
+          resetLiveness = true;
+        }
+        ingressByteObserver?.call(deviceId, value.length);
+      }
+      // Observers may synchronously retire or create a stream during delivery.
+      if (controller?.isClosed != false) controller = _streamControllers[key];
+      _deliverCharacteristicValue(controller, isOmiAudio, value);
+    };
   }
 
   bool get _hasAudioSubscription {

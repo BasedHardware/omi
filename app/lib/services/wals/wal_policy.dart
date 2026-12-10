@@ -1,5 +1,26 @@
 part of 'local_wal_sync.dart';
 
+/// Only server acceptance can discharge the end marker's pending evidence.
+/// A transport-only synced copy (syncedAt == 0) is still unproven.
+bool captureEndAccepted(Wal wal) =>
+    wal.status == WalStatus.uploaded || (wal.status == WalStatus.synced && wal.syncedAt > 0);
+
+String _walBasename(String filePath) {
+  final slash = filePath.lastIndexOf('/');
+  return slash < 0 ? filePath : filePath.substring(slash + 1);
+}
+
+extension CaptureEndAcceptance on LocalWalSyncImpl {
+  Map<String, int> captureEndAcceptedFileBytes(String recordingSessionId) => {
+        for (final wal in _wals)
+          if (wal.recordingSessionId == recordingSessionId &&
+              captureEndAccepted(wal) &&
+              wal.filePath != null &&
+              wal.storageTotalBytes > 0)
+            _walBasename(wal.filePath!): wal.storageTotalBytes,
+      };
+}
+
 /// Error string the backend's stale guard sets when a job sits queued past
 /// STALE_THRESHOLD_SECONDS without ever reaching a worker. See backend issue
 /// #7469 — if this string changes, update here and keep the structural check
@@ -15,16 +36,179 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+/// Tracks the live frame buffer while maintaining an O(1) count of 3-byte
+/// BLE sync-key frames so 100 Hz pendant ingress never scans [_frames].
+class _TrackedFrameList extends ListBase<WalFrame> {
+  _TrackedFrameList([Iterable<WalFrame> source = const []]) : _items = List<WalFrame>.of(source) {
+    recomputeThreeByteKeyCount();
+  }
+
+  final List<WalFrame> _items;
+  int _threeByteKeyCount = 0;
+
+  int get threeByteKeyCount => _threeByteKeyCount;
+
+  static bool _hasThreeByteKey(WalFrame frame) => frame.syncKey.bytes.length == 3;
+
+  int recomputeThreeByteKeyCount() {
+    var count = 0;
+    for (final frame in _items) {
+      if (_hasThreeByteKey(frame)) count++;
+    }
+    return _threeByteKeyCount = count;
+  }
+
+  @override
+  int get length => _items.length;
+
+  @override
+  set length(int value) {
+    if (value > _items.length) throw UnsupportedError('Frame list cannot contain null');
+    while (_items.length > value) {
+      if (_hasThreeByteKey(_items.removeLast())) _threeByteKeyCount--;
+    }
+  }
+
+  @override
+  WalFrame operator [](int index) => _items[index];
+
+  @override
+  void operator []=(int index, WalFrame value) {
+    final old = _items[index];
+    if (_hasThreeByteKey(old)) _threeByteKeyCount--;
+    if (_hasThreeByteKey(value)) _threeByteKeyCount++;
+    _items[index] = value;
+  }
+
+  @override
+  void add(WalFrame element) {
+    _items.add(element);
+    if (_hasThreeByteKey(element)) _threeByteKeyCount++;
+  }
+
+  @override
+  void addAll(Iterable<WalFrame> iterable) {
+    for (final frame in iterable) {
+      add(frame);
+    }
+  }
+
+  @override
+  void insert(int index, WalFrame element) {
+    _items.insert(index, element);
+    if (_hasThreeByteKey(element)) _threeByteKeyCount++;
+  }
+
+  @override
+  WalFrame removeAt(int index) {
+    final removed = _items.removeAt(index);
+    if (_hasThreeByteKey(removed)) _threeByteKeyCount--;
+    return removed;
+  }
+
+  @override
+  void removeRange(int start, int end) {
+    for (var i = start; i < end; i++) {
+      if (_hasThreeByteKey(_items[i])) _threeByteKeyCount--;
+    }
+    _items.removeRange(start, end);
+  }
+
+  @override
+  void clear() {
+    _items.clear();
+    _threeByteKeyCount = 0;
+  }
+
+  @override
+  List<WalFrame> sublist(int start, [int? end]) => _items.sublist(start, end);
+}
+
+/// Per-ledger cached hotpath slices over [_activeWals], invalidated whenever
+/// the list reference, its structural revision, or any tracked WAL's persisted
+/// fields change.
+class _ActiveWalSlicesCache {
+  WalTrackedList? activeWals;
+  int revision = -1;
+  int changes = -1;
+  List<Wal> memWals = const [];
+  List<Wal> commitDiskWals = const [];
+  List<Wal> autoUploadCandidates = const [];
+  String? pendantDeviceId;
+  int pendantMemFrames = 0;
+  bool pendantValid = false;
+}
+
+final _activeWalSlices = Expando<_ActiveWalSlicesCache>();
+
 extension _PendantBufferPolicy on LocalWalSyncImpl {
-  int _countPendantBuffered() {
-    var count = _frames.where(_isPendantFrame).length;
-    for (final wal in _wals) {
-      if (wal.storage == WalStorage.mem && _isPendantWal(wal)) {
-        count += wal.totalFrames;
+  bool get _hasPendantDeviceId => _deviceId != null && _deviceId!.isNotEmpty && _deviceId != 'phone';
+
+  _ActiveWalSlicesCache _walSlices() {
+    var cache = _activeWalSlices[this];
+    if (cache == null) {
+      cache = _ActiveWalSlicesCache();
+      _activeWalSlices[this] = cache;
+    }
+    final active = _activeWals;
+    final rev = active.revision;
+    final chg = _indexInventory.changes;
+    if (identical(cache.activeWals, active) && cache.revision == rev && cache.changes == chg) {
+      return cache;
+    }
+    final mem = <Wal>[];
+    final commitDisk = <Wal>[];
+    final autoUpload = <Wal>[];
+    for (final wal in active) {
+      final storage = wal.storage;
+      if (storage == WalStorage.mem) {
+        mem.add(wal);
+      } else if (storage == WalStorage.disk && !wal.holdForUser && !wal.onDeviceOnly) {
+        final status = wal.status;
+        if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
+          commitDisk.add(wal);
+        }
+        if (status == WalStatus.uploadRejected || (status == WalStatus.miss && wal.retryCount < walMaxAutoRetries)) {
+          autoUpload.add(wal);
+        }
       }
     }
-    return count;
+    cache
+      ..activeWals = active
+      ..revision = rev
+      ..changes = chg
+      ..memWals = mem
+      ..commitDiskWals = commitDisk
+      ..autoUploadCandidates = autoUpload
+      ..pendantValid = false;
+    return cache;
   }
+
+  List<Wal> _memWals() => _walSlices().memWals;
+  List<Wal> _commitCandidateDiskWals() => _walSlices().commitDiskWals;
+  List<Wal> _autoUploadCandidateWals() => _walSlices().autoUploadCandidates;
+
+  int _countPendantBuffered() {
+    if (!_hasPendantDeviceId) return 0;
+    final cache = _walSlices();
+    final deviceId = _deviceId;
+    if (!cache.pendantValid || cache.pendantDeviceId != deviceId) {
+      var memCount = 0;
+      for (final wal in cache.memWals) {
+        if (wal.device == deviceId) memCount += wal.totalFrames;
+      }
+      cache
+        ..pendantDeviceId = deviceId
+        ..pendantMemFrames = memCount
+        ..pendantValid = true;
+    }
+    return _trackedFrames.threeByteKeyCount + cache.pendantMemFrames;
+  }
+}
+
+extension PendantBufferPolicyTesting on LocalWalSyncImpl {
+  @visibleForTesting
+  int get testPendantBufferedFrames => _countPendantBuffered();
 }
 
 class WalRetentionRisk {
@@ -41,6 +225,14 @@ class WalRetentionRisk {
   final int blockedCount;
 
   final String reason;
+
+  /// The reason [maxRetainedCaptureWalCount] raises. It is a warning only: no frame is refused for it.
+  static const countCapReason = 'count_cap';
+
+  /// True when this risk can refuse new audio (disk reserve, unknown free space), so the disk must be
+  /// freed now. The count cap never refuses a frame: under it audio stays durably admitted and a
+  /// parked uplink (locked_uplink_park) keeps uploading only in its bursts.
+  bool get refusesAudio => reason != countCapReason;
 }
 
 /// The capture manifest is immutable per conversation, so claiming one for a
@@ -60,11 +252,13 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 /// the same bytes forever. The per-recording manual Retry
 /// ([LocalWalSyncImpl.syncWal]) deliberately ignores this budget.
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
+    // A manual refusal never releases user-held audio into a later auto drain.
+    !wal.holdForUser &&
     !wal.onDeviceOnly &&
     wal.storage == WalStorage.disk &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
-        (!wal.holdForUser && wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
+        (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
 
 /// Pause tolerance for saved utterance gaps and WAL edges; coverage only suppresses automatic
 /// repair, never deletes audio, so short gaps are treated as pauses while the copy stays recoverable.
@@ -95,6 +289,35 @@ bool walCoveredByTranscript(Wal wal, List<(int, int)> transcriptSpans, int conve
   }
   return unionStart <= start + walTranscriptPauseToleranceSeconds &&
       unionEnd >= end - walTranscriptPauseToleranceSeconds;
+}
+
+/// Strict zero-tolerance coverage check for sole-copy live `onDeviceOnly` WALs (SCA-7508).
+/// Uses unrounded double-precision [exactTranscriptSpans] anchored on the phone clock so
+/// outward integer rounding (`floor`/`ceil`) can never hide sub-second or multi-second gaps.
+@visibleForTesting
+bool walStrictlyCoveredByTranscript(Wal wal, List<(double, double)> exactTranscriptSpans) {
+  final framesPerSecond = wal.codec.getFramesPerSecond();
+  if (wal.seconds <= 0 ||
+      (wal.totalFrames > 0 &&
+          (framesPerSecond <= 0 ||
+              wal.totalFrames % framesPerSecond != 0 ||
+              wal.totalFrames ~/ framesPerSecond != wal.seconds))) {
+    return false;
+  }
+  final start = wal.timerStart.toDouble(), end = (wal.timerStart + wal.seconds).toDouble();
+  final spans = [
+    for (final span in exactTranscriptSpans)
+      if (span.$1.isFinite && span.$2.isFinite && span.$2 > span.$1) span,
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  final first = spans.indexWhere((span) => span.$2 > start);
+  if (first < 0 || spans[first].$1 > start) return false;
+  var unionEnd = spans[first].$2;
+  for (final span in spans.skip(first + 1)) {
+    if (unionEnd >= end) break;
+    if (span.$1 > unionEnd) return false;
+    if (span.$2 > unionEnd) unionEnd = span.$2;
+  }
+  return unionEnd >= end;
 }
 
 /// Where a saved transcript starts on the phone's clock, from when its live segments last arrived:
@@ -132,8 +355,8 @@ typedef WalCoverageTelemetryEmitter = void Function(Map<String, Object?> fields)
 String uploadRejectionTokenForStatus(int statusCode) =>
     statusCode == 413 ? WalUploadRejection.tooLarge : WalUploadRejection.serverRefused;
 
-/// Capture-time refusals share the daily, bounded recovery policy. Dates and
-/// bytes stay intact so a server correction can recover the original audio.
+/// Capture-time refusals keep their original bytes and clocks for a later
+/// server correction. Recovery needs no install migration or receipt.
 extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
   /// A request-level refusal proves nothing about every member: isolate the
   /// batch so the next attempt names the actual file, exactly like a
@@ -207,6 +430,37 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
     _notifyUpdated(generation);
   }
 
+  Future<bool> reserveClockRecoveryBudget(List<Wal> batch, int generation, int nowSeconds) async {
+    if (walCaptureTimeClass(batch.first, nowSeconds) == WalCaptureTimeClass.unknown) return _isCurrent(generation);
+    final waiting = _wals
+        .where((wal) =>
+            wal.storage == WalStorage.disk &&
+            !wal.onDeviceOnly &&
+            !wal.holdForUser &&
+            (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected) &&
+            walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.unknown)
+        .toList();
+    if (waiting.isEmpty) return _isCurrent(generation);
+    final spent = waiting.fold<int>(0, (count, wal) => max(count, wal.clockRecoveryValidBatches));
+    final next = min(spent + 1, maxValidBatchesBeforeClockRecovery);
+    for (final wal in waiting) {
+      wal.clockRecoveryValidBatches = next;
+    }
+    // The budget lives in the owner-fenced audio index, not process memory or
+    // a separate receipt. Persist before the gate and recheck cancellation there.
+    return await _saveWalsToFile(generation) && _isCurrent(generation);
+  }
+
+  Future<void> completeClockRecoveryTurn(int generation) async {
+    if (!_isCurrent(generation)) return;
+    // One clock-class turn serves one batch, not every row that earned it:
+    // reset the shared budget so a large unknown backlog cannot starve valid audio.
+    for (final wal in _wals) {
+      wal.clockRecoveryValidBatches = 0;
+    }
+    await _saveWalsToFile(generation);
+  }
+
   Future<bool> reserveRefusalRetries(List<Wal> wals, int generation, int nowSeconds) async {
     var changed = false;
     for (final wal in wals) {
@@ -270,13 +524,34 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
   }
 }
 
+// Per ledger: its rows by file path, and the list revisions that index was built for.
+final _walsByFilePath = Expando<({(WalTrackedList, int, int, int, int) key, Map<String, Wal> byPath})>();
+
 /// Lookup/proof helpers shared by native custody producers.
 extension NativeCustodyInventory on LocalWalSyncImpl {
+  /// The first row whose file path is [name], looking at active, then foreign, then retired rows. Native
+  /// intake asks once per audio file on disk, so the rows are indexed by path once and the index is reused
+  /// until a row joins or leaves any of the three lists or any row's persisted field changes.
   Wal? nativeWalForFileName(String name) {
-    for (final wal in [..._wals, ..._foreignWals, ..._retiredWals]) {
-      if (wal.filePath == name) return wal;
+    final key = (
+      _activeWals,
+      _activeWals.revision,
+      (_foreignWals as WalTrackedList).revision,
+      (_retiredWals as WalTrackedList).revision,
+      _indexInventory.changes
+    );
+    var cached = _walsByFilePath[this];
+    if (cached == null || cached.key != key) {
+      final byPath = <String, Wal>{};
+      for (final list in [_wals, _foreignWals, _retiredWals]) {
+        for (final wal in list) {
+          final filePath = wal.filePath;
+          if (filePath != null) byPath.putIfAbsent(filePath, () => wal);
+        }
+      }
+      _walsByFilePath[this] = cached = (key: key, byPath: byPath);
     }
-    return null;
+    return cached.byPath[name];
   }
 
   Future<bool> nativeWalIsDurable(Wal wal, int generation) async =>

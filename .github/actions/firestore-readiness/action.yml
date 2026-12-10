@@ -15,8 +15,7 @@ inputs:
     required: true
   database:
     description: Firestore database id
-    required: false
-    default: '(default)'
+    required: true
   workload_identity_provider:
     description: Workload identity provider the calling job already deploys under (deploy pool; main-ref only)
     required: true
@@ -53,6 +52,10 @@ runs:
         fi
         if [ -z "$FIRESTORE_DATABASE" ]; then
           echo "::error title=Missing Firestore database::Set the target Firestore database id before deploying."
+          exit 1
+        fi
+        if [[ "$FIRESTORE_PROJECT_ID" == based-hardware && "$FIRESTORE_DATABASE" != omi-uc1 ]]; then
+          echo "::error title=Invalid production Firestore database::The based-hardware project requires omi-uc1."
           exit 1
         fi
 

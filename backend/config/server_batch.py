@@ -2,11 +2,15 @@
 
 import math
 import os
+import re
 from collections.abc import Mapping
+from datetime import datetime, timezone
 
+from config import listen_reconnect
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.policy import cohort_bucket
 from config.policy.batch import parse_percent
+from config.rollout_cohorts import in_rollout_cohort
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
     PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL,
@@ -75,6 +79,11 @@ def enabled() -> bool:
     return os.getenv('SERVER_BATCH_ONLY_ENABLED', 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
+def manual_end_marker_enabled() -> bool:
+    """Kill switch: a user finish of an audio-only v3 recording stores the manual-end cut for its later transcript."""
+    return os.getenv('CONVERSATIONS_V3_BATCH_MANUAL_END', 'on').strip().lower() not in {'false', '0', 'off', 'no'}
+
+
 def selected(owner_id: str, platform: str | None, source: str | None) -> bool:
     if source == 'phone_call':
         return False
@@ -123,16 +132,60 @@ def owned(capture: Mapping) -> bool:
     )
 
 
-def has_audio(capture: Mapping) -> bool:
+def has_retained_audio(capture: Mapping) -> bool:
+    # Archive writes stamp these bounds with durable audio. Projection owns has_content.
     start, end = capture.get('server_batch_audio_start'), capture.get('server_batch_audio_end')
-    return bool(
-        capture.get('has_content')
-        and isinstance(start, (int, float))
+    return (
+        isinstance(start, (int, float))
         and isinstance(end, (int, float))
+        and not (isinstance(start, bool) or isinstance(end, bool))
         and math.isfinite(start)
         and math.isfinite(end)
         and start < end
     )
+
+
+def has_audio(capture: Mapping) -> bool:
+    return bool(capture.get('has_content')) and has_retained_audio(capture)
+
+
+def live_audio_uncommitted(capture: Mapping) -> bool:
+    """A live capture holding audio whose first archive window has not committed yet.
+
+    The listen session marks ``server_batch_audio_received`` at the first frame and writes
+    ``has_content`` only when a 60-second archive window commits. Until then the audio lives in the
+    session, which commits it with the next frame after the row leaves ``in_progress``, or at teardown.
+
+    A row with a reconnect producer is excluded: its archive writes are fenced once the row leaves
+    ``in_progress``, so the session could not commit the audio an early finish depends on.
+    """
+    return bool(
+        owned(capture)
+        and capture.get('server_batch_audio_received') is True
+        and capture.get('server_batch_audio_closed') is not True
+        and not has_audio(capture)
+        and not listen_reconnect.producer(capture)
+    )
+
+
+# A repeated or retried finish must not cut the seconds-old successor recording.
+EARLY_FINISH_MIN_AGE_SECONDS = 10.0
+
+
+def user_finish_admits(uid: str, capture: Mapping, now: datetime) -> bool:
+    """A user finish inside the first archive window is a real finish, not an empty recording.
+
+    Rolls out with the fast first transcript: the same switch and the same ``v3-fast-finish`` cohort.
+    """
+    created = capture.get('created_at')
+    if not live_audio_uncommitted(capture) or not isinstance(created, datetime) or not manual_end_marker_enabled():
+        return False
+    if (now - (created if created.tzinfo else created.replace(tzinfo=timezone.utc))).total_seconds() < (
+        EARLY_FINISH_MIN_AGE_SECONDS
+    ):
+        return False
+    mode = os.getenv('CONVERSATIONS_V3_FAST_FINISH', 'cohort').strip().lower()
+    return mode == 'on' or (mode == 'cohort' and in_rollout_cohort(uid, 'v3-fast-finish'))
 
 
 def proven_empty(capture: Mapping) -> bool:
@@ -157,6 +210,21 @@ def capture_compatible(host, capture: Mapping) -> bool:
         language_compatible(capture, request_language(host))
         and request_reason(host, existing_capture=True, capture=capture) is None
     )
+
+
+# App builds whose first-run voice step only finishes once live words arrive (app #26852 gate,
+# 1.0.603 on; fixed by app #27555 in iOS 1.0.606 and Android 1.0.607). Batch-only sends those builds
+# no live words, so first-run sessions on them stay live until they update. Remove with the builds.
+FIRST_RUN_LIVE_WORDS_BUILDS = {'ios': ((1, 0, 603), (1, 0, 605)), 'android': ((1, 0, 603), (1, 0, 606))}
+
+
+def first_run_live_words_build(platform: str | None, app_version: str | None) -> bool:
+    bounds = FIRST_RUN_LIVE_WORDS_BUILDS.get((platform or '').strip().lower())
+    match = re.match(r'^\s*(\d+)\.(\d+)\.(\d+)', app_version or '')
+    if bounds is None or match is None:
+        return False
+    version = tuple(int(part) for part in match.groups())
+    return bounds[0] <= version <= bounds[1]
 
 
 def suppress_live(host) -> bool:
@@ -215,6 +283,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
         return 'phone_call'
     if host.request.onboarding_mode:
         return 'onboarding'
+    if getattr(host, 'first_run_live_words', False) is True:
+        return 'first_run_voice'
     if (
         not audio_outbox_enabled()
         or not getattr(host, 'pusher_enabled', False)

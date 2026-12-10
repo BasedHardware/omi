@@ -161,6 +161,17 @@ remain; eagerly initialized live-STT fallback components are dropped. Backend
 keeps its broad 30s configuration with the CPU allocation above; desktop uses
 its own CPU profile above, while listen and jobs retain their existing profiles.
 
+Since SCA-2067 (2026-11-13) the fleet also keeps the enrichment LLM cost/usage
+families the SCA-1960 guardrail regression reads: `omi_conversation_llm_calls_total`
+(attributable calls by bounded feature/outcome), `omi_shaped_agent_input_tokens_total`
+(shaped input tokens by feature and cache kind), the `omi_notes_agent_*` counters
+and histograms (runs, decisions, tokens, repairs, estimated cost, latency).
+SCA-2057 proved all three were dropped by this keep rule even though
+`backend-integration` emits them. The names are explicit, not a prefix catch-all; the worst-case bound is
+~400 series per instance against the 15000-sample ceiling. The cost families are
+estimates — the gateway ledger is authoritative — and an empty vector means the
+family was not scraped, never that spend was zero.
+
 The fleet and David gates currently read projection logs and durable job state;
 the fleet gate also reads native `run.googleapis.com/request_count`. These paths
 are unaffected by metric relabeling. Consumer changes must update the allowlist
@@ -181,7 +192,7 @@ application secrets before any revision, binding, or traffic mutation. A missing
 required secret stops the action; it is never auto-created. This catches the
 late-discovered prerequisite class behind the #22089 failure without new IAM.
 
-Backend and all three sync collectors use `--config-env`: the helper puts the
+Backend, all three sync collectors, and `desktop-backend` (dev and prod) use `--config-env`: the helper puts the
 literal RunMonitoring YAML in `OMI_GMP_RUN_MONITORING_CONFIG` on the collector only.
 The digest-pinned image includes `/bin/sh` and `/run-gmp-entrypoint`. Its entrypoint
 reads `/etc/rungmp/config.yaml`, not an OTel `--config=env:...` argument. A shell
@@ -193,7 +204,7 @@ Other application secret bindings and old serving revisions remain unchanged.
 
 Concurrent deployments cannot overwrite one another's configuration because the
 YAML belongs to each immutable Cloud Run revision. The backend keeps its broad
-30s config; sync receives the filtered 60s config. Desktop and job callers retain
+30s config; sync receives the filtered 60s config. Only Cloud Run Job callers retain
 the existing-secret path: the helper requires that secret to exist and pins the
 numeric resource returned by `versions add`, never a shared label or `latest`
 lookup. They do not create secrets either. No collector config is sensitive;
@@ -340,7 +351,7 @@ After merge, platform deployment is still required; repository changes alone do 
 gh workflow run gcp_cloud_run_metrics_egress.yml --ref main -f environment=development
 ```
 
-2. Run the normal backend and desktop-backend deployment workflows in dev. They require the existing `cloud-run-gmp-config` and add immutable versions from the checked-in non-sensitive config, pin that numeric secret version into a two-container no-traffic candidate, and run the existing acceptance gates before promotion.
+2. Run the normal backend and desktop-backend deployment workflows in dev. They deliver the checked-in non-sensitive collector config via revision-local `OMI_GMP_RUN_MONITORING_CONFIG` (`--config-env`) into a two-container no-traffic candidate without adding Secret Manager versions, and run the existing acceptance gates before promotion.
 3. Confirm each Cloud Run revision has two containers without displaying environment values:
 
 ```bash

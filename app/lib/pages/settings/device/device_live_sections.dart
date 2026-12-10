@@ -1,17 +1,16 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
-import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/episodes/live_episode_clock.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// The device page's numbers: battery, how much Omi heard today, and audio still on the device —
-/// or, while recordings are catching up, how much is still on its way. Every value is measured; a
-/// stat with nothing to show is left out rather than invented.
+/// or, while audio is moving from the pendant to this phone, how much is still catching up. Upload
+/// trouble reads as its own plain status, never as catching up (ruling David 2026-11-29). A dash
+/// marks a value that has yet to be confirmed.
 class DeviceStatsRow extends StatelessWidget {
   const DeviceStatsRow({
     super.key,
@@ -19,69 +18,107 @@ class DeviceStatsRow extends StatelessWidget {
     required this.isCharging,
     required this.heardTodaySeconds,
     required this.onDeviceSeconds,
-    this.phoneQueueSeconds = 0,
-    this.catchUpSeconds,
-    this.catchUpCaption,
+    this.pipeline = AudioPipelineStatus.calm,
     this.onOpenCatchUp,
+    this.showUnknownBattery = false,
+    this.batteryStuck = false,
   });
 
-  /// Battery percent, or <= 0 when the device has not reported one.
+  /// Battery percent, or -1 while the reading is unavailable.
   final int batteryLevel;
+  final bool showUnknownBattery;
+
+  /// The pendant's near-empty reading looks stuck; the tile suggests a restart.
+  final bool batteryStuck;
   final bool isCharging;
   final int heardTodaySeconds;
   final int onDeviceSeconds;
 
-  /// Audio recorded on the phone still waiting for its upload: the On Device
-  /// tile names it so hours of phone queue never read as nothing to sync.
-  final int phoneQueueSeconds;
+  /// What the audio pipeline is doing ([AudioPipelineStatus]). The third tile reads "Catching up"
+  /// only while audio moves from the pendant; "Not uploading" or "Waiting for internet" while phone
+  /// audio cannot upload; "Automatic upload off" while it waits for the user's Sync; otherwise On
+  /// Device, naming phone audio that is uploading normally.
+  final AudioPipelineStatus pipeline;
 
-  /// Audio still on its way to becoming conversations. While set, the third tile reads
-  /// "Catching up" with this duration (a dash when the work has no measured length yet) and
-  /// opens On the Way; null when nothing is pending, and the tile is On Device again.
-  final int? catchUpSeconds;
-
-  /// What the catch-up is waiting on ("when online"); the tile adds the chevron.
-  final String? catchUpCaption;
+  /// Opens On the Way. Set only when there is something there to see.
   final VoidCallback? onOpenCatchUp;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final tiles = <Widget>[
-      if (batteryLevel > 0)
+      if (batteryLevel >= 0 || showUnknownBattery)
         _StatTile(
           key: const Key('device_stat_battery'),
           label: l10n.battery,
-          value: '$batteryLevel%',
-          caption: isCharging ? l10n.charging : null,
+          value: batteryLevel >= 0 ? '$batteryLevel%' : '—',
+          semanticValue: batteryLevel < 0 ? l10n.unknown : null,
+          caption: isCharging
+              ? l10n.charging
+              : batteryStuck
+                  ? l10n.batteryRestartToRefresh
+                  : null,
         ),
       _StatTile(
         key: const Key('device_stat_heard_today'),
         label: l10n.deviceHeardToday,
         value: OmiDuration.compact(_minutes(heardTodaySeconds), l10n),
       ),
-      if (catchUpSeconds case final seconds?)
-        _StatTile(
-          key: const Key('device_stat_catching_up'),
-          label: l10n.deviceCatchingUp,
-          value: seconds > 0 ? OmiDuration.compact(_minutes(seconds), l10n) : '—',
-          caption: catchUpCaption,
-          onTap: onOpenCatchUp,
-        )
-      else
-        _StatTile(
-          key: const Key('device_stat_on_device'),
-          label: l10n.onDevice,
-          value: OmiDuration.compact(_minutes(onDeviceSeconds), l10n),
-          caption: onDeviceSeconds > 0 ? l10n.deviceToSync : null,
-          secondCaption:
-              phoneQueueSeconds > 0 ? l10n.deviceOnPhoneQueue(OmiDuration.compact(phoneQueueSeconds, l10n)) : null,
-        ),
+      switch (pipeline.state) {
+        AudioPipelineState.catchingUp => _StatTile(
+            key: const Key('device_stat_catching_up'),
+            label: l10n.deviceCatchingUp,
+            value: pipeline.deviceSeconds > 0 ? OmiDuration.compact(_minutes(pipeline.deviceSeconds), l10n) : '—',
+            caption: l10n.deviceCatchUpFromOmi,
+            onTap: onOpenCatchUp,
+          ),
+        AudioPipelineState.notUploading => _StatTile(
+            key: const Key('device_stat_not_uploading'),
+            label: l10n.deviceNotUploading,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            caption: l10n.deviceSafeOnPhone,
+            // The pendant transfer still runs; the failure never hides it, nor it the failure.
+            secondCaption: pipeline.transferring ? l10n.deviceAlsoCatchingUp : null,
+            onTap: onOpenCatchUp,
+          ),
+        AudioPipelineState.waitingForInternet => _StatTile(
+            key: const Key('device_stat_waiting_internet'),
+            label: l10n.syncCardWaitingInternet,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            caption: l10n.deviceSafeOnPhone,
+            onTap: onOpenCatchUp,
+          ),
+        // The app will not start these uploads: the tile says so, as On the Way (which it opens) does.
+        AudioPipelineState.autoUploadOff => _StatTile(
+            key: const Key('device_stat_auto_upload_off'),
+            label: l10n.syncStatusAutoUploadOff,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            onTap: onOpenCatchUp,
+          ),
+        // Nothing on the pendant: the phone's normal uploads are the figure, not "On Device 0s".
+        AudioPipelineState.uploading when onDeviceSeconds <= 0 => _StatTile(
+            key: const Key('device_stat_uploading'),
+            label: l10n.onTheWayDayUploading,
+            value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            onTap: onOpenCatchUp,
+          ),
+        AudioPipelineState.uploading || AudioPipelineState.onDevice || AudioPipelineState.calm => _StatTile(
+            key: const Key('device_stat_on_device'),
+            label: l10n.onDevice,
+            value: OmiDuration.compact(_minutes(onDeviceSeconds), l10n),
+            caption: onDeviceSeconds > 0 ? l10n.deviceToSync : null,
+            secondCaption: pipeline.state == AudioPipelineState.uploading
+                ? l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n))
+                : null,
+            onTap: onOpenCatchUp,
+          ),
+      },
     ];
     // One plain line, battery · on device: no boxes, so the numbers read as text.
     return Wrap(
       spacing: OmiSpacing.xs,
       runSpacing: OmiSpacing.xxs,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         for (var i = 0; i < tiles.length; i++) ...[
           if (i > 0) Text('·', style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
@@ -95,10 +132,19 @@ class DeviceStatsRow extends StatelessWidget {
 }
 
 class _StatTile extends StatelessWidget {
-  const _StatTile({super.key, required this.label, required this.value, this.caption, this.secondCaption, this.onTap});
+  const _StatTile({
+    super.key,
+    required this.label,
+    required this.value,
+    this.semanticValue,
+    this.caption,
+    this.secondCaption,
+    this.onTap,
+  });
 
   final String label;
   final String value;
+  final String? semanticValue;
   final String? caption;
 
   /// A second caption after the first, in the same style.
@@ -128,10 +174,20 @@ class _StatTile extends StatelessWidget {
       ],
     );
     return Semantics(
-      label: [label, value, if (caption != null) caption!, if (secondCaption != null) secondCaption!].join(', '),
+      label: [label, semanticValue ?? value, if (caption != null) caption!, if (secondCaption != null) secondCaption!]
+          .join(', '),
       button: onTap != null,
       excludeSemantics: true,
-      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
+      onTap: onTap,
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Align(widthFactor: 1, heightFactor: 1, child: content),
+              ),
+            ),
     );
   }
 }
@@ -203,72 +259,6 @@ class DeviceRightNowGroup extends StatelessWidget {
                           builder: (context, now) => _liveRow(l10n.deviceLiveEpisode(liveLengthNow!(now))),
                         ),
       ],
-    );
-  }
-}
-
-/// Recently: when this device dropped and for how long, from the phone's own connection history.
-class DeviceRecentlyGroup extends StatefulWidget {
-  const DeviceRecentlyGroup({super.key, required this.load, this.now});
-
-  /// The device's native disconnect history (newest last).
-  final Future<List<BleDisconnectEvent>> Function() load;
-  final DateTime Function()? now;
-
-  @override
-  State<DeviceRecentlyGroup> createState() => _DeviceRecentlyGroupState();
-}
-
-class _DeviceRecentlyGroupState extends State<DeviceRecentlyGroup> {
-  List<BleDisconnectEvent> _events = const [];
-
-  static const _window = Duration(hours: 24);
-  static const _limit = 4;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    try {
-      final history = await widget.load();
-      final now = (widget.now ?? DateTime.now)();
-      final recent = [
-        for (final event in history.reversed)
-          if (event.eventType != 'fail_to_connect' &&
-              !event.isManual &&
-              event.timeToReconnectMs > 0 &&
-              now.difference(DateTime.fromMillisecondsSinceEpoch(event.timestamp)) <= _window)
-            event
-      ].take(_limit).toList();
-      if (mounted) setState(() => _events = recent);
-    } catch (_) {
-      // Diagnostics are best-effort: no history, no section.
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_events.isEmpty) return const SizedBox.shrink();
-    final l10n = context.l10n;
-    final dates = OmiDateFormat.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: OmiSpacing.xxl),
-      child: OmiSettingsGroup(
-        key: const Key('device_recently'),
-        header: l10n.deviceRecently,
-        children: [
-          for (final event in _events)
-            OmiSettingsRow(
-              leading: Icon(Icons.bluetooth_disabled_rounded, color: OmiColors.warning),
-              title: l10n.deviceDisconnectedFor(OmiDuration.compact((event.timeToReconnectMs / 1000).round(), l10n)),
-              value: dates.time(DateTime.fromMillisecondsSinceEpoch(event.timestamp)),
-              showChevron: false,
-            ),
-        ],
-      ),
     );
   }
 }

@@ -12,11 +12,13 @@ from dataclasses import dataclass, field
 import threading
 import time
 
+from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
 from database.batch_privacy_attempt import PrivacyAttempt, token_version
 from database.firestore_tier_context import current_tier
 from utils.async_tasks import create_named_task, drain_tasks, wait_for_event
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 
 logger = logging.getLogger(__name__)
 FAMILIES = frozenset({'batch', 'external', 'tombstone', 'deletion_marker'})
@@ -40,6 +42,117 @@ REASONS = frozenset(
 )
 CHECKS = Counter('privacy_checks_total', 'Privacy check decisions', ['family', 'mode', 'reason', 'plan_group'])
 CALLS = Counter('privacy_check_calls_total', 'Privacy check calls including invalid inputs', ['family', 'mode'])
+STATUS_SKIP = Counter(
+    'omi_batch_pipeline_privacy_status_skips_total',
+    'Content-free job-status polls that skip the batch privacy check',
+    ['path'],
+)
+PURGE_COMPLETED = Counter(
+    'omi_batch_pipeline_privacy_purge_completed_total',
+    'Existing batch privacy sweeps that reached durable completion',
+    ['scope'],
+)
+PURGE_ROWS = Counter(
+    'omi_batch_pipeline_privacy_purge_rows_total',
+    'Rows handled by completed batch owner privacy sweeps',
+    ['scope'],
+)
+POST_WINDOW_SWEEPS = Counter(
+    'omi_batch_pipeline_privacy_post_window_sweeps_total',
+    'Delayed privacy sweeps that durably completed',
+    ['reason'],
+)
+POST_WINDOW_DEAD_LETTERS = Counter(
+    'omi_batch_pipeline_privacy_post_window_dead_letters_total',
+    'Permanent delayed erasure failures retained for recovery',
+    ['error'],
+)
+# Expose a baseline before the first failure so an increase alert sees it.
+for error in (
+    'artifact_address',
+    'artifact_identity',
+    'malformed_intent',
+    'recording_lane_unproven',
+    'scope_history_ambiguous',
+    'scope_history_unavailable',
+):
+    POST_WINDOW_DEAD_LETTERS.labels(error)
+POST_WINDOW_OPERATIONS = Counter(
+    'omi_batch_pipeline_privacy_post_window_operations_total',
+    'Delayed sweep erasure or reconciliation operations, including retry work',
+    ['reason', 'sink'],
+)
+POST_WINDOW_PENDING = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending',
+    'Exact count of durable delayed erasure work by phase',
+    ['phase'],
+)
+POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds',
+    'Unix time of the last successful delayed erasure count by phase',
+    ['phase'],
+)
+# Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
+# with a paired observation time, so a stale replica's values can be excluded.
+POST_WINDOW_OUTCOMES = Counter(
+    'omi_batch_pipeline_privacy_post_window_outcomes_total',
+    'Delayed privacy intent step outcomes by stage',
+    ['stage', 'outcome'],
+)
+PROOF_PROGRESS = ('superseded', 'scope_verified', 'proof_unresolved')
+EXECUTION_PROGRESS = ('completed', 'superseded')
+for _outcome in PROOF_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('proof', _outcome)
+for _outcome in EXECUTION_PROGRESS:
+    POST_WINDOW_OUTCOMES.labels('execution', _outcome)
+POST_WINDOW_PROOF_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_due',
+    'Exact count of late-sweep intents with due_at <= now',
+)
+POST_WINDOW_EXECUTION_DUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_due',
+    'Exact count of late-sweep intents with execute_at <= now',
+)
+POST_WINDOW_PROOF_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_proof_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep proof (now - due_at), 0 when none is due',
+)
+POST_WINDOW_EXECUTION_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_execution_oldest_due_age_seconds',
+    'Age of the oldest due late-sweep execution (now - execute_at), 0 when none is due',
+)
+POST_WINDOW_ACCOUNT_DELETED_OLDEST_AGE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds',
+    'Age since commit of the oldest pending account_deleted late-sweep intent, 0 when none',
+)
+POST_WINDOW_UNRESOLVED_PROOFS = Gauge(
+    'omi_batch_pipeline_privacy_post_window_unresolved_proofs',
+    'Late-sweep intents parked because their commit-time scope cannot be proven',
+)
+POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_census_observed_at_seconds',
+    'Unix time of the last successful late-sweep census by this replica',
+)
+
+
+def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
+    try:
+        result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)
+        count = result[0][0].value
+        # The Firestore SDK decodes zero COUNT through its double-value fallback.
+        if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
+            raise ValueError('invalid delayed erasure count')
+        POST_WINDOW_PENDING.labels(phase).set(count)
+        POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
+    except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
+        logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
+
+
+ACCOUNT_AUTHORITY_WRITES = Counter(
+    'omi_batch_pipeline_account_privacy_writes_total',
+    'Committed account authority writes observed by the Firestore interceptor',
+    ['writer_class', 'field_group', 'certified'],
+)
 READS = Counter(
     'privacy_check_reads_total', 'Privacy document reads issued', ['family', 'mode', 'result', 'plan_group']
 )
@@ -62,6 +175,16 @@ COMPARISONS = Counter(
     ],
 )
 SHADOW_CHECKS = Counter('privacy_shadow_checks_total', 'Privacy shadow comparisons', ['family', 'result'])
+OWNER_COMPARISONS = Counter(
+    'privacy_owner_comparison_total',
+    'Owner candidate comparisons by bounded transactional call shape',
+    ['shape', 'result', 'candidate_source'],
+)
+OWNER_SHADOW_ERRORS = Counter(
+    'privacy_owner_shadow_error_total',
+    'Owner candidate failures by bounded call shape and exception class',
+    ['shape', 'error_class'],
+)
 MEMO_REQUESTS = Counter('privacy_memo_requests_total', 'Candidate decision reuse', ['family', 'result'])
 NEGATIVE_LOOKUPS = Counter(
     'privacy_negative_lookup_total',
@@ -90,7 +213,6 @@ _INELIGIBLE_CALLERS = frozenset(
         'utils.batch_pipeline.retention',
         'utils.enrichment.custody',
         'utils.enrichment.redrive',
-        'utils.sync.completed_status',
         'utils.sync.retired_handle_ack',
     }
 )
@@ -104,6 +226,156 @@ CENSUS = Histogram(
     ['plane', 'family', 'mode', 'kind'],
     buckets=(0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 256),
 )
+
+# SCA-3508 site census: zero extra reads. It attributes every batch privacy
+# check to the code that asked for it, so step (d) can size check removal.
+CHECK_CENSUS = Counter(
+    'bpp_check_total',
+    'Batch privacy checks by calling site, how the decision was reached, and transactionality',
+    ['site', 'class', 'txn'],
+)
+FULL_WALK_DOCS = Histogram(
+    'bpp_full_walk_docs',
+    'Non-token authority documents read by one live batch privacy walk, by calling site',
+    ['site'],
+    buckets=(0, 2, 3, 4, 5, 6, 8, 12, 16, 32, 64, 128, 256, 520),
+)
+# The batch worker exports only counters from its job children, so the same
+# per-walk document count is also kept as a sum (mean = reads / full_walk checks).
+FULL_WALK_READS = Counter(
+    'bpp_full_walk_reads',
+    'Non-token authority documents read by live batch privacy walks, by calling site',
+    ['site'],
+)
+# Frames that only carry a check to its authority, never decide where it comes from.
+_CENSUS_PLUMBING = frozenset(
+    {
+        'database.batch_pipeline_privacy',
+        'database.privacy_check_metrics',
+        'database.batch_privacy_write_authority',
+        'database.batch_privacy_owner_cache',
+        'database.batch_pipeline_store',
+        'database.batch_pipeline_transaction_attempt',
+        'database.firestore_transaction_retry',
+        'database.firestore_document_probe',
+        'utils.executors',
+    }
+)
+_CENSUS_PLUMBING_PREFIXES = ('google.', 'grpc', 'contextlib', 'functools', 'concurrent.', 'threading', 'asyncio')
+_CENSUS_SITE_CAP = 256
+_CENSUS_SITES: set[str] = set()
+_CENSUS_LOCK = threading.Lock()
+
+
+@dataclass
+class _CensusCheck:
+    site: str
+    txn: str
+    called: bool = False
+    walks: int = 0
+    partial: int = 0
+
+
+_CENSUS: ContextVar['_CensusCheck | None'] = ContextVar('bpp_check_census', default=None)
+
+
+def census_site() -> str:
+    """``module:function`` of the first frame outside privacy and store plumbing.
+
+    Static code identity only, never arguments or identifiers. A process keeps
+    at most 256 distinct sites; later ones are counted as ``other``.
+    """
+    current = frame = None
+    try:
+        current = inspect.currentframe()
+        frame = current.f_back if current is not None else None
+        for _ in range(48):
+            if frame is None:
+                return 'other'
+            module = frame.f_globals.get('__name__', '') or ''
+            if module not in _CENSUS_PLUMBING and not module.startswith(_CENSUS_PLUMBING_PREFIXES):
+                site = f'{module}:{frame.f_code.co_name}'
+                with _CENSUS_LOCK:
+                    if site in _CENSUS_SITES:
+                        return site
+                    if len(_CENSUS_SITES) < _CENSUS_SITE_CAP:
+                        _CENSUS_SITES.add(site)
+                        return site
+                return 'other'
+            frame = frame.f_back
+        return 'other'
+    except Exception:
+        return 'other'
+    finally:
+        # Break the frame reference cycle so request frames are freed immediately.
+        del current, frame
+
+
+@contextmanager
+def census_check(transaction):
+    """Count one batch privacy check at its outermost entry; nested entries join it."""
+    if _CENSUS.get() is not None:
+        yield
+        return
+    try:
+        record = _CensusCheck(census_site(), 'true' if transaction is not None else 'false')
+    except Exception:
+        yield
+        return
+    token = _CENSUS.set(record)
+    unavailable = False
+    try:
+        yield
+    except BaseException as error:
+        unavailable = not _is_privacy_refusal(error)
+        raise
+    finally:
+        _CENSUS.reset(token)
+        if record.called or record.walks or record.partial:
+            try:
+                if unavailable:
+                    kind = 'unavailable'
+                elif record.walks:
+                    kind = 'full_walk'
+                elif record.partial:
+                    kind = 'partial_walk'
+                else:
+                    kind = 'token_only'
+                CHECK_CENSUS.labels(record.site, kind, record.txn).inc()
+            except Exception:
+                pass  # Metrics never alter authority.
+
+
+def _is_privacy_refusal(error) -> bool:
+    # Avoid importing the authority module here (it imports this one).
+    return type(error).__name__ == 'BatchPrivacyBlocked'
+
+
+def census_token_check() -> None:
+    """Mark the current census record as a check without touching privacy_check_calls_total."""
+    record = _CENSUS.get()
+    if record is not None:
+        record.called = True
+
+
+def census_walk(docs: int, *, partial: bool = False) -> None:
+    """Record one live walk (full or new-id only) and, for a full walk, its non-token reads."""
+    try:
+        if _MODE.get() != 'live':
+            return
+        record = _CENSUS.get()
+        if record is not None:
+            if partial:
+                record.partial += 1
+            else:
+                record.walks += 1
+        if not partial:
+            site = record.site if record is not None else census_site()
+            FULL_WALK_READS.labels(site).inc(docs)
+            FULL_WALK_DOCS.labels(site).observe(docs)
+    except Exception:
+        pass
+
 
 _MODE: ContextVar[str] = ContextVar('privacy_metrics_mode', default='live')
 _READ_CALLER: ContextVar[str | None] = ContextVar('privacy_read_caller', default=None)
@@ -157,10 +429,12 @@ def with_batch_plan(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
         uid = kwargs.get('uid', args[2] if len(args) > 2 else None)
+        transaction = kwargs.get('transaction', args[1] if len(args) > 1 else None)
         holder = _BatchPlan(uid, plan_group(current_tier(uid)) if uid is not None else 'unattributed')
         token = _BATCH_PLAN.set(holder)
         try:
-            return function(*args, **kwargs)
+            with census_check(transaction):
+                return function(*args, **kwargs)
         finally:
             try:
                 _BATCH_PLAN.reset(token)
@@ -274,7 +548,11 @@ def comparison_labels(live, candidate):
         'true' if any(live.markers[k] != candidate.markers[k] for k in common) else ('false' if common else 'unknown')
     )
     return (
-        candidate.source if candidate.source in {'ttl_hit', 'token_hit', 'session_hit', 'fresh_read'} else 'unknown',
+        (
+            candidate.source
+            if candidate.source in {'ttl_hit', 'token_hit', 'session_hit', 'owner_hit', 'fresh_read'}
+            else 'unknown'
+        ),
         age_bucket(candidate.age),
         version_relation(live.token, candidate.token) if observed else 'unknown',
         version_relation(live.generation, candidate.generation) if observed else 'unknown',
@@ -314,16 +592,30 @@ def called(family):
     try:
         CALLS.labels(_family(family), _MODE.get()).inc()
         _count(family, 'checks')
+        record = _CENSUS.get()
+        if record is not None and _family(family) == 'batch':
+            record.called = True
     except Exception:
         pass
 
 
 TTL_KILL = Gauge('privacy_ttl_cache_disabled', '1 when the privacy decision cache kill switch is set or unreadable')
+TTL_SWITCH_READS = Counter(
+    'privacy_ttl_cache_switch_reads_total', 'Actual privacy kill-switch polls by closed read outcome', ['result']
+)
 
 
 def ttl_kill_state(disabled):
     try:
         TTL_KILL.set(1 if disabled else 0)
+    except Exception:
+        pass
+
+
+def ttl_switch_read(result):
+    try:
+        result = result if result in {'clear', 'disabled', 'error'} else 'error'
+        TTL_SWITCH_READS.labels(result).inc()
     except Exception:
         pass
 
@@ -564,3 +856,41 @@ def with_session_census(plane):
         return wrapped
 
     return decorate
+
+
+def owner_comparison(shape, result, source):
+    """Counts only: evidence that each newly eligible path actually compared."""
+    shape = shape if shape in {'attempt', 'no_attempt', 'snapshots'} else 'other'
+    result = result if result in {'match', 'mismatch', 'error'} else 'error'
+    source = source if source in {'owner_hit', 'fresh_read', 'session_hit', 'ttl_hit'} else 'unknown'
+    try:
+        OWNER_COMPARISONS.labels(shape, result, source).inc()
+    except Exception:
+        pass
+
+
+def owner_shadow_error(shape, error):
+    """Classify without exception messages, custom type names, paths or payloads."""
+    shape = shape if shape in {'attempt', 'no_attempt', 'snapshots'} else 'other'
+    error_class = 'other'
+    for kind, label in (
+        (google_errors.DeadlineExceeded, 'deadline_exceeded'),
+        (google_errors.Aborted, 'aborted'),
+        (google_errors.FailedPrecondition, 'failed_precondition'),
+        (google_errors.PermissionDenied, 'permission_denied'),
+        (google_errors.ResourceExhausted, 'resource_exhausted'),
+        (google_errors.ServiceUnavailable, 'service_unavailable'),
+        (google_errors.InvalidArgument, 'invalid_argument'),
+        (TimeoutError, 'timeout'),
+        (ValueError, 'value_error'),
+        (TypeError, 'type_error'),
+        (ArtifactReadLimit, 'artifact_read_limit'),
+        (RuntimeError, 'runtime_error'),
+    ):
+        if isinstance(error, kind):
+            error_class = label
+            break
+    try:
+        OWNER_SHADOW_ERRORS.labels(shape, error_class).inc()
+    except Exception:
+        pass

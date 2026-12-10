@@ -17,14 +17,21 @@ from prometheus_client import Counter, Gauge
 from database import record_audio as record_audio_db
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
+from config.pusher_record import seal_pending_retry_bound_enabled
 from utils.executors import ExecutorSaturatedError, record_barrier_executor, run_blocking, track_executor_future
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 CLOSE_RETRY_BUDGET = 3
+PRODUCER_PENDING_RETRY_BUDGET = 6
 CLOSE_RETRY_MAX_SECONDS = 60.0
 CLOSE_RETRY_MAX_IN_FLIGHT = 4
 CLOSE_METADATA_DEADLINE_SECONDS = 30.0
+# Outside serve, a failed frame renewal waits this long after the failure
+# completes before retrying, instead of a full half-lease, so a transient
+# timeout cannot let the persisted lease lapse. Measured from completion so a
+# slow failure cannot be followed immediately by another stalled attempt.
+SHADOW_RENEWAL_RETRY_SECONDS = 300.0
 # Bound all outstanding writes, including abandoned ones, below pool capacity.
 # Leave one quarter of workers (four by default) for begin/failure markers.
 CLOSE_METADATA_MAX_OUTSTANDING = min(
@@ -222,6 +229,7 @@ class PusherRecordBarrier:
         self.pending_clears: set[tuple[str, str]] = set()
         self.close_failures: dict[str, int] = {}
         self.close_retry_at: dict[str, float] = {}
+        self.producer_pending_attempts: dict[str, int] = {}
         self.keep_close_pending = False
         self.lease_renewed_at: dict[str, float] = {}
         self.lease_locks: dict[str, asyncio.Lock] = {}
@@ -289,6 +297,7 @@ class PusherRecordBarrier:
         """Forget scheduling state only; never change durable custody proof."""
         self.close_failures.pop(conversation_id, None)
         self.close_retry_at.pop(conversation_id, None)
+        self.producer_pending_attempts.pop(conversation_id, None)
         # Failed recordings remain fenced by failed_recordings/global failure;
         # they no longer need a second entry in begin's checked-set budget.
         self.checked_conversations.discard(conversation_id)
@@ -385,20 +394,51 @@ class PusherRecordBarrier:
                     late_observation=observed,
                 )
             except Exception:
+                if not lease.token_lease_serving(self.uid):
+                    # Shadow, or serve outside this uid's cohort: the lease is
+                    # observation only and fences nothing, so a failed renewal
+                    # must not hold storage or the audio ACK. Return what the
+                    # off path returns. Back off from the failure's completion,
+                    # so a slow timeout is never followed straight away by
+                    # another stalled attempt, but only briefly rather than a
+                    # full half-lease: retrying well inside the persisted
+                    # expiry keeps a transient timeout from lapsing the lease
+                    # and surfacing as a false late append on the next commit.
+                    half = lease.token_lease_seconds() / 2
+                    failed_at = time.monotonic()
+                    self._stamp_lease(conversation_id, failed_at - half + min(SHADOW_RENEWAL_RETRY_SECONDS, half))
+                    lease_metrics.RENEWAL_FAILURES_SHADOW.inc()
+                    logger.warning('record token lease renewal failed outside serve; storage continues', exc_info=True)
+                    return conversation_id not in self.lease_renewal_failed
                 # Retain/requeue this batch before storage can accept and clear
                 # it. Keep the old clock so the next attempt retries metadata.
                 self.lease_renewal_failed.add(conversation_id)
+                lease_metrics.RENEWAL_FAILURES_SERVE.inc()
                 _record_failure('renew')
                 return False
             if conversation_id not in self.registered_sessions or conversation_id in self.failed_recordings:
-                return False  # A concurrent failed drain already retired local lease ownership.
+                # A concurrent failed drain already retired local lease ownership.
+                # Outside serve, return what the off path returns for that state.
+                return not lease.token_lease_serving(self.uid) and conversation_id not in self.lease_renewal_failed
             if observed.get('late'):
                 self.late_appends.add(conversation_id)
-            if conversation_id not in self.lease_renewed_at:
-                lease_metrics.ACTIVE.inc()
-            self.lease_renewed_at[conversation_id] = now
+            self._stamp_lease(conversation_id, now)
             self.lease_renewal_failed.discard(conversation_id)
             return True
+
+    def _stamp_lease(self, conversation_id, now):
+        """Advance the renewal clock only while this socket still owns the lease.
+
+        The clock key is the ACTIVE gauge ownership marker: _forget_lease
+        decrements exactly when it pops one. A concurrent failed drain may retire
+        ownership while a renewal awaits metadata, so a late stamp must not
+        recreate the key (a later _forget_lease would decrement twice).
+        """
+        if conversation_id not in self.registered_sessions or conversation_id in self.failed_recordings:
+            return
+        if conversation_id not in self.lease_renewed_at:
+            lease_metrics.ACTIVE.inc()
+        self.lease_renewed_at[conversation_id] = now
 
     def append_committed(self, conversation_id, *, observed=True):
         """A successful durable window/object owns the late-append event."""
@@ -415,7 +455,7 @@ class PusherRecordBarrier:
             lease_metrics.ACTIVE.dec()
 
     async def finish_recording(self, conversation_id: str) -> bool:
-        """Return whether settled (or the legacy bounded retry budget exhausted).
+        """Return whether this local drain is settled or its seal retry budget exhausted.
 
         Durable drain owners set keep_close_pending so transient metadata
         failure never retires their only retry while this process is alive.
@@ -466,9 +506,33 @@ class PusherRecordBarrier:
                 _SEAL_REFUSAL_COUNTERS[refused].inc()
                 logger.info('event=record_seal_refused reason=%s', refused)
                 if refused == 'producer_pending':
-                    # Another producer still owes audio. Reuse the existing
-                    # close budget/backoff; never certify its tail by retiring
-                    # this retry on the first refused seal.
+                    # Our token clears have completed, but another producer
+                    # still owes audio. Do not retain a finished audio worker
+                    # forever: a pod's 64 retained slots otherwise fill with
+                    # seal-only retries and evict fresh audio drains. Leave the
+                    # other producer's persisted fence and repair debt intact.
+                    attempts = min(
+                        self.producer_pending_attempts.get(conversation_id, 0) + 1, PRODUCER_PENDING_RETRY_BUDGET
+                    )
+                    self.producer_pending_attempts[conversation_id] = attempts
+                    if (
+                        self.keep_close_pending
+                        and seal_pending_retry_bound_enabled()
+                        and attempts >= PRODUCER_PENDING_RETRY_BUDGET
+                        and conversation_id not in self.upload_sessions
+                        and not any(cid == conversation_id for cid, _ in self.pending_clears)
+                    ):
+                        logger.info('event=record_seal_deferred reason=producer_pending')
+                        record_fallback(
+                            component='pusher',
+                            from_mode='record_barrier',
+                            to_mode='raw_audio',
+                            reason='other',
+                            outcome='degraded',
+                            log=logger,
+                        )
+                        self.retire_close(conversation_id)
+                        return True  # Local scheduling completion, never a successful seal.
                     return self._retry_close(conversation_id)
                 # upload_failed is sticky and requires full-proof repair.
                 # deleted/not_batch_owner have no seal obligation here.
@@ -480,10 +544,12 @@ class PusherRecordBarrier:
         self.retire_close(conversation_id)
         return True
 
-    def forget_evicted_tokens(self) -> None:
+    def forget_evicted_tokens(self, recordings: set[str] | None = None) -> None:
         # A reconnect must never recover a token selected for abandonment, even
         # while admission is refused. This is a hint removal, not durable proof.
         for cid, token in self.evicted_tokens():
+            if recordings is not None and cid not in recordings:
+                continue
             _process_record_tokens().forget(self.uid, cid, token)
 
     def evicted_tokens(self) -> set[tuple[str, str]]:
@@ -493,11 +559,13 @@ class PusherRecordBarrier:
         # executor settlement is no authority to attest that producer stopped.
         return set(self.upload_sessions.items())
 
-    async def abandon_recordings(self) -> None:
+    async def abandon_recordings(self, recordings: set[str] | None = None) -> None:
         """Called only after the worker AND its executor futures have settled."""
         self.keep_close_pending = True
-        self.forget_evicted_tokens()
+        self.forget_evicted_tokens(recordings)
         for cid, token in self.evicted_tokens():
+            if recordings is not None and cid not in recordings:
+                continue
             attempts = 0
             while True:
                 try:

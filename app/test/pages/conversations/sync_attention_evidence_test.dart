@@ -39,6 +39,9 @@ import '../../helpers/sfpro_font_fixtures.dart';
 class _Device extends ChangeNotifier implements DeviceProvider {
   final device = BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
+  bool get supportsInteractiveTutorial => true;
+
+  @override
   BtDevice? get connectedDevice => device;
   @override
   BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
@@ -50,6 +53,14 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   bool get isConnecting => false;
   @override
   int get batteryLevel => 72;
+
+  @override
+  int get displayBatteryLevel => batteryLevel;
+
+  @override
+  bool get batteryReadingStuck => false;
+  @override
+  int get settingsBatteryLevel => batteryLevel;
   @override
   bool get isCharging => false;
   @override
@@ -132,6 +143,12 @@ class _FakeSync extends ChangeNotifier implements SyncProvider {
   @override
   bool get isSyncing => false;
   @override
+  bool get isPendantTransferActive => false;
+  @override
+  bool get uploadsFailing => false;
+  @override
+  int get readyRingSeconds => 0;
+  @override
   bool get isRateLimited => false;
   @override
   int get missingWalsInSeconds => 0;
@@ -151,6 +168,7 @@ Wal _wal(DateTime start, int minutes, WalStatus status,
     codec: BleAudioCodec.opus,
     seconds: minutes * 60,
     status: status,
+    uploadedAt: status == WalStatus.uploaded ? DateTime.now().millisecondsSinceEpoch ~/ 1000 : 0,
     storage: storage,
     device: 'pendant',
     uploadRejectionReason: rejectionReason,
@@ -310,17 +328,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
   }
 
-  testWidgets('Device Settings with catch-up pending: the third tile is Catching up', (tester) async {
+  testWidgets('Device Settings with audio waiting on the pendant: the third tile is On Device, not Catching up',
+      (tester) async {
     await pumpDevice(
         tester,
         _FakeSync([
           _wal(_at(0, 7, 0), 300, WalStatus.miss, storage: WalStorage.sdcard),
           _wal(_at(0, 3, 0), 194, WalStatus.miss, storage: WalStorage.sdcard),
         ]));
-    final tile = find.byKey(const Key('device_stat_catching_up'));
+    // Nothing is moving it to the phone, so it is not catching up (ruling David 2026-11-29).
+    expect(find.byKey(const Key('device_stat_catching_up')), findsNothing);
+    final tile = find.byKey(const Key('device_stat_on_device'));
     expect(tile, findsOneWidget);
     expect(find.descendant(of: tile, matching: find.text('8h 14m')), findsOneWidget);
-    expect(find.byKey(const Key('device_stat_on_device')), findsNothing);
     expect(find.text('Waiting to sync'), findsNothing, reason: 'no stage words');
     expect(find.byKey(const Key('device_catching_up_span')), findsNothing, reason: 'no date range');
     await writeFrame(tester, '001-mobile-ios-device-catching-up-pending');
@@ -334,9 +354,19 @@ void main() {
     await writeFrame(tester, '002-mobile-ios-device-nothing-pending');
   });
 
+  testWidgets('Device Settings leaves expired uploads in custody without showing an upload card', (tester) async {
+    final wal = _wal(_at(40, 10, 0), 60, WalStatus.uploaded)..uploadedAt = 0;
+    await pumpDevice(tester, _FakeSync([wal]));
+    expect(find.text('Uploads waiting on the server'), findsNothing);
+    expect(find.text('Transcription unavailable'), findsNothing);
+    expect(wal.status, WalStatus.uploaded);
+    expect(walDeletionAllowed(wal), isFalse);
+    await writeFrame(tester, '004-mobile-ios-device-settings-with-expired-uploads');
+  });
+
   testWidgets('On the Way with mixed days', (tester) async {
     await pumpOnTheWay(tester);
-    for (final status in ['Uploading', 'Transcribing…', 'Next', 'Queued']) {
+    for (final status in ['Uploading', 'Transcribing', 'Next', 'Queued']) {
       expect(find.text(status), findsOneWidget, reason: status);
     }
     expect(find.text('Try Again'), findsNothing);

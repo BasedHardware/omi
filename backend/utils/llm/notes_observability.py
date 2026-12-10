@@ -1,13 +1,26 @@
 """Content-free note receipts and a shared deadline for episode repairs."""
 
 import logging
-from functools import wraps
+from contextlib import contextmanager
 from time import monotonic
 from contextvars import ContextVar
 from typing import Any
 
+from utils.other.from_segments_timing import from_segments_worker_timing
+
 logger = logging.getLogger(__name__)
 _current: ContextVar[Any] = ContextVar('notes_run', default=None)
+# The notes lane that ran last, kept outside the per-run receipt so a refused
+# write can name what spent the wait after the receipt was already emitted.
+_stage: ContextVar[str] = ContextVar('notes_stage', default='none')
+
+
+def mark_notes_stage(stage: str) -> None:
+    _stage.set(stage)
+
+
+def notes_stage() -> str:
+    return _stage.get()
 
 
 class NotesRun:
@@ -125,23 +138,29 @@ def current_run() -> NotesRun | None:
     return _current.get()
 
 
-def observe_notes(fn):
-    @wraps(fn)
-    def wrapped(*args, **kwargs):
-        run = NotesRun('baseline')
-        token = _current.set(run)
-        try:
-            result = fn(*args, **kwargs)
-            from utils.conversations.episode_vacuity import is_vacuous_note
+@contextmanager
+def notes_observation():
+    run = NotesRun('baseline')
+    token = _current.set(run)
+    timing = from_segments_worker_timing()
+    succeeded = False
+    if timing is not None:
+        timing.mark('notes_started_ms')
+    try:
+        yield run
+        succeeded = True
+    except Exception:
+        run.error = True
+        raise
+    finally:
+        if timing is not None:
+            timing.finish_notes(succeeded)
+        run.emit()
+        _current.reset(token)
 
-            run.vacuity = is_vacuous_note(result)
-            run.claim_count = len(result.note_claims or [])
-            return result
-        except Exception:
-            run.error = True
-            raise
-        finally:
-            run.emit()
-            _current.reset(token)
 
-    return wrapped
+def observe_notes_output(run, result):
+    from utils.conversations.note_vacuity import is_vacuous_note
+
+    run.vacuity = is_vacuous_note(result)
+    run.claim_count = len(result.note_claims or [])

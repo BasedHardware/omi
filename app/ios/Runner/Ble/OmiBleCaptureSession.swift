@@ -42,7 +42,11 @@ final class OmiBleCaptureSession {
             timer?.invalidate()
             timer = nil
         } else if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
+            let timer = Timer.scheduledTimer(
+                withTimeInterval: 5.0, repeats: true
+            ) { [weak self] _ in self?.tick() }
+            timer.tolerance = 1.0
+            self.timer = timer
         }
         emit()
     }

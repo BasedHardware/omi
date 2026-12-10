@@ -17,11 +17,11 @@ from models.speaker_evidence import SpeakerEvidence, VoiceCluster, SpeakerCandid
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils.conversations.transcript_for_llm import render_cluster_transcript
-from utils.episodes import incremental, moment_render
 from utils.llm import notes_packet as packet
 from utils.llm import output_language, conversation_topic, notes_output_contract as contract
 from utils.llm import notes_short_clip
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.llm.notes_output import NotesOutput
 from utils.llm.notes_language_inputs import in_profile_segments
 
@@ -36,7 +36,6 @@ def isolated_flags(monkeypatch):
         monkeypatch.delenv(flag + '_SERVE_PERCENT', raising=False)
         monkeypatch.delenv(flag + '_SERVE_UID_SHA256S', raising=False)
     monkeypatch.setattr(packet, 'get_evidence', lambda *_args: None)
-    monkeypatch.setattr(incremental, 'get_user_name', lambda *_a, **_kw: None)
     from utils.llm import known_spellings
 
     monkeypatch.setattr(
@@ -96,6 +95,29 @@ def test_notes_packet_without_segments_keeps_valid_capture_fallback(monkeypatch,
     )
     assert packet_data['output_language'] == expected
     assert packet_data['response_language'] == expected
+
+
+def test_keyed_note_packet_uses_the_durable_job_clock(monkeypatch):
+    class Clock:
+        instant = START
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+
+    monkeypatch.setattr(packet, 'datetime', Clock)
+
+    def render():
+        return packet.build_notes_packet(
+            prefix=prefix(), uid='synthetic-account', capture_evidence='synthetic', words=30, inputs=inputs()
+        )
+
+    with finalization_notes_operation('synthetic-job', 2, START):
+        first = render()
+    Clock.instant = START.replace(day=START.day + 1)
+    with finalization_notes_operation('synthetic-job', 2, START):
+        assert render() == first
+    assert render()['current_local_iso'] != first['current_local_iso']
 
 
 @pytest.mark.parametrize('mode', ['off', 'shadow', 'typo'])
@@ -262,23 +284,6 @@ def test_scopes_do_not_collapse_reused_numeric_speaker_keys():
     assert len(mapping) == 2 and '[synthetic-a c0]' in text and '[synthetic-b c1]' in text
 
 
-def test_episode_moments_drop_classified_noise_and_use_the_notes_owner_gate(monkeypatch):
-    monkeypatch.setenv(packet.FLAG, 'serve')
-    fixture = FIXTURES['two_speakers_unknown_owner']
-    named = moment_render.name_segments(fixture['segments'], {})
-    assert not any(row['is_user'] for row in named)
-    rendered = incremental.render_moment(named, uid='synthetic-account')
-    assert 'Owner:' not in rendered.text and 'Speaker ' not in rendered.text
-    assert 'spk c0 ?' in rendered.text
-    language = FIXTURES['english_with_noise']
-    moment = incremental.render_moment(language['segments'], uid='synthetic-account')
-    assert language['segments'][1]['text'] not in moment.text
-    messages = incremental.build_messages('{}', moment.text, now=START, tz_name='UTC', output_language='en')
-    assert 'Write all output in en.' in messages[0][1]
-    assert 'Keep names and quoted words verbatim.' in messages[0][1]
-    assert 'language the people speak' not in messages[0][1]
-
-
 def test_topic_title_has_resolved_english_instruction_and_no_chinese_noise(monkeypatch):
     monkeypatch.setenv(packet.FLAG, 'serve')
     fixture = FIXTURES['english_with_noise']
@@ -303,15 +308,6 @@ def test_topic_title_has_resolved_english_instruction_and_no_chinese_noise(monke
     assert result.title == 'Workshop volunteer schedule'
     assert prompts[0].startswith('Write all output in en.')
     assert fixture['segments'][1]['text'] not in prompts[0]
-
-
-@pytest.mark.parametrize('mode', ['off', 'shadow', 'typo'])
-def test_episode_shadow_has_exact_legacy_text(monkeypatch, mode):
-    monkeypatch.setenv(packet.FLAG, mode)
-    moment = incremental.render_moment([{'text': 'A synthetic remark', 'is_user': True}], uid='synthetic-account')
-    assert moment.text == 'You: A synthetic remark'
-    messages = incremental.build_messages('{}', moment.text, now=START, tz_name='UTC')
-    assert messages[0] == ('system', incremental.PROMPT_PREFIX)
 
 
 @pytest.mark.parametrize('words,minimum', [(1, True), (11, True), (12, False), (13, False)])
@@ -524,6 +520,48 @@ def test_served_one_shot_output_without_an_emoji_uses_the_category_fallback(monk
     assert output.emoji == '📚'
 
 
+@pytest.mark.parametrize('words', [100, 4990, 6000])
+def test_scaled_density_changes_only_the_long_notes_packet(monkeypatch, processing, words):
+    from utils.llm import conversation_processing as notes
+    from config.notes_detail import NOTES_SCALED_DETAIL_ENV
+
+    monkeypatch.setenv(packet.FLAG, 'off')
+    requests = []
+
+    class Model:
+        async def ainvoke(self, messages):
+            requests.append(messages)
+            return SimpleNamespace(
+                content=json.dumps(
+                    {
+                        'title': 'Workshop volunteer schedule',
+                        'category': 'education',
+                        'sections': [{'heading': 'Topic', 'body_markdown': 'A grounded synthetic statement.'}],
+                    }
+                )
+            )
+
+    @asynccontextmanager
+    async def isolated(model):
+        yield model
+
+    monkeypatch.setattr(notes, 'get_llm', lambda *_args, **_kwargs: Model())
+    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **_kwargs: None)
+    monkeypatch.setattr(notes, 'isolated_notes_model', isolated)
+    source = prefix(shaped_context='FULL TRANSCRIPT\n' + 'workshop ' * words)
+    bodies = []
+    for value in ('false', 'true'):
+        monkeypatch.setenv(NOTES_SCALED_DETAIL_ENV, value)
+        requests.clear()
+        notes._get_shaped_conversation_notes(source, uid='synthetic-account', **inputs())
+        bodies.append(json.dumps(requests[0], ensure_ascii=False, sort_keys=True))
+    if words < 5000:
+        assert bodies[0] == bodies[1]  # Whole request bytes, including the variable packet.
+        assert 'LENGTH' not in bodies[1]
+    else:
+        assert bodies[0] != bodies[1] and 'LENGTH' in bodies[1]
+
+
 @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
 def test_real_one_shot_path_uses_one_model_call_and_only_cohort_gets_v2_repairs(monkeypatch, mode, processing):
     from utils.llm import conversation_processing as notes
@@ -585,13 +623,6 @@ def test_shadow_packet_build_failure_returns_exact_legacy_packet(monkeypatch, ca
             == original
         )
     assert 'check=packet outcome=error' in caplog.text and 'synthetic content' not in caplog.text
-
-
-def test_shadow_moment_name_projection_is_the_exact_existing_labels(monkeypatch):
-    monkeypatch.setenv(packet.FLAG, 'shadow')
-    rows = FIXTURES['two_speakers_unknown_owner']['segments']
-    named = moment_render.name_segments(rows, {})
-    assert named == rows
 
 
 def test_external_audio_fragments_also_get_the_model_free_minimum(monkeypatch):

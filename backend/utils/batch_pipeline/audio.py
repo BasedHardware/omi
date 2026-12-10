@@ -1,6 +1,6 @@
 """GPU-independent canonical WAV and authenticated capture-context envelope."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import io
 import json
 import struct
@@ -18,6 +18,11 @@ class AudioUnit:
     duration_seconds: float
     coverage_runs: tuple[dict, ...] = ()
     stored_capture_at: float | None = None
+    # Original source identity for receipt imports; never a synthetic time key.
+    recovery_id: str | None = None
+    source_reuse_key: str | None = None
+    # The canonical decoder can distinguish original PCM from inserted silence.
+    source_frames: int | None = field(default=None, compare=False, repr=False)
 
 
 def audio_unit(capture_at: float, pcm: bytes) -> AudioUnit:
@@ -57,3 +62,17 @@ def read_context(wav: bytes) -> dict:
     if offset != len(wav) or not isinstance(result, dict) or result.get('version') != INTAKE_CONTEXT_VERSION:
         raise ValueError('authenticated intake context is required')
     return result
+
+
+def mask_pcm(pcm, ranges):
+    """Replace only proven samples in the STT view, preserving the source clock."""
+    if not ranges:
+        return pcm
+    data = bytearray(pcm)
+    previous_end = 0
+    for start, end in zip(ranges[::2], ranges[1::2], strict=True):
+        if not previous_end <= start < end <= len(data) // 2:
+            raise ValueError('overlap mask outside canonical PCM')
+        data[2 * start : 2 * end] = bytes(2 * (end - start))
+        previous_end = end
+    return bytes(data)

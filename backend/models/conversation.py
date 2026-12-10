@@ -4,12 +4,21 @@ from datetime import datetime
 from collections.abc import Mapping
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
+from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from pydantic.json_schema import SkipJsonSchema
 
 import config.speaker_match_scores as match_scores
 import config.owner_recognition_diagnostics as owner_diagnostics
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from models.recorded_span import RecordedClock
 from models.audio_file import AudioFile
@@ -432,6 +441,29 @@ class ConversationSpeakers(BaseModel):
     status: Literal['resolved', 'capture', 'unavailable']
     version: int = 1
     participant_speaker_ids: List[int] = []
+    input_membership_sha256: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
+    owner_profile_compared: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
+
+    @model_serializer(mode='wrap')
+    def _serialize_storage_receipts(self, handler, info):
+        data = handler(self)
+        excluded = info.exclude if isinstance(info.exclude, (dict, set, frozenset)) else ()
+        included = info.include
+        if (
+            info.mode != 'json'
+            and self.input_membership_sha256 is not None
+            and 'input_membership_sha256' not in excluded
+            and (included is None or 'input_membership_sha256' in included)
+        ):
+            data['input_membership_sha256'] = self.input_membership_sha256
+        if (
+            info.mode != 'json'
+            and 'owner_profile_compared' not in excluded
+            and (included is None or 'owner_profile_compared' in included)
+        ):
+            # A downgraded pass must clear a receipt left by a previous map merge.
+            data['owner_profile_compared'] = self.owner_profile_compared
+        return data
 
 
 class CaptureEvidenceMetadata(BaseModel):
@@ -463,7 +495,21 @@ class RecordAudioPartial(BaseModel):
     applied_generation: int = 0
 
 
+class RecordingPiece(BaseModel):
+    recording_id: str
+    audio_file_id: str
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+
+
+class LiveSummaryPreview(BaseModel):
+    structured: Structured
+    summary_covers_through: datetime
+
+
 class Conversation(BaseModel):
+    title_content_units: float = Field(default=0, exclude=True)
+    notes_quality_filter_input_hash: Optional[str] = Field(default=None, exclude=True)
     notes_llm_input_hash: Optional[str] = Field(default=None, exclude=True)
     notes_llm_output_hash: Optional[str] = Field(default=None, exclude=True)
     l1_llm_input_hash: Optional[str] = Field(default=None, exclude=True)
@@ -478,11 +524,40 @@ class Conversation(BaseModel):
     started_at: Optional[datetime]
     finished_at: Optional[datetime]
     capture_timezone: Optional[str] = Field(default=None, max_length=128)
+    capture_time_trust: Optional[Literal['untrusted']] = None
     recorded_start: Optional[datetime] = None
     recorded_end: Optional[datetime] = None
     arrival_at: Optional[datetime] = None
     clock: Optional[RecordedClock] = None
     episode_id: Optional[str] = None
+
+    # Server-authored; absent on pre-v3 documents. Never trusted on create requests.
+    recording: Optional[bool] = None
+    kind: Optional[Literal['conversation', 'voice_work', 'media', 'background']] = None
+    home_hidden: Optional[bool] = None
+    home_hidden_reason: Optional[str] = None
+    outline_kind: SkipJsonSchema[Optional[str]] = None
+    tile_state: Optional[Literal['live', 'transcribing', 'writing', 'done', 'failed']] = None
+    title_locked: Optional[bool] = None
+    recording_pieces: Optional[List[RecordingPiece]] = None
+    manual_end: Optional[bool] = None
+    # Reliability experiment end_open_conversation: the End instant that closed this conversation (the
+    # time the app sent with that End). The app matches its "just ended" Home row to the conversation
+    # by it when the End was answered before the conversation existed. Stored only with the experiment on.
+    v3_manual_cut_at: SkipJsonSchema[Optional[datetime]] = None
+    summary_covers_through: Optional[datetime] = None
+    live_summary: Optional[LiveSummaryPreview] = None
+    v3_pending: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
+    v3_derived: SkipJsonSchema[Optional[bool]] = None
+    v3_recording_ids: SkipJsonSchema[Optional[List[str]]] = None
+    v3_process_pending: SkipJsonSchema[Optional[bool]] = None
+    v3_rewrites: SkipJsonSchema[Optional[int]] = None
+    backfilled: SkipJsonSchema[Optional[bool]] = None
+    # Server-authored at create, never changed: old backfill (T1+, config/historical_tier.py)
+    # carries a transcript and deterministic title; its summary runs only on open.
+    processing_tier: Optional[Literal['historical']] = None
+    # Read projection, never stored: open this row through POST .../summary/open.
+    summary_on_open: Optional[bool] = None
 
     source: Optional[ConversationSource] = ConversationSource.omi
     language: Optional[str] = None  # applies only to Friend # TODO: once released migrate db to default 'en'
@@ -523,6 +598,11 @@ class Conversation(BaseModel):
     # Server-authored Home row contract on list reads (utils/conversations/home_step.py):
     # ready | transcribing | writing_notes | failed | noise. Omitted when unset.
     home_step: SkipJsonSchema[Optional[Literal['ready', 'transcribing', 'writing_notes', 'failed', 'noise']]] = None
+    # Read-time projection (utils/conversations/transcribing_hold.py): the transcription wait ran out
+    # with no failure receipt, so the audio is still waiting. Omitted when unset.
+    transcription_wait: SkipJsonSchema[Optional[Literal['overdue']]] = None
+    # Read-time observation of a matching current batch job on the authenticated owner's recording.
+    transcription_admission: SkipJsonSchema[Optional[Literal['allowance_held', 'processing']]] = None
     transcript_segments: List[TranscriptSegment] = []
     transcript_segments_compressed: Optional[bool] = False
     geolocation: Optional[Geolocation] = None
@@ -620,8 +700,14 @@ class Conversation(BaseModel):
         data = handler(self)
         if not self.processing_deferred and 'processing_deferred' not in self.model_fields_set:
             data.pop('processing_deferred', None)
-        if self.home_step is None:
-            data.pop('home_step', None)
+        if self.live_summary is None:
+            data.pop('live_summary', None)
+        for name in ('home_step', 'transcription_wait', 'transcription_admission'):
+            if getattr(self, name) is None:
+                data.pop(name, None)
+        for name in ('processing_tier', 'summary_on_open'):
+            if getattr(self, name) is None:
+                data.pop(name, None)
         if info.mode == 'python' and self.owner_recognition_diagnostics:
             excluded = info.exclude or ()
             included = info.include
@@ -686,6 +772,7 @@ class Conversation(BaseModel):
     # Lazy processing (freemium cost cut): True when this desktop conversation was stored as a
     # raw transcript with no LLM enrichment yet — enrichment runs on first open
     # (get_conversation_by_id → process_conversation). Cleared once enriched.
+    idle_backlog: SkipJsonSchema[Optional[Dict[str, Any]]] = Field(default=None, exclude=True, repr=False)
     deferred: bool = False
     # Stored transcripts waiting for an explicit, budgeted backlog choice.
     processing_deferred: bool = False
@@ -704,6 +791,10 @@ class Conversation(BaseModel):
     # Capture-device provenance (optional; absent on legacy conversations).
     client_device_id: Optional[str] = None
     client_platform: Optional[str] = None
+
+    # Preserve raw marker presence and type for the internal ownership check.
+    finalization_engine: SkipJsonSchema[Any] = Field(default=None, exclude=True, repr=False)
+    finalization_owner_epoch: SkipJsonSchema[Any] = Field(default=None, exclude=True, repr=False)
 
     # Read projection of the authoritative finalization-job meeting receipt.
     meeting_treatment_eligible: bool = False
@@ -730,6 +821,12 @@ class Conversation(BaseModel):
         # Update plugins_results based on apps_results
         self.plugins_results = [PluginResult(plugin_id=app.app_id, content=app.content) for app in self.apps_results]
         self.processing_memory_id = self.processing_conversation_id
+
+    @property
+    def python_finalization_owned(self) -> bool:
+        return python_owns_finalization(
+            {field: getattr(self, field) for field in (ENGINE_FIELD, EPOCH_FIELD) if field in self.model_fields_set}
+        )
 
     def get_transcript(self, include_timestamps: bool, people: List[Person] = None, user_name: str = None) -> str:
         # Warn: missing transcript for workflow source, external integration source
@@ -761,6 +858,27 @@ class Conversation(BaseModel):
         # Convert all datetime objects recursively
         conversation_dict = convert_datetime_to_iso(conversation_dict)
         return conversation_dict
+
+
+class ConversationListTranscriptEvidence(BaseModel):
+    has_owner_speech: bool
+    duration_seconds: int = Field(ge=0)
+    preview_prefix: Optional[str] = Field(default=None, max_length=161)
+
+
+class ConversationListRow(Conversation):
+    home_list_transcript_evidence: SkipJsonSchema[Optional[ConversationListTranscriptEvidence]] = None
+    omit_unloaded_transcript: SkipJsonSchema[bool] = Field(default=False, exclude=True)
+
+    @model_serializer(mode='wrap')
+    def _serialize_list_row(self, handler, info):
+        data = super()._serialize_match_scores(handler, info)
+        if self.home_list_transcript_evidence is None or self.is_locked:
+            data.pop('home_list_transcript_evidence', None)
+        if not self.is_locked and (self.home_list_transcript_evidence is not None or self.omit_unloaded_transcript):
+            data.pop('transcript_segments', None)
+            data.pop('transcript_segments_compressed', None)
+        return data
 
 
 class ConversationMutationResponse(BaseModel):
@@ -902,7 +1020,43 @@ class CreateConversation(BaseModel):
 
 
 class ProcessConversationRequest(BaseModel):
+    _has_body_fields: bool = PrivateAttr(default=False)
+    _names_only_live_conversation: bool = PrivateAttr(default=False)
+
+    @model_validator(mode='wrap')
+    @classmethod
+    def capture_body_field_presence(
+        cls, value: Any, handler: ModelWrapValidatorHandler['ProcessConversationRequest']
+    ) -> 'ProcessConversationRequest':
+        request = handler(value)
+        if isinstance(value, dict):
+            # Validation ignores unknown keys for wire compatibility. They still make the body nonempty.
+            request._has_body_fields = bool(value)
+            # live_tail travels with a Finish (reliability experiment live_words_cascade) and is not a
+            # request to process a recording, so a body that adds only it is still the app's Finish body.
+            request._names_only_live_conversation = set(value) <= {'live_conversation_id', 'live_tail'}
+        return request
+
+    @property
+    def empty_body(self) -> bool:
+        return not (self._has_body_fields or self.model_fields_set)
+
+    @property
+    def finish_only_body(self) -> bool:
+        """The app's Finish body: empty, or only the live window it was showing."""
+        return self.empty_body or (
+            self._names_only_live_conversation and self.model_fields_set <= {'live_conversation_id', 'live_tail'}
+        )
+
     calendar_meeting_context: Optional[CalendarMeetingContext] = None
+    live_conversation_id: Optional[str] = Field(
+        default=None, description='Optional live v3 window to Finish when no active recording is found.'
+    )
+    # Reliability experiment live_words_cascade: the live words the phone was showing for the conversation
+    # being ended. Unvalidated on purpose, like client_processing: a malformed one must not 422 an End. It
+    # is checked and bounded in utils/conversations/v3/live_tail.py, kept with the stored End only, and
+    # read by that conversation's summary prompt and nothing else. Off, it is dropped unread.
+    live_tail: SkipJsonSchema[Optional[Any]] = None
 
     @field_validator('calendar_meeting_context', mode='before')
     @classmethod
@@ -941,6 +1095,20 @@ class ExternalIntegrationCreateConversation(BaseModel):
 
     source: ConversationSource = ConversationSource.workflow
     language: Optional[str] = None
+
+    # Server-resolved meeting identity for this capture, carried as a field the
+    # same way `CreateConversation` carries it. The pre-summarization resolver
+    # attaches it here; `_get_conversation_obj` moves it into
+    # `external_data['calendar_meeting_context']` on the persisted Conversation,
+    # which is the shape every reader already understands. Client input is
+    # discarded: only the server resolver may attach a context, so this cannot
+    # change which conversations get one.
+    calendar_meeting_context: SkipJsonSchema[Optional[CalendarMeetingContext]] = None
+
+    @field_validator('calendar_meeting_context', mode='before')
+    @classmethod
+    def ignore_client_meeting_context(cls, value):
+        return None
 
     app_id: Optional[str] = None
 
@@ -1077,3 +1245,23 @@ class ConversationAnalytics(BaseModel):
     words_per_minute: float
     speaker_count: int
     speakers: List[SpeakerAnalytics] = []
+
+
+class LiveConversation(BaseModel):
+    id: str
+    structured: Structured
+    started_at: datetime
+    finished_at: Optional[datetime]
+    created_at: datetime
+    status: ConversationStatus
+    tile_state: Optional[Literal['live', 'transcribing', 'writing', 'done', 'failed']] = None
+
+    is_locked: SkipJsonSchema[Optional[bool]] = None
+    v3_recording_ids: SkipJsonSchema[Optional[List[str]]] = None
+    # Reliability experiment end_button_by_device; absent when it is off.
+    v3_capture_device_id: SkipJsonSchema[Optional[str]] = None
+
+
+class ConversationsLiveResponse(BaseModel):
+    v3: bool
+    conversation: Optional[LiveConversation] = None

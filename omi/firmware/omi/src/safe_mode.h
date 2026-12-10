@@ -7,6 +7,7 @@
 
 /* PRE_KERNEL_2 records the attempt; main selects SAFE before app settings/devices. */
 void safe_mode_early_boot(void);
+void safe_mode_apply_deferred_early_boot(void);
 bool safe_mode_boot(void);
 void safe_mode_restore(void);
 void safe_mode_persist(void);

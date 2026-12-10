@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/utils/logger.dart';
 
 enum BluetoothAdapterState { on, off, unauthorized, unsupported, resetting, unknown }
@@ -44,10 +45,16 @@ class BluetoothReadiness extends ChangeNotifier {
     Future<String> Function()? readState,
     Future<bool> Function()? requestEnable,
     Future<BluetoothAdapterState?> Function(BluetoothUse use)? permissionState,
+    Future<bool> Function()? accessorySetupActive,
+    Duration accessoryCentralWait = const Duration(seconds: 8),
+    Duration accessoryCentralPoll = const Duration(milliseconds: 250),
     bool observeBridge = true,
-  })  : _readState = readState ?? (() => BleHostApi().getBluetoothState()),
+  })  : _accessoryCentralWait = accessoryCentralWait,
+        _accessoryCentralPoll = accessoryCentralPoll,
+        _readState = readState ?? (() => BleHostApi().getBluetoothState()),
         _requestEnable = requestEnable ?? (() => BleHostApi().enableBluetooth()),
-        _permissionState = permissionState {
+        _permissionState = permissionState,
+        _accessorySetupActive = accessorySetupActive ?? (() => AccessorySetup.instance.isActive()) {
     if (observeBridge) {
       _removeBridgeListener = BleBridge.instance.addBluetoothStateListener(_onNativeStateChanged);
     }
@@ -58,6 +65,14 @@ class BluetoothReadiness extends ChangeNotifier {
   final Future<String> Function() _readState;
   final Future<bool> Function() _requestEnable;
   final Future<BluetoothAdapterState?> Function(BluetoothUse use)? _permissionState;
+  final Future<bool> Function() _accessorySetupActive;
+
+  /// How long a check under AccessorySetupKit waits for a central that does not exist yet. At launch
+  /// the native central is created only once the accessory session activated or migration ended
+  /// (up to its 5 s activation timeout); until then the state reads `unknown`, and failing at once
+  /// sent the launch reconnect of a saved pendant into its retry backoff (SCA-6563).
+  final Duration _accessoryCentralWait;
+  final Duration _accessoryCentralPoll;
   VoidCallback? _removeBridgeListener;
 
   BluetoothAdapterState _state = BluetoothAdapterState.unknown;
@@ -79,14 +94,30 @@ class BluetoothReadiness extends ChangeNotifier {
 
   /// Returns false and publishes one deduplicated guidance event when BLE is
   /// unavailable. Call this directly before beginning a BLE operation.
+  ///
+  /// iOS 18+ with AccessorySetupKit ([AccessorySetup.isActive]): the app has no Bluetooth permission
+  /// (iOS lists its devices under Settings → the app → Accessories, and asking returns denied without
+  /// a prompt), so readiness is the native central's own state. Unauthorized or not-yet-known there
+  /// means "no device authorized yet", which only the accessory picker fixes: it publishes no
+  /// "Open Settings" guidance. Bluetooth switched off still does. A central still being created reads
+  /// `unknown`: the check waits up to [_accessoryCentralWait] for its first state before giving up.
   Future<bool> ensureReady(BluetoothUse use) async {
     try {
-      final permissionState = await (_permissionState?.call(use) ?? _currentPermissionState(use));
-      if (permissionState != null) {
-        _applyState(permissionState, use: use);
+      final accessorySetup = await _accessorySetupActive();
+      if (!accessorySetup) {
+        final permissionState = await (_permissionState?.call(use) ?? _currentPermissionState(use));
+        if (permissionState != null) {
+          _applyState(permissionState, use: use);
+          return false;
+        }
+      }
+      var next = parse(await _readState());
+      if (accessorySetup && next == BluetoothAdapterState.unknown) next = await _awaitAccessoryCentral();
+      if (accessorySetup && (next == BluetoothAdapterState.unauthorized || next == BluetoothAdapterState.unknown)) {
+        _applyState(next);
         return false;
       }
-      _applyState(parse(await _readState()), use: use);
+      _applyState(next, use: use);
       return _state == BluetoothAdapterState.on;
     } catch (error, stackTrace) {
       Logger.warning('Bluetooth readiness check failed: $error');
@@ -94,6 +125,20 @@ class BluetoothReadiness extends ChangeNotifier {
       _applyState(BluetoothAdapterState.unknown, use: use);
       return false;
     }
+  }
+
+  /// Re-reads the native state until it is known, at most [_accessoryCentralWait]. Counted in polls,
+  /// not wall time, so a suspended app cannot stretch or skip the bound.
+  Future<BluetoothAdapterState> _awaitAccessoryCentral() async {
+    final polls = _accessoryCentralPoll <= Duration.zero
+        ? 0
+        : _accessoryCentralWait.inMicroseconds ~/ _accessoryCentralPoll.inMicroseconds;
+    var next = BluetoothAdapterState.unknown;
+    for (var i = 0; i < polls && next == BluetoothAdapterState.unknown; i++) {
+      await Future<void>.delayed(_accessoryCentralPoll);
+      next = parse(await _readState());
+    }
+    return next;
   }
 
   Future<BluetoothAdapterState?> _currentPermissionState(BluetoothUse use) async {

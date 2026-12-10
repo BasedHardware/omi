@@ -5,6 +5,7 @@
 #include <math.h> // For float conversion in logs
 #include <shell/shell_bt_nus.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci.h>
@@ -18,17 +19,19 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/ring_buffer.h>
 
 #include "accel.h"
+#include "battery.h"
 #include "battery_guard.h"
+#include "boot_identity.h"
 #include "button.h"
 #include "config.h"
 #include "custody.h"
 #include "diagnostics.h"
 #include "features.h"
 #include "haptic.h"
-#include "lib/battery/battery.h"
 #include "mic.h"
 #include "recovery_diagnostics.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
@@ -56,9 +59,6 @@ static bool storage_full_warned = false;
 
 extern bool is_connected;
 extern bool is_off;
-#ifdef CONFIG_OMI_ENABLE_BATTERY
-extern bool is_charging;
-#endif
 static atomic_t pusher_stop_flag;
 static bool advertising_started;
 
@@ -151,7 +151,6 @@ features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
 static void update_phy(struct bt_conn *conn);
 static void update_data_length(struct bt_conn *conn);
 static void update_mtu(struct bt_conn *conn);
-static void update_conn_params(struct bt_conn *conn);
 static void schedule_mtu_recheck(void);
 static void mtu_recheck_work_handler(struct k_work *work);
 static void adv_name_update_work_handler(struct k_work *work);
@@ -431,6 +430,17 @@ static struct bt_uuid_128 diagnostics_characteristic_uuid =
 static struct bt_uuid_128 recovery_diagnostics_characteristic_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10042, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
 
+static struct bt_uuid_128 boot_identity_characteristic_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10043, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
+
+static ssize_t
+boot_identity_read(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf, uint16_t len, uint16_t offset)
+{
+    uint8_t value[OMI_BOOT_IDENTITY_SIZE];
+    omi_boot_identity_snapshot(value);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
+}
+
 /* Recovery also needs a coherent value across ATT Read Blob requests. */
 static struct {
     bool valid;
@@ -537,6 +547,19 @@ static ssize_t diagnostics_read_handler(struct bt_conn *conn,
     if (offset == 0 || !diagnostics_read_cache[index].valid) {
         struct omi_diagnostics_snapshot snapshot;
         omi_diagnostics_snapshot(&snapshot);
+        /* Query this link, rather than retaining callback state across reconnects.
+         * bt_conn_get_info reads host state; it does not issue an HCI request. */
+        struct bt_conn_info info = {0};
+        if (bt_conn_get_info(conn, &info) == 0 && info.type == BT_CONN_TYPE_LE &&
+            info.state == BT_CONN_STATE_CONNECTED) {
+            snapshot.conn_interval = info.le.interval;
+            snapshot.conn_latency = info.le.latency;
+            snapshot.conn_timeout = info.le.timeout;
+            if (info.le.phy != NULL) {
+                snapshot.tx_phy = info.le.phy->tx_phy;
+                snapshot.rx_phy = info.le.phy->rx_phy;
+            }
+        }
         omi_diagnostics_pack(diagnostics_read_cache[index].value, &snapshot);
         diagnostics_read_cache[index].valid = true;
     }
@@ -559,6 +582,12 @@ static struct bt_gatt_attr diagnostics_service_attr[] = {
                            recovery_diagnostics_read,
                            NULL,
                            NULL),
+    BT_GATT_CHARACTERISTIC(&boot_identity_characteristic_uuid.uuid,
+                           BT_GATT_CHRC_READ,
+                           BT_GATT_PERM_READ,
+                           boot_identity_read,
+                           NULL,
+                           NULL),
 };
 static struct bt_gatt_service diagnostics_service = BT_GATT_SERVICE(diagnostics_service_attr);
 
@@ -569,6 +598,12 @@ static struct bt_gatt_attr safe_diagnostics_service_attr[] = {
                            BT_GATT_CHRC_READ,
                            BT_GATT_PERM_READ,
                            recovery_diagnostics_read,
+                           NULL,
+                           NULL),
+    BT_GATT_CHARACTERISTIC(&boot_identity_characteristic_uuid.uuid,
+                           BT_GATT_CHRC_READ,
+                           BT_GATT_PERM_READ,
+                           boot_identity_read,
                            NULL,
                            NULL),
 };
@@ -582,6 +617,22 @@ static const struct bt_data bt_ad[] = {
 
 /* BLE RX publishes only pending bytes. HCI calls consume a worker-local snapshot. */
 static char adv_device_name[MAX_DEVICE_NAME_LEN] = CONFIG_BT_DEVICE_NAME;
+/* Initialized once at boot, before advertising or accepting a rename. */
+#define SHORT_UNIT_ID_LEN 4
+static char default_device_name[sizeof(CONFIG_BT_DEVICE_NAME " 0000")] = CONFIG_BT_DEVICE_NAME;
+BUILD_ASSERT(sizeof(default_device_name) <= MAX_DEVICE_NAME_LEN, "Default name must fit alongside DIS");
+
+static void prepare_default_device_name(void)
+{
+    char unit_id[UNIT_ID_HEX_LEN + 1];
+    if (unit_id_get(unit_id, sizeof(unit_id)) == 0) {
+        snprintf(default_device_name,
+                 sizeof(default_device_name),
+                 CONFIG_BT_DEVICE_NAME " %.4s",
+                 &unit_id[UNIT_ID_HEX_LEN - SHORT_UNIT_ID_LEN]);
+    }
+}
+
 static struct k_spinlock adv_name_lock;
 static struct k_work_delayable adv_name_update_work;
 static uint32_t adv_name_generation;
@@ -649,7 +700,7 @@ static void adv_name_update_work_handler(struct k_work *work)
 
 static void stage_advertising_name(const char *name)
 {
-    const char *resolved = (name != NULL && name[0] != '\0') ? name : CONFIG_BT_DEVICE_NAME;
+    const char *resolved = (name != NULL && name[0] != '\0') ? name : default_device_name;
     k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
     strncpy(adv_device_name, resolved, sizeof(adv_device_name) - 1);
     adv_device_name[sizeof(adv_device_name) - 1] = '\0';
@@ -856,7 +907,7 @@ static ssize_t settings_charging_status_read_handler(struct bt_conn *conn,
                                                      uint16_t len,
                                                      uint16_t offset)
 {
-    uint8_t charging_status = is_charging ? 1U : 0U;
+    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
     LOG_INF("Reading charging status: %u", charging_status);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &charging_status, sizeof(charging_status));
 }
@@ -987,7 +1038,7 @@ static int notify_charging_status(struct bt_conn *conn, bool force_notify)
         return 0;
     }
 
-    uint8_t charging_status = is_charging ? 1U : 0U;
+    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
     if (!force_notify && charging_status_last_notified == (int8_t) charging_status) {
         return 0;
     }
@@ -1008,22 +1059,15 @@ K_WORK_DELAYABLE_DEFINE(battery_work, broadcast_battery_level);
 void broadcast_battery_level(struct k_work *work_item)
 {
     (void) work_item;
-    uint16_t battery_millivolt;
+    struct battery_reading reading;
     uint32_t next_refresh_interval = (is_connected && current_connection != NULL)
                                          ? BATTERY_REFRESH_INTERVAL_CONNECTED
                                          : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
 
-    int battery_err = battery_get_millivolt(&battery_millivolt);
-    struct battery_diagnostics battery = {.charge_pin = UINT8_MAX};
-    if (battery_err == 0) {
-        battery_get_diagnostics(&battery);
-        omi_diagnostics_set_battery_mv(battery.millivolts);
-    } else {
-        omi_diagnostics_set_battery_mv(UINT16_MAX);
-    }
-    if (battery_err == 0 && battery_get_percentage(&battery_percentage, battery_millivolt) == 0) {
-
-        LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", battery_millivolt, battery_percentage);
+    if (battery_sample_read(&reading) == 0) {
+        battery_percentage = reading.percent;
+        omi_diagnostics_set_battery_mv(reading.mv);
+        LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", reading.mv, reading.percent);
 
         if (is_connected && current_connection != NULL) {
             /* Report battery even during an SD sync. It's 1 byte at most every few
@@ -1038,22 +1082,144 @@ void broadcast_battery_level(struct k_work *work_item)
         if (err) {
             LOG_ERR("Error updating battery level: %d", err);
         }
-        /* Debounced and never while charging (3.0.24): one sag below the
-         * threshold, or a reading on the charger, no longer powers off. An
-         * unreadable charger pin (charge_pin unknown) counts as not charging,
-         * so a stale "charging" can never suppress protection indefinitely. */
-        bool charging = battery.charge_pin == 1U;
-        if (battery_critical_should_shutdown(&battery_critical, battery_millivolt, charging)) {
-            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", battery_millivolt);
-            turnoff_all();
+        if (battery_critical_should_shutdown(&battery_critical, reading.mv, reading.external_power) &&
+            !battery_power_present()) {
+            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", reading.mv);
+            turnoff_critical();
         }
     } else {
+        omi_diagnostics_set_battery_mv(UINT16_MAX);
         LOG_ERR("Failed to read battery level");
     }
 
     k_work_reschedule(&battery_work, K_MSEC(next_refresh_interval));
 }
 #endif
+
+/* The storage worker only changes the requested profile. HCI requests run on
+ * the workqueue and never gate live audio or the storage transfer. */
+#define CONN_PARAM_MAX_RETRIES 3U
+#define CONN_PARAM_RETRY_DELAY_MS 2000
+
+static const struct bt_le_conn_param steady_conn_params = {
+    .interval_min = CONFIG_BT_PERIPHERAL_PREF_MIN_INT,
+    .interval_max = CONFIG_BT_PERIPHERAL_PREF_MAX_INT,
+    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
+static const struct bt_le_conn_param fast_conn_params = {
+    .interval_min = 12,
+    .interval_max = 12,
+    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
+/* Guarded by connection_lock, alongside the single current connection. */
+static struct {
+    int64_t ready_at;
+    bool bulk_sync;
+    bool requested;
+    uint8_t retries;
+} conn_params;
+
+static void conn_param_work_handler(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(conn_param_work, conn_param_work_handler);
+
+static void conn_params_start(void)
+{
+    conn_params.bulk_sync = false;
+    conn_params.requested = false;
+    conn_params.retries = 0;
+    /* Let Zephyr's peripheral update timer expire before submitting requests.
+     * Before then the API silently queues a proposal that can outlast a drain. */
+    conn_params.ready_at = k_uptime_get() + CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT;
+    k_work_reschedule(&conn_param_work, K_MSEC(CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT));
+}
+
+static void conn_params_stop(void)
+{
+    k_work_cancel_delayable(&conn_param_work);
+}
+
+void transport_set_bulk_sync(struct bt_conn *conn, bool active)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (conn != NULL && conn == current_connection && conn_params.bulk_sync != active) {
+        conn_params.bulk_sync = active;
+        conn_params.requested = false;
+        k_work_reschedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+static void conn_params_changed(struct bt_conn *conn)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (conn == current_connection) {
+        k_work_schedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+static const struct bt_le_conn_param *conn_params_request(struct bt_conn *conn, const struct bt_conn_info *info)
+{
+    if (conn != current_connection) {
+        return NULL;
+    }
+
+    int64_t wait_ms = conn_params.ready_at - k_uptime_get();
+    if (wait_ms > 0) {
+        k_work_schedule(&conn_param_work, K_MSEC(wait_ms));
+        return NULL;
+    }
+
+    const struct bt_le_conn_param *target = conn_params.bulk_sync ? &fast_conn_params : &steady_conn_params;
+    if (info->le.interval >= target->interval_min && info->le.interval <= target->interval_max &&
+        info->le.latency == target->latency && info->le.timeout == target->timeout) {
+        return NULL;
+    }
+    if (conn_params.requested) {
+        if (conn_params.retries >= CONN_PARAM_MAX_RETRIES) {
+            return NULL;
+        }
+        conn_params.retries++;
+    }
+    conn_params.requested = true;
+    /* A refusal or a busy controller may produce no parameter callback.
+     * Recheck the actual link after a delay, within the per-link budgets. */
+    if (conn_params.retries < CONN_PARAM_MAX_RETRIES) {
+        k_work_schedule(&conn_param_work, K_MSEC(CONN_PARAM_RETRY_DELAY_MS));
+    }
+    return target;
+}
+
+static void conn_param_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn == NULL) {
+        return;
+    }
+
+    struct bt_conn_info info;
+    if (bt_conn_get_info(conn, &info) == 0 && info.state == BT_CONN_STATE_CONNECTED) {
+        k_spinlock_key_t key = k_spin_lock(&connection_lock);
+        const struct bt_le_conn_param *target = conn_params_request(conn, &info);
+        k_spin_unlock(&connection_lock, key);
+
+        if (target != NULL) {
+            LOG_INF("Requesting %s connection parameters", target == &fast_conn_params ? "bulk" : "steady");
+            int err = bt_conn_le_param_update(conn, target);
+            if (err != 0) {
+                LOG_WRN("Connection parameter request failed (err %d)", err);
+            }
+        }
+    }
+    bt_conn_unref(conn);
+}
 
 //
 // Connection Callbacks
@@ -1080,6 +1246,7 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     {
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         current_connection = new_conn;
+        conn_params_start();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_connection_changed();
 #endif
@@ -1105,9 +1272,6 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
             supervision_timeout);
     LOG_INF("Initial MTU: %u", mtu);
     mtu_recheck_attempts = 0;
-
-    // Request aggressive connection params for higher BLE sync throughput.
-    update_conn_params(current_connection);
 
     // Delay a bit before PHY request to avoid early HCI race on some phones.
     k_sleep(K_MSEC(300));
@@ -1169,6 +1333,7 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         old_conn = current_connection;
         current_connection = NULL;
+        conn_params_stop();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_connection_changed();
 #endif
@@ -1217,10 +1382,7 @@ static void _le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t 
             latency,
             supervision_timeout);
 
-    if (interval > 24) {
-        LOG_WRN("Connection interval still high (%u units). Re-requesting preferred params.", interval);
-        update_conn_params(conn);
-    }
+    conn_params_changed(conn);
 }
 
 static void _le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *param)
@@ -1269,34 +1431,6 @@ static struct bt_conn_cb _callback_references = {
 #define PHY_UPDATE_RETRY_DELAY_MS 150
 #define MTU_UPDATE_RETRY_COUNT 3
 #define MTU_UPDATE_RETRY_DELAY_MS 120
-#define CONN_PARAM_RETRY_COUNT 3
-#define CONN_PARAM_RETRY_DELAY_MS 300
-
-static void update_conn_params(struct bt_conn *conn)
-{
-    int err = 0;
-    const struct bt_le_conn_param preferred_param = {
-        .interval_min = 6,
-        .interval_max = 12,
-        .latency = 0,
-        .timeout = 400,
-    };
-
-    LOG_INF("Requesting conn params update (7.5-15ms, latency 0)...");
-    for (int attempt = 1; attempt <= CONN_PARAM_RETRY_COUNT; attempt++) {
-        err = bt_conn_le_param_update(conn, &preferred_param);
-        if (!err) {
-            return;
-        }
-
-        if (attempt < CONN_PARAM_RETRY_COUNT) {
-            LOG_WRN("bt_conn_le_param_update() failed (err %d), retry %d/%d", err, attempt, CONN_PARAM_RETRY_COUNT);
-            k_sleep(K_MSEC(CONN_PARAM_RETRY_DELAY_MS));
-        }
-    }
-
-    LOG_WRN("bt_conn_le_param_update() still failed after retries (last err %d)", err);
-}
 
 static void update_phy(struct bt_conn *conn)
 {
@@ -1470,7 +1604,7 @@ static int ensure_local_ble_identity(void)
 
 #define NET_BUFFER_HEADER_SIZE 3
 #define ATT_NOTIFICATION_HEADER_SIZE 3 // ATT opcode (1 byte) and attribute handle (2 bytes)
-#define RING_BUFFER_HEADER_SIZE 2
+#define RING_BUFFER_HEADER_SIZE 6      // encoded length + DMA frame ordinal
 static uint8_t tx_queue[NETWORK_RING_BUF_SIZE * (CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE)];
 static uint8_t tx_buffer[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
 static uint8_t tx_buffer_2[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
@@ -1478,7 +1612,7 @@ static uint32_t tx_buffer_size = 0;
 static struct ring_buf ring_buf;
 K_SEM_DEFINE(tx_queue_sem, 0, NETWORK_RING_BUF_SIZE);
 
-static bool write_to_tx_queue(uint8_t *data, size_t size)
+static bool write_to_tx_queue(uint8_t *data, size_t size, uint32_t frame)
 {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
     // Increment the counter
@@ -1493,6 +1627,7 @@ static bool write_to_tx_queue(uint8_t *data, size_t size)
     // Copy data (TODO: Avoid this copy)
     tx_buffer_2[0] = size & 0xFF;
     tx_buffer_2[1] = (size >> 8) & 0xFF;
+    sys_put_le32(frame, tx_buffer_2 + 2);
     memcpy(tx_buffer_2 + RING_BUFFER_HEADER_SIZE, data, size);
 
     // Write to ring buffer
@@ -1563,6 +1698,12 @@ static uint16_t packet_next_index = 0;
 // Define buffer sizes based on configuration and potential MTU
 #define MAX_POSSIBLE_MTU 517
 static uint8_t pusher_temp_data[MAX_POSSIBLE_MTU];
+
+bool transport_audio_streaming(struct bt_conn *conn)
+{
+    return conn && capture_mute_should_capture() && current_mtu >= MINIMAL_PACKET_SIZE &&
+           bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+}
 
 static bool push_to_gatt(struct bt_conn *conn)
 {
@@ -1782,6 +1923,7 @@ void pusher(void)
                 sent = push_to_gatt(conn);
             }
 
+            button_audio_frame(conn, sys_get_le32(tx_buffer + 2), sent, packet_next_index);
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
             uint32_t live_session = storage_live_session();
             if (live_session != last_pack_session) {
@@ -1872,6 +2014,7 @@ int transport_off()
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         old_conn = current_connection;
         current_connection = NULL;
+        conn_params_stop();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_is_on = false;
         storage_connection_changed();
@@ -1912,6 +2055,7 @@ int transport_off()
 
 int transport_start_safe(void)
 {
+    omi_boot_identity_prepare();
     int err;
     bt_conn_cb_register(&recovery_callbacks);
 #ifdef CONFIG_OMI_ENABLE_RFSW_CTRL
@@ -1936,9 +2080,12 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
+    /* Recovery skips settings_load(), but the DIS runtime setter only updates RAM. */
+    (void) unit_id_publish();
+    prepare_default_device_name();
     const struct bt_data bt_sd[] = {
         BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_DIS_VAL)),
-        BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+        BT_DATA(BT_DATA_NAME_COMPLETE, default_device_name, strlen(default_device_name)),
     };
     err = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE, 1600, 3200, NULL),
                           bt_ad,
@@ -1952,6 +2099,7 @@ int transport_start_safe(void)
 // periodic advertising
 int transport_start()
 {
+    omi_boot_identity_prepare();
     int err = 0;
 
     k_thread_start(power_off_thread);
@@ -2052,6 +2200,7 @@ int transport_start()
     bt_gatt_service_register(&storage_service);
 #endif
     bt_gatt_service_register(&diagnostics_service);
+    prepare_default_device_name();
     stage_advertising_name(app_settings_get_device_name());
     err = apply_advertising_name(true);
     if (err) {
@@ -2063,14 +2212,6 @@ int transport_start()
     }
 
 #ifdef CONFIG_OMI_ENABLE_BATTERY
-    int battErr = 0;
-    battErr |= battery_charge_start();
-    if (battErr) {
-        LOG_ERR("Battery init failed (err %d)", battErr);
-    } else {
-        LOG_INF("Battery initialized");
-    }
-
     k_work_schedule(&battery_work, K_MSEC(3000));
 #endif
 
@@ -2116,9 +2257,9 @@ struct bt_conn *get_current_connection_ref(void)
     return conn;
 }
 
-int broadcast_audio_packets(uint8_t *buffer, size_t size)
+int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame)
 {
-    if (!write_to_tx_queue(buffer, size)) {
+    if (!write_to_tx_queue(buffer, size, frame)) {
         return -1;
     }
     return 0;

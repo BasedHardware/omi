@@ -105,6 +105,16 @@ def test_provider_error_has_failed_row_and_releases_lock(producer):
     producer.release.assert_called_once()
 
 
+def test_all_gated_day_declines_instead_of_storing_an_empty_recap(producer):
+    producer.model.return_value = {}  # every card was gated out of the life graph (R-20261026-02)
+    record, created, decline = generate()
+    assert record is None and created is False
+    assert decline == notif.DAILY_SUMMARY_DECLINE_NOTHING_TO_SUMMARIZE
+    assert [w['status'] for w in producer.writes] == ['pending', 'not_generated']
+    assert producer.store['day']['generated_at'] is None
+    producer.release.assert_called_once()
+
+
 def test_day_not_over_is_pending_without_model(producer):
     future = datetime.now(timezone.utc) + timedelta(hours=2)
     notif._generate_and_store_daily_summary('synthetic-owner', '2099-01-01', future - timedelta(days=1), future)
@@ -160,8 +170,12 @@ def test_default_shadow_scheduler_does_no_extra_queries():
 
 def test_discovery_invalid_cohorts_do_not_expand_reads():
     for value in ('nan', 'inf', '-1', '101', 'broken'):
-        assert not refactor_modes.cohort_configured('X_MODE', environ={'X_MODE_SERVE_PERCENT': value})
-    assert refactor_modes.cohort_configured('X_MODE', environ={'X_MODE_SERVE_PERCENT': '1'})
+        assert not refactor_modes.cohort_configured(
+            'X_MODE', environ={'X_MODE': 'shadow', 'X_MODE_SERVE_PERCENT': value}
+        )
+    assert refactor_modes.cohort_configured('X_MODE', environ={'X_MODE': 'shadow', 'X_MODE_SERVE_PERCENT': '1'})
+    # An unset mode is off (R-20261128-01, proposed): a cohort alone no longer enables discovery.
+    assert not refactor_modes.cohort_configured('X_MODE', environ={'X_MODE_SERVE_PERCENT': '1'})
 
 
 def test_state_id_is_stable_even_when_best_effort_lock_is_lost(producer):
@@ -228,6 +242,7 @@ def test_spend_denial_does_not_erase_an_already_generated_day(producer, monkeypa
 
 
 def test_media_dependency_delegates_to_v2_and_preserves_rollback(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
     from utils.conversations import media_consumers
 
     monkeypatch.setenv('MEDIA_NOISE_MODE', 'shadow')

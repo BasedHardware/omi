@@ -626,8 +626,8 @@ Keep these goals in mind when giving advice or suggestions.
             hard_scope = True
             window = " to ".join(part for part in [start_date.strip(), end_date.strip()] if part)
             scope_lines.append(
-                f"HARD SCOPE timeframe: {window}. Answer ONLY using conversations inside this window. "
-                "If the answer is outside it, say so."
+                f"HARD SCOPE timeframe: {window}. Answer ONLY using conversations and daily recaps inside this "
+                "window. If the answer is outside it, say so."
             )
         if not hard_scope:
             scope_lines.append("Keep this context in mind when answering their question.")
@@ -782,17 +782,21 @@ To maximize context and find the most relevant conversations, follow these strat
    - This helps find conversations from that time period even if the specific search terms don't match
    - Example: If searching for "machine learning discussions yesterday" returns nothing, try searching conversations from yesterday without the query
 
-3. **For general activity questions (no specific topic), retrieve the last 24 hours:**
+3. **For questions spanning more than one day ("summarize my week", "these days", a multi-day timeframe):**
+   - Call get_daily_recaps_tool first (when offered) for one recap per day in the range
+   - Use get_conversations_tool / search_conversations_tool only for extra detail or days listed as missing a recap
+
+4. **For general activity questions (no specific topic), retrieve the last 24 hours:**
    - When user asks broad questions like "what did I do today?", "summarize my day", "what have I been up to?"
    - Use get_conversations_tool with start_date = 24 hours ago and end_date = now
    - This provides rich context about their recent activities
 
-4. **Balance specificity with breadth:**
+5. **Balance specificity with breadth:**
    - Start with specific filters (datetime + query + topics/people) for targeted questions
    - If no results, progressively remove filters (keep datetime, drop query/topics/people)
    - As a last resort, expand the time window (e.g., from "today" to "last 3 days")
 
-5. **When to use each retrieval tool:**
+6. **When to use each retrieval tool:**
    - For recency questions ("when did we last talk", "my latest conversation", "most recent", "last time"), call **get_conversations_tool** with a small limit and NO dates (newest-first), and answer from that. This overrides the datetime-filter guidance above. Never claim recency from **search_conversations_tool** alone.
    - When citing time spans from search results, describe them as similarity matches, not a complete recent history.
    - Use **search_conversations_tool** for:
@@ -936,6 +940,7 @@ NO essays summarizing their message. NO headers. Just talk like you're texting a
 DateTime Formatting: Use ISO format with timezone (YYYY-MM-DDTHH:MM:SS+HH:MM).
 All datetime calculations in {user_name}'s timezone ({tz}), current time: {current_datetime_iso}
 Use search_conversations_tool for events, get_memories_tool for static facts/preferences.
+For questions spanning more than one day, read get_daily_recaps_tool first (when offered), then conversations for detail or days missing a recap.
 When user asks to "show a graph", "chart", or "visualize" data: first fetch data with the appropriate tool, then call create_chart_tool with the data points.
 </tool_instructions>
 
@@ -1030,50 +1035,6 @@ def retrieve_memory_context_params(
     except Exception as e:
         logger.error(f'Error determining memory discard: {e}')
         return []
-
-
-def obtain_emotional_message(
-    uid: str, transcript_segments: List[TranscriptSegment], person_ids: List[str], context: str, emotion: str
-) -> str:
-    user_name, memories_str = get_prompt_memories(uid)
-
-    people = []
-    if person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    transcript = TranscriptSegment.segments_as_string(
-        transcript_segments, include_timestamps=False, user_name=user_name, people=people
-    )
-    prompt = f"""
-    You are a thoughtful and encouraging Friend.
-    Your best friend is {user_name}, {memories_str}
-
-    {user_name} just finished a conversation where {user_name} experienced {emotion}.
-
-    You will be given the conversation transcript, and context from previous related conversations of {user_name}.
-
-    Remember, {user_name} is feeling {emotion}.
-    Use what you know about {user_name}, the transcript, and the related context, to help {user_name} overcome this feeling \
-    (if bad), or celebrate (if good), by giving advice, encouragement, support, or suggesting the best action to take.
-
-    Make sure the message is nice and short, no more than 20 words.
-
-    Conversation Transcript:
-    {transcript}
-
-    Context:
-    ```
-    {context}
-    ```
-    """.replace('    ', '').strip()
-    with track_usage(uid, Features.CHAT):
-        return _content_str(get_llm('chat_extraction').invoke(prompt))
-
-
-# **********************************************
-# ************* CHAT V2 LANGGRAPH **************
-# **********************************************
 
 
 class ExtractedInformation(BaseModel):

@@ -2,7 +2,9 @@
 
 Processing attention, pending-work projection and reprocess deduplication are
 always active in every environment. Both GET endpoints retain `enabled: true`
-for client compatibility. `HOME_STEP_PROJECTION` is an existing default-on
+for client compatibility. The default-on ops kill switch
+`PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED` controls only new
+read-time expiry writes; there are no PostHog calls. `HOME_STEP_PROJECTION` is an existing default-on
 presentation kill switch shared with conversation list `home_step`. It also gates
 `home_processing_today` in pending-work and its expanded candidate sources.
 Off returns false, uses the legacy `status == processing` query and omits
@@ -25,7 +27,20 @@ Attention id hashes finalization revision, sync content revision and job id;
 uid and conversation scope the item and retry claim collections. A terminal
 minimum title is not a successful summary. Read-time reconciliation resolves
 items whose owner disappeared, was soft deleted, or acquired an overview;
-there is no sweep or migration of historical failures. Seen/dismiss writes
+there is no sweep or migration of historical failures. Lazy expiry on either
+GET marks unresolved class 11 `recovery_structure_unavailable` items inactive
+at seven days from `created_at`, only when they remain non-retryable after
+claim reconciliation and have no in-progress retry. Other failure reasons,
+including `processing_failed`, `final_attempt_failed` and
+`durable_attempts_exhausted`, do not expire even if their stored retryable flag
+is false. Legacy naive timestamps are interpreted as UTC; ISO timestamps are
+normalized to UTC. Invalid or missing timestamps are retained. The transaction
+checks the exact observed item state and update time and rechecks the claim
+before writing `expired_at` and `expiry_reason=non_retryable_ttl`. Concurrent
+retry claims prevent stale expiry writes. Expiry retains the document and is
+terminal: setting the switch to `false` never reactivates expired items. The
+switch is declared in the runtime base and matching GKE chart env; change its
+value there and recompose `backend/deploy/runtime_env.yaml` for rollback. Seen/dismiss writes
 are immediately available to the next read. Concurrent resolution can appear
 one read later. Claim status is read from the common claim ledger, including
 claims made by the old reprocess endpoint.
@@ -41,10 +56,16 @@ stale completed debt alone never triggers an unbounded history walk. Supplementa
 queries use the default single-field index order (earliest due first).
 No composite index or collection-group query is needed.
 
-The attention projection reads at most 100 active documents, plus at most two
-direct reads per attention item. Folder/date/list-page filters are not involved.
-The unseen count describes this bounded window; GET attention-items, seen-all
-and retry-all use the full active set. Sync duration is unchanged.
+The attention projection reads at most 100 active documents after resolution/expiry filtering, plus at most two direct reads per unresolved
+attention item and transactional item and claim reads for an expiry candidate. It streams active attention
+documents until that many survive or the set ends, so filtered documents do not consume the window. GET attention-items reads the full active set.
+Live capture, discarded/deleted, completed and dead-letter rows are excluded.
+These queries use Firestore's default collection single-field indexes on
+`conversations.status` and `processing_attention_items.active`; no composite
+index or collection-group index is needed. Folder/date/list-page filters are
+not involved. The pending projection's unseen count describes this bounded
+window; GET attention-items, seen-all and retry-all use the full active set.
+The projection's windowed count is an addition to the shared contract. Sync duration is unchanged.
 
 Flutter chooses the user's current **local recorded day**, using `started_at`
 (or `created_at`), including recordings that cross midnight: after midnight they
@@ -154,3 +175,56 @@ rows. No new flag, backend query, scheduler, inference or history scan is added.
 Clients can land before the new kind: old ledgers decode normally and future
 kinds remain readable without mutation. The backend must publish the new kind
 before these previously hidden notes failures become discoverable.
+
+## Automatic summary retry (SCA-6950)
+
+A retryable summary failure gets one automatic retry in the background, so the
+user does not have to press Retry. The default-on kill switch
+`SUMMARY_AUTO_RETRY_ENABLED` stops both arming and the sweep when set false.
+
+- **Arming.** The failure writer merges `users/{uid}/summary_auto_retry/{conversation_id}`
+  with `due_at` = failure time + `SUMMARY_AUTO_RETRY_SETTLE_SECONDS` (1800). Legacy
+  finalization dead letters arm inside the attention-item transaction
+  (`processing_attention.create_in_transaction`), only for retryable items whose
+  code is not `recovery_structure_unavailable`. v3 failures arm right after their
+  commit: `begin_processing` (attempts exhausted), `fail_processing`, and outline
+  failures from the projection commit. Transcription failures, backfill and
+  historical rows are never armed. The arm is a hint. A lost arm only means no
+  automatic retry.
+- **Sweep.** The Scheduler job `summary-auto-retry-sweep` (every 15 minutes) POSTs
+  `/v2/summary-auto-retry/sweep` on backend-sync (OIDC). Each pass reads at most
+  25 armed rows through the collection-group `due_at <= now` page, ordered by
+  `due_at` (index `summary_auto_retry_due_group_ascending`).
+- **Claim transaction.** For each row, one transaction re-reads the conversation,
+  the attention item, the user, the queue document and the daily budgets. It
+  claims through `processing_attention.claim_in_transaction`, the same
+  generation-fenced `processing_retry_claims` lease that Retry, retry-all and
+  reprocess use. It then records `attempted_key`
+  (`generation(row)|processing_hash(row)`), reserves budgets and clears `due_at`.
+  Every product or stored-row skip also clears `due_at`; `skipped_not_due`
+  (another pass took it) and `capped_global` (the pass stops) leave it due.
+- **Run.** At most 6 claims run per pass, 3 at a time. Each runs through
+  `pending_work.run_claimed_retry` with `first_party_only=True` (Omi notes only,
+  no apps) under the 165 s reprocess budget. The runner re-checks
+  `owns_live_claim` before paid work. The summary retry is LLM-only and never
+  requests transcription.
+- **Caps.** Each input (finalization generation plus transcript content) gets one
+  automatic attempt. Each owner gets `SUMMARY_AUTO_RETRY_OWNER_DAILY_CAP` (10) per
+  UTC day, and the whole service `SUMMARY_AUTO_RETRY_GLOBAL_DAILY_CAP` (500). An
+  owner cap defers the row to the next UTC day. The global cap stops the pass.
+- **Races.** A live user claim defers the row by the settle delay. A user's Retry
+  during an automatic attempt joins that operation instead of paying twice.
+- **Never retried.** Deleted, discarded, locked, local or client-processed,
+  non-Python-owned, historical, privacy-restricted, BYOK and deleting accounts.
+  Also rows with an overview, rows without speech, rows whose audio is awaiting
+  transcription, and arms older than 7 days.
+- **Cleanup.** The queue document is deleted after a successful retry that was
+  not re-armed, when its row is gone or resolved, when the conversation is
+  deleted (`delete_conversation`), and with the account's recursive subtree purge.
+  An account being deleted is re-checked immediately before each paid retry.
+- **Observability.** `omi_summary_auto_retry_total{outcome}` counts the outcome
+  of every row. `omi_summary_auto_retry_llm_tokens_total{model,kind}` meters the
+  tokens of each retry; multiply by the rate card for spend. Each pass logs one
+  count-only line, `event=summary_auto_retry_pass ...`.
+- **Rollback.** Set `SUMMARY_AUTO_RETRY_ENABLED=false` on backend-sync and the
+  backend runtimes, or pause the Scheduler job.

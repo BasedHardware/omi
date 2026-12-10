@@ -9,7 +9,7 @@ import atexit
 from typing import List, Optional
 from database.cache_manager import InMemoryCacheManager
 from database.redis_pubsub import RedisPubSubManager
-from database.redis_db import r
+from database.redis_db import POPULAR_APPS_CACHE_KEY, PUBLIC_APPROVED_APPS_CACHE_KEY, r
 
 # Global cache instances (lazily initialized)
 _memory_cache: Optional[InMemoryCacheManager] = None
@@ -35,8 +35,8 @@ def _ensure_initialized() -> None:
     _pubsub_manager = RedisPubSubManager(r)
 
     # Register callbacks: when invalidation message received, clear memory cache
-    _pubsub_manager.register_callback('get_public_approved_apps_data*', _invalidate_keys)
-    _pubsub_manager.register_callback('get_popular_apps_data', _invalidate_keys)
+    _pubsub_manager.register_callback(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}*', _invalidate_keys)
+    _pubsub_manager.register_callback(POPULAR_APPS_CACHE_KEY, _invalidate_keys)
 
     # Start pub/sub subscription
     _pubsub_manager.start()

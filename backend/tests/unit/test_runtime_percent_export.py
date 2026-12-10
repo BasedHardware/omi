@@ -89,6 +89,7 @@ def test_all_flags_export_the_effective_runtime_values(runtime, remote):
                 'batch-vendor-routing': 29,
                 'legacy-sync': 17,
                 'new-owner-cell1': 19,
+                store.GO_FINALIZATION_BUCKET_PERCENT: 20,
             }
         )
     exported = values(registry)
@@ -100,6 +101,7 @@ def test_all_flags_export_the_effective_runtime_values(runtime, remote):
     # First-summary deadlines graduated to every owner; the export reports the permanent value.
     assert exported['first-summary'] == 100.0
     assert exported['legacy-sync'] == rp.runtime_percent('legacy-sync', env_default=0)
+    assert exported[store.GO_FINALIZATION_BUCKET_PERCENT] == (20 if remote else 0)
     assert exported['new-owner-cell1'] == rp.policy.runtime_percent(
         'new-owner-cell1', env_default=directory_routing.new_owner_percent_env()
     )
@@ -218,15 +220,21 @@ def test_telemetry_error_cannot_change_runtime_admission(runtime, monkeypatch):
     assert all(s.value == 0 for m in rp.RUNTIME_PERCENT_SOURCE.collect() for s in m.samples)
 
 
-def test_gpu_entrypoint_exports_private_registry_and_each_supervised_process(runtime):
+@pytest.fixture
+def gpu_worker():
+    # Cold runtime imports belong in setup. The call checks serving and merging metrics.
     from diarizer import batch_pipeline_runtime as worker
 
+    return worker
+
+
+def test_gpu_entrypoint_exports_private_registry_and_each_supervised_process(runtime, gpu_worker):
     registry = CollectorRegistry()
-    server = worker.health_server(worker.RuntimeState(), registry, 0, '127.0.0.1')
+    server = gpu_worker.health_server(gpu_worker.RuntimeState(), registry, 0, '127.0.0.1')
     try:
         with urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
             page = response.read()
-        merged = worker.merge_metrics([(0, page), (1, page)])
+        merged = gpu_worker.merge_metrics([(0, page), (1, page)])
         rows = [
             s
             for f in text_string_to_metric_families(merged.decode())
@@ -275,7 +283,6 @@ def test_cloud_run_scrape_keeps_every_runtime_family(config_name):
     'chart,suffix',
     [
         ('batch-pipeline-worker', 'batch-pipeline-worker'),
-        ('sync-backfill-worker', 'sync_backfill_worker'),
         ('backend-listen', 'backend_listen'),
         ('pusher', 'pusher'),
     ],
@@ -286,8 +293,6 @@ def test_gke_podmonitoring_scrapes_consumer_port_and_revision(chart, suffix):
         pytest.skip('helm is not installed')
     directory = BACKEND / 'charts' / chart
     values_file = directory / f'prod_omi_{suffix}_values.yaml'
-    if chart == 'sync-backfill-worker':
-        values_file = directory / 'values.yaml'
     command = [
         helm,
         'template',
@@ -304,19 +309,6 @@ def test_gke_podmonitoring_scrapes_consumer_port_and_revision(chart, suffix):
         '--set-string',
         'image.pullPolicy=IfNotPresent',
     ]
-    if chart == 'sync-backfill-worker':
-        command += [
-            '--set-string',
-            'image.repository=example/worker',
-            '--set-string',
-            'runtimeSecret=synthetic-runtime',
-            '--set-string',
-            'serviceAccount.gcpEmail=synthetic@example.iam.gserviceaccount.com',
-            '--set-string',
-            'worker.apiUrl=https://synthetic.run.app',
-            '--set-string',
-            'worker.audience=https://synthetic.run.app',
-        ]
     rendered = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
     docs = [d for d in yaml.safe_load_all(rendered.stdout) if d]
     deployments = [
@@ -334,6 +326,10 @@ def test_gke_podmonitoring_scrapes_consumer_port_and_revision(chart, suffix):
             env['ROLLOUT_POD_TEMPLATE_HASH']['valueFrom']['fieldRef']['fieldPath']
             == "metadata.labels['pod-template-hash']"
         )
+        if chart == 'pusher':
+            # The API server stores fieldRef.apiVersion=v1; the Pusher release receipt compares
+            # the rendered PodTemplate with the live one, so the chart must render the default.
+            assert env['ROLLOUT_POD_TEMPLATE_HASH']['valueFrom']['fieldRef']['apiVersion'] == 'v1'
         monitoring = next(
             d
             for d in docs

@@ -1,38 +1,30 @@
 name: Deploy Cloud Run Metrics Egress
 
 on:
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'backend/charts/monitoring/prometheus-stackdriver-exporter/*_omi_cloud_run_metrics_exporter.yaml'
-      - 'backend/charts/monitoring/kube-prometheus-stack/*_omi_monitoring_values.yaml'
-      - 'backend/charts/monitoring/alerts/live-stt.json'
-      - 'backend/charts/monitoring/alerts/resilience.json'
-      - 'backend/charts/monitoring/live-alert-gate.json'
-      - 'backend/charts/monitoring/mute-timings.json'
-      - 'backend/charts/monitoring/gmp/frontend-values.prod.yaml'
-      - 'backend/scripts/verify_pusher_live_alert_route.py'
-      - '.github/workflows/gcp_cloud_run_metrics_egress.yml'
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Select the monitoring environment to deploy'
+        description: 'Select the monitoring environment to deploy (dev monitoring retired; prod only)'
         required: true
-        default: development
+        default: prod
         type: choice
         options:
-          - development
           - prod
       import_grafana:
         description: 'Import the live-STT Grafana alert rules into the selected environment. Default true keeps the existing behavior; set false to deploy the Helm and exporter changes without touching Grafana.'
         required: false
         default: true
         type: boolean
+      pager_only:
+        description: 'Read the nine production batch pager rules. Select prod. Skips Helm deploy and Grafana import.'
+        required: false
+        default: false
+        type: boolean
 
 # Monitoring releases share one mutation domain per environment. Do not cancel
 # an in-flight Helm upgrade because --atomic rollback must be allowed to finish.
 concurrency:
-  group: deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'development' }}
+  group: deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'prod' }}
   cancel-in-progress: false
 
 permissions:
@@ -48,8 +40,8 @@ jobs:
   deploy:
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.ref == 'refs/heads/main'
-    environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod'
+    environment: prod
     permissions:
       contents: read
       id-token: write
@@ -305,12 +297,11 @@ jobs:
   provision-live-alerts:
     # Grafana alert provisioning is independent of Helm deploy health: a
     # Helm failure must not suppress live-STT alert updates.
-    # Only an explicit import_grafana=false dispatch skips it; push runs and
-    # dispatches that leave the input unset keep the existing behavior.
-    if: github.ref == 'refs/heads/main' && github.event.inputs.import_grafana != 'false'
-    environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
+    # Skip imports for pager-only dispatches or explicit import_grafana=false.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && github.event.inputs.import_grafana != 'false'
+    environment: prod
     concurrency:
-      group: grafana-alert-provisioning-${{ github.event.inputs.environment == 'prod' && 'prod' || 'dev' }}
+      group: grafana-alert-provisioning-prod
       cancel-in-progress: false
     permissions:
       contents: read
@@ -333,7 +324,6 @@ jobs:
           trap cleanup EXIT
           test -n "$MONITOR_GRAFANA_TOKEN"
           case "${{ vars.ENV }}" in
-            dev|development) grafana_url=https://monitor.omiapi.com ;;
             prod) grafana_url=https://monitor.omi.me ;;
             *) echo "Unsupported Grafana environment." >&2; exit 1 ;;
           esac
@@ -354,7 +344,6 @@ jobs:
           trap cleanup EXIT
           test -n "$MONITOR_GRAFANA_TOKEN"
           case "${{ vars.ENV }}" in
-            dev|development) grafana_url=https://monitor.omiapi.com ;;
             prod) grafana_url=https://monitor.omi.me ;;
             *) echo "Unsupported Grafana environment." >&2; exit 1 ;;
           esac
@@ -365,3 +354,35 @@ jobs:
             --mode fleet \
             --alert-set live-stt \
             --fail-on gated
+
+  batch-pager-receipt:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod'
+    environment: prod
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout reviewed monitoring configuration
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read production batch pager rules and evaluated state
+        env:
+          MONITOR_GRAFANA_VIEWER_TOKEN: ${{ secrets.MONITOR_GRAFANA_VIEWER_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$MONITOR_GRAFANA_VIEWER_TOKEN"
+          umask 077
+          token_file="$(mktemp "$RUNNER_TEMP/omi-grafana-viewer.XXXXXX")"
+          trap 'rm -f "$token_file"' EXIT
+          printf '%s' "$MONITOR_GRAFANA_VIEWER_TOKEN" > "$token_file"
+          unset MONITOR_GRAFANA_VIEWER_TOKEN
+          python3 backend/scripts/verify_pusher_live_alert_route.py \
+            --grafana-url https://monitor.omi.me \
+            --token-file "$token_file" \
+            --mode fleet \
+            --fail-on gated \
+            --batch-pager-receipt

@@ -9,6 +9,8 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
 
+#include "battery.h"
+#include "diagnostics.h"
 #include "imu.h"
 #include "lib/core/battery_guard.h"
 #include "lib/core/button.h"
@@ -16,7 +18,6 @@
 #include "lib/core/codec.h"
 #include "lib/core/haptic.h"
 #include "lib/core/led.h"
-#include "lib/core/lib/battery/battery.h"
 #include "lib/core/mic.h"
 #include "lib/core/sd_card.h"
 #include "lib/core/storage.h"
@@ -63,7 +64,14 @@ int lsm6dsl_time_boot_adjust_rtc(void)
 {
     return 0;
 }
-void lsm6dsl_time_prepare_for_system_off(void) {}
+void lsm6dsl_time_prepare_for_system_off(void)
+{
+    printk("SIM: IMU timekeeping enabled\n");
+}
+void lsm6dsl_power_off(void)
+{
+    printk("SIM: IMU rail off\n");
+}
 
 #ifdef CONFIG_OMI_ENABLE_HAPTIC
 int haptic_init(void)
@@ -79,52 +87,35 @@ void haptic_off(void) {}
 
 /* ---- charger / battery ------------------------------------------------ */
 
-extern bool is_charging;
-static const struct gpio_dt_spec bat_chg = GPIO_DT_SPEC_GET(DT_NODELABEL(bat_chg_pin), gpios);
-static struct gpio_callback bat_chg_cb;
-
-/* Mirrors battery.c: the charger status pin reads 0 while the charge IC is active. */
-static void charger_changed(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
-{
-    ARG_UNUSED(dev);
-    ARG_UNUSED(cb);
-    ARG_UNUSED(pins);
-    is_charging = gpio_pin_get_dt(&bat_chg) == 0;
-}
-
-/* SIM stand-in for transport.c's broadcast_battery_level(): same cadence
- * (5 s connected, 10 s otherwise), the same -16 mV charging correction as
- * battery_get_millivolt(), and the real shutdown policy and turnoff_all(). */
 static struct battery_critical_guard battery_critical;
 static void battery_sample(struct k_work *work)
 {
-    uint16_t mv = (uint16_t) omi_sim_battery_mv();
-    if (is_charging && mv > 16) {
-        mv -= 16;
-    }
-    printk("SIM: battery sample %u mV charging=%d\n", mv, is_charging);
-    if (battery_critical_should_shutdown(&battery_critical, mv, is_charging)) {
-        LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", mv);
-        turnoff_all();
+    struct battery_reading reading;
+    if (!battery_sample_read(&reading)) {
+        battery_percentage = reading.percent;
+        printk(
+            "SIM: battery sample %u mV charging=%d SOC=%u\n", reading.mv, battery_charging_active(), reading.percent);
+        if (battery_critical_should_shutdown(&battery_critical, reading.mv, reading.external_power) &&
+            !battery_power_present()) {
+            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", reading.mv);
+            turnoff_critical();
+        }
     }
     k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(omi_sim_connected() ? 5000 : 10000));
 }
 K_WORK_DELAYABLE_DEFINE(battery_work, battery_sample);
-
-int battery_init(void)
+int battery_adc_init(void)
 {
-    k_work_schedule(&battery_work, K_MSEC(10000));
-    (void) gpio_pin_configure_dt(&bat_chg, GPIO_INPUT);
-    (void) gpio_pin_interrupt_configure_dt(&bat_chg, GPIO_INT_EDGE_BOTH);
-    gpio_init_callback(&bat_chg_cb, charger_changed, BIT(bat_chg.pin));
-    (void) gpio_add_callback(bat_chg.port, &bat_chg_cb);
-    is_charging = gpio_pin_get_dt(&bat_chg) == 0;
-    LOG_INF("SIM: battery stub reports 75%% (charging=%d)", is_charging);
     return 0;
 }
-int battery_charge_start(void)
+int battery_adc_read(uint16_t *mv)
 {
+    *mv = omi_sim_battery_mv();
     return 0;
+}
+void omi_diagnostics_set_charging(uint8_t value)
+{
+    ARG_UNUSED(value);
 }
 
 /* ---- SD / storage ----------------------------------------------------- */
@@ -228,6 +219,22 @@ struct bt_conn *get_current_connection(void)
 {
     return omi_sim_connected() ? (struct bt_conn *) &fake_conn : NULL;
 }
+struct bt_conn *get_current_connection_ref(void)
+{
+    return get_current_connection();
+}
+void bt_conn_unref(struct bt_conn *conn)
+{
+    ARG_UNUSED(conn);
+}
+bool transport_audio_streaming(struct bt_conn *conn)
+{
+    return false;
+}
+uint32_t mic_capture_frame(void)
+{
+    return 0;
+}
 static bool transport_up;
 bool omi_sim_transport_up(void)
 {
@@ -235,6 +242,7 @@ bool omi_sim_transport_up(void)
 }
 int transport_start(void)
 {
+    k_work_schedule(&battery_work, K_MSEC(10000));
     transport_up = true;
     LOG_INF("SIM: Transport bluetooth initialized (stub; BLE disabled)");
     LOG_INF("SIM: Advertising successfully started (stub; no radio)");
@@ -253,10 +261,11 @@ int transport_start_safe(void)
 {
     return 0;
 }
-int broadcast_audio_packets(uint8_t *buffer, size_t size)
+int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame)
 {
     ARG_UNUSED(buffer);
     ARG_UNUSED(size);
+    ARG_UNUSED(frame);
     return -ENOTSUP;
 }
 
@@ -338,10 +347,10 @@ int codec_start(void)
     LOG_INF("SIM: codec init stub (ARM Opus not linked)");
     return 0;
 }
-int codec_receive_pcm(int16_t *data, size_t len)
+int codec_receive_pcm(int16_t *data, uint32_t frame)
 {
     ARG_UNUSED(data);
-    ARG_UNUSED(len);
+    ARG_UNUSED(frame);
     return -ENOTSUP;
 }
 void set_mic_callback(mix_handler callback)

@@ -1,14 +1,18 @@
 """Conversation tool handlers for the hosted MCP server."""
 
 import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
 
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, cast
 
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
+from database import transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
 import database.vector_db as vector_db
@@ -23,14 +27,14 @@ from utils.conversations.render import redact_conversation_for_list
 from utils.conversations import transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
-from utils.mcp_dates import local_date_window, localize_timestamps
+from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
 from utils.mcp_memories import parse_mcp_int, parse_mcp_bool
 from utils.mcp_server.constants import (
     MCP_CONVERSATION_BATCH_MAX_IDS,
     MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     MCP_CONVERSATION_ID_MAX_BYTES,
     MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-    MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
+    conversation_fetch_default_max_segments,
     MCP_CONVERSATION_FETCH_MAX_CHARS,
     MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
     MCP_CONVERSATION_LIST_MAX_LIMIT,
@@ -43,14 +47,17 @@ from utils.mcp_server.cursors import (
     offset_position,
     serialize_timestamp,
 )
+from utils.mcp_server import search_views
 from utils.mcp_server.errors import ToolExecutionError, raise_conversation_index_error
+from utils.mcp_server.detail_cursors import decode_detail_cursor, encode_detail_cursor, open_mcp_cursor, seal_mcp_cursor
 from utils.mcp_server.helpers import (
-    bounded_transcript_segments,
+    transcript_page,
     conversation_card,
     public_transcript_timing,
     select_card_fields,
 )
 from utils.mcp_server.payloads import tool_response_serialized_chars
+from utils.mcp_server import detail_views
 
 logger = logging.getLogger(__name__)
 
@@ -84,18 +91,18 @@ def conversation_cards_page_core(
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     valid_categories = list(categories or [])
-    filters = {
-        "categories": sorted(valid_categories),
-        "start": start_dt.isoformat() if start_dt else None,
-        "end": end_dt.isoformat() if end_dt else None,
-    }
+    filters = _card_page_filters(start_dt, end_dt, valid_categories)
     after = None
     if cursor_token is not None:
         if offset != 0:
             raise ToolExecutionError("cursor and offset are mutually exclusive.", code=-32602)
-        after = conversation_keyset_position(decode_cursor(cursor_token, kind=cursor_kind, uid=uid, filters=filters))
+        position = decode_cursor(cursor_token, kind=cursor_kind, uid=uid, filters=filters)
+        if cursor_kind == 'rest_get_conversations' and 'offset' in position:
+            offset = offset_position(position)
+        else:
+            after = conversation_keyset_position(position)
 
-    if cursor_token is None and offset != 0:
+    if offset != 0:
         try:
             fetched = mcp_conversation_pages.get_mcp_conversation_cards(
                 uid,
@@ -110,14 +117,18 @@ def conversation_cards_page_core(
         except FailedPrecondition as e:
             raise_conversation_index_error(e)
         resume = None
-        if len(fetched) > limit and fetched[limit - 1].get("created_at") is not None:
-            last = fetched[limit - 1]
-            resume = encode_cursor(
-                kind=cursor_kind,
-                uid=uid,
-                position={"ts": serialize_timestamp(last["created_at"]), "id": last["id"]},
-                filters=filters,
-            )
+        if len(fetched) > limit or (budget is not None and budget.truncated):
+            if fetched:
+                resume = conversation_list_cursor_after(
+                    uid,
+                    fetched[min(limit, len(fetched)) - 1],
+                    cursor_kind=cursor_kind,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                    categories=valid_categories,
+                )
+            if resume is None and budget is not None and budget.truncated:
+                resume = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
         return [transcribing_hold.project(row) for row in fetched[:limit]], resume
 
     try:
@@ -129,12 +140,15 @@ def conversation_cards_page_core(
             end_date=end_dt,
             categories=valid_categories,
             extra_field_paths=extra_field_paths,
+            **({'budget': budget} if budget is not None else {}),
         )
     except FailedPrecondition as e:
         raise_conversation_index_error(e)
 
     next_cursor = None
-    if resume is not None:
+    if budget is not None and budget.truncated and resume == after:
+        next_cursor = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+    elif resume is not None:
         next_cursor = encode_cursor(
             kind=cursor_kind,
             uid=uid,
@@ -142,6 +156,98 @@ def conversation_cards_page_core(
             filters=filters,
         )
     return [transcribing_hold.project(row) for row in page], next_cursor
+
+
+def _card_page_filters(start_dt: Any, end_dt: Any, categories: List[str]) -> Dict[str, Any]:
+    """The filter fingerprint a conversation list cursor is bound to (UTC window)."""
+    return {
+        "categories": sorted(categories),
+        "start": start_dt.isoformat() if start_dt else None,
+        "end": end_dt.isoformat() if end_dt else None,
+    }
+
+
+def conversation_list_cursor_after(
+    uid: str,
+    row: Dict[str, Any],
+    *,
+    cursor_kind: str,
+    start_dt: Optional[Any] = None,
+    end_dt: Optional[Any] = None,
+    categories: Optional[List[str]] = None,
+) -> Optional[str]:
+    """A list cursor that resumes right after ``row`` with the same filters.
+
+    Used when a result stops before the end of its card page because of the
+    response budget: the next call starts at the first card that was not returned.
+    """
+    if row.get("created_at") is None or row.get("id") is None:
+        return None
+    start_dt, end_dt = _utc_search_window(start_dt, end_dt)
+    return encode_cursor(
+        kind=cursor_kind,
+        uid=uid,
+        position={"ts": serialize_timestamp(row["created_at"]), "id": row["id"]},
+        filters=_card_page_filters(start_dt, end_dt, list(categories or [])),
+    )
+
+
+def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt: Any, categories: List[str]) -> str:
+    start_dt, end_dt = _utc_search_window(start_dt, end_dt)
+    return encode_cursor(
+        kind='rest_get_conversations',
+        uid=uid,
+        position={'offset': offset},
+        filters=_card_page_filters(start_dt, end_dt, categories),
+    )
+
+
+class CardTranscripts:
+    """Transcript documents for a page of list cards, read in small batches as cards are admitted.
+
+    A transcript page usually admits only the first few cards of a card page (the response
+    budget fills), so reading ahead in chunks keeps document reads close to the cards returned
+    instead of the whole page. Rows missing from a batch read are cached as absent.
+    """
+
+    def __init__(
+        self,
+        uid: str,
+        cards: List[Dict[str, Any]],
+        chunk: int,
+        on_batch: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+        budget: Optional[ListReadBudget] = None,
+    ):
+        self._uid = uid
+        self._on_batch = on_batch
+        self._budget = budget
+        self._ids = [str(card.get("id")) for card in cards]
+        self._chunk = max(1, chunk)
+        self._rows: Dict[str, Optional[Dict[str, Any]]] = {}
+
+    def get(self, index: int) -> Optional[Dict[str, Any]]:
+        cid = self._ids[index]
+        if cid not in self._rows:
+            batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
+            if self._budget is not None:
+                self._budget.check()
+            budget_options: Dict[str, Any] = {'budget': self._budget} if self._budget is not None else {}
+            with transcript_multipart.use_document_budget(self._budget):
+                rows = conversations_db.get_mcp_conversations_by_id(
+                    self._uid,
+                    batch,
+                    include_transcript=True,
+                    include_discarded=False,
+                    **budget_options,
+                )
+            found = {str(row.get("id")): transcribing_hold.project(row) for row in rows}
+            if self._on_batch is not None and found:
+                self._on_batch(list(found.values()))
+            if self._budget is not None:
+                self._budget.check()
+            for i in batch:
+                self._rows[i] = found.get(i)
+        return self._rows[cid]
 
 
 def is_safe_conversation_id(raw_id: Any) -> bool:
@@ -162,18 +268,31 @@ def fetch_conversation_for_detail(
     conversation_id: Any,
     *,
     extra_field_paths: Optional[List[str]] = None,
+    expected_transcript_revision: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Shared bounded detail read (card+transcript projection, no photos)."""
     if not is_safe_conversation_id(conversation_id):
         return None
+    revision_options: Dict[str, Any] = (
+        {'expected_transcript_revision': expected_transcript_revision}
+        if expected_transcript_revision is not None
+        else {}
+    )
     conversations = conversations_db.get_mcp_conversations_by_id(
         uid,
         [str(conversation_id)],
         include_transcript=True,
         include_discarded=False,
         extra_field_paths=extra_field_paths,
+        **revision_options,
     )
     return transcribing_hold.project(conversations[0]) if conversations else None
+
+
+def require_available_transcript(conversation: Dict[str, Any]) -> None:
+    deadline = conversation.get('_mcp_multipart_read_deadline')
+    if conversation.get('_mcp_transcript_unavailable') or (deadline is not None and deadline.expired()):
+        raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
 
 
 def get_conversations(
@@ -197,6 +316,15 @@ def get_conversations(
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
 
+    if arguments.get('updated_since') is not None:
+        raise ToolExecutionError('updated_since is unsupported for conversations.', code=-32602, http_status=400)
+    if arguments.get('ingested_since') is not None:
+        if start_date is not None or end_date is not None or categories_list or offset:
+            raise ToolExecutionError(
+                'ingested_since cannot be combined with start_date, end_date, categories, or offset.', code=-32602
+            )
+        return _ingested_conversations(uid, arguments, limit)
+
     start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
 
     valid_categories: List[str] = []
@@ -205,6 +333,12 @@ def get_conversations(
             valid_categories.append(CategoryEnum(cat).value)
         except ValueError:
             pass
+
+    try:
+        include_transcript = parse_mcp_bool(arguments.get("include_transcript"), "include_transcript", default=False)
+    except ValueError as exc:
+        raise ToolExecutionError(str(exc), code=-32602) from exc
+    transcript_filters = _list_transcript_filters(arguments) if include_transcript else None
 
     page, next_cursor = conversation_cards_page_core(
         uid,
@@ -217,17 +351,220 @@ def get_conversations(
         cursor_kind="get_conversations",
     )
 
+    cards, stopped_after = _render_conversation_cards(uid, page, arguments, zone, transcript_filters)
+    if stopped_after is not None:
+        next_cursor = conversation_list_cursor_after(
+            uid,
+            page[stopped_after],
+            cursor_kind="get_conversations",
+            start_dt=start_dt,
+            end_dt=end_dt,
+            categories=valid_categories,
+        )
+        if next_cursor is None:
+            raise ToolExecutionError(
+                "The bounded conversation page cannot be resumed. Retry with a smaller limit or fewer fields.",
+                code=-32602,
+            )
+
+    return _conversation_list_result(cards, limit, next_cursor, zone)
+
+
+def _render_conversation_cards(uid, page, arguments, zone, transcript_filters):
+    cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
+    if transcript_filters is not None:
+        return _attach_list_transcripts(uid, cards, transcript_filters, zone)
+    return _admit_list_cards(cards, zone)
+
+
+def _ingest_timestamp(raw: Any) -> datetime:
+    if isinstance(raw, str):
+        try:
+            value, _ = conversation_keyset_position({'ts': raw, 'id': 'timestamp'})
+            if value.utcoffset() is not None:
+                return value if value.utcoffset() == timedelta(0) else value.astimezone(timezone.utc)
+        except (ToolExecutionError, OverflowError, ValueError):
+            pass
+    raise ToolExecutionError('ingested_since must be an ISO-8601 timestamp with an offset.', code=-32602)
+
+
+def _ingested_conversations(uid: str, arguments: Dict[str, Any], limit: int) -> Dict[str, Any]:
+    since = _ingest_timestamp(arguments['ingested_since'])
+    _, _, zone = local_date_window(uid, None, None, arguments.get('timezone'))
+    filters = {'ingested_since': serialize_timestamp(since)}
+    query_started = datetime.now(timezone.utc)
+    after = pin = None
+    token = arguments.get('cursor')
+    if token is not None:
+        invalid = ToolExecutionError('Invalid ingest cursor. Restart without cursor.', code=-32602)
+        position = open_mcp_cursor(token, uid=uid, filters=filters, invalid=invalid)
+        if position.get('v') != 1:
+            raise invalid
+        query_started = _ingest_timestamp(position.get('query_started'))
+        after = conversation_keyset_position(position) if 'ts' in position else None
+        pin = _ingest_timestamp(position['pin']) if position.get('pin') is not None else None
+
+    try:
+        include_transcript = parse_mcp_bool(arguments.get("include_transcript"), "include_transcript", default=False)
+    except ValueError as exc:
+        raise ToolExecutionError(str(exc), code=-32602) from exc
+    transcript_filters = _list_transcript_filters(arguments) if include_transcript else None
+
+    try:
+        page, resume, pin, has_more = mcp_conversation_pages.get_mcp_conversation_ingest_page(
+            uid,
+            limit,
+            ingested_since=since,
+            query_started=query_started,
+            after=after,
+            pin=pin,
+            budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
+        )
+    except FailedPrecondition as exc:
+        raise_conversation_index_error(exc)
+    cards, stopped_after = _render_conversation_cards(
+        uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters
+    )
+    if stopped_after is not None:
+        row = page[stopped_after]
+        resume, has_more = (row['arrival_at'], row['id']), True
+    next_cursor = None
+    if has_more:
+        position = {'v': 1, 'query_started': serialize_timestamp(query_started)}
+        if resume is not None:
+            position.update(ts=serialize_timestamp(resume[0]), id=resume[1])
+        if pin is not None:
+            position['pin'] = serialize_timestamp(pin)
+        next_cursor = seal_mcp_cursor(uid=uid, filters=filters, content=position)
+    result = _conversation_list_result(cards, limit, next_cursor, zone)
+    if not has_more:
+        watermark = query_started - timedelta(seconds=60)
+        if pin is not None:
+            watermark = min(watermark, pin)
+        result['next_ingested_since'] = serialize_timestamp(max(since, watermark))
+    return result
+
+
+def _conversation_list_result(cards, limit, next_cursor, zone) -> Dict[str, Any]:
     result: Dict[str, Any] = {
-        "conversations": [
-            select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page
-        ],
+        "conversations": cards,
         "has_more": next_cursor is not None,
         "effective_limit": limit,
     }
     if next_cursor is not None:
         result["next_cursor"] = next_cursor
     result["timezone"] = str(zone)
-    return localize_timestamps(result, zone)
+    localized = localize_timestamps(result, zone)
+    if tool_response_serialized_chars(localized) > MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
+        raise ToolExecutionError(
+            "Conversation page exceeds the serialized response budget. Retry with a smaller limit or fewer fields.",
+            code=-32602,
+        )
+    return localized
+
+
+# Room for the list envelope (has_more, effective_limit, next_cursor, timezone) around the cards.
+_LIST_ENVELOPE_RESERVE = 2048
+# Transcript documents read per batch while admitting cards (default bounds admit about 4 per page).
+_LIST_TRANSCRIPT_READ_CHUNK = 5
+
+
+def _admit_list_cards(cards: List[Dict[str, Any]], zone: Any) -> tuple[List[Dict[str, Any]], Optional[int]]:
+    """Fit a prefix without serializing the whole requested page at once."""
+    empty_chars = tool_response_serialized_chars({"conversations": []})
+    remaining = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE - empty_chars
+    for index, card in enumerate(cards):
+        card_chars = tool_response_serialized_chars({"conversations": [localize_timestamps(card, zone)]}) - empty_chars
+        # Each extra item adds a comma in text and a comma plus space in structuredContent.
+        separator_chars = 3 if index else 0
+        remaining -= card_chars + separator_chars
+        if remaining < 0:
+            if index == 0:
+                raise ToolExecutionError(
+                    "Conversation card exceeds the 120000-character serialized response budget. "
+                    "Retry with fewer fields.",
+                    code=-32602,
+                )
+            return cards[:index], index - 1
+    return cards, None
+
+
+def _list_transcript_filters(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Detail-cursor filters for list transcripts: exactly what get_conversation_by_id derives
+    from the same format/max_segments/max_chars, so ``transcript_next_cursor`` resumes there."""
+    detail_arguments = {key: arguments[key] for key in ("format", "max_segments", "max_chars") if key in arguments}
+    max_segments, max_chars = _conversation_fetch_bounds(detail_arguments)
+    return _detail_filters(detail_arguments, "", max_segments, max_chars)
+
+
+def _attach_list_transcripts(
+    uid: str, cards: List[Dict[str, Any]], filters: Dict[str, Any], zone: Any
+) -> tuple[List[Dict[str, Any]], Optional[int]]:
+    """Add each card's bounded transcript page, admitting cards in order under the response budget.
+
+    Returns the admitted cards and, when the budget stopped the page early, the index of the
+    last admitted card (the caller re-cursors after it); otherwise ``None``. A first card too
+    large for the budget on its own gets a smaller transcript page, as get_conversation_by_id
+    does, and its transcript_next_cursor still carries the requested bounds.
+    """
+    transcripts = CardTranscripts(uid, cards, chunk=_LIST_TRANSCRIPT_READ_CHUNK)
+    fmt = filters.get("format", "segments")
+    budget = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
+
+    def build(index: int, page_segments: Optional[int] = None, page_chars: Optional[int] = None):
+        card = cards[index]
+        cid = str(card.get("id"))
+        conversation = transcripts.get(index)
+        if conversation is None:
+            error = {"code": "not_found", "message": "Conversation is no longer available."}
+            return {**card, "transcript_error": error}, None
+        if conversation.get("is_locked", False):
+            error = {"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
+            return {**card, "transcript_error": error}, None
+        detail = _conversation_detail_page(
+            uid,
+            detail_views.rendered_segments(conversation, fmt),
+            {**filters, "conversation_id": cid},
+            page_segments=page_segments,
+            page_chars=page_chars,
+            card=card,
+        )
+        item = {
+            **detail["conversation"],
+            "total_segments": detail["total_segments"],
+            "transcript_truncated": detail["truncated"],
+            "transcript_next_cursor": detail["next_cursor"],
+        }
+        return item, detail["truncated"]
+
+    def fits(items: List[Dict[str, Any]]) -> bool:
+        return tool_response_serialized_chars(localize_timestamps({"conversations": items}, zone)) <= budget
+
+    admitted: List[Dict[str, Any]] = []
+    counted: List[bool] = []
+    stopped_after: Optional[int] = None
+    for index in range(len(cards)):
+        item, truncated = build(index)
+        if not fits(admitted + [item]):
+            if admitted:
+                stopped_after = index - 1
+                break
+            page_segments, page_chars = filters["max_segments"], filters["max_chars"]
+            while not fits([item]) and truncated is not None and (page_segments > 1 or page_chars > 1):
+                page_segments, page_chars = max(1, page_segments // 2), max(1, page_chars // 2)
+                item, truncated = build(index, page_segments, page_chars)
+            if not fits([item]):
+                raise ToolExecutionError(
+                    "Conversation card exceeds the 120000-character serialized response budget. "
+                    "Retry with fewer fields.",
+                    code=-32602,
+                )
+        admitted.append(item)
+        if truncated is not None:
+            counted.append(truncated)
+    for was_truncated in counted:
+        detail_views.count_page("get_conversations", "transcript", fmt, True, was_truncated)
+    return admitted, stopped_after
 
 
 def get_conversation_by_id(
@@ -241,9 +578,26 @@ def get_conversation_by_id(
     if not is_safe_conversation_id(conversation_id):
         raise ToolExecutionError("conversation_id is not a valid document id", code=-32602)
 
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     max_segments, max_chars = _conversation_fetch_bounds(arguments)
+    filters = _detail_filters(arguments, conversation_id, max_segments, max_chars)
+    view = detail_views.parse_choice(arguments, 'view', detail_views.VIEWS)
+    offset = detail_views.start_offset(arguments)
+    position = (
+        decode_detail_cursor(arguments['cursor'], uid=uid, filters=filters)
+        if arguments.get('cursor') is not None
+        else {'offset': offset or 0, 'char_offset': 0}
+    )
 
-    conversation = fetch_conversation_for_detail(uid, conversation_id)
+    revision = cast(str | None, position.pop('revision', None))
+    has_cursor = arguments.get('cursor') is not None
+    conversation = fetch_conversation_for_detail(
+        uid,
+        conversation_id,
+        extra_field_paths=['structured.sections'] if view == 'outline' else None,
+        **({'expected_transcript_revision': revision or ''} if has_cursor else {}),
+    )
     if conversation is None:
         raise ToolExecutionError(
             "Conversation not found. Use the full id from get_conversations; shortened id prefixes are not document ids.",
@@ -253,27 +607,166 @@ def get_conversation_by_id(
     if conversation.get('is_locked', False):
         raise ToolExecutionError("A paid plan is required to access this conversation.", code=-32002)
 
-    transcript_segments, truncated = bounded_transcript_segments(
-        conversation.get("transcript_segments"),
-        max_segments=max_segments,
-        max_chars=max_chars,
+    if (
+        has_cursor
+        and revision != conversation.get('_mcp_multipart_revision')
+        and ('_mcp_multipart_revision' in conversation or not conversation.get('_mcp_transcript_unavailable'))
+    ):
+        raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
+    if view == 'outline' or not filters['summary_only']:
+        require_available_transcript(conversation)
+
+    total = len(detail_views.readable_segments(conversation.get('transcript_segments')))
+    fmt = filters.get('format', 'segments')
+    first_page = not has_cursor
+    # One card per request: the budget loop below only re-slices the transcript.
+    card = conversation_card(conversation, include_participants=filters['include_participants'])
+    if view == 'outline':
+        sections = detail_views.outline_sections(conversation)
+        result = {
+            'conversation': select_card_fields(card, filters['fields']),
+            'sections': sections[: detail_views.OUTLINE_MAX_SECTIONS],
+            'sections_truncated': len(sections) > detail_views.OUTLINE_MAX_SECTIONS,
+            'total_segments': total,
+            'truncated': False,
+            'next_cursor': None,
+        }
+        if zone is not None:
+            result = localize_timestamps(result, zone)
+        if tool_response_serialized_chars(result) > MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
+            raise ToolExecutionError(
+                'Outline exceeds the 120000-character serialized response budget. '
+                'Retry with include_participants=false or fewer fields.',
+                code=-32602,
+            )
+        detail_views.count_page('get_conversation_by_id', view, fmt, True, False)
+        return result
+    if offset is not None and offset > total:
+        raise ToolExecutionError(
+            f'offset {offset} is past the end of the transcript (total_segments={total}).', code=-32602
+        )
+
+    conversation = detail_views.rendered_segments(conversation, fmt)
+
+    def build_page(segments: int, chars: int) -> Dict[str, Any]:
+        page = _conversation_detail_page(
+            uid, conversation, filters, position=position, page_segments=segments, page_chars=chars, card=card
+        )
+        return localize_timestamps(page, zone) if zone is not None else page
+
+    result = _fit_detail_page(
+        filters,
+        build_page,
+        lambda candidate: tool_response_serialized_chars(candidate) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     )
+    if result is None:
+        raise _detail_budget_error()
+    if not filters['summary_only']:
+        detail_views.count_page('get_conversation_by_id', view, fmt, first_page, result['truncated'])
+    return result
+
+
+def _fit_detail_page(
+    filters: Dict[str, Any],
+    build: Callable[[int, int], Dict[str, Any]],
+    fits: Callable[[Dict[str, Any]], bool],
+    *,
+    allow_shrink: bool = True,
+) -> Optional[Dict[str, Any]]:
+    # Keep the requested bounds in filters for the detail cursor. Only the size
+    # of this response shrinks when JSON-RPC duplication and escaping add bytes.
+    segments, chars = filters['max_segments'], filters['max_chars']
+    while True:
+        candidate = build(segments, chars)
+        if fits(candidate):
+            return candidate
+        if not allow_shrink or filters['summary_only'] or (segments == 1 and chars == 1):
+            return None
+        segments, chars = max(1, segments // 2), max(1, chars // 2)
+
+
+def _detail_budget_error() -> ToolExecutionError:
+    return ToolExecutionError(
+        'Conversation exceeds the 120000-character serialized response budget. '
+        'Retry with format=lines, include_participants=false, fewer fields, or smaller max_segments/max_chars.',
+        code=-32602,
+    )
+
+
+def _detail_filters(
+    arguments: Dict[str, Any], conversation_id: str, max_segments: int, max_chars: int
+) -> Dict[str, Any]:
     try:
         include_participants = parse_mcp_bool(
             arguments.get("include_participants"), "include_participants", default=True
         )
-    except ValueError as exc:
-        raise ToolExecutionError(str(exc), code=-32602) from exc
-    result = conversation_card(conversation, include_participants=include_participants)
-    try:
         summary_only = parse_mcp_bool(arguments.get("summary_only"), "summary_only", default=False)
     except ValueError as exc:
         raise ToolExecutionError(str(exc), code=-32602) from exc
-    if not summary_only:
-        result["transcript_segments"] = transcript_segments
     return {
-        "conversation": select_card_fields(result, arguments.get("fields")),
-        "truncated": truncated and not summary_only,
+        'conversation_id': conversation_id,
+        'max_segments': max_segments,
+        'max_chars': max_chars,
+        'fields': arguments.get('fields'),
+        'summary_only': summary_only,
+        'include_participants': include_participants,
+    } | _format_filter(arguments)
+
+
+def _format_filter(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """The cursor filters name the format only when it is not the default.
+
+    Detail cursors authenticate their filters, so a default read keeps the same
+    fingerprint as before ``format`` existed and in-flight cursors still decode.
+    """
+    fmt = detail_views.parse_choice(arguments, 'format', detail_views.FORMATS)
+    return {} if fmt == 'segments' else {'format': fmt}
+
+
+def _conversation_detail_page(
+    uid: str,
+    conversation: Dict[str, Any],
+    filters: Dict[str, Any],
+    *,
+    position: Optional[Dict[str, int]] = None,
+    page_segments: Optional[int] = None,
+    page_chars: Optional[int] = None,
+    card: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    summary_only = filters['summary_only']
+    if not summary_only:
+        require_available_transcript(conversation)
+    revision = conversation.get('_mcp_multipart_revision')
+    page = transcript_page(
+        conversation.get('transcript_segments'),
+        max_segments=page_segments or filters['max_segments'],
+        max_chars=page_chars or filters['max_chars'],
+        **(position or {}),
+    )
+    result = (
+        dict(card)
+        if card is not None
+        else conversation_card(conversation, include_participants=filters['include_participants'])
+    )
+    if not summary_only and filters.get('format') == 'lines':
+        result.update(detail_views.lines_fields(page.segments))
+    elif not summary_only:
+        result['transcript_segments'] = page.segments
+    next_cursor = (
+        encode_detail_cursor(
+            uid=uid,
+            filters=filters,
+            position=page.next_position,
+            revision=revision,
+        )
+        if page.next_position is not None and not summary_only
+        else None
+    )
+    return {
+        'conversation': select_card_fields(result, filters['fields']),
+        'total_segments': page.total_segments,
+        'truncated': next_cursor is not None,
+        'next_cursor': next_cursor,
     }
 
 
@@ -283,7 +776,7 @@ def _conversation_fetch_bounds(arguments: Dict[str, Any]) -> tuple[int, int]:
         max_segments = parse_mcp_int(
             arguments.get("max_segments"),
             "max_segments",
-            default=MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
+            default=conversation_fetch_default_max_segments(),
             minimum=1,
             maximum=MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
         )
@@ -331,6 +824,8 @@ def get_conversations_by_ids(
             seen.add(raw_id)
             conversation_ids.append(raw_id)
 
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     max_segments, max_chars = _conversation_fetch_bounds(arguments)
 
     # Exactly one batch document read for the whole id list.
@@ -350,24 +845,18 @@ def get_conversations_by_ids(
         'fields': arguments.get('fields'),
         'summary_only': arguments.get('summary_only', False),
         'include_participants': arguments.get('include_participants', True),
+        **({'format': arguments['format']} if arguments.get('format') not in (None, 'segments') else {}),
     }
     offset = 0
     if arguments.get('cursor') is not None:
         offset = offset_position(
             decode_cursor(arguments['cursor'], kind='get_conversations_by_ids', uid=uid, filters=filters)
         )
-    try:
-        summary_only = parse_mcp_bool(arguments.get('summary_only'), 'summary_only', default=False)
-        include_participants = parse_mcp_bool(
-            arguments.get('include_participants'), 'include_participants', default=True
-        )
-    except ValueError as exc:
-        raise ToolExecutionError(str(exc), code=-32602) from exc
+    detail_filters = _detail_filters(arguments, '', max_segments, max_chars)
     found_positions = [(pos, cid) for pos, cid in enumerate(conversation_ids) if pos >= offset and cid in by_id]
     found_ids = [cid for _pos, cid in found_positions]
 
-    def build_item(cid: str) -> Dict[str, Any]:
-        conversation = by_id[cid]
+    def build_item(conversation: Dict[str, Any], cid: str, segments: int, chars: int) -> Dict[str, Any]:
         if conversation.get('is_locked', False):
             return {
                 'id': cid,
@@ -376,18 +865,18 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
-        card = conversation_card(conversation, include_participants=include_participants)
-        segments, clipped = bounded_transcript_segments(
-            conversation.get('transcript_segments'), max_segments=max_segments, max_chars=max_chars
-        )
-        if not summary_only:
-            card['transcript_segments'] = segments
-        return {
+        item = {
             'id': cid,
-            'conversation': select_card_fields(card, arguments.get('fields')),
-            'truncated': clipped and not summary_only,
+            **_conversation_detail_page(
+                uid,
+                conversation,
+                {**detail_filters, 'conversation_id': cid},
+                page_segments=segments,
+                page_chars=chars,
+            ),
             'truncated_fields': [],
         }
+        return localize_timestamps(item, zone) if zone is not None else item
 
     def envelope(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         remaining = found_positions[len(items) :]
@@ -416,16 +905,28 @@ def get_conversations_by_ids(
     # response budget by silently shrinking every transcript to a few characters.
     items: List[Dict[str, Any]] = []
     for cid in found_ids:
-        candidate = build_item(cid)
-        if tool_response_serialized_chars(envelope(items + [candidate])) > MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
+        conversation = detail_views.rendered_segments(by_id[cid], detail_filters.get('format', 'segments'))
+        candidate = _fit_detail_page(
+            detail_filters,
+            lambda segments, chars: build_item(conversation, cid, segments, chars),
+            lambda item: tool_response_serialized_chars(envelope(items + [item]))
+            <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
+            allow_shrink=not items and not conversation.get('is_locked', False),
+        )
+        if candidate is None:
             if not items:
-                raise ToolExecutionError(
-                    'Conversation exceeds the 120000-character serialized response budget. '
-                    'Retry with include_participants=false, fewer fields, or smaller max_segments/max_chars.',
-                    code=-32602,
-                )
+                raise _detail_budget_error()
             break
         items.append(candidate)
+    for item in items:
+        if 'total_segments' in item and not detail_filters['summary_only']:
+            detail_views.count_page(
+                'get_conversations_by_ids',
+                'transcript',
+                detail_filters.get('format', 'segments'),
+                True,
+                item['truncated'],
+            )
     return envelope(items)
 
 
@@ -439,53 +940,81 @@ def search_conversations_core(
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Shared vector-search + batch-read for MCP ``search_conversations`` and REST search.
+    """Shared hybrid search + batch-read for MCP ``search_conversations`` and REST search.
 
     Dates arrive already parsed; the caller applies its own input convention
     (date-only end-of-day for the tool, exact instants for REST).
+    """
+    return search_conversation_hits(
+        uid,
+        query,
+        limit=limit,
+        start_dt=start_dt,
+        end_dt=end_dt,
+        extra_field_paths=extra_field_paths,
+        include_transcript=include_transcript,
+    ).conversations
+
+
+@dataclass(frozen=True)
+class ConversationSearchHits:
+    conversations: List[Dict[str, Any]]
+    vector_ids: List[str]
+    keyword_ids: List[str]
+    vectors_ok: bool
+    keyword_ok: bool
+
+
+class _VectorIndexUnconfigured(RuntimeError):
+    pass
+
+
+def _query_configured_vectors(*args: Any, **kwargs: Any) -> List[str]:
+    # An unconfigured index makes query_vectors return [] instead of raising: that is no semantic
+    # search at all, so report the index as unavailable rather than as an empty semantic result.
+    if getattr(vector_db, 'index', None) is None:
+        raise _VectorIndexUnconfigured()
+    return vector_db.query_vectors(*args, **kwargs)
+
+
+def search_conversation_hits(
+    uid: str,
+    query: Any,
+    *,
+    limit: int,
+    start_dt: Optional[Any],
+    end_dt: Optional[Any],
+    extra_field_paths: Optional[List[str]] = None,
+    include_transcript: bool = True,
+) -> ConversationSearchHits:
+    """Ask summary vectors and the keyword index, merge, and hydrate once.
+
+    Keyword hits are no longer only a zero-result fallback: one semantic hit
+    used to hide every exact title or overview match.
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     starts_at = int(start_dt.timestamp()) if start_dt is not None else None
     ends_at = int(end_dt.timestamp()) if end_dt is not None else None
 
-    # Date filters must be checked against hydrated storage as well as indexes:
-    # stale index metadata must never widen the authorized result window.
+    vectors_ok = keyword_ok = True
+    index_error: Optional[FailedPrecondition] = None
     try:
-        conversation_ids = resolve_mcp_conversation_search_ids(
+        vector_ids = resolve_mcp_conversation_search_ids(
             uid,
             query,
             limit=limit,
             starts_at=starts_at,
             ends_at=ends_at,
-            query_vectors=vector_db.query_vectors,
+            query_vectors=_query_configured_vectors,
             embed_query=vector_db.embeddings.embed_query,
         )
     except FailedPrecondition as exc:
-        raise_conversation_index_error(exc)
+        # An index still building is one index down: the keyword index may still answer.
+        logger.warning("MCP summary vector index not ready")
+        vector_ids, vectors_ok, index_error = [], False, exc
     except Exception:
         logger.warning("MCP summary vector search unavailable")
-        conversation_ids = []
-    conversations = (
-        conversations_db.get_mcp_conversations_by_id(
-            uid,
-            conversation_ids,
-            include_transcript=include_transcript,
-            extra_field_paths=extra_field_paths,
-        )
-        if conversation_ids
-        else []
-    )
-    conversations = [
-        c
-        for c in conversations
-        if conversation_matches_date_range(
-            c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
-        )
-    ]
-    if conversations:
-        return conversations[:limit]
-
-    record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger)
+        vector_ids, vectors_ok = [], False
     try:
         keyword_ids = keyword_search_conversation_ids(
             uid,
@@ -495,28 +1024,49 @@ def search_conversations_core(
             end_date=ends_at,
             raise_on_error=True,
         )
-    except Exception as exc:
+    except Exception:
+        logger.warning("MCP keyword conversation search unavailable")
+        keyword_ids, keyword_ok = [], False
+    vector_ids = [str(cid) for cid in vector_ids or []]
+    keyword_ids = [str(cid) for cid in keyword_ids or []]
+
+    # Date filters must be checked against hydrated storage as well as indexes:
+    # stale index metadata must never widen the authorized result window.
+    def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
+        if not ids:
+            return []
+        rows = conversations_db.get_mcp_conversations_by_id(
+            uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths
+        )
+        return [
+            c
+            for c in rows
+            if conversation_matches_date_range(
+                c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
+            )
+        ]
+
+    ranked = search_views.merge_search_ids(vector_ids, keyword_ids, len(vector_ids) + len(keyword_ids))
+    conversations = hydrate(ranked[:limit])
+    if len(conversations) < limit and len(ranked) > limit:
+        # Stale index ids (deleted or moved records) leave room for the next hits.
+        # ranked holds at most 2*limit ids, so this second read stays bounded.
+        conversations += hydrate(ranked[limit:])
+    # Degraded when either index could not be asked, or no semantic hit survived hydration.
+    if not (vectors_ok and keyword_ok) or not any(str(c.get('id')) in set(vector_ids) for c in conversations):
+        record_fallback(
+            component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
+        )
+    if not conversations and not keyword_ok and index_error is not None:
+        raise_conversation_index_error(index_error)
+    if not conversations and not keyword_ok:
         raise ToolExecutionError(
             "No hydrated semantic matches and keyword search is unavailable. "
             "Use get_conversations with a date window; this does not establish that the topic is absent.",
             code=-32009,
             http_status=503,
-        ) from exc
-    if not keyword_ids:
-        return []
-    rows = conversations_db.get_mcp_conversations_by_id(
-        uid,
-        keyword_ids,
-        include_transcript=include_transcript,
-        extra_field_paths=extra_field_paths,
-    )
-    return [
-        c
-        for c in rows
-        if conversation_matches_date_range(
-            c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
         )
-    ][:limit]
+    return ConversationSearchHits(conversations[:limit], vector_ids, keyword_ids, vectors_ok, keyword_ok)
 
 
 def search_conversations(
@@ -537,22 +1087,19 @@ def search_conversations(
 
     start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
 
-    conversations = search_conversations_core(
-        uid,
-        query,
-        limit=limit,
-        start_dt=start_dt,
-        end_dt=end_dt,
-    )
-    if not conversations:
+    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt)
+    coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
+    envelope: Dict[str, Any] = {"search_coverage": coverage, "unavailable_indexes": unavailable}
+    if not hits.conversations:
         return {
             "conversations": [],
-            "search_coverage": "summary_vectors_and_keyword_recovery",
-            "message": "No indexed matches. Unindexed content may still match; browse a date window.",
+            **envelope,
+            "message": "No indexed matches. Details said only in a transcript may still match: try "
+            "search_transcripts with the words as spoken, or browse a date window.",
         }
 
     results: List[Dict[str, Any]] = []
-    for conv in conversations:
+    for conv in hits.conversations:
         conv = transcribing_hold.project(conv)
         redact_conversation_for_list(conv)
         snippets: List[Dict[str, Any]] = []
@@ -562,16 +1109,16 @@ def search_conversations(
                     [conv],
                     query,
                     max_chars=MCP_CONVERSATION_SEARCH_SNIPPET_CHARS,
-                )[
-                    0
-                ].get("match_snippets")
+                    with_position=True,
+                )[0].get("match_snippets")
                 or []
             )
+        search_views.add_segment_indexes(snippets, conv.get("transcript_segments"))
         card = conversation_card(conv)
         card["match_snippets"] = [public_transcript_timing(snippet) for snippet in snippets]
-        results.append(select_card_fields(card, arguments.get("fields")))
+        card["match_basis"] = search_views.match_basis(
+            str(conv.get("id")), hits.vector_ids, hits.keyword_ids, bool(snippets)
+        )
+        results.append(select_card_fields(card, arguments.get("fields")) | {"match_basis": card["match_basis"]})
 
-    return localize_timestamps(
-        {"conversations": results, "search_coverage": "summary_vectors_with_keyword_recovery", "timezone": str(zone)},
-        zone,
-    )
+    return localize_timestamps({"conversations": results, **envelope, "timezone": str(zone)}, zone)

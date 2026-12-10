@@ -73,6 +73,8 @@ def classify(segments=None, *, seconds=120, owner=0, screen_rows=(), **kwargs):
 def clean_env(monkeypatch):
     for suffix in ('', '_SERVE_PERCENT', '_SERVE_UID_SHA256S'):
         monkeypatch.delenv(FLAG + suffix, raising=False)
+    # Stage 1 of the 2026-11-28 retirement: an unset mode is off now, so bind the shadow under test.
+    monkeypatch.setenv(FLAG, 'shadow')
 
 
 @pytest.mark.parametrize(
@@ -315,6 +317,9 @@ def test_reminders_and_photo_curation_protect_content():
 
 @pytest.mark.parametrize('consumer', ['daily_summary', 'memories', 'recap', 'action_items', 'notes'])
 def test_every_consumer_gate_defaults_shadow_and_can_rollback(monkeypatch, consumer):
+    # MEDIA_NOISE_MODE alone: the R-20261026-02 gate excludes media in every mode and is covered in
+    # test_conversations_surgical_daily_synthesis.py.
+    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')
     row = {'content_kind': 'media'}
     assert not exclude_from_derived('', row, consumer=consumer)
     monkeypatch.setenv(FLAG, 'srve')

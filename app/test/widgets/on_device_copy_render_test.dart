@@ -14,17 +14,20 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/on_device/on_device_at_cap_sheet.dart';
+import 'package:omi/pages/on_device/on_device_model_choice_page.dart';
 import 'package:omi/pages/on_device/on_device_provenance_section.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/on_device/on_device_schedule_page.dart';
 import 'package:omi/pages/on_device/on_device_settings_page.dart';
 import 'package:omi/pages/on_device/on_device_setup_page.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
@@ -460,6 +463,52 @@ void main() {
         status: const OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: 538 * 1024 * 1024),
       )),
     );
+  });
+
+  /// A real [SherpaOnDeviceModel] over an empty temp directory (nothing installed, no network).
+  Future<OnDeviceTranscriptionController> sherpaController(WidgetTester tester, AsrDevice device,
+      {String language = 'en', bool charging = false}) async {
+    final root = (await tester.runAsync(() => Directory.systemTemp.createTemp('sherpa_render')))!;
+    addTearDown(() => tester.runAsync(() => root.delete(recursive: true)));
+    final model = SherpaOnDeviceModel(
+      readDevice: () async => device,
+      readLanguage: () => language,
+      root: () async => root,
+      power: FakePhonePowerSource(PhonePowerState(isCharging: charging, batteryPercent: 60)),
+      checkConnectivity: () async => const [],
+      connectivityChanges: const Stream.empty(),
+    );
+    await tester.runAsync(model.refresh);
+    return OnDeviceTranscriptionController(model: model, power: const UnknownPhonePowerSource())
+      ..debugActivate(settings: const OnDeviceSettings(enabled: true));
+  }
+
+  testWidgets('android speech model chooser', (tester) async {
+    final value = await sherpaController(tester, const AsrDevice(arm64: true, ramMiB: 7600));
+    await shoot(tester, '26-android-model-chooser.png',
+        platform: TargetPlatform.android, home: OnDeviceModelChoicePage(controller: value));
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.text('Parakeet v3'), findsOneWidget);
+    // The last card sits below the fold on a 393x852 phone: it must be listed and reachable by scrolling.
+    await tester.scrollUntilVisible(find.text('Whisper base'), 200, scrollable: find.byType(Scrollable));
+    expect(find.text('Whisper base'), findsOneWidget);
+  });
+
+  testWidgets('android speech model chooser on a small-memory phone', (tester) async {
+    final value = await sherpaController(tester, const AsrDevice(arm64: true, ramMiB: 3700), language: 'de');
+    await shoot(tester, '27-android-model-chooser-low-memory.png',
+        platform: TargetPlatform.android, home: OnDeviceModelChoicePage(controller: value));
+    expect(find.textContaining('less than 6 GB'), findsOneWidget);
+    expect(find.text('Parakeet v3'), findsNothing);
+  });
+
+  testWidgets('android setup with the model row and charging-only download', (tester) async {
+    final value = await sherpaController(tester, const AsrDevice(arm64: true, ramMiB: 7600), language: 'ja');
+    await shoot(tester, '28-android-setup-model-choice.png',
+        platform: TargetPlatform.android, home: OnDeviceSetupPage(controller: value));
+    expect(find.text('Auto (SenseVoice)'), findsOneWidget);
+    expect(find.text('Download only while charging'), findsOneWidget);
+    expect(find.text('226 MB'), findsOneWidget);
   });
 }
 

@@ -36,6 +36,9 @@ class WalBacklogTelemetry {
     }
   }
 
+  void receiptRecovery(WalReceiptRecoveryOutcome outcome, {int bytes = 0}) =>
+      _safeEmit(WalReceiptRecovery(outcome: outcome, bytesAvoided: bytes));
+
   void uploadRefused({required String reason, required int statusCode}) {
     _safeEmit(WalUploadRefused(
       reason: WalUploadRefusedReason.values

@@ -111,14 +111,69 @@ any PostHog filter. No filtering, client changes or reader cutovers ship here.
   reconciliation is not equivalent. They remain eligible client observations
   here; this lane does not claim their replacement or server/client parity.
 
-Worst-case application series **per scrape target**: 95 event/outcome pairs ×
-5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,850; six histograms'
+Worst-case application series **per scrape target**: 91 event/outcome pairs ×
+5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,730; six histograms'
 60 bucket/count children × 15 = 900; upload 4 outcomes × 6 platforms × 4
-channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,962**.
-The executable `max_series()` is authoritative and the test enforces <5,000.
+channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,842**.
+The legacy-only bound above excludes the offline-sync pilot. The executable
+`max_series()` includes both contracts.
 Only populated children are exposed; Cloud Run mandatory per-instance target
 labels multiply this bound across instances. Do not preinitialize all client
-pairs: the shared sidecar caps the entire process at 10,000 samples per scrape.
+pairs: fleet metrics share the Backend GMP scrape limit with other metrics.
+
+## Hourly offline-sync pilot
+
+Mobile clients may add a `sync_backlog` object to a v1 summary. The v1 event and
+bucket-delta contract stays compatible with existing callers. A backlog snapshot
+carries scalar observations for up to twelve fixed histogram families. The
+backend maps each observation into one cumulative bucket delta. Unknown
+observations are omitted. `omi_client_sync_backlog_snapshots_total` counts each
+accepted installation-hour. Each observation family has its own eligible
+`_count_total`.
+No user or device identifier is included in the payload or metric labels.
+Build attribution uses the existing `X-App-Build` header with the checked-in
+allowlist and the `older` and `unknown` bands. The initial pins cover the observed
+iOS builds 1597 and 1650 and Android builds 1500 and 1651. Before enabling the
+pilot, verify the exact beta and stable builds being compared are pinned in
+`fleet_registry.json`, retaining the six-build budget.
+
+The app honors product analytics consent and requires a positive
+`sync-backlog-fleet-snapshot` answer from the authenticated flag store. A flag
+refresh must succeed before sending. Limit admission to the pilot cohort after
+Backend is serving the 25,000-sample GMP profile from #26689 and the Omi Core
+Features fleet panels are serving. Disable the same flag to stop new transmissions. The app
+reserves the UTC installation-hour
+on local storage before POST and sends it once, including on a timeout, transport
+failure, 401, 429, or uncertain response. The reservation holds only the last UTC
+hour. A crash after reservation can lose a sample. The backend has no replay
+deduplication and uses the existing authentication and rate limiter.
+
+The phone includes empty inventories after initial admission. Oldest phone age
+starts at seal and settlement age starts at upload, using the same pending
+settlement expiry as Offline Sync. Unknown ages are omitted. Ring INFO exposes
+record counts, packet size and drop counts. It contains no timestamp for the
+oldest packet, so pendant age is unavailable. Bytes use unread count times packet
+size. Audio is estimated only with a known codec and packet layout, except a
+known-empty ring contributes zero. Ring statistics use passive connection
+observations and omit INFO older than two minutes. Duty cycle uses intervals
+between fresh INFO samples with unread data at interval entry. Net drain removes
+overwritten records from the reduction in unread records and needs a continuous,
+identified ring. The foreground variant needs sampled phone-backlog eligibility
+throughout the interval. Rate and duty-cycle coverage can differ by cohort,
+especially when one scheduler requests INFO less frequently. For the same beta,
+compare `on` and `holdout` at `fw_band="ge_3_0_20"` alongside eligible samples,
+and report drop increases and full observations per 1,000 eligible installation-hours.
+
+The full fleet exporter and upload counters together have a **7,658-sample**
+worst case per process with the four checked-in build numbers, including legacy
+families and `_created` samples where present. At the six-build budget the upper
+bound is 8,282 samples, up to 4,440 additional samples per instance. Before
+expanding the pilot, record total post-relabel scrape size,
+active instances, reporting and eligible counts by build, rate limiter outcomes,
+per-request auth read load, and a verified remote stop. Save a production
+dashboard readback and the exact serving revision. Collect seven days of
+dashboard-only data before choosing warning/page thresholds, provisioning them
+through `backend/scripts/provision_monitoring_alerts.py`, and verifying alert drift.
 
 ## Deploy and verify
 
@@ -146,3 +201,59 @@ URL against the dev service. A shared-UID 429 fails acceptance without retrying.
 Test authenticated summaries only locally/dev; an unauthenticated fleet POST may check 401 in prod.
 Rollback uses the recorded four-service traffic snapshot via the existing
 release workflow/runbook, preserving the previous images and collector config.
+
+### Mobile recording resource observations
+
+The phone samples process CPU time, resident memory and whole-phone battery on
+capture transitions and eligible app wakes during active recording or upload
+(15-minute target). A sampled maximum is a lower bound on peak RSS. Intervals
+over 20 minutes, crossing a process restart, or with inconsistent clocks have
+no coverage. Battery endpoints can miss a charger between readings. WAL bytes
+cover instrumented Dart writes. Batch bytes are attempted HTTP body sizes,
+including repeats. WebSocket and BLE count application bytes. These quantities
+have different meanings from OS-wide traffic and physical disk writes.
+
+Consenting phones in the sync backlog pilot can attach one aggregate for the
+previous completed UTC half-day to an existing hourly fleet request. Compare
+CPU seconds, endpoint battery points and MiB per observed hour along with the
+observed seconds histogram. Battery needs at least one hour of eligible
+intervals. Valid coverage is best effort; the phone keeps up to 128 intervals
+from the last day. Labels follow the existing platform/channel/build bands.
+The eight optional amounts add up to 1,248 possible bucket/count series per
+instance, bringing the fleet ceiling to 8,906. The daily logical file-size
+snapshot covers the application's documents, application support and cache
+roots. Files outside these roots and the installed binary are outside its scope.
+
+The separate opted-in chunk support report carries intervals on page zero only.
+Screen visits may repeat an interval: deduplicate its stable, installation-keyed
+interval_id across reports before comparing snapshots. Uploads retain only bounded
+numeric fields and enumerated modes, network and lifecycle states. The storage
+walk is budgeted to five seconds and 10,000 entries. Missing or incomplete sizes
+are omitted. An incomplete scan can retry on a foreground wake after an hour.
+A successful inventory has a separate delivery marker so a later hourly beacon
+can include it even after the half-day CPU and memory summary was sent. Deploy the accepting backend schema before piloting a mobile build.
+
+### Mobile recording resource release pilot
+
+The mobile flag `mobile-resource-release-samples` selects accounts for release
+measurements using the app's existing product analytics preference. An
+analytics opt-out stops sampling. Before each send, the app refreshes the
+authenticated flag and checks that the same analytics identity and consent are
+still current. Samples contain recording CPU time, sampled resident memory,
+unplugged battery change and transfer/WAL byte counts under that identity.
+
+For the first iOS run, select up to five active accounts with the WAL journal on
+and five with it off on the same instrumented build. Match device class and
+recording mode. The flag alone does not enable fleet snapshots or support
+reports. At most one release sample is attempted per observed process-hour.
+Group `Mobile Recording Resource Sample` by `observation_build` and
+`wal_journal_setting`. Compare on/off within each build and report people and
+observed hours for each arm. Exclude mixed journal settings. Normalize CPU and
+unplugged endpoint battery drop by the sum of durations with each metric
+present. Report the higher sampled endpoint RSS per interval in MiB. A missing
+reading supplies no coverage for its metric, and battery change covers the phone
+as a whole. Use the existing
+`Phone Battery Sample` app counters and iOS `MetricKit Daily Power` for
+app-attributed measurements. Keep native BLE/sync changes common to both arms
+and exclude MetricKit days spanning a journal switch. Older builds cannot supply
+these release events.

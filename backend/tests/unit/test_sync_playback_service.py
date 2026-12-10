@@ -49,6 +49,20 @@ class FakeRequest:
         self.headers = headers or {}
 
 
+@pytest.mark.parametrize('pending', [False, True])
+def test_empty_batch_audio_distinguishes_durable_metadata_debt(monkeypatch, pending):
+    from utils.sync import playback_metadata
+
+    def repair(*args):
+        if pending:
+            raise TimeoutError
+        return {'audio_files': []}
+
+    monkeypatch.setattr(playback_metadata, 'refresh_on_open', repair)
+    result = playback.get_audio_signed_urls('u', 'c', [], conversation={'record_lane_owner': 'batch_live_v1'})
+    assert result == ({'audio_files': [], 'poll_after_ms': 5000} if pending else {'audio_files': []})
+
+
 class FakeFuture:
     def __init__(self, result=None):
         self._result = result
@@ -320,7 +334,51 @@ def test_download_inline_wav_pcm_and_ranges(monkeypatch):
     )
     assert response.status_code == 200
     assert response.media_type == 'application/octet-stream'
+    assert response.headers['content-length'] == '3'
+    assert asyncio.run(_response_body(response)) == b'pcm'
     assert merge_calls == [(('u', 'c', [1.0]), {'fill_gaps': True, 'sample_rate': playback.AUDIO_SAMPLE_RATE})]
+
+
+@pytest.mark.parametrize(
+    ('range_header', 'start', 'stop', 'chunked'),
+    [
+        (None, 0, 32 * 1024 * 1024 + 6, True),
+        ('bytes=2-', 2, 32 * 1024 * 1024 + 6, True),
+        ('bytes=0-33554431', 0, 32 * 1024 * 1024, False),
+        ('bytes=-4', 32 * 1024 * 1024 + 2, 32 * 1024 * 1024 + 6, False),
+    ],
+)
+def test_large_pcm_download_respects_range_and_streams_oversized_bodies(
+    monkeypatch, range_header, start, stop, chunked
+):
+    pcm = b'\x01\x02\x03\x04' * (8 * 1024 * 1024) + b'\x05\x06\x07\x08\x09\x0a'
+    monkeypatch.setattr(playback, 'download_audio_chunks_and_merge', lambda *args, **kwargs: pcm)
+
+    response = playback.download_audio_file_response(
+        'u',
+        'c',
+        'a',
+        {'id': 'a', 'chunk_timestamps': [1.0]},
+        FakeRequest({'Range': range_header} if range_header else {}),
+        'pcm',
+    )
+    assert response.status_code == (206 if range_header else 200)
+    assert response.media_type == 'application/octet-stream'
+    assert response.headers.get('content-range') == (f'bytes {start}-{stop - 1}/{len(pcm)}' if range_header else None)
+    assert response.headers.get('content-length') == (None if chunked else str(stop - start))
+    expected = memoryview(pcm)
+
+    async def check_body():
+        offset = start
+        async for chunk in response.body_iterator:
+            if chunked:
+                assert 0 < len(chunk) <= 256 * 1024
+            next_offset = offset + len(chunk)
+            assert chunk == expected[offset:next_offset]
+            offset = next_offset
+        assert offset == stop
+
+    asyncio.run(check_body())
 
 
 def test_download_errors_preserve_contract(monkeypatch):
@@ -361,3 +419,25 @@ def test_build_playback_artifact_encodes_mp3(monkeypatch):
 
     monkeypatch.setattr(playback, 'download_audio_chunks_and_merge', lambda *args, **kwargs: b'')
     assert playback.build_playback_artifact('u', 'c', [1.0]) == b''
+
+
+def test_all_close_switches_off_preserves_empty_playback_without_new_io(monkeypatch):
+    from database import record_projection_rebuild
+    from utils.sync import playback_metadata
+
+    for key in (
+        'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
+        'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
+        'PUSHER_RECORD_SEAL_WAKE_ENABLED',
+    ):
+        monkeypatch.setenv(key, 'false')
+    read = MagicMock(side_effect=AssertionError('rollback must not read metadata debt'))
+    write = MagicMock(side_effect=AssertionError('rollback must not write metadata debt'))
+    monkeypatch.setattr(record_projection_rebuild, 'pending', read)
+    monkeypatch.setattr(record_projection_rebuild, 'mark_many', write)
+    monkeypatch.setattr(playback_metadata, 'refresh_on_open', read)
+    assert playback.get_audio_signed_urls('u', 'c', [], conversation={'record_lane_owner': 'batch_live_v1'}) == {
+        'audio_files': []
+    }
+    read.assert_not_called()
+    write.assert_not_called()

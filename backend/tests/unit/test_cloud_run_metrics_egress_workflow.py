@@ -30,33 +30,28 @@ def _run_scripts(workflow: dict) -> str:
     return '\n'.join(str(step.get('run', '')) for step in steps)
 
 
-def test_workflow_owns_dev_auto_deploy_and_manual_production() -> None:
+MAIN_DEPLOY_CONDITION = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    " && inputs.pager_only != true && inputs.environment == 'prod'"
+)
+
+
+def test_workflow_owns_manual_production_monitoring_only() -> None:
     workflow = _workflow()
     triggers = workflow['on']
 
-    assert triggers['push']['branches'] == ['main']
-    assert set(triggers['push']['paths']) == {
-        'backend/charts/monitoring/prometheus-stackdriver-exporter/*_omi_cloud_run_metrics_exporter.yaml',
-        'backend/charts/monitoring/kube-prometheus-stack/*_omi_monitoring_values.yaml',
-        'backend/charts/monitoring/alerts/live-stt.json',
-        'backend/charts/monitoring/alerts/resilience.json',
-        'backend/charts/monitoring/live-alert-gate.json',
-        'backend/charts/monitoring/mute-timings.json',
-        'backend/charts/monitoring/gmp/frontend-values.prod.yaml',
-        'backend/scripts/verify_pusher_live_alert_route.py',
-        '.github/workflows/gcp_cloud_run_metrics_egress.yml',
-    }
+    assert 'push' not in triggers
     environment = triggers['workflow_dispatch']['inputs']['environment']
-    assert environment['options'] == ['development', 'prod']
+    assert environment['options'] == ['prod']
+    assert environment['default'] == 'prod'
     assert workflow['concurrency'] == {
-        'group': "deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'development' }}",
+        'group': "deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'prod' }}",
         'cancel-in-progress': 'false',
     }
     assert workflow['jobs']['deploy']['steps'][0]['with']['ref'] == '${{ github.sha }}'
-    assert workflow['jobs']['deploy']['if'] == "github.ref == 'refs/heads/main'"
-    assert workflow['jobs']['deploy']['environment'] == (
-        "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
-    )
+    assert workflow['jobs']['deploy']['if'] == MAIN_DEPLOY_CONDITION
+    assert workflow['jobs']['deploy']['environment'] == 'prod'
+    assert 'monitor.omiapi.com' not in WORKFLOW.read_text(encoding='utf-8')
 
 
 def test_workflow_installs_both_pinned_releases_with_retention_safe_prod_rollback() -> None:
@@ -151,7 +146,7 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
     workflow = _workflow()
     provision = workflow['jobs']['provision-live-alerts']
     assert provision['concurrency'] == {
-        'group': "grafana-alert-provisioning-${{ github.event.inputs.environment == 'prod' && 'prod' || 'dev' }}",
+        'group': 'grafana-alert-provisioning-prod',
         'cancel-in-progress': 'false',
     }
     step = next(
@@ -169,12 +164,15 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
         'group': 'grafana-alert-provisioning-${{ matrix.environment }}',
         'cancel-in-progress': 'false',
     }
-    assert writer['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
-    assert writer['strategy']['matrix']['environment'] == ["${{ github.event.inputs.environment || 'dev' }}"]
+    assert writer['environment'] == 'prod'
+    assert writer['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    assert writer['strategy']['matrix']['environment'] == ["${{ github.event.inputs.environment || 'prod' }}"]
     alert_step = next(
         s for s in writer['steps'] if s.get('name') == 'Apply production alert definitions and check drift'
     )
-    assert alert_step['if'] == "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod'"
+    assert alert_step['if'] == (
+        "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' " "&& inputs.alert_scope == 'all'"
+    )
     assert '--backup-file' in alert_step['run']
 
 
@@ -188,7 +186,7 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
     assert 'Import allowlisted live-STT Grafana alerts' not in deploy_names
     assert 'Verify imported live-STT Grafana alert coverage' not in deploy_names
 
-    assert provision['if'] == "github.ref == 'refs/heads/main' && github.event.inputs.import_grafana != 'false'"
+    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
     assert provision['environment'] == deploy['environment']
     assert provision['permissions'] == {'contents': 'read'}
     assert 'needs' not in provision
@@ -222,10 +220,46 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
             == '${{ secrets.MONITOR_GRAFANA_TOKEN }}'
         )
         assert 'python3 backend/scripts/verify_pusher_live_alert_route.py' in run
-    push_paths = set(workflow['on']['push']['paths'])
-    assert 'backend/charts/monitoring/alerts/live-stt.json' in push_paths
-    assert 'backend/charts/monitoring/alerts/resilience.json' in push_paths
-    assert 'backend/charts/monitoring/live-alert-gate.json' in push_paths
+    assert 'push' not in workflow['on']
+
+
+def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
+    workflow = _workflow()
+    pager_input = workflow['on']['workflow_dispatch']['inputs']['pager_only']
+    assert pager_input['type'] == 'boolean'
+    assert pager_input['default'] == 'false'
+
+    jobs = workflow['jobs']
+    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt'}
+    assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
+    assert jobs['provision-live-alerts']['if'] == (
+        f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+    )
+    pager = jobs['batch-pager-receipt']
+    assert pager['if'] == (
+        "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+        " && inputs.pager_only && inputs.environment == 'prod'"
+    )
+    assert pager['environment'] == 'prod'
+    assert pager['permissions'] == {'contents': 'read'}
+    assert 'needs' not in pager
+    assert 'env' not in pager
+    assert 'secrets' not in str(workflow.get('env', {}))
+    checkout, receipt = pager['steps']
+    assert set(checkout) == {'name', 'uses', 'with'}
+    assert checkout['uses'] == 'actions/checkout@v7'
+    assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': 'false'}
+    assert set(receipt) == {'name', 'env', 'run'}
+    assert receipt['env'] == {'MONITOR_GRAFANA_VIEWER_TOKEN': '${{ secrets.MONITOR_GRAFANA_VIEWER_TOKEN }}'}
+    assert WORKFLOW.read_text(encoding='utf-8').count('secrets.MONITOR_GRAFANA_VIEWER_TOKEN') == 1
+    script = receipt['run']
+    for command in ('helm ', 'kubectl ', 'gcloud ', '--mode import', 'toJSON(secrets)'):
+        assert command not in script
+    assert 'python3 backend/scripts/verify_pusher_live_alert_route.py' in script
+    assert '--grafana-url https://monitor.omi.me' in script
+    assert '--mode fleet' in script
+    assert '--fail-on gated' in script
+    assert '--batch-pager-receipt' in script
 
 
 def test_workflow_values_exist_for_every_environment() -> None:

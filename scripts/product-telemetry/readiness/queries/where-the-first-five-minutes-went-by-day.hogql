@@ -1,0 +1,10 @@
+SELECT multiIf(@@timeline_grain@@ = 'month', toDate(toStartOfMonth(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')))), @@timeline_grain@@ = 'week', toDate(toStartOfWeek(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')), 1)), toDate(toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')))) AS period,
+    sum(batch) AS eligible_batch, sum(traced) AS traced_batch, round(100.0 * sum(traced) / nullIf(sum(batch), 0), 1) AS trace_coverage_pct,
+    sum(seconds_admitted) / nullIf(sum(traced), 0) AS admitted_seconds,
+    sum(seconds_recognized) / nullIf(sum(traced), 0) AS recognized_seconds,
+    sum(seconds_ordered) / nullIf(sum(traced), 0) AS ordered_seconds,
+    sum(seconds_written) / nullIf(sum(traced), 0) AS written_seconds,
+    sum(seconds_record_tail) / nullIf(sum(traced), 0) AS record_tail_seconds
+FROM conversation_readiness_daily_stages
+WHERE window_kind = 'day' AND {filters(toDateTime(start_epoch) AS timestamp)}
+GROUP BY period ORDER BY period LIMIT 500

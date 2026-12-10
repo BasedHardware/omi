@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -12,6 +13,8 @@ import 'package:omi/services/wals.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/widgets/waveform_section.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 
 class WalItemDetailPage extends StatefulWidget {
   final Wal wal;
@@ -25,6 +28,7 @@ class WalItemDetailPage extends StatefulWidget {
 class _WalItemDetailPageState extends State<WalItemDetailPage> {
   List<double>? _waveformData;
   bool _isProcessingWaveform = false;
+  bool _waveformLoadFailed = false;
   SyncProvider? _syncProvider;
 
   /// Returns true if WAL is still on device storage (SD card or flash page) and needs transfer
@@ -55,20 +59,27 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   Future<void> _generateWaveform() async {
-    if (!mounted) return;
+    if (!mounted || _isProcessingWaveform) return;
 
     setState(() {
       _isProcessingWaveform = true;
+      _waveformLoadFailed = false;
     });
 
-    final syncProvider = context.read<SyncProvider>();
-    final waveformData = await syncProvider.getWaveformForWal(widget.wal.id);
-
-    if (mounted) {
-      setState(() {
-        _waveformData = waveformData;
-        _isProcessingWaveform = false;
-      });
+    try {
+      final waveformData = await context.read<SyncProvider>().getWaveformForWal(widget.wal.id);
+      if (!mounted) return;
+      _waveformData = waveformData;
+      _waveformLoadFailed = waveformData == null;
+    } catch (e) {
+      // A WAL can disappear from discovery or fail decoding while this page is open.
+      // A visualization failure must not strand loading or disable playback/export.
+      Logger.debug('WalItemDetailPage: waveform generation failed (${e.runtimeType})');
+      if (!mounted) return;
+      _waveformData = null;
+      _waveformLoadFailed = true;
+    } finally {
+      if (mounted) setState(() => _isProcessingWaveform = false);
     }
   }
 
@@ -115,6 +126,25 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
 
   String _formatTransferEta(int seconds) => OmiDuration.compact(seconds, context.l10n);
 
+  List<Widget> _recordingTimeHeader() {
+    final start = recordingDisplayDate(widget.wal.timerStart);
+    final dates = OmiDateFormat.of(context);
+    return [
+      Text(start == null ? context.l10n.onTheWayNoDate : dates.date(start), style: OmiType.title1),
+      if (start != null) ...[
+        const SizedBox(height: 4),
+        Text(
+          dates.time(start),
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                color: Colors.grey.shade400,
+                fontSize: 16,
+                fontWeight: FontWeight.w400,
+              ),
+        ),
+      ],
+    ];
+  }
+
   String _getStorageLocationLabel(WalStorage storage, BuildContext context) {
     switch (storage) {
       case WalStorage.sdcard:
@@ -139,7 +169,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
       builder: (context, syncProvider, child) {
         final currentWal = syncProvider.getWalById(widget.wal.id) ?? widget.wal;
         final isTransferring = currentWal.isSyncing;
-        final transferProgress = syncProvider.walsSyncedProgress;
+        final double? transferProgress = currentWal.deviceDownloadFraction?.clamp(0.0, 1.0);
         final transferSpeedKBps = currentWal.syncSpeedKBps;
         final transferEtaSeconds = currentWal.syncEtaSeconds;
 
@@ -160,19 +190,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Column(
                 children: [
-                  Text(
-                    OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: OmiType.title1,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                          color: Colors.grey.shade400,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                        ),
-                  ),
+                  ..._recordingTimeHeader(),
                   const SizedBox(height: 8),
                   // Storage notice
                   Container(
@@ -200,7 +218,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
             // Center content - Transfer UI
             Expanded(
               child: Center(
-                child: Padding(
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 40),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -244,27 +262,27 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: LinearProgressIndicator(
-                            value: transferProgress > 0 ? transferProgress : null,
+                            value: transferProgress,
                             backgroundColor: Colors.grey.shade800,
                             color: OmiColors.accent,
                             minHeight: 6,
                           ),
                         ),
                         const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 16,
+                          runSpacing: 4,
                           children: [
                             Text(
-                              '${(transferProgress * 100).toInt()}%',
+                              transferProgress != null ? '${(transferProgress * 100).toInt()}%' : context.l10n.unknown,
                               style: TextStyle(color: Colors.grey.shade400, fontSize: 14, fontWeight: FontWeight.w500),
                             ),
-                            if (transferSpeedKBps != null && transferSpeedKBps > 0) ...[
-                              const SizedBox(width: 16),
+                            if (transferSpeedKBps != null && transferSpeedKBps > 0)
                               Text(
                                 '${transferSpeedKBps.toStringAsFixed(1)} KB/s',
                                 style: TextStyle(color: Colors.grey.shade500, fontSize: 14),
                               ),
-                            ],
                           ],
                         ),
                         if (transferEtaSeconds != null && transferEtaSeconds > 0) ...[
@@ -317,19 +335,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Column(
                 children: [
-                  Text(
-                    OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: OmiType.title1,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000)),
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                          color: Colors.grey.shade400,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                        ),
-                  ),
+                  ..._recordingTimeHeader(),
                   const SizedBox(height: 8),
                   // Privacy notice
                   Container(
@@ -359,13 +365,28 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
               flex: 6,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: WaveformSection(
-                  seconds: widget.wal.seconds,
-                  waveformData: _waveformData,
-                  isProcessingWaveform: _isProcessingWaveform,
-                  playbackState: playbackState,
-                  isPlaying: isPlaying,
-                ),
+                child: _waveformLoadFailed
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(context.l10n.errorLoadingAudio, style: OmiType.body),
+                            const SizedBox(height: OmiSpacing.sm),
+                            OmiButton.secondary(
+                              key: const Key('wal-waveform-retry'),
+                              label: context.l10n.tryAgain,
+                              onPressed: _generateWaveform,
+                            ),
+                          ],
+                        ),
+                      )
+                    : WaveformSection(
+                        seconds: widget.wal.seconds,
+                        waveformData: _waveformData,
+                        isProcessingWaveform: _isProcessingWaveform,
+                        playbackState: playbackState,
+                        isPlaying: isPlaying,
+                      ),
               ),
             ),
 
@@ -548,18 +569,21 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   void _showDeleteDialog(BuildContext context) async {
-    final uploading = widget.wal.syncDisplayState == WalSyncDisplayState.uploaded;
+    final copy =
+        walDeleteConfirmation(context.l10n, [widget.wal], notUploadedMessage: context.l10n.deleteRecordingConfirmation);
     final confirmed = await showOmiConfirm(
       context,
-      title: uploading ? context.l10n.deleteWhileProcessingTitle : context.l10n.deleteRecording,
-      message: uploading ? context.l10n.deleteWhileProcessingMessage : context.l10n.deleteRecordingConfirmation,
+      title: copy.title,
+      message: copy.message,
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
 
     if (confirmed && context.mounted) {
-      Navigator.of(context).pop(); // Go back to previous screen
-      context.read<SyncProvider>().deleteWal(widget.wal);
+      final result = await context.read<SyncProvider>().deleteWal(widget.wal);
+      if (!context.mounted) return;
+      showWalServerDeleteNotice(context, result, context.l10n);
+      Navigator.of(context).pop();
     }
   }
 
@@ -575,7 +599,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
   }
 
   void _showFileDetailsDialog(BuildContext context) {
-    final recordingDate = DateTime.fromMillisecondsSinceEpoch(widget.wal.timerStart * 1000);
+    final recordingDate = recordingDisplayDate(widget.wal.timerStart);
     final estimatedSize = _estimateFileSize();
 
     showDialog<void>(
@@ -594,7 +618,10 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                 ),
               ),
               _buildDetailRow(context.l10n.recordingIdLabel, widget.wal.id),
-              _buildDetailRow(context.l10n.dateTimeLabel, OmiDateFormat.of(context).dateTime(recordingDate)),
+              _buildDetailRow(
+                context.l10n.dateTimeLabel,
+                recordingDate == null ? context.l10n.onTheWayNoDate : OmiDateFormat.of(context).dateTime(recordingDate),
+              ),
               _buildDetailRow(context.l10n.durationLabel, OmiDuration.long(widget.wal.seconds, context.l10n)),
               _buildDetailRow(context.l10n.audioFormatLabel, widget.wal.codec.toFormattedString()),
               _buildDetailRow(context.l10n.storageLocationLabel, _getStorageLocationLabel(widget.wal.storage, context)),
@@ -604,7 +631,11 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                 _buildDetailRow(context.l10n.deviceIdLabel, widget.wal.device),
               _buildDetailRow(
                 context.l10n.statusLabel,
-                widget.wal.status == WalStatus.synced ? context.l10n.statusProcessed : context.l10n.statusUnprocessed,
+                widget.wal.serverHeld
+                    ? context.l10n.transcriptionUnavailable
+                    : widget.wal.syncDisplayState == WalSyncDisplayState.synced
+                        ? context.l10n.statusProcessed
+                        : context.l10n.statusUnprocessed,
               ),
             ],
           ),

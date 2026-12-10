@@ -6,19 +6,27 @@ retraction cleans the provisional target before releasing the source claims.
 """
 
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
 from uuid import uuid4
 
+from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
+from models.finalization_owner import python_owns_finalization
 from database.quiet_check_retirement import stop_quiet_checks_for_job
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database._client import get_firestore_client
+from config.record_wal_duplicate import MERGE_PLAN_FIELD
+from database.record_wal_merge import plan_retention, RetainedMergeDeferred
 from database.conversation_merge_policy import source_has_merge_receipt
+from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
 KIND = 'conversation_merge'
 LEASE = timedelta(minutes=10)
+logger = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -41,14 +49,15 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
     job_ref = client.collection(COLLECTION).document(job_id)
     refs = [_source(client, uid, cid) for cid in conversation_ids]
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> dict | None:
         deleting = client.collection('account_deletions').document(uid).get(transaction=transaction)
         rows = [ref.get(transaction=transaction).to_dict() or {} for ref in refs]
         if account_deletion_marker_blocks_access(
             marker_exists=deleting.exists, raw_status=(deleting.to_dict() or {}).get('wipe_status')
         ) or any(
-            row.get('status') != 'completed'
+            not python_owns_finalization(row)
+            or row.get('status') != 'completed'
             or row.get('deleted')
             or row.get('is_locked')
             or row.get('merge_job_id')
@@ -62,8 +71,9 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         ]
         if any(doc.exists for doc in tombstones):
             return None
+        retained = plan_retention(dict(zip(conversation_ids, rows)))
         now = _now()
-        job = dict(
+        job: dict[str, Any] = dict(
             kind=KIND,
             uid=uid,
             conversation_ids=conversation_ids,
@@ -78,12 +88,19 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             updated_at=now,
             reconcile_after_at=now + LEASE,
         )
+        if retained:
+            job[MERGE_PLAN_FIELD] = retained
+        stage_queue_rows(transaction, 'conversation_finalization', 'in')
         transaction.create(job_ref, job)
         for ref in refs:
             transaction.update(ref, {'status': 'merging', 'merge_job_id': job_id})
         return job | {'job_id': job_id}
 
-    job = commit(client.transaction())
+    try:
+        job = commit(client.transaction())
+    except RetainedMergeDeferred:
+        logger.info('event=conversation_merge outcome=deferred reason=wal_retained_lineage')
+        return None
     if job is not None:
         stop_quiet_checks_for_job(job['job_id'], firestore_client=client)
     return job
@@ -160,7 +177,8 @@ def renew(job_id: str, epoch: int, *, phase: str | None = None, firestore_client
                 )
                 or any(doc.exists for doc in tombstones)
                 or any(
-                    data.get('merge_job_id') != job_id
+                    not python_owns_finalization(data)
+                    or data.get('merge_job_id') != job_id
                     or data.get('status') != 'merging'
                     or data.get('deleted')
                     or data.get('is_locked')
@@ -183,12 +201,22 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> bool:
         row = ref.get(transaction=transaction).to_dict() or {}
         if not owned(row, epoch, _now()):
             return False
-        transaction.update(ref, dict(status='completed', updated_at=_now(), reconcile_after_at=firestore.DELETE_FIELD))
+        now = _now()
+        stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=row.get('created_at'))
+        transaction.update(
+            ref,
+            dict(
+                status='completed',
+                expires_at=now + FINALIZATION_HISTORY_TTL,
+                updated_at=now,
+                reconcile_after_at=firestore.DELETE_FIELD,
+            ),
+        )
         return True
 
     return commit(client.transaction())
@@ -198,7 +226,7 @@ def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> dict | None:
         row = ref.get(transaction=transaction).to_dict() or {}
         if isinstance(row.get('uid'), str):
@@ -219,11 +247,20 @@ def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
                     ref,
                     dict(
                         status='dead_letter',
+                        expires_at=now + FINALIZATION_HISTORY_TTL,
                         failure_code='merge_cleanup_exhausted',
                         updated_at=now,
                         reconcile_after_at=firestore.DELETE_FIELD,
                     ),
                 )
+                stage_queue_rows(
+                    transaction,
+                    'conversation_finalization',
+                    'done',
+                    accepted_at=row.get('created_at'),
+                    disposition='dead_letter',
+                )
+                stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
                 return row | {'recovery': 'manual', 'job_id': job_id}
             patch = dict(
                 status='queued',
@@ -253,7 +290,7 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> bool:
         row = ref.get(transaction=transaction).to_dict() or {}
         if row.get('kind') != KIND or row.get('phase') != 'recovering' or row.get('lease_epoch') != epoch:
@@ -261,7 +298,11 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
         refs = [_source(client, row['uid'], cid) for cid in row['conversation_ids']]
         sources = [source.get(transaction=transaction).to_dict() or {} for source in refs]
         for source, data in zip(refs, sources):
-            if data.get('status') == 'merging' and data.get('merge_job_id') == job_id:
+            if (
+                python_owns_finalization(data)
+                and data.get('status') == 'merging'
+                and data.get('merge_job_id') == job_id
+            ):
                 from utils.conversations.terminal_relevance import stamp_terminal_decision
 
                 terminal = {**data, 'status': 'completed'}
@@ -272,12 +313,22 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
                         'status': 'completed',
                         'merge_job_id': firestore.DELETE_FIELD,
                         'relevance_decision': terminal['relevance_decision'],
+                        **terminal_settled.settle(data, now=_now(), enabled=terminal_settled.serving(row['uid'])),
                     },
                 )
+        stage_queue_rows(
+            transaction,
+            'conversation_finalization',
+            'done',
+            accepted_at=row.get('created_at'),
+            disposition='dead_letter',
+        )
+        stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
         transaction.update(
             ref,
             dict(
                 status='dead_letter',
+                expires_at=_now() + FINALIZATION_HISTORY_TTL,
                 phase='rolled_back',
                 failure_code='merge_lease_expired',
                 updated_at=_now(),

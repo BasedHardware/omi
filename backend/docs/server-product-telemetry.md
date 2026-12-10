@@ -17,6 +17,14 @@ Billing uses only `POSTHOG_BILLING_API_KEY`; MCP uses only
 cross-family fallback: Cloud Run's `project=disabled` plus a valid billing token
 never enables product/integration/extraction or MCP events.
 
+The capture day mark (below) is one product event with its own admission key,
+`POSTHOG_CAPTURE_MARK_TOKEN`, read ahead of the product keys. It exists because
+the prod Cloud Run `backend` service stores most first completions and has the
+product family off. The token admits `Capture Day Marked` and nothing else; a
+present invalid value such as `disabled` keeps the mark off even where a product
+key exists. GKE listen and pusher need no new setting: they admit the mark
+through their product token.
+
 Each SDK retains its own construction-time key; no capture mutates credentials
 or holds a process-wide lock over network I/O. Key rotation requires a process
 restart. Flag SDKs stay read-only with their separate admission contracts.
@@ -52,6 +60,39 @@ hashed billing `$insert_id` is retained for idempotency. Existing code-owned
 experiment names remain closed enum dimensions under `experiment_id`; raw
 person/device/conversation IDs are never exempted. Identity goes only in
 `distinct_id`. Do not add free text, tool arguments, results, or raw IDs.
+
+## Capture day mark
+
+`Capture Day Marked` (schema 1) is at most one row per account per captured UTC
+day. `utils/capture_day_mark.py` sends it from
+`observe_completed_conversation_shape` the first time a kept `live`, `sync` or
+`desktop` conversation from that day is stored. Imports, integration rows and
+discarded conversations do not count. The day and the event timestamp are the
+conversation's start time (finish time, then now, when it is missing or more
+than a day ahead), so audio a phone held for days marks the day it was captured.
+
+Phone capture events take the 2% ingestion default
+(`web/admin/docs/posthog-events.md`), which samples whole accounts. Per-account
+questions such as "captured on 3 of the first 7 days" need every account, and
+this event answers them for one row per account-day instead of one per capture.
+
+The only state is a Redis key `users:{uid}:capture_day:{YYYY-MM-DD}`
+(set-if-absent, 8 days). Nothing is accumulated and no job runs at day end. The
+send is synchronous (2 s timeout, no retries) and happens after the conversation
+is stored: when PostHog does not accept it the key is deleted, so the account's
+next conversation from that day sends it again. A Redis error sends the mark
+unclaimed and records `omi_fallback_total` with `component="capture_day_mark"`;
+readers count distinct account-days, so a repeat changes cost, not the metric.
+A service with no admission key does nothing, without a Redis call.
+
+Properties: `source` (`live` | `sync` | `desktop`, the conversation that claimed
+the day), `capture_day`, `schema_version`. Kill switch:
+`CAPTURE_DAY_MARK_ENABLED` (on unless `0`/`false`/`off`/`no`).
+
+Ingestion: `contracts/analytics/posthog.json` lists the event in the keep-list
+and marks it `preserve_coverage`, so PostHog keeps every row once the
+checked-in file is applied (`scripts/posthog/apply.py`). Until that apply it
+takes the 2% default.
 
 ## Hosted MCP success
 
@@ -92,6 +133,57 @@ unsampled best-effort delivery is not a durable outbox or proof of ingestion.
 
 `MCP Tool Call` remains the stable 25%-per-UID sampled diagnostic; `MCP Active`
 remains authenticated transport presence and never qualifies by itself.
+
+### MCP key lifecycle and agent labels
+
+`MCP Key Created` and `MCP Key First Used` (family `mcp`) count keys made and
+keys first used, per bounded `agent` label (`config/mcp_agents.py`). The label
+also rides on `MCP Tool Call` and the daily rollup. Details:
+[`mcp-analytics.md`](mcp-analytics.md#agent-labels-and-key-lifecycle).
+
+### `MCP Daily Activity` rollup (SCA-3665)
+
+The per-call stream is about 71k PostHog events a day, 80% of them from a few
+always-on streams. `utils/mcp_daily_rollup.py` keeps, per uid/client/UTC day, the
+counters the Omi TV reader needs in a Redis hash `mcp:roll:{YYYYMMDD}:{client}:{uid}`:
+raw calls, qualifying calls (`user`/`unknown`), first/last call second,
+positive-gap count, sum and sum of squares, and the dominant tool's count. Each
+success queues one atomic Lua call on `postprocess_executor` (hash, TTL 3 days,
+and a `ZADD NX` on the day's dirty set `mcp:roll:dirty:{YYYYMMDD}`). A
+managed task on each API-serving process sweeps every 60 seconds on the DB
+executor and is cancelled during backend shutdown. It emits a cumulative
+`MCP Daily Activity` snapshot (schema 1, `$process_person_profile: false`) at
+most once per 30 minutes per key, plus a final one for every key still dirty
+after its day ends. Redis reads and claims a snapshot atomically. A rejected
+capture is requeued. Redis and scheduling failures emit the shared
+`omi_fallback_total` signal with `component="mcp_daily_rollup"`.
+
+`web/admin/lib/wall-mcp.ts` reads, per actor/client/day, whichever source saw
+more qualifying calls (raw on a tie; the largest snapshot by `raw_calls`). The
+counts and the UTC day match the raw stream (the day comes from the success
+time). Gaps use Redis TIME, one clock ordered across instances, so they can
+differ from the raw event clock by queue delay; the first full day's comparison
+against the raw reader gates switching the raw event off.
+
+Kill switch: `MCP_DAILY_ROLLUP_ENABLED` (on unless `0`/`false`/`off`/`no`).
+Redis errors fail open and never touch the raw event. The server keeps emitting
+the raw event. `contracts/analytics/posthog.json` already drops it at ingestion;
+the release owner applies that only after the first full UTC day of snapshots
+matches the raw-row reader.
+
+From `web/admin`, use the existing read-only PostHog credential and set
+`OMI_TV_MCP_RECONCILE_DAY` to the first UTC date served by the rollup from
+00:00 through 24:00. Run the comparison after the closing snapshots arrive.
+
+```sh
+OMI_TV_LIVE_CHECK=1 OMI_TV_MCP_RECONCILE_DAY=YYYY-MM-DD \
+  npx vitest run lib/__tests__/wall-mcp-live.test.ts -t 'first complete production UTC day'
+```
+
+The check runs the same reader independently for raw events and numeric
+snapshots. Record the UTC date, input rows, qualifying actor counts and
+eligible call totals. Both sources must have input rows and agree on actor
+and call counts before step B.
 
 ## Non-Python library labels
 

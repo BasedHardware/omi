@@ -3,6 +3,7 @@
 import copy
 import json
 import runpy
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +37,7 @@ class FakeGrafana:
         self.writes = []
         self.ignore_writes = False
         self.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+        self.before_write = None
 
     def rules(self):
         return copy.deepcopy(self.live)
@@ -44,11 +46,26 @@ class FakeGrafana:
         if path.endswith('contact-points'):
             return self.contacts
         if method == 'GET':
-            assert path == '/api/folders/folder'
-            return {'uid': 'folder'}
-        self.writes.append((method, path, body, editable))
+            if path.startswith('/api/folders/'):
+                return {'uid': path.rsplit('/', 1)[-1]}
+            if path.startswith('/api/v1/provisioning/alert-rules/'):
+                return copy.deepcopy(self.live.get(path.rsplit('/', 1)[-1]))
+            raise AssertionError(f'unexpected read {path}')
+        self.writes.append((method, path, copy.deepcopy(body), editable))
+        if self.before_write is not None:
+            callback, self.before_write = self.before_write, None
+            callback()
         if not self.ignore_writes:
-            self.live[body['uid']] = copy.deepcopy(body)
+            uid = body['uid'] if body is not None else path.rsplit('/', 1)[-1]
+            if method == 'DELETE':
+                self.live.pop(uid, None)
+            elif method in ('POST', 'PUT'):
+                saved = copy.deepcopy(body)
+                current = self.live.get(uid, {})
+                saved['provenance'] = current.get('provenance', '') if editable else 'api'
+                self.live[uid] = saved
+            else:
+                raise AssertionError(f'unexpected provisioning method {method}')
         return body
 
 
@@ -68,7 +85,13 @@ def test_apply_backs_up_before_writes_and_strips_runtime_fields(provisioner, tmp
     api = FakeGrafana({'example': old})
     backup = tmp_path / 'backup.json'
     assert provisioner.reconcile(api, desired, backup=backup) == []
-    assert json.loads(backup.read_text()) == {'rules': [old], 'created_uids': ['new']}
+    assert json.loads(backup.read_text()) == {
+        'schema_version': 1,
+        'source_sha': '',
+        'source_run_id': '',
+        'rules': [old],
+        'created_uids': ['new'],
+    }
     assert backup.stat().st_mode & 0o777 == 0o600
     assert [write[0] for write in api.writes] == ['PUT', 'POST']
     assert all('id' not in write[2] and 'updated' not in write[2] for write in api.writes)
@@ -79,6 +102,127 @@ def test_noop_does_not_write_and_preserves_extra_live_rules(provisioner, tmp_pat
     assert provisioner.reconcile(api, {'example': rule()}, backup=tmp_path / 'backup') == [
         'extra: live but uncommitted (retained)'
     ]
+    assert api.writes == []
+
+
+def _soniox_rule(uid):
+    return {
+        **rule(uid),
+        'condition': 'B',
+        'data': [
+            {
+                'refId': 'A',
+                'queryType': '',
+                'datasourceUid': 'gmp-cloud-run',
+                'relativeTimeRange': {'from': 900, 'to': 0},
+                'model': {'expr': 'up', 'refId': 'A'},
+            },
+            {
+                'refId': 'B',
+                'datasourceUid': '__expr__',
+                'relativeTimeRange': {'from': 0, 'to': 0},
+                'model': {'expression': 'A > 1', 'refId': 'B'},
+            },
+        ],
+        'for': '5m',
+        'noDataState': 'OK',
+        'execErrState': 'KeepLast',
+        'isPaused': False,
+        'notification_settings': {'receiver': 'Omi - Services Alerting (Telegram)'},
+    }
+
+
+def test_soniox_preimage_is_durable_before_legacy_apply_and_only_target_changes(provisioner, tmp_path, monkeypatch):
+    uid = provisioner.SONIOX_DAILY_HOURS_UID
+    soniox = _soniox_rule(uid)
+    canaries = {
+        canary_uid: {
+            **rule(canary_uid),
+            'isPaused': False,
+            'execErrState': 'Alerting',
+            'noDataState': 'Alerting',
+        }
+        for canary_uid in provisioner.CANARY_UIDS
+    }
+    desired = {uid: soniox, 'unrelated': rule('unrelated'), **canaries}
+    scoped = provisioner.select_rules(desired, soniox_alert_only=True)
+    assert set(scoped) == {uid}
+
+    prior = {**_soniox_rule(uid), 'title': 'captured prior definition', 'provenance': 'api'}
+    api = FakeGrafana(
+        {
+            uid: prior,
+            'unrelated': {**rule('unrelated'), 'title': 'leave unchanged', 'provenance': 'api'},
+            **{key: {**value, 'provenance': 'api'} for key, value in canaries.items()},
+        }
+    )
+    probed = []
+    monkeypatch.setitem(
+        provisioner.reconcile.__globals__,
+        'probe_datasources',
+        lambda api, rules: probed.append(set(rules)) or [],
+    )
+    backup = tmp_path / 'soniox-backup.json'
+    source_sha = 'a' * 40
+    source_run_id = '46045070289'
+    provisioner.prepare_soniox_alert(
+        api,
+        scoped,
+        desired,
+        backup,
+        source_sha=source_sha,
+        source_run_id=source_run_id,
+    )
+
+    # The prepare step is read-only; the workflow uploads this file before the
+    # second command is allowed to apply the new rule.
+    assert api.writes == []
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['schema_version'] == 3
+    assert snapshot['source_sha'] == source_sha
+    assert snapshot['source_run_id'] == source_run_id
+    assert snapshot['soniox_alert_rollback']['previous_rule'] == prior
+    assert snapshot['soniox_alert_rollback']['desired_provenance'] == 'api'
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+    provisioner.apply_soniox_snapshot(api, snapshot, soniox)
+
+    assert probed == [set(provisioner.CANARY_UIDS)]
+    assert len(api.writes) == 1
+    assert api.writes[0][0] == 'PUT'
+    assert api.writes[0][1].endswith('/' + uid)
+    assert api.writes[0][1].startswith(provisioner.API)
+    assert provisioner.comparable(api.live[uid]) == provisioner.comparable(soniox)
+    assert api.live[uid]['provenance'] == 'api'
+    assert api.live['unrelated']['title'] == 'leave unchanged'
+
+
+def test_soniox_apply_refuses_preapply_definition_drift(provisioner, tmp_path):
+    uid = provisioner.SONIOX_DAILY_HOURS_UID
+    desired = _soniox_rule(uid)
+    previous = {**_soniox_rule(uid), 'title': 'captured before edit', 'provenance': 'api'}
+    snapshot = {
+        'soniox_alert_rollback': {
+            'uid': uid,
+            'desired': provisioner.definition(desired),
+            'previous_rule': previous,
+            'desired_provenance': 'api',
+        }
+    }
+    api = FakeGrafana({uid: {**previous, 'title': 'concurrent edit'}})
+
+    with pytest.raises(ValueError, match='changed since the pre-apply snapshot'):
+        provisioner.apply_soniox_snapshot(api, snapshot, desired)
+    assert api.live[uid]['title'] == 'concurrent edit'
+    assert api.writes == []
+
+
+def test_soniox_only_read_check_ignores_unrelated_live_rules(provisioner):
+    uid = provisioner.SONIOX_DAILY_HOURS_UID
+    desired = {uid: rule(uid)}
+    api = FakeGrafana({uid: rule(uid), 'unrelated': rule('unrelated')})
+
+    assert provisioner.reconcile(api, desired, soniox_alert_only=True) == []
     assert api.writes == []
 
 
@@ -142,6 +286,71 @@ def test_split_mismatch_duplicate_and_prod_only_fail_closed(provisioner, tmp_pat
 
 def test_actual_source_exports_match(provisioner):
     assert provisioner.load_rules(provisioner.RULES)
+
+
+def _source_tree(tmp_path, rules):
+    path = tmp_path / 'alert-rules.json'
+    (tmp_path / 'alerts').mkdir()
+    path.write_text(json.dumps(rules))
+    for item in rules:
+        (tmp_path / 'alerts' / f"{item['uid']}.json").write_text(json.dumps([item]))
+    return path
+
+
+@pytest.mark.parametrize(
+    'window',
+    [
+        {'from': 0, 'to': 0},
+        {'from': 900, 'to': 900},
+        {'from': 0, 'to': 900},
+        {'from': 900},
+        {},
+        None,
+        {'from': '900', 'to': 0},
+        {'from': True, 'to': 0},
+    ],
+)
+def test_datasource_query_with_an_empty_or_invalid_relative_range_fails_before_provisioning(
+    provisioner, tmp_path, window
+):
+    """Grafana rejects these windows with "invalid relative time range" (SCA-2055)."""
+    broken = {
+        **rule(),
+        'data': [
+            {'refId': 'A', 'datasourceUid': 'prometheus', 'relativeTimeRange': window},
+            {'refId': 'B', 'datasourceUid': '__expr__', 'relativeTimeRange': {'from': 0, 'to': 0}},
+        ],
+    }
+    with pytest.raises(ValueError, match='relative time range'):
+        provisioner.load_rules(_source_tree(tmp_path, [broken]))
+
+
+def test_expression_queries_keep_the_zero_window_and_datasource_queries_accept_a_past_window(provisioner, tmp_path):
+    valid = {
+        **rule(),
+        'data': [
+            {'refId': 'A', 'datasourceUid': 'prometheus', 'relativeTimeRange': {'from': 900, 'to': 0}},
+            {'refId': 'B', 'datasourceUid': 'gmp-cloud-run', 'relativeTimeRange': {'from': 300, 'to': 0}},
+            {'refId': 'C', 'datasourceUid': '__expr__', 'relativeTimeRange': {'from': 0, 'to': 0}},
+            {'refId': 'D', 'datasourceUid': '-100', 'relativeTimeRange': {'from': 0, 'to': 0}},
+        ],
+    }
+    assert list(provisioner.load_rules(_source_tree(tmp_path, [valid]))) == ['example']
+
+
+def test_invalid_window_fails_before_the_provisioner_touches_grafana(provisioner, tmp_path, monkeypatch):
+    broken = {
+        **rule(),
+        'data': [{'refId': 'A', 'datasourceUid': 'prometheus', 'relativeTimeRange': {'from': 0, 'to': 0}}],
+    }
+    path = _source_tree(tmp_path, [broken])
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError('provisioner reached Grafana')
+
+    monkeypatch.setattr(provisioner, 'Grafana', refuse)
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--rules', str(path), '--lint'])
+    assert provisioner.main() == 1
 
 
 @pytest.mark.parametrize(
@@ -298,6 +507,40 @@ def test_grafana13_readback_defaults_are_not_drift(provisioner):
     assert provisioner.definition(desired)['notification_settings']['repeat_interval'] == '24h'
 
 
+def test_empty_mute_time_intervals_readback_is_not_drift(provisioner):
+    # Measured on omi-pipeline-projection-drain-stall after the 2026-11-18 prod
+    # run: Grafana drops the empty list on save and re-renders 24h as 1d.
+    desired = {
+        'uid': 'omi-pipeline-projection-drain-stall',
+        'notification_settings': {
+            'receiver': 'Omi - Services Alerting (Telegram)',
+            'repeat_interval': '24h',
+            'mute_time_intervals': [],
+        },
+    }
+    live = {
+        'uid': 'omi-pipeline-projection-drain-stall',
+        'notification_settings': {
+            'receiver': 'Omi - Services Alerting (Telegram)',
+            'repeat_interval': '1d',
+        },
+    }
+    assert provisioner.comparable(desired) == provisioner.comparable(live)
+    # Only comparison drops the empty list; the write payload keeps it.
+    assert provisioner.definition(desired)['notification_settings']['mute_time_intervals'] == []
+
+
+def test_empty_notification_lists_are_absent_but_nonempty_lists_still_drift(provisioner):
+    base = {'uid': 'r', 'notification_settings': {'receiver': 'x'}}
+    for key in ('group_by', 'mute_time_intervals', 'active_time_intervals'):
+        assert provisioner.comparable({**base, 'notification_settings': {'receiver': 'x', key: []}}) == (
+            provisioner.comparable(base)
+        )
+        assert provisioner.comparable({**base, 'notification_settings': {'receiver': 'x', key: ['a']}}) != (
+            provisioner.comparable(base)
+        )
+
+
 def test_readback_still_reports_semantic_changes(provisioner):
     base = {'uid': 'r', 'execErrState': 'KeepLast', 'data': [{'refId': 'A', 'model': {'intervalMs': 30000}}]}
     assert provisioner.comparable(base) != provisioner.comparable(dict(base, execErrState='Error'))
@@ -323,3 +566,349 @@ def test_regenerate_is_offline_preserves_order_and_rejects_duplicate_sources(pro
     with pytest.raises(ValueError, match='duplicate'):
         provisioner.regenerate_export(path)
     assert path.read_bytes() == first
+
+
+@pytest.mark.parametrize(
+    'uid,location,key,value,expected',
+    [
+        ('omi-redis-cache-conn-page', 'labels', 'paging_target', 'other', 'invalid paging_target'),
+        ('omi-redis-cache-conn-page', 'notification_settings', 'receiver', 'Telegram', 'unexpected notification'),
+        (
+            'omi-redis-cache-conn-warn',
+            'notification_settings',
+            'receiver',
+            'Omi - Redis phone wake',
+            'unexpected notification',
+        ),
+    ],
+)
+def test_split_and_combined_reject_wrong_redis_route(provisioner, tmp_path, uid, location, key, value, expected):
+    rules = [copy.deepcopy(provisioner.load_rules(provisioner.RULES)[uid])]
+    rules[0][location][key] = value
+    split = tmp_path / 'alerts'
+    split.mkdir()
+    (split / 'resilience.json').write_text(json.dumps(rules))
+    combined = tmp_path / 'alert-rules.json'
+    combined.write_text(json.dumps(rules))
+    with pytest.raises(ValueError, match=expected):
+        provisioner.load_rules(combined)
+
+
+def test_redis_promtool_exercises_the_committed_instant_query(provisioner):
+    import yaml
+
+    rule = provisioner.load_rules(provisioner.RULES)[provisioner.REDIS_PAGER_UID]
+    query, _, threshold = rule['data']
+    assert query['datasourceUid'] == 'prometheus' and query['model']['instant'] is True
+    assert rule['condition'] == threshold['refId'] and rule['for'] == '5m'
+    assert threshold['model']['conditions'][0]['evaluator'] == {'type': 'gt', 'params': [0]}
+    assert rule['noDataState'] == 'KeepLast'
+    paging = provisioner.ROOT / 'backend/paging'
+    fixture = yaml.safe_load((paging / 'redis-probe.test.yml').read_text())
+    manifest = yaml.safe_load((paging / 'release.yaml').read_text())
+    assert {' '.join(test['expr'].split()) for case in fixture['tests'] for test in case['promql_expr_test']} == {
+        ' '.join(query['model']['expr'].split()),
+        ' '.join(manifest['redisProbe']['scrape']['healthQuery'].split()),
+    }
+
+
+def test_bulk_apply_preserves_live_redis_pilot(provisioner, tmp_path):
+    uid = provisioner.REDIS_PAGER_UID
+    candidate = provisioner.load_rules(provisioner.RULES)[uid]
+    previous = rule(uid)
+    api = FakeGrafana({uid: previous, 'example': rule()})
+    desired = {uid: candidate, 'example': rule() | {'title': 'new'}}
+    backup = tmp_path / 'backup.json'
+
+    assert provisioner.reconcile(api, {uid: candidate, 'example': rule()}) == []
+    assert provisioner.reconcile(api, desired, backup=backup) == []
+    assert len(api.writes) == 1
+    assert api.writes[0][1] == provisioner.API + '/example'
+    assert api.live[uid] == previous
+
+
+# SCA-2119: a production dispatch may be narrowed to the reviewed census scope.
+# These tests pin selection, write scope, backup scope and the canary gate.
+
+
+def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
+    generator = SimpleNamespace(
+        **runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/generate_batch_census_alerts.py'))
+    )
+    rendered = [item['uid'] for item in generator.rules()]
+    scope = provisioner.monitoring_scope.resolve('census')
+    assert any(uid.startswith('omi-flow-no-drain-') for uid in rendered)
+    assert [path.name for path in scope.dashboards] == ['batch-stuck-census.json']
+    assert provisioner.monitoring_scope.select_uids(scope) == rendered
+
+
+def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
+    scopes = provisioner.monitoring_scope.load()
+    assert set(scopes) == {'census'}
+    for scope in scopes.values():
+        assert provisioner.monitoring_scope.select_uids(scope)
+
+
+def test_unknown_scope_and_absent_scope_rules_fail_closed(provisioner):
+    with pytest.raises(ValueError, match='unknown monitoring scope'):
+        provisioner.monitoring_scope.resolve('not-a-scope')
+    scope = provisioner.monitoring_scope.resolve('census')
+    only_one = {'omi-census-snapshot-blind': rule('omi-census-snapshot-blind')}
+    with pytest.raises(ValueError, match='absent from the combined export'):
+        provisioner.scoped_rules(only_one, scope)
+
+
+def test_scoped_drift_does_not_report_out_of_scope_rules(provisioner):
+    api = FakeGrafana({'example': rule(), 'unrelated': rule('unrelated')})
+    assert provisioner.reconcile(api, {'example': rule()}, scope='census') == []
+    assert provisioner.reconcile(api, {'example': {**rule(), 'title': 'drifted'}}, scope='census') == [
+        'example: divergent fields: title'
+    ]
+
+
+def test_scoped_apply_writes_only_scope_rules_and_backs_up_only_them(provisioner, tmp_path):
+    api = FakeGrafana({'example': {**rule(), 'title': 'old'}, 'unrelated': rule('unrelated')})
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, {'example': rule()}, backup=backup, scope='census') == []
+    assert [write[0] for write in api.writes] == ['PUT']
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['scope'] == 'census'
+    assert [item['uid'] for item in snapshot['rules']] == ['example']
+    assert snapshot['created_uids'] == []
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def test_unscoped_apply_keeps_the_whole_export_backup(provisioner, tmp_path):
+    api = FakeGrafana({'example': {**rule(), 'title': 'old'}, 'unrelated': rule('unrelated')})
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, {'example': rule()}, backup=backup) == [
+        'unrelated: live but uncommitted (retained)'
+    ]
+    snapshot = json.loads(backup.read_text())
+    assert set(snapshot) == {'schema_version', 'source_sha', 'source_run_id', 'rules', 'created_uids'}
+    assert {item['uid'] for item in snapshot['rules']} == {'example', 'unrelated'}
+
+
+def canary(provisioner, uid):
+    return {
+        **rule(uid),
+        'execErrState': 'Alerting',
+        'noDataState': 'Alerting',
+        'data': [
+            {
+                'refId': 'A',
+                'relativeTimeRange': {'from': 900, 'to': 0},
+                'datasourceUid': 'prometheus',
+                'model': {},
+            },
+            {
+                'refId': 'B',
+                'datasourceUid': '__expr__',
+                'model': {'conditions': [{'evaluator': {'type': 'lt', 'params': [0]}}]},
+            },
+        ],
+    }
+
+
+def test_scoped_keep_last_requires_installed_canaries_before_any_write(provisioner, tmp_path):
+    keep_last = {**rule(), 'execErrState': 'KeepLast'}
+    canaries = {uid: canary(provisioner, uid) for uid in provisioner.CANARY_UIDS}
+    api = FakeGrafana({})
+    backup = tmp_path / 'backup'
+    differences = provisioner.reconcile(
+        api, {'example': keep_last}, backup=backup, scope='census', canary_rules=canaries
+    )
+    assert differences == [
+        f'{uid}: scoped apply needs the committed datasource canary installed unchanged'
+        for uid in sorted(provisioner.CANARY_UIDS)
+    ]
+    assert api.writes == []
+    assert not backup.exists()
+
+
+def test_scoped_keep_last_probe_failure_blocks_writes(provisioner, tmp_path):
+    keep_last = {**rule(), 'execErrState': 'KeepLast'}
+    canaries = {uid: canary(provisioner, uid) for uid in provisioner.CANARY_UIDS}
+
+    class UnhealthyProbe(FakeGrafana):
+        def request(self, path, body=None, method='GET', *, editable=False):
+            if path == '/api/ds/query':
+                return {'results': {}}
+            return super().request(path, body, method, editable=editable)
+
+    api = UnhealthyProbe(dict(canaries))
+    backup = tmp_path / 'backup'
+    differences = provisioner.reconcile(
+        api, {'example': keep_last}, backup=backup, scope='census', canary_rules=canaries
+    )
+    assert differences and all('query failed' in item for item in differences)
+    assert api.writes == []
+    assert not backup.exists()
+
+
+def mixed_provenance_group(folder='other', rule_group='other-group', prefix='other'):
+    """Two live rules in one group that no single provisioner owns."""
+    return {
+        f'{prefix}-ui': {**rule(f'{prefix}-ui'), 'folderUID': folder, 'ruleGroup': rule_group, 'provenance': ''},
+        f'{prefix}-api': {**rule(f'{prefix}-api'), 'folderUID': folder, 'ruleGroup': rule_group, 'provenance': 'api'},
+    }
+
+
+def test_unscoped_apply_still_rejects_mixed_provenance_in_an_unrelated_live_group(provisioner, tmp_path):
+    """A full run keeps the pre-scope guard: every live group must be single-provenance."""
+    live = {'example': rule(), **mixed_provenance_group()}
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    with pytest.raises(ValueError, match='mixed provenance'):
+        provisioner.reconcile(api, {'example': {**rule(), 'title': 'new'}}, backup=backup)
+    assert api.writes == []
+    assert not backup.exists()
+
+
+def test_scoped_apply_ignores_an_unrelated_group_even_with_mixed_provenance(provisioner, tmp_path):
+    """The census scope must not be blocked by provenance drift it cannot touch."""
+    live = {'example': {**rule(), 'title': 'old'}, **mixed_provenance_group()}
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, {'example': rule()}, backup=backup, scope='census') == []
+    assert [write[0] for write in api.writes] == ['PUT']
+    snapshot = json.loads(backup.read_text())
+    assert [item['uid'] for item in snapshot['rules']] == ['example']
+
+
+def test_scoped_apply_still_rejects_mixed_provenance_in_a_group_it_can_write(provisioner, tmp_path):
+    """Narrowing the scan must not license a partial takeover of the census group."""
+    live = {'example': {**rule(), 'provenance': ''}, 'sibling': {**rule('sibling'), 'provenance': 'api'}}
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    with pytest.raises(ValueError, match='mixed provenance'):
+        provisioner.reconcile(api, {'example': {**rule(), 'title': 'new'}}, backup=backup, scope='census')
+    assert api.writes == []
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize('mode', [['--lint'], ['--soniox-alert-only', '--lint']])
+def test_offline_lint_resolves_scopes_against_the_full_export(provisioner, monkeypatch, mode):
+    """The Soniox dispatch lints a narrowed rule set; scopes still resolve fully."""
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', *mode])
+    assert provisioner.main() == 0
+
+
+def test_probe_datasources_cannot_be_narrowed_by_a_scope(provisioner, monkeypatch):
+    """A scoped probe would skip every canary and report a hollow pass."""
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--probe-datasources', '--scope', 'census'])
+    assert provisioner.main() == 1
+
+
+def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisioner):
+    from scripts import redis_pager_route as routes
+
+    url = 'https://fixture-pager.run.app' + routes.QUEUE_PUBLISH_PATH
+    phone = {
+        'name': routes.QUEUE_PAGE_RECEIVER,
+        'uid': routes.QUEUE_CONTACT_UID,
+        'type': 'webhook',
+        'disableResolveMessage': False,
+        'settings': {
+            'url': url,
+            'hmacConfig': {
+                'header': 'X-Grafana-Alerting-Signature',
+                'timestampHeader': 'X-Grafana-Alerting-Timestamp',
+                'secret': '[REDACTED]',
+            },
+        },
+    }
+    owner = {'name': routes.QUEUE_OWNER_RECEIVER, 'type': 'telegram', 'disableResolveMessage': False}
+    contacts = [phone, owner]
+    page = 'omi-flow-no-drain-6-page'
+    desired = provisioner.load_rules(provisioner.RULES)
+    root = {'receiver': routes.TELEGRAM_RECEIVER}
+    assert routes.queue_contact_error(contacts, {page: desired[page]}, root, url) is None
+    assert routes.queue_contact_error([phone], {}, root, url)
+    assert routes.queue_contact_error(contacts + [dict(phone, name='another contact')], {}, root, url)
+    assert routes.queue_contact_error(contacts, {'another UID': desired[page]}, root, url)
+    assert routes.queue_contact_error(contacts, {}, {'receiver': routes.QUEUE_PAGE_RECEIVER}, url)
+    assert routes.rule_route_error(
+        page, {**desired[page], 'notification_settings': {'receiver': routes.REDIS_PAGER_RECEIVER}}
+    )
+    assert routes.redis_receiver_scope_error({page: desired[page]}, root) is None
+
+
+@pytest.fixture
+def census_cutover(provisioner, monkeypatch):
+    import hashlib
+
+    retirement = provisioner.census_age_retirement
+    uid = 'omi-census-age-b-result_ready'
+    assert len(retirement.reviewed()) == 27 and uid in retirement.reviewed()
+    old = {**rule(uid), 'provenance': ''}
+    replacement = rule('replacement')
+    frozen = json.dumps(provisioner.comparable(old), sort_keys=True, separators=(',', ':')).encode()
+    monkeypatch.setattr(retirement, 'reviewed', lambda: {uid: hashlib.sha256(frozen).hexdigest()})
+    monkeypatch.setattr(provisioner.monitoring_scope, 'select_uids', lambda scope: ['replacement'])
+    return old, {replacement['uid']: replacement}
+
+
+def test_census_cutover_verifies_replacement_then_pauses_only_reviewed_rules(provisioner, tmp_path, census_cutover):
+    old, desired = census_cutover
+    uid = old['uid']
+    unknown = rule('omi-census-age-b-unowned')
+    api = FakeGrafana({uid: old, unknown['uid']: unknown})
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, desired, scope='census') == [
+        'replacement: absent',
+        f'{uid}: retired census age rule still active',
+    ]
+    assert api.writes == []
+
+    def verify_backup():
+        assert json.loads(backup.read_text())['rules'] == [old]
+
+    api.before_write = verify_backup
+    assert provisioner.reconcile(api, desired, scope='census', backup=backup) == []
+    assert [(method, body['uid'], editable) for method, _, body, editable in api.writes] == [
+        ('POST', 'replacement', True),
+        ('PUT', uid, True),
+    ]
+    assert api.live[uid] == {**old, 'isPaused': True}
+    assert api.live[unknown['uid']] == unknown
+    assert json.loads(backup.read_text())['rules'] == [old]
+    api.writes.clear()
+    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'rerun') == []
+    assert provisioner.reconcile(api, desired) == [f'{unknown["uid"]}: live but uncommitted (retained)']
+    assert api.writes == []
+
+
+def test_census_cutover_blocks_on_replacement_readback_or_absent_scope_member(provisioner, tmp_path, census_cutover):
+    old, desired = census_cutover
+    api = FakeGrafana({old['uid']: old})
+    api.ignore_writes = True
+    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup') == ['replacement: absent']
+    assert api.live[old['uid']]['isPaused'] is False
+    assert [entry[2]['uid'] for entry in api.writes] == ['replacement']
+    with pytest.raises(ValueError, match='requires every committed replacement'):
+        provisioner.reconcile(api, {}, scope='census', backup=tmp_path / 'incomplete')
+
+
+@pytest.mark.parametrize('changes', [{'title': 'repurposed'}, {'provenance': 'file'}])
+def test_census_cutover_refuses_repurposed_or_foreign_rule(provisioner, tmp_path, census_cutover, changes):
+    old, desired = census_cutover
+    api = FakeGrafana({old['uid']: {**old, **changes}})
+    with pytest.raises(ValueError, match='historical census rule changed or belongs to another provisioner'):
+        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup')
+    assert api.writes == []
+
+
+def test_census_cutover_fences_edits_after_backup_and_checks_pause_readback(provisioner, tmp_path, census_cutover):
+    old, desired = census_cutover
+    uid = old['uid']
+    api = FakeGrafana({uid: old})
+    api.before_write = lambda: api.live[uid].update(title='another owner edited this')
+    with pytest.raises(ValueError, match='changed after backup'):
+        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'race')
+    assert api.live[uid]['isPaused'] is False
+    api = FakeGrafana({uid: old, **desired})
+    api.ignore_writes = True
+    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'blocked') == [
+        f'{uid}: retired census age rule still active'
+    ]

@@ -53,6 +53,7 @@ from utils.metrics import (
     OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL,
     register_listen_finalization_summary_metrics,
 )
+from database import finalization_due_marker_sweep as due_marker_sweep
 from utils.observability.fallback import record_fallback
 from utils.observability.finalization import finalization_diagnostic_id
 from utils.observability.journeys import (
@@ -232,6 +233,17 @@ def reconcile_listen_finalization_jobs(
         _publish_job_metrics(firestore_client=firestore_client)
         return result
 
+    # Before the candidate page is read, so a row restored to due is replayed in this pass.
+    try:
+        due_markers = due_marker_sweep.remark_missing_due_markers(firestore_client=firestore_client)
+    except Exception:
+        logger.exception('listen finalization due-marker sweep failed')
+        due_markers = {'remarked': 0, 'skipped': 0, 'error': 1}
+    for outcome, count in due_markers.items():
+        due_marker_sweep.count_sweep_outcome(outcome, count)
+    if due_markers['remarked']:
+        logger.warning('event=listen_finalization_due_marker_sweep remarked=%s', due_markers['remarked'])
+
     oldest_overdue_age = 0.0
     try:
         oldest_overdue_age = jobs_db.get_finalization_replay_oldest_overdue_age_seconds(
@@ -339,12 +351,13 @@ def reconcile_listen_finalization_jobs(
             # closes here even if no final worker delivery ever arrives. A
             # committed fanout is success and still converges via replay; a
             # leased row still belongs to a live or expirable worker and is
-            # left to the claim paths.
+            # left to the claim paths. Replay also probes parked survivors.
             if (
                 candidate.get('status') == 'queued'
                 and int(candidate.get('attempt_count') or 0) >= get_listen_finalization_tasks_max_attempts()
                 and int(candidate.get('budget_requeue_count') or 0) >= 1
                 and candidate.get('fanout_status') != 'completed'
+                and not candidate.get('finalization_waiting_on_owner')
             ):
                 try:
                     terminal = jobs_db.terminalize_exhausted_requeued_job(
@@ -455,8 +468,8 @@ def reconcile_stale_processing_conversations(limit: int = 100, *, firestore_clie
     (``complete_orphan_conversation``): a row already completed, discarded,
     superseded by a newer generation, or since bound to an active durable job is fenced
     out, so the orphan reaches exactly one terminal and its recording stays
-    retrievable. Re-enrichment is a separate follow-up; this safety net only ends
-    the stuck lifecycle. It needs no durable dispatch, so it runs in every
+    retrievable. An unfinished idle first-open claim is re-armed for the next
+    explicit detail open. The sweep needs no durable dispatch, so it runs in every
     deployment mode.
 
     Eventual discovery is guaranteed by a persisted, rotated sweep cursor: each
@@ -549,6 +562,7 @@ def reconcile_stale_processing_conversations(limit: int = 100, *, firestore_clie
                 uid,
                 conversation_id,
                 expected_admitted_at=candidate.get('processing_admitted_at'),
+                expected_idle_open_at=candidate.get('idle_open_claim_at'),
                 firestore_client=firestore_client,
             )
         except Exception:
@@ -698,12 +712,17 @@ def reconcile_abandoned_byok_finalization_jobs(limit: int = 100, *, firestore_cl
 
 def _normalize_dead_letter_cause(cause: str) -> str:
     """Map any live failure code onto the closed counter/log cause vocabulary."""
+    if cause in {'deterministic_processing_failed', 'transient_processing_failed'}:
+        return 'processing_failed'
     return cause if cause in FINALIZATION_DEAD_LETTER_CAUSES else 'unknown'
 
 
 def _terminal_failure_row_code(failure_code: str) -> str:
     """Preserve the conversation retry vocabulary for every terminal owner."""
-    if failure_code in SMART_MERGE_INCOMPLETE_CODES:
+    if failure_code in SMART_MERGE_INCOMPLETE_CODES or failure_code in {
+        'deterministic_processing_failed',
+        'transient_processing_failed',
+    }:
         return 'processing_failed'
     if failure_code in {'invalid_job', 'worker_failed'}:
         return 'final_attempt_failed'
@@ -726,7 +745,15 @@ def _emit_dead_letter_observability(
     transaction committed, so the line and the counter fire once per job.
     """
     normalized = _normalize_dead_letter_cause(cause)
-    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=normalized).inc()
+    source_job = job or {}
+    population = (
+        'ordinary_sync'
+        if source_job.get('processing_trigger') == 'sync_update' and source_job.get('requires_byok') is False
+        else 'other'
+    )
+    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
+        cause=normalized, engine='python', population=population
+    ).inc()
     log = logger.warning if (job or {}).get('requires_byok') else logger.error
     log(
         'listen finalization dead_letter terminal=%s job_hash=%s cause=%s budget_requeues=%s '
