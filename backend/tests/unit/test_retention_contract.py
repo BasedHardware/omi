@@ -66,6 +66,18 @@ def test_batch_staging_age_covers_the_holds_once_verified():
     }
     assert rc.floor_violations(CONTRACT, BATCH, coldline_rule) == []
     assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': coldline_rule, 'soft_delete_seconds': '0'}) == []
+    # GCS live JSON returns sizeAboveBytes as a string; missing or mismatched rules must report a ceiling finding.
+    live_coldline = copy.deepcopy(coldline_rule)
+    live_coldline['rule'][0]['condition']['sizeAboveBytes'] = str(CONTRACT['batch_staging_coldline_min_bytes'])
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': live_coldline, 'soft_delete_seconds': '0'}) == []
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': {'rule': []}, 'soft_delete_seconds': '0'}) == [
+        'ceiling_coldline_transition'
+    ]
+    wrong_age = copy.deepcopy(coldline_rule)
+    wrong_age['rule'][0]['condition']['age'] = 30
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': wrong_age, 'soft_delete_seconds': '0'}) == [
+        'ceiling_coldline_transition'
+    ]
 
 
 def test_the_finalization_alarm_entry_is_davids_ruling():

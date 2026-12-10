@@ -32,7 +32,7 @@
       "terminal_day": 59,
       "decided_by": "David Zhang",
       "ruling": "event:ev-b0911b15627430e5ea3f",
-      "note": "David Zhang 2026-12-08 (anx event:ev-b0911b15627430e5ea3f, SCA-6157 comment 01a2571b-6843-7416-bbdf-ac6c5b921941): unclaimed free-tier allowance_held audio still parked after a usage-month rollover expires on the server at day 60. days is batch_staging_delete_age_days (60) minus margin_days (7), so a verified floor equals the day-60 GCS Delete and does not forbid it. The job enters dead/input_expiring at day 59 before that Delete. The phone retains the local copy (#26970). Idle drain of closed-month held audio is #27016. Mobile UI copy is SCA-7497.",
+      "note": "David Zhang 2026-12-08 (anx event:ev-b0911b15627430e5ea3f, SCA-6157 comment 01a2571b-6843-7416-bbdf-ac6c5b921941): unclaimed free-tier allowance_held audio still parked after a usage-month rollover enters dead/input_expiring at day 59 (days=53 + margin_days=7 = 60). Amended 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): the prod batch-pipeline-staging bucket replaces whole-bucket day-60 GCS Delete with day-60 SetStorageClass COLDLINE (>=128 KiB, soft_delete=0 intact) so held #27639 speech and active legal holds/DSARs never silently auto-delete; explicit user/account erasure still deletes immediately. The phone retains the local copy (#26970). Idle drain of closed-month held audio is #27016. Mobile UI copy is SCA-7497.",
       "code": {"path": "backend/config/batch_pipeline_retention.py", "pattern": "^LIFECYCLE_DAYS = 60$"}
     },
     "batch_finalization_alarm": {
@@ -96,7 +96,11 @@
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm", "allowance_held"],
-      "ceiling": {"soft_delete_seconds_max": 0, "source": ["voice_evidence"]}
+      "ceiling": {
+        "soft_delete_seconds_max": 0,
+        "coldline_transition": {"age_days": 60, "min_bytes": 131072, "storage_classes": ["STANDARD", "REGIONAL"]},
+        "source": ["voice_evidence"]
+      }
     },
     "based-hardware-dev-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
