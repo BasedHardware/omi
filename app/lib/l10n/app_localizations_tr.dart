@@ -14634,6 +14634,16 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yıllık: ilk yıl aylık $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Yıllık faturalanır: ilk yıl $price, sonra yılda $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Aynı plan, yılda bir kez ödenir';
 
   @override
@@ -14645,10 +14655,23 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'İlk yıl';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'aylık $monthly, yıllık $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Bugün ödenecek';
 
   @override
   String get yearlySwitchRenews => 'Yenilenme';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Bu ayın kalan kısmı için kredi içerir.';

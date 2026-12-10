@@ -14622,6 +14622,16 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Vuosittain: $monthly/kk ensimmäisenä vuonna';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Laskutetaan vuosittain: $price ensimmäiseltä vuodelta, sitten $yearly vuodessa';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Sama tilaus, maksu kerran vuodessa';
 
   @override
@@ -14633,10 +14643,23 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Ensimmäinen vuosi';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/kk, $price vuodessa';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Maksettava tänään';
 
   @override
   String get yearlySwitchRenews => 'Uusiutuu';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date hintaan $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Sisältää hyvityksen tämän kuun jäljellä olevasta ajasta.';

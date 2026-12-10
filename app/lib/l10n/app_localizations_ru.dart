@@ -14664,6 +14664,16 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годовой: $monthly/мес в первый год';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Оплата раз в год: $price за первый год, затем $yearly в год';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Тот же план, оплата раз в год';
 
   @override
@@ -14675,10 +14685,23 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Первый год';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес, $price в год';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'К оплате сегодня';
 
   @override
   String get yearlySwitchRenews => 'Продление';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Включает кредит за остаток этого месяца.';

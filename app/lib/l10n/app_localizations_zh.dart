@@ -14390,6 +14390,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '按年付费：首年每月 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '按年计费：首年 $price，之后每年 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同一计划，每年付费一次';
 
   @override
@@ -14401,10 +14411,23 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '首年';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '每月 $monthly，按年 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '今日应付';
 
   @override
   String get yearlySwitchRenews => '续订日期';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date，$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '已包含本月剩余天数的抵扣。';
