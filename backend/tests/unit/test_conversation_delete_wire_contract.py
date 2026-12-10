@@ -23,9 +23,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import InvalidArgument
 
+from database import speaker_auto_enroll
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
@@ -98,6 +101,52 @@ def test_conversation_delete_answers_204_with_an_empty_body_over_http(monkeypatc
 
     assert response.status_code == 204
     assert response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+
+
+def test_conversation_delete_erases_oversized_source_and_retry_is_already_deleted(monkeypatch):
+    uid, cid = 'uid-delete-contract', 'conversation-1'
+    source = ('users', uid, 'conversations', cid)
+    tombstone = ('users', uid, 'deleted_conversations', cid)
+    store = StrictFirestore({source: {'id': cid}})
+    update = StrictFirestoreTransaction.update
+    rejected_writes = []
+
+    def reject_source_update(transaction, ref, fields):
+        if ref.path == source:
+            rejected_writes.append(fields)
+            raise InvalidArgument(
+                'Document cannot be written because its size (1,048,611 bytes) exceeds the maximum allowed size'
+                ' of 1,048,576 bytes.'
+            )
+        update(transaction, ref, fields)
+
+    def retract_then_delete(owner, conversation_id):
+        speaker_auto_enroll.retract_conversation(owner, conversation_id, firestore_client=store)
+        store.rows.pop(source)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', reject_source_update)
+    monkeypatch.setattr(speaker_auto_enroll, 'external_write_fence', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(speaker_auto_enroll, 'bump_conversation_epoch', lambda *a, **kw: nullcontext())
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setattr(conversations.conversation_tombstones, 'is_deleted', lambda *args: tombstone in store.rows)
+        conversations.conversation_tombstones.record_deletion.side_effect = (
+            lambda *args, **kwargs: store.rows.setdefault(tombstone, {'id': cid})
+        )
+        monkeypatch.setattr(
+            conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: store.rows.get(source)
+        )
+        conversations.delete_conversation_and_frame_evidence.side_effect = retract_then_delete
+        response = client.delete(f'/v1/conversations/{cid}')
+        retry = client.delete(f'/v1/conversations/{cid}')
+
+    assert response.status_code == 204
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert retry.status_code == 204
+    assert retry.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    assert rejected_writes == [{'deleted': True, speaker_auto_enroll.OWNER_INDEX: []}]
+    assert source not in store.rows and tombstone in store.rows
+    conversations.delete_conversation_and_frame_evidence.assert_called_once_with(uid, cid)
 
 
 def test_busy_delete_leaves_no_tombstone_or_cleanup_and_remains_retryable(monkeypatch):
