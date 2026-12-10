@@ -57,7 +57,18 @@ static int notify_charging_status(void *conn, bool force)
     notify_count++;
     return 0;
 }
-static void turnoff_all(void)
+/* Stubs for the transport symbols the production broadcast function calls
+ * (run.sh compiles its body verbatim into this file). */
+struct bt_conn;
+static struct bt_conn *get_current_connection_ref(void)
+{
+    return (struct bt_conn *) current_connection;
+}
+static void bt_conn_unref(struct bt_conn *conn)
+{
+    (void) conn;
+}
+static void transport_request_power_off(void)
 {
     shutdowns++;
 }
