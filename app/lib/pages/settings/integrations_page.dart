@@ -112,7 +112,7 @@ extension IntegrationAppExtension on IntegrationApp {
       case IntegrationApp.appleHealth:
         return const Color(0xFFFF2D55); // omi-ux-allow: color-literal -- third-party brand colour
       case IntegrationApp.deviceCalendar:
-        return const Color(0xFFFF3B30); // omi-ux-allow: color-literal -- system calendar brand colour
+        return OmiColors.textPrimary;
     }
   }
 
