@@ -15,6 +15,9 @@ from scripts.diff_prod_adapter import (
     BATCH_PIPELINE_RULE,
     BATCH_PIPELINE_CAPACITY_RULE,
     BATCH_PIPELINE_CHAIN_RULE,
+    BATCH_PIPELINE_CHAIN_RULE_LIVE,
+    DIARIZER_LATENCY_QUERIES,
+    LISTEN_REQUESTS_QUERIES,
     RECORD_SEAL_RULE,
     PARAKEET_QUEUE_RULES,
     compare,
@@ -205,6 +208,40 @@ def test_diff_chain_rule_is_a_closed_reviewed_addition():
             expected_config(broken)
 
 
+def test_diff_accepts_deployed_legacy_chain_form():
+    rules = yaml.safe_load(ADAPTER.read_text())['rules']
+    live = {'rules': rules['custom'], 'externalRules': rules['external']}
+    chain = next(
+        rule for rule in live['externalRules'] if rule['name']['as'] == BATCH_PIPELINE_CHAIN_RULE['name']['as']
+    )
+    live['externalRules'][live['externalRules'].index(chain)] = copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE_LIVE)
+    assert expected_config(live) == expected_config({'rules': rules['custom'], 'externalRules': rules['external']})
+
+
+def test_prod_adapter_preserves_live_engine_rules():
+    # Retired-Deepgram engine rules still live in the deployed adapter; the
+    # checked-in values must keep them until a reviewed live cleanup removes them.
+    rules = yaml.safe_load(ADAPTER.read_text())['rules']['external']
+    names = {rule['name']['as'] for rule in rules}
+    assert {'engine_avg_gpu_utilization', 'engine_to_api_pod_ratio'} <= names
+
+
+@pytest.mark.parametrize(
+    ('metric', 'label'),
+    [
+        ('backend_listen_requests_per_pod', 'listen requests'),
+        ('diarizer_request_latency_p99', 'diarizer latency'),
+    ],
+)
+def test_diff_rejects_unexpected_live_transition_query(metric, label):
+    rules = yaml.safe_load(ADAPTER.read_text())['rules']
+    live = {'rules': rules['custom'], 'externalRules': rules['external']}
+    rule = next(r for r in live['externalRules'] if r['name']['as'] == metric)
+    rule['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match=f'Unexpected live {label}'):
+        expected_config(live)
+
+
 def _hpa_contract_sources():
     sources = [ADAPTER, *CHARTS.glob('*/prod*values.yaml'), *CHARTS.glob('*/templates/hpa.yaml')]
     owned = {
@@ -249,6 +286,16 @@ def _comparison_inputs():
     gpu = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization')
     gpu['seriesQuery'] = 'DCGM_FI_DEV_GPU_UTIL{namespace!=""}'
     gpu['metricsQuery'] = 'avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{<<.LabelMatchers>>}[1m]))'
+    # Remaining captured pre-upgrade live forms (ro-prod ConfigMap, 2026-12-10).
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    requests['metricsQuery'] = LISTEN_REQUESTS_QUERIES['metricsQuery'][0]
+    latency = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'diarizer_request_latency_p99')
+    for field, (before, _after) in DIARIZER_LATENCY_QUERIES.items():
+        latency[field] = before
+    chain = next(
+        rule for rule in live['externalRules'] if rule['name']['as'] == BATCH_PIPELINE_CHAIN_RULE['name']['as']
+    )
+    live['externalRules'][live['externalRules'].index(chain)] = copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE_LIVE)
     deployment = {'kind': 'Deployment', 'spec': {'template': {'spec': {'containers': [{'args': ['--config=x']}]}}}}
     api = {
         'kind': 'APIService',

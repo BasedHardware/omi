@@ -69,6 +69,45 @@ BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
         ')'
     ),
 }
+# The chain rule currently deployed live predates the per-instance sampler clock
+# (2452706c3f). A live copy in this form upgrades to BATCH_PIPELINE_CHAIN_RULE.
+BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_stage_seconds_sum$',
+        'as': 'omi_batch_pipeline_gpu_chain_busy_seconds',
+    },
+    'metricsQuery': (
+        'sum by (namespace) (\n'
+        '  max by (namespace, pod) (\n'
+        '    rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m])\n'
+        '  )\n'
+        '  and on (namespace, pod)\n'
+        '  (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)\n'
+        ')'
+    ),
+}
+# Reviewed listen HPA change (BasedHardware/omi#27963): count only 101 upgrades
+# and keep the metric present at zero so the HPA can still scale down.
+LISTEN_REQUESTS_QUERIES = {
+    'metricsQuery': (
+        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])',
+        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)',
+    ),
+}
+# Reviewed diarizer latency widening (3fabe5e63a): match the Gateway backend
+# target alongside the legacy k8s service target.
+DIARIZER_LATENCY_QUERIES = {
+    'seriesQuery': (
+        'stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_bucket{backend_target_name="k8s1-5245918b-prod-omi-backend-prod-omi-diarizer-8080-cb654677"}',
+        'stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_bucket{backend_target_name=~"k8s1-5245918b-prod-omi-backend-prod-omi-diarizer-8080-cb654677|gkegw1-heio-prod-omi-backen-prod-omi-diarizer-8080-ieaacasqsxni"}',
+    ),
+    'metricsQuery': (
+        'histogram_quantile(0.99, sum by (le) (rate(stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_bucket{backend_target_name="k8s1-5245918b-prod-omi-backend-prod-omi-diarizer-8080-cb654677"}[5m])))',
+        'histogram_quantile(0.99, sum by (le) (rate(stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_bucket{backend_target_name=~"k8s1-5245918b-prod-omi-backend-prod-omi-diarizer-8080-cb654677|gkegw1-heio-prod-omi-backen-prod-omi-diarizer-8080-ieaacasqsxni"}[5m])))',
+    ),
+}
 API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
 RECORD_SEAL_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_record_seal_backlog{namespace!="",worker_release!=""}',
@@ -101,6 +140,16 @@ def normalized_config(config):
     return config
 
 
+def _apply_reviewed_transition(expected, metric, label, changes):
+    rule = next((rule for rule in expected['externalRules'] if rule['name']['as'] == metric), None)
+    if rule is None:
+        raise ValueError(f'Unexpected live {label} rule: reconcile and review first')
+    for field, (before, after) in changes.items():
+        if rule.get(field) not in (before, after):
+            raise ValueError(f'Unexpected live {label} {field}: reconcile and review first')
+        rule[field] = after
+
+
 def expected_config(live):
     expected = copy.deepcopy(live)
     seals = [rule for rule in expected['externalRules'] if rule['name']['as'] == RECORD_SEAL_RULE['name']['as']]
@@ -108,25 +157,23 @@ def expected_config(live):
         raise ValueError('Unexpected live record seal rule: reconcile and review first')
     if not seals:
         expected['externalRules'].append(copy.deepcopy(RECORD_SEAL_RULE))
-    rule = next(
-        rule
-        for rule in expected['externalRules']
-        if rule['name']['as'] == 'backend_listen_active_ws_connections_per_pod'
+    _apply_reviewed_transition(
+        expected,
+        'backend_listen_active_ws_connections_per_pod',
+        'listen',
+        {
+            'seriesQuery': (
+                'backend_listen_active_ws_connections',
+                'backend_listen_active_ws_connections{listen_track!="canary"}',
+            ),
+            'metricsQuery': (
+                'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})',
+                'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})',
+            ),
+        },
     )
-    changes = {
-        'seriesQuery': (
-            'backend_listen_active_ws_connections',
-            'backend_listen_active_ws_connections{listen_track!="canary"}',
-        ),
-        'metricsQuery': (
-            'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})',
-            'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})',
-        ),
-    }
-    for field, (before, after) in changes.items():
-        if rule[field] not in (before, after):
-            raise ValueError(f'Unexpected live listen {field}: reconcile and review first')
-        rule[field] = after
+    _apply_reviewed_transition(expected, 'backend_listen_requests_per_pod', 'listen requests', LISTEN_REQUESTS_QUERIES)
+    _apply_reviewed_transition(expected, 'diarizer_request_latency_p99', 'diarizer latency', DIARIZER_LATENCY_QUERIES)
     gpu_rules = [rule for rule in expected['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization']
     if len(gpu_rules) != 1:
         raise ValueError('Unexpected live Parakeet GPU rule count: reconcile and review first')
@@ -165,9 +212,16 @@ def expected_config(live):
     chain = [
         rule for rule in expected['externalRules'] if rule['name']['as'] == BATCH_PIPELINE_CHAIN_RULE['name']['as']
     ]
-    if chain and chain != [BATCH_PIPELINE_CHAIN_RULE]:
+    if len(chain) > 1:
         raise ValueError('Unexpected live batch pipeline chain rule: reconcile and review first')
-    if not chain:
+    if chain:
+        if chain[0] == BATCH_PIPELINE_CHAIN_RULE_LIVE:
+            expected['externalRules'][expected['externalRules'].index(chain[0])] = copy.deepcopy(
+                BATCH_PIPELINE_CHAIN_RULE
+            )
+        elif chain[0] != BATCH_PIPELINE_CHAIN_RULE:
+            raise ValueError('Unexpected live batch pipeline chain rule: reconcile and review first')
+    else:
         expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE))
     diarizer_max = [
         rule for rule in expected['externalRules'] if rule['name']['as'] == DIARIZER_BATCH_MAX_RULE['name']['as']
