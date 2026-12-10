@@ -9,6 +9,7 @@ unless Stripe's live state proves the event late (#27851, tests below).
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import stripe
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
+from utils import subscription as subscription_utils
 from utils.observability import billing_webhook
 
 STATUSES = ('active', 'trialing', 'past_due', 'unpaid', 'canceled', 'incomplete', 'incomplete_expired', 'paused')
@@ -78,7 +80,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))
-    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state.replacement)
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kwargs: state.replacement)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', effect('credits'))
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', effect('fair_use'))
     for module, method, name in (
@@ -1338,12 +1340,51 @@ def test_late_and_repeated_events_do_not_restore_a_refunded_period(refunds, monk
 def test_refund_between_the_grace_decision_and_its_write_still_ends_the_plan(refunds, monkeypatch):
     # Cancel first, refund a moment later: the refund's own event can run against the older row
     # before the cancel writes its grace, so the cancel checks once more after the write.
-    reads = iter([[_period_invoice()], [_period_invoice(refunded=AMOUNT)], [_period_invoice(refunded=AMOUNT)]])
+    reads = iter([[_period_invoice()], [_period_invoice(refunded=AMOUNT)]])
     monkeypatch.setattr(payment.stripe.Invoice, 'list', lambda **kwargs: SimpleNamespace(data=next(reads)))
     refunds.event = _cancel_event()
     assert run(refunds) == {'status': 'success'}
     assert refunds.current.plan == PlanType.basic
     assert _names(refunds)[-2:] == ['write', 'credits']
+
+
+@pytest.mark.parametrize('retry_after_stripe_error', [False, True])
+def test_late_payment_rechecks_refund_after_restoring_grace(refunds, monkeypatch, retry_after_stripe_error):
+    refunds.current = _stored_basic()
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _invoice_event('invoice.paid')
+    reads = [SimpleNamespace(data=[_period_invoice()])]
+    if retry_after_stripe_error:
+        reads.append(stripe.APIConnectionError('fixture'))
+    reads.append(SimpleNamespace(data=[_period_invoice(refunded=AMOUNT)]))
+    monkeypatch.setattr(payment.stripe.Invoice, 'list', Mock(side_effect=reads))
+    if retry_after_stripe_error:
+        with pytest.raises(HTTPException) as exc:
+            run(refunds)
+        assert exc.value.status_code == 503
+        assert refunds.current.plan == PlanType.unlimited_v2
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize('event_factory', [_cancel_event, _refund_event])
+def test_stripe_lookup_failure_preserves_other_paid_coverage(refunds, monkeypatch, event_factory):
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = event_factory()
+    monkeypatch.setattr(
+        payment, 'find_active_paid_subscription_for_user', subscription_utils.find_active_paid_subscription_for_user
+    )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus-fixture')
+
+    def unavailable(**kwargs):
+        raise stripe.APIConnectionError('fixture')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'list', unavailable)
+    with pytest.raises(stripe.APIConnectionError):
+        run(refunds)
+    assert refunds.current == _stored_paid()
+    assert 'write' not in _names(refunds)
 
 
 def test_refund_kill_switch_restores_paid_through_access_after_a_refund(refunds, monkeypatch):

@@ -1785,10 +1785,14 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
         return
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
-    if current is None or current.stripe_subscription_id != subscription_id or is_paid_plan(current.plan):
+    if current is None or current.stripe_subscription_id != subscription_id:
         return
     # A late or repeated invoice.paid must not bring back a period that was refunded since (#26365).
     if await run_blocking(stripe_executor, refunded_period.period_fully_refunded, subscription_obj):
+        if is_paid_plan(current.plan):
+            await _end_cancel_grace(subscription_obj, "full refund on late payment replay", keep_other_paid=True)
+        return
+    if is_paid_plan(current.plan):
         return
     restored = _build_subscription_from_stripe_object(
         subscription_obj, grant_cancel_grace=True, now=now, period_paid=True
@@ -1804,6 +1808,9 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping late-paid grace restore")
         return
     await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+    if await run_blocking(stripe_executor, refunded_period.period_fully_refunded, subscription_obj):
+        await _end_cancel_grace(subscription_obj, "full refund during late payment", keep_other_paid=True)
+        return
     logger.info(
         f"Early-cancel paid-through grace for user {uid}: invoice {invoice_id} paid after cancel of sub "
         f"{subscription_id}; keeping plan until period end."
@@ -1895,7 +1902,7 @@ async def _end_cancel_grace(subscription_obj: dict, reason: str, *, keep_other_p
         return {"status": "success"}
     ended = project_subscription(subscription_obj, None, get_basic_plan_limits())
     if keep_other_paid:
-        other = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+        other = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid, raise_on_error=True)
         if other and other.stripe_subscription_id != subscription_id:
             ended = other
     try:
@@ -2193,7 +2200,13 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             f"stored paid sub {current_subscription.stripe_subscription_id} is still valid."
                         )
                         return {"status": "success"}
-                    active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+                    active_paid = await run_blocking(
+                        stripe_executor,
+                        find_active_paid_subscription_for_user,
+                        uid,
+                        raise_on_error=_cancel_grace_window_open(subscription_obj, now)
+                        and refunded_period.guard_enabled(),
+                    )
                     if active_paid and active_paid.stripe_subscription_id != event_sub_id:
                         logger.info(
                             f"Ignoring downgrade from {event['type']} (sub {event_sub_id}) for user {uid}: "

@@ -5,6 +5,25 @@ activation, TTL policy, alert or production write was performed in this sprint.
 The flag gates all storage access and duplicate suppression. Signature checking
 still precedes the ledger; the flag-off adapter executes the original handler.
 
+## Full refund release gate (#26365)
+
+Before merging the refund entitlement change, Billing must verify that the live
+Omi endpoint receives `charge.refunded`. Preserve its existing event selection
+when adding the event. Read the saved endpoint back from Stripe with its live
+endpoint ID and the release operator's read-only credentials:
+
+```bash
+set -o pipefail
+stripe webhook_endpoints retrieve "$OMI_WEBHOOK_ENDPOINT_ID" --live |
+  jq -e '.livemode == true and .status == "enabled"
+    and .url == "https://api.omi.me/v1/stripe/webhook"
+    and (.enabled_events | any(. == "charge.refunded" or . == "*"))'
+```
+
+Record the UTC verification time and the passing result on the PR before merging.
+A failed check holds the release. After deployment verify a delivered refund
+event and the resulting subscription state before closing #26365.
+
 ## Storage and correctness
 
 `stripe_webhook_events/{sha256(event_id)}` contains event id/type, Stripe creation

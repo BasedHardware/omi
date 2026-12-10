@@ -1154,12 +1154,13 @@ def _has_active_stripe_subscription(uid: str) -> bool:
     return False
 
 
-def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
+def find_active_paid_subscription_for_user(uid: str, *, raise_on_error: bool = False) -> Optional[Subscription]:
     """Resolve the user's current active *paid* subscription straight from Stripe.
 
     Lists the customer's active subscriptions and returns the first one that
     maps to a paid plan (matching this uid's metadata when present). Returns
-    None if there's no customer, no active paid sub, or Stripe is unreachable.
+    None if there is no customer or active paid sub. A Stripe error returns None
+    unless the caller requires a definitive answer (raise_on_error or a read budget).
 
     Used to (a) self-heal a Firestore record stuck on `basic` whose stored
     subscription id points at an old/canceled sub, and (b) stop an old
@@ -1168,10 +1169,12 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
-    return _find_active_paid_subscription_for_customer(uid, customer_id)
+    return _find_active_paid_subscription_for_customer(uid, customer_id, raise_on_error=raise_on_error)
 
 
-def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
+def _find_active_paid_subscription_for_customer(
+    uid: str, customer_id: str | None, *, raise_on_error: bool = False
+) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
@@ -1179,7 +1182,7 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
         )
     except Exception as e:
-        if request_read_budget.get() is not None:
+        if raise_on_error or request_read_budget.get() is not None:
             raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None

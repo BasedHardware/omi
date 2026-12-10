@@ -402,7 +402,7 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
-    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: None)
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kwargs: None)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
