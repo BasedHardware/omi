@@ -10,6 +10,7 @@ from database.batch_pipeline_upload_metrics import observe_completion
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
+from math import isfinite
 from time import time
 from typing import Any
 
@@ -65,7 +66,6 @@ from database.sync_ledger import (
     is_valid_completed_sync_content_result,
 )
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
-from utils.batch_pipeline.correctness_metrics import speech_bucket
 from utils.metrics import OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.projection_hold_observability import log_projection_hold
@@ -95,6 +95,9 @@ from utils.conversations.v3.policy import native_manual_binding
 from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
 
 logger = logging.getLogger(__name__)
+
+# Phone copy retention policy. Vendor recovery may tune its admission floor independently.
+_PHONE_RETENTION_MIN_SPEECH_SECONDS = 2.0
 
 
 class ProjectionStore:
@@ -1014,8 +1017,11 @@ class ProjectionStore:
                     silent_count += 1
                 if entry.get('result', {}).get('outcome') == 'no_recoverable_speech':
                     terminal_empty_count += 1
+                    measured_speech = job.get('measured_held_vad_speech_seconds')
                     speech_detected_no_text |= (
-                        speech_bucket(job.get('measured_held_vad_speech_seconds')) == '2s_or_more'
+                        isinstance(measured_speech, (int, float))
+                        and isfinite(measured_speech)
+                        and measured_speech >= _PHONE_RETENTION_MIN_SPEECH_SECONDS
                     )
                 live_siblings.append(sibling)
                 sibling_policies[sibling] = ProjectionPolicy.from_dict(

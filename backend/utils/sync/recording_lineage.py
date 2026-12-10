@@ -292,13 +292,9 @@ _PENDING_ENRICHMENT = 'lineage_enrichment_pending'
 
 def merge_lineage_partial_results(*partials: dict) -> dict:
     keys = ('new_memories', 'updated_memories', 'fenced_conversation_ids', _PENDING_ENRICHMENT)
-    result: dict[str, Any] = {
-        key: sorted({cid for partial in partials for cid in partial.get(key) or []}) for key in keys
-    }
+    result = {key: sorted({cid for partial in partials for cid in partial.get(key) or []}) for key in keys}
     if not result[_PENDING_ENRICHMENT]:
         result.pop(_PENDING_ENRICHMENT)
-    if any(partial.get('speech_detected_no_text') is True for partial in partials):
-        result['speech_detected_no_text'] = True
     return result
 
 
@@ -313,7 +309,7 @@ def restore_lineage_enrichment_intent(response: dict, partial: dict, requested: 
 
 
 def lineage_partial_result(response: dict, active_for_uid: bool) -> dict:
-    partial: dict[str, Any] = {
+    partial = {
         'new_memories': sorted(response['new_memories']),
         'updated_memories': sorted(response['updated_memories']),
         'fenced_conversation_ids': sorted(response['_fenced_conversation_ids']),
@@ -324,8 +320,6 @@ def lineage_partial_result(response: dict, active_for_uid: bool) -> dict:
     pending &= response['updated_memories'] - response['_fenced_conversation_ids']
     if pending:
         partial[_PENDING_ENRICHMENT] = sorted(pending)
-    if response.get('speech_detected_no_text') is True:
-        partial['speech_detected_no_text'] = True
     return partial
 
 

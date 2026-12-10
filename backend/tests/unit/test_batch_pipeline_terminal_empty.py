@@ -319,6 +319,7 @@ def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(
     monkeypatch.setattr(hourly_usage_updates, 'prepare_hourly_usage_updates', lambda *args, **kwargs: {})
     monkeypatch.setattr(fair_use, 'record_speech_ms', Mock())
     monkeypatch.setattr('utils.batch_pipeline.retention.expire_completed_segment', lambda *args: True)
+    monkeypatch.setenv('BATCH_VENDOR_MIN_SPEECH_SECONDS', '3')
     publish = Mock()
     payload = terminal_empty_payload(5, [{'start': 1, 'end': 2}])
     projector = Projector(store, lambda *args: payload, publish=publish, clock=lambda: 102)

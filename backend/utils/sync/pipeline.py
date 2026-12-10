@@ -289,7 +289,7 @@ from utils.manual_speaker_assignments import manual_owner_reserved
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.metrics import OMI_SYNC_BACKFILL_DAILY_USED_MS, OMI_SYNC_LANE_SPEECH_MS_TOTAL, record_conversation_relevance
-from utils.metrics import OMI_SYNC_CAPTURE_TIME_TOTAL, OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL
+from utils.metrics import OMI_SYNC_CAPTURE_TIME_TOTAL
 from utils.observability.reasons import ReasonFamily, SyncCaptureTimeReason, reason_label
 from utils.observability.journeys import record_client_journey_accepted, record_client_journey_terminal
 
@@ -498,17 +498,16 @@ def _record_empty_segment_as_silence(
     model: str,
     lane: str,
     deferred_outcome: dict | None,
-    guard_reason: str,
     job_id: str | None = None,
     segment_key: str | None = None,
     attempt_ref: str | None = None,
 ) -> None:
-    """Settle an accepted empty segment and carry explicit speech evidence."""
-    if deferred_outcome is not None and guard_reason in {
-        empty_success_guard.SPEECH_BELOW_THRESHOLD,
-        empty_success_guard.SPEECH_POSITIVE_HEALTHY_CHAIN,
-    }:
-        deferred_outcome['speech_detected_no_text'] = True
+    """Record a speech-free segment as a valid empty result, not a failure.
+
+    Records the outcome exactly as the success path does but appends nothing to
+    the job's error list, so a job whose every segment is speech-free finalizes
+    completed rather than failed and the client stops re-uploading it.
+    """
     _set_deferred_segment_outcome(
         deferred_outcome,
         outcome=TranscriptionOutcome.EXPECTED_SILENCE,
@@ -1728,7 +1727,7 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
                 return False
             if empty_retried:
                 _log_empty_retry('still_empty', words=len(words or []), raw_empty=not words)
-                held, guard_reason = empty_success_guard.settle(path, provider=provider, job_id=job_id)
+                held, _guard_reason = empty_success_guard.settle(path, provider=provider, job_id=job_id)
                 if held:
                     # Speech-positive audio that a degraded provider chain returned
                     # empty stays retryable; completing it as silence is the
@@ -1739,7 +1738,6 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
                     model=model,
                     lane=sync_lane,
                     deferred_outcome=deferred_outcome,
-                    guard_reason=guard_reason,
                     job_id=job_id,
                     segment_key=segment_key,
                     attempt_ref=attempt_ref,
@@ -1751,7 +1749,7 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
         # refactor: superseded by utils.stt.transcript_admission when MEDIA_NOISE_MODE=serve
         transcript_segments = admit_segments(uid, transcript_segments, origin='sync')
         if not transcript_segments:
-            held_after_admission, guard_reason = empty_success_guard.settle(path, provider=provider, job_id=job_id)
+            held_after_admission, _guard_reason = empty_success_guard.settle(path, provider=provider, job_id=job_id)
             if held_after_admission:
                 # Admission discarded every word on speech-positive audio after a
                 # degraded chain; completing as silence hides the same loss.
@@ -1761,7 +1759,6 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
                 model=model,
                 lane=sync_lane,
                 deferred_outcome=deferred_outcome,
-                guard_reason=guard_reason,
                 job_id=job_id,
                 segment_key=segment_key,
                 attempt_ref=attempt_ref,
@@ -3335,8 +3332,6 @@ async def run_full_pipeline_background_async(  # pyright: ignore[reportGeneralTy
                 'new_memories': set(partial_result.get('new_memories') or []) - fenced_conversation_ids,
                 _RESPONSE_FENCED_CONVERSATION_IDS: fenced_conversation_ids,
             }
-            if partial_result.get('speech_detected_no_text') is True:
-                response['speech_detected_no_text'] = True
             restore_lineage_enrichment_intent(response, partial_result, use_lineage, _LINEAGE_RETRY_LANGUAGE)
             segment_errors = []
             # Segments that yielded a transcript, distinct from failed and
@@ -3489,16 +3484,12 @@ async def run_full_pipeline_background_async(  # pyright: ignore[reportGeneralTy
                 if deferred_outcome.get('cap_held'):
                     return  # Durable policy hold, not success/silence/provider failure.
                 ledger_segment = None
-                speech_detected_no_text = deferred_outcome.get('speech_detected_no_text') is True
-                if ok or speech_detected_no_text:
+                if ok:
                     # Persist result contributions before the processed marker.
                     # Therefore any skipped segment on a retry has its visible
                     # conversation IDs available for response hydration.
                     with segment_lock:
-                        if ok:
-                            content_segment_count[0] += 1
-                        if speech_detected_no_text:
-                            response['speech_detected_no_text'] = True
+                        content_segment_count[0] += 1
                         partial = lineage_partial_result(response, sync_lineage_resolve_active_for(uid))
                         _update_sync_job_for_run(job_id, active_run_lock_token, {'partial_result': partial})
                         if content_id:
@@ -3793,8 +3784,6 @@ async def run_full_pipeline_background_async(  # pyright: ignore[reportGeneralTy
                 **({'held_audio': True} if cap_holds else {}),
                 **({'redrive_mode': redrive_mode} if redrive_mode else {}),
             }
-            if not failed_segments and not cap_holds and response.get('speech_detected_no_text') is True:
-                final_result['speech_detected_no_text'] = True
             repeat_failure_fingerprint = _whole_job_persistence_fingerprint(
                 failed_segments, total_segments, persistence_failure_fingerprints
             )
@@ -3861,8 +3850,6 @@ async def run_full_pipeline_background_async(  # pyright: ignore[reportGeneralTy
                 failure_class=failure_class,
                 failure_subtype=failure_subtype,
             )
-            if final_result.get('speech_detected_no_text') is True:
-                OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL.labels('legacy', _bounded_sync_lane(sync_lane)).inc()
             if content_id and failed_segments == 0 and custody:
                 await delete_staged_blobs_async(list(segmented_paths), uid=uid, content_id=content_id, job_id=job_id)
             if content_id and failed_segments > 0:
