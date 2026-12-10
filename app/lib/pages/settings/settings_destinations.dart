@@ -1,3 +1,4 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
@@ -132,6 +133,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       await routeToPage(context, const DeveloperSettingsPage());
     case SettingsDestination.connectAgent:
       await openConnectAgent(context);
+    case SettingsDestination.contactSupport:
+      await openSupportMessenger(context);
     case SettingsDestination.feedback:
       final url = Uri.parse('https://feedback.omi.me/');
       if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppBrowserView);

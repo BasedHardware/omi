@@ -52,6 +52,7 @@ class WalSyncs implements IWalSync {
   int get uploadCancellation => _uploadCancellation;
   int get ringCancellation => _ringGeneration;
   bool _ringPausedByUser = false;
+  bool _manualRetry = false;
   int _clearHolds = 0;
   int _clearHoldEpoch = 0;
 
@@ -302,7 +303,9 @@ class WalSyncs implements IWalSync {
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
-  void prepareLegacySdRetry() {
+  /// A user retry: the next [syncAll] reads the ring as a manual sync.
+  void prepareManualRetry() {
+    _manualRetry = true;
     if (_usesLegacySdcard) _sdcardSync.prepareManualRetry();
   }
 
@@ -570,6 +573,8 @@ class WalSyncs implements IWalSync {
     // A Manage Storage clear owns the stores; the caller retries after release.
     if (_clearHolds > 0) return null;
     _isCancelled = false;
+    final manual = _manualRetry;
+    _manualRetry = false;
     var resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
     final allMissing = await getMissingWals();
@@ -606,7 +611,7 @@ class WalSyncs implements IWalSync {
     StackTrace? deviceStack;
     try {
       if (!usesIndependentRingDrain) {
-        await _downloadDeviceSources(progress: progress);
+        await _downloadDeviceSources(progress: progress, manual: manual);
       }
     } catch (error, stack) {
       // Device protocols own their bounded first-data/idle deadlines and settle
@@ -654,7 +659,7 @@ class WalSyncs implements IWalSync {
     return resp;
   }
 
-  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress}) async {
+  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress, bool manual = false}) async {
     // Phase 0: New offline storage sync, gated by firmware version.
     //   fw >= 3.0.20  -> ring-buffer protocol (RingStorageSync)
     //   fw 3.0.17–.19 -> multi-file LittleFS protocol (StorageSync)
@@ -669,7 +674,7 @@ class WalSyncs implements IWalSync {
         Logger.debug("WalSyncs: Phase 0 - Ring-buffer sync (fw=$fwVersion)");
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': fwVersion ?? ''});
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _ringSync.syncAll(progress: progress);
+        await _ringSync.syncAll(progress: progress, manual: manual);
       }
     } else if (_canProbeMultiFile) {
       await _storageSync.refreshWalsFromDevice();

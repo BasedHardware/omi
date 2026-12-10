@@ -26,6 +26,12 @@
   "seed_review_by": "2026-11-15",
   "budget": 148,
   "names": {
+    "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
+      "owner": "Goal: Churn",
+      "review_by": "2027-01-15",
+      "reason": "SCA-3363 (David approved option B 2026-12-09) ship-on kill switch for batch-arrival realtime webhook dispatch",
+      "registry": "config/feature-flags.yaml"
+    },
     "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",
@@ -966,6 +972,11 @@
       "owner": "omi-pipeline / privblock",
       "review_by": "2026-12-06"
     },
+    "BATCH_SCAN_PARKING": {
+      "owner": "Goal: Margin / SCA-7495",
+      "review_by": "2027-01-15",
+      "registry": "config/feature-flags.yaml"
+    },
     "PROJECTION_PRIVACY_REFUSAL_RESUME": {
       "owner": "omi-pipeline / refusal-resume",
       "review_by": "2026-12-06",
@@ -1383,6 +1394,11 @@
       "owner": "batch-pipeline",
       "review_by": "2027-02-01",
       "registry": "config/feature-flags.yaml"
+    },
+    "SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2026-12-24",
+      "reason": "SCA-3376 PR-0 telemetry kill switch for upload-answer attribution counters"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

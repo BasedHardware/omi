@@ -69,6 +69,7 @@ CLOSED_HELPERS = frozenset(
         'utils.stt.stream_close.bounded_stream_close_provider',  # STT_STREAM_CLOSE_PROVIDERS else 'unknown'
         'utils.stt.stream_close.bounded_stream_close_reason',  # STT_STREAM_CLOSE_REASONS else 'connection_lost'
         'utils.sync.wal_audio_coverage_metrics.bounded_reason',  # REASONS else 'other'
+        'utils.sync.upload_response_attribution.bounded_reason',  # REASONS else 'unknown' (SCA-3376)
         'utils.sync.cap_hold_reservations._bounded_outcome',  # lane 8 cap-hold: OUTCOMES else 'unknown'
         'utils.translation_core.metrics._bounded_provider',  # fixed provider set else 'other'
         'utils.translation_core.metrics._bounded_reason',  # fixed skip-reason set else 'other'

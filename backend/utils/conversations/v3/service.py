@@ -76,9 +76,9 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language, retitle
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -158,7 +158,7 @@ def redacted_cause(error):
     kind = 'document' if big else 'request' if store.REQUEST_TOO_LARGE in text else None
     if not kind:
         return ' '.join(filter(None, (type(cause).__name__, detail)))
-    sizes = ','.join(re.findall(r'\(?(\d+) bytes', text)) or '-'
+    sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 
@@ -626,8 +626,9 @@ async def _wake_unvisited_unlocked(uid, page, token, scheduled_at=None):
         # An omitted window may already be due. Its next scan cannot depend on
         # the selected groups' deadlines or on the presence of pending recordings.
         scheduled_at = now + timedelta(minutes=1)
-        # The pass's lease token names the task, so an earlier same-minute wake cannot swallow it.
-        await run_blocking(db_executor, enqueue, uid, source='self_unvisited', at=scheduled_at, wake_key=token)
+        # Named apart from the plain minute wake (lease token or owner-minute), so an earlier one cannot swallow it.
+        kind = wake_coalesce.continuation_name('unvisited', token)
+        await run_blocking(db_executor, enqueue, uid, source='self_unvisited', at=scheduled_at, **kind)
     return scheduled_at
 
 
@@ -638,7 +639,8 @@ async def _wake_after_backoff(uid, page, token):
         return
     until, _ = await run_blocking(db_executor, store.backoff_state, uid)
     at = max(until or datetime.now(timezone.utc), datetime.now(timezone.utc)) + timedelta(seconds=5)
-    await run_blocking(db_executor, enqueue, uid, source='self_backoff', at=at, wake_key=token)
+    kind = wake_coalesce.continuation_name('backoff', token)
+    await run_blocking(db_executor, enqueue, uid, source='self_backoff', at=at, **kind)
 
 
 def _measure_reconcile_writes(run):
@@ -838,40 +840,42 @@ async def _after_projection(
     lock_delay,
     now,
 ):
+    wakes = wake_coalesce.OrdinaryWakes(derive)  # SCA-6050 C2: only the earliest ordinary wake is created
     if moved:
         # Live speech arrived during the pass: the snapshot's windows are committed and the moved
         # recordings stay owed. Wake the owner at the next minute instead of an immediate re-pass,
         # which would race the same live recording again.
         metrics.safe_metric(lambda: metrics.RACES.labels('source_moved').inc())
-        await run_blocking(db_executor, enqueue, uid, source='self_race', at=datetime.now(timezone.utc) + RACE_RETRY)
+        at = datetime.now(timezone.utc) + RACE_RETRY
+        await wakes.add(at, partial(enqueue, uid, source='self_race', at=at))
     for group in groups if not derive else ():
         if not (group['locked'] if custom_timing else group['finished']):
             # A different minute than the currently executing task avoids
             # Cloud Tasks' completed-name dedupe swallowing the continuation.
             delay = lock_delay if group['outline_ready'] else min(silence_gap, lock_delay)
             settle_from = group.get('settle_from', group['end'])
-            await run_blocking(
-                db_executor, enqueue, uid, source='self_group', at=max(settle_from + delay, now + timedelta(minutes=1))
-            )
+            at = max(settle_from + delay, now + timedelta(minutes=1))
+            await wakes.add(at, partial(enqueue, uid, source='self_group', at=at))
     holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
     if holds and not derive:
         # A held manual-end cut applies when its wait ends, even if no transcript lands.
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
-        await run_blocking(
-            db_executor, enqueue, uid, source='self_hold', at=max(min(holds), now + timedelta(minutes=1))
-        )
+        at = max(min(holds), now + timedelta(minutes=1))
+        await wakes.add(at, partial(enqueue, uid, source='self_hold', at=at))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
     unscheduled = False  # a settlement wake that could not be created: the pass reports more work
+    dues = []  # settlement deadlines given their own task
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.settle_older().inc())
         # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
-        for due in sorted({due for due in settling if due > now}):
+        dues = sorted({due for due in settling if due > now}) + ([now + RACE_RETRY] if min(settling) <= now else [])
+        # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
+        # wake's own name, retried while the builder is busy.
+        for due in dues:
             unscheduled |= not await _wake_settlement(uid, due)
-        if any(due <= now for due in settling):
-            # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
-            # wake's own name, retried while the builder is busy.
-            unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
+    first_due = min(dues) if dues and settle_older_enabled(uid) else None  # off: no settlement task exists
+    await wakes.create_earliest(first_due, unscheduled)
     metrics.observe_projection_rows(rows, existing, now)
     if not derive and not on_open and live_title_enabled():
         for row in rows:
@@ -922,6 +926,7 @@ async def _plan_projection(
     lock_delay,
     run_id,
     first_open_gating,
+    recover_failed_outline=False,
     ownership: planner.Ownership | None = None,
 ):
     preferred = conversation_id if on_open and custom_timing else None
@@ -1259,29 +1264,29 @@ async def _plan_projection(
                     - end_checkpoint.pre_end_words(prior, checkpoint_cut)
                 )
             )
+            retitled = bool(was_ended and retitle.unlock_stale(prior, row, before, before + new_words, now))
             rewrite = tail_rewrite or bool(
                 prior is not None
                 and was_ended
                 and (
-                    tail_only
+                    retitled
+                    or tail_only
                     or complete
                     or not custom_timing
                     and late_absorb.late_rewrite(**late_absorb.rewrite_inputs(prior, before, unseen_words), now=now)
                 )
             )
             if rewrite:
-                # The old summary no longer covers the window: without this the covered-summary guard
-                # returns the previous notes and the only automatic rewrite is spent on nothing.
+                # The old summary no longer covers the window, or the covered-summary guard spends the rewrite on it.
                 row['summary_covers_through'] = None
             outline_recovered = (
-                first_open_gating
+                (first_open_gating or recover_failed_outline)
                 and on_open
                 and prior
                 and prior.get('v3_process_failure_reason') == 'outline'
                 and not window.get('_outline_failed')
             )
-            # A continuation, linked or (once its owner is gone) marked by the End receipt it keeps, and without a
-            # distinct End of its own.
+            # A continuation, linked or (owner gone) marked by the End receipt it keeps, with no End of its own.
             companion = row.get(planner.HOME_OWNER_FIELD) or planner.HOME_CUT_FIELD in row
             companion_recovered = bool(outline_recovered and companion and not row.get('manual_end'))
             if companion_recovered:
@@ -1296,7 +1301,9 @@ async def _plan_projection(
                 or outline_recovered
                 or (prior or {}).get('tile_state') == 'transcribing'
             )
-            keep_prior_status = not needs_processing if first_open_gating else not (rewrite or promoted)
+            keep_prior_status = (
+                not needs_processing if first_open_gating else not (rewrite or promoted or outline_recovered)
+            )
             if prior is not None and was_ended and keep_prior_status:
                 row['status'] = prior['status']
                 done = recovered_native_notes or companion_recovered
@@ -1511,7 +1518,8 @@ async def reconcile(
         if background and flex_enabled and not (on_open or derive or internal_end)
         else None
     )
-    promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
+    promote_outline = on_open and promote_llm and flex_enabled and not derive
+    promote = {'promote_llm': True} if promote_outline else {}
     if not lean:
         token = await end_priority.first_claim(
             uid,
@@ -1666,6 +1674,9 @@ async def reconcile(
             target = existing.get(conversation_id)
             if target is None:
                 return 'stored'
+            # An earlier open may have recovered the row before this pass acquired the lease.
+            if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
+                return 'stored'
             ids = set(target.get('v3_recording_ids') or [])
             groups = [
                 g
@@ -1755,6 +1766,7 @@ async def reconcile(
             lock_delay=lock_delay,
             run_id=run_id,
             first_open_gating=first_open_gating,
+            recover_failed_outline=promote_outline,
         )
 
         rows = await plan(ownership=ownership)

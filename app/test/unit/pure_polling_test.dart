@@ -57,6 +57,33 @@ void main() {
     expect(socket.bufferedBytes, 0);
   });
 
+  test('the buffering reason names why the last attempt failed and clears on success', () async {
+    final provider = _FakeSttProvider()
+      ..enqueueError(const SttProviderFailure(SttFailureKind.needsAttention, 'http_401', statusCode: 401))
+      ..enqueueError(const SttProviderFailure(SttFailureKind.retryable, SttProviderFailure.phoneHotReason))
+      ..enqueueError(const SttProviderFailure(SttFailureKind.rejected, 'http_400', statusCode: 400))
+      ..enqueueError(Exception('connection refused'))
+      ..enqueueSuccess(SttTranscriptionResult(segments: [SttSegment(text: 'hi', start: 0, end: 1)]));
+    final socket = PurePollingSocket(config: const AudioPollingConfig(minBufferSizeBytes: 1), sttProvider: provider);
+    socket.setListener(_FakeListener());
+    await socket.connect();
+    expect(socket.bufferingReason, isNull);
+
+    socket.send(Uint8List.fromList([1, 2, 3]));
+    await socket.flushNow();
+    expect(socket.bufferingReason, SttBufferingReason.checkKey);
+    await socket.flushNow();
+    expect(socket.bufferingReason, SttBufferingReason.phoneWarm);
+    await socket.flushNow();
+    expect(socket.bufferingReason, SttBufferingReason.refused);
+    socket.send(Uint8List.fromList([4, 5, 6]));
+    await socket.flushNow();
+    expect(socket.bufferingReason, SttBufferingReason.unreachable);
+    await socket.flushNow();
+    expect(socket.isBuffering, isFalse);
+    expect(socket.bufferingReason, isNull);
+  });
+
   test('a slow provider stays single-flight beyond the former polling timeout', () {
     fakeAsync((async) {
       final provider = _HangingSttProvider();

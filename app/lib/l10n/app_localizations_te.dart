@@ -14681,6 +14681,16 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'వార్షికం: మొదటి సంవత్సరం నెలకు $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'సంవత్సరానికి ఒకసారి బిల్లు: మొదటి సంవత్సరం $price, ఆ తర్వాత సంవత్సరానికి $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'అదే ప్లాన్, ఏడాదికి ఒకసారి చెల్లింపు';
 
   @override
@@ -14692,10 +14702,23 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'మొదటి సంవత్సరం';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'నెలకు $monthly, సంవత్సరానికి $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'ఈరోజు చెల్లించాల్సినది';
 
   @override
   String get yearlySwitchRenews => 'పునరుద్ధరణ';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateన $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'ఈ నెలలో మిగిలిన రోజులకు క్రెడిట్ ఉంటుంది.';
@@ -15659,6 +15682,12 @@ class AppLocalizationsTe extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ఆర్డర్ చేయబడింది. నిర్ధారణ కోసం మీ ఇమెయిల్ చూడండి.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'ప్రీపెయిడ్ కోడ్‌ను ఉపయోగించండి';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'పూర్తిగా ముందస్తు చెల్లింపు చేసిన కోడ్‌లను మాత్రమే ఇక్కడ ఉపయోగించవచ్చు.';
+
+  @override
   String get prepaidCodeEntry => 'కోడ్ ఉందా?';
 
   @override
@@ -16091,7 +16120,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get homeLockedSubtitle => 'సురక్షితంగా ఉంచబడింది · చదవడానికి అన్‌లాక్ చేయండి';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'మీ కేటాయింపు రీసెట్ అయ్యే వరకు సురక్షితంగా ఉంచబడుతుంది';
+  String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంచబడింది · ప్రక్రియ చేయడానికి అప్‌గ్రేడ్ చేయండి';
 
   @override
   String get homeTakingLonger => 'సాధారణం కంటే ఎక్కువ సమయం పడుతోంది';
@@ -16493,6 +16522,18 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'ప్రాసెస్ చేయడానికి వేచి ఉంది';
+
+  @override
+  String get heldAudioWaitingStatus => 'ప్రాసెస్ చేయడానికి వేచి ఉంది';
+
+  @override
+  String get heldAudioKeptNotice => 'మీ ఫోన్‌లో సేవ్ చేయబడింది. మా సర్వర్‌లు దీన్ని 60 రోజులు ఉంచుతాయి.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి';
+
+  @override
   String get cloudHeldAudioBody =>
       'ఇప్పుడే ప్రాసెస్ చేస్తే ఈ నెల నిమిషాలు ఉపయోగించబడతాయి; ముందుగా కొత్త రికార్డింగ్‌లు ప్రాసెస్ అవుతాయి.';
 
@@ -16516,16 +16557,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'ప్రాసెస్ చేయడానికి ఏదీ వేచి లేదు';
 
   @override
-  String get onTheWayCloudHeldTitle => 'మీ నిమిషాలు రీసెట్ అయ్యే వరకు వేచి ఉంది';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$dateన మీ నిమిషాలు రీసెట్ అయిన తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది';
   }
 
   @override
@@ -17210,4 +17243,16 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
+
+  @override
+  String get captureSttAudioRefused => 'కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు';
+
+  @override
+  String get capturePhoneWarm => 'ఫోన్ వేడెక్కింది, పాజ్ అవుతోంది';
 }

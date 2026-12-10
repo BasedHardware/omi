@@ -206,7 +206,6 @@
       "sources": [
         "backend/utils/memory/legacy_backfill.py",
         "backend/utils/memory/legacy_backfill_support.py",
-        "backend/utils/memory/legacy_backfill_inventory.py",
         "backend/scripts/backfill_legacy_memories.py"
       ],
       "tests": [
@@ -233,8 +232,7 @@
         "backend/utils/memory/canonical_memory_adapter.py"
       ],
       "tests": [
-        "tests/unit/test_ws_j_delete_privacy.py",
-        "tests/unit/test_canonical_kg_promotion.py"
+        "tests/unit/test_ws_j_delete_privacy.py"
       ],
       "checks": [
         "no_large_tuple_results"
@@ -998,6 +996,7 @@
         "backend/scripts/restore_soniox_alert.py",
         "backend/scripts/provision_page_alarms.py",
         "backend/scripts/provision_retry_cap_alert.py",
+        "backend/scripts/provision_batch_idle_backlog.py",
         "backend/scripts/verify_gmp_frontend_render.py",
         "backend/charts/monitoring/gmp/**",
         "backend/scripts/monitoring_gmp_shadow.py",
@@ -1012,6 +1011,7 @@
         "tests/unit/test_restore_soniox_alert.py",
         "tests/unit/test_provision_page_alarms.py",
         "tests/unit/test_provision_retry_cap_alert.py",
+        "tests/unit/test_provision_batch_idle_backlog.py",
         "tests/unit/test_grafana_soniox_workflow.py",
         "tests/unit/test_provision_sca6845_alerts.py",
         "tests/unit/test_monitoring_gmp_frontend.py",
@@ -1025,6 +1025,7 @@
         "soniox-alert dispatch skips every dashboard step, writes only omi-batch-soniox-daily-hours after read-only receiver and canary checks, and captures a source-bound inverse that verifies restored definition or absence",
         "capture-retry-cap-shadow apply requires a full source SHA reachable from the main dispatch commit; dry run, preimage and single-rule apply execute code from the dispatch commit and read alert definitions from the pinned source, validation refuses a pinned definition that differs from the dispatch commit's, and the merged definition gate, pre-write artifact and zero-non-target-change readback still apply",
         "capture-retry-cap-shadow restore verifies a completed main dispatch and binds the preimage to that run ID and the pinned source SHA recorded by the original apply",
+        "batch-idle-backlog applies exactly two reviewed rules from a qualified pinned source after recording previews and preimages, restores only the captured run, and verifies both targets and the non-target baseline at prepare for apply and at the start of restore for rollback",
         "alert upserts retain unknown live rules, preserve provenance, back up before writes, and verify complete definitions",
         "dashboard imports preserve folders and authenticated requests never follow redirects",
         "GMP addition preserves local sources, HPA routing, recording rules and the history warmup pin",

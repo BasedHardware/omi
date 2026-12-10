@@ -541,12 +541,13 @@ A derived-budget park recorded before paging shipped, with indexed unlocked wind
 when it is recorded and waits out the usual backoff. See the [bounded pending](../listen_pusher_pipeline/changes/2026-11-26-v3-bounded-pending.md)
 and [bounded unlocked](../listen_pusher_pipeline/changes/2026-11-26-v3-bounded-unlocked.md) change notes.
 A one-seed closure still over the derived budget (one long recording owning hundreds of locked
-one-line windows) parks with `v3_bounded_pending_attempted` already set. The allowance ships with
-`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` unbound on every loader: the code default is empty, so nobody is
-admitted. Owner tags never go in Git (this repository is public), so the list reaches the loaders only
-through Secret Manager.
+one-line windows) parks with `v3_bounded_pending_attempted` already set. The owner list
+`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` is bound on every loader from its Secret Manager secret, pinned to
+one version (`deploy/runtime_env/prod.overlay.yaml`). Version 1 is `none` and admits nobody; version 2 admits
+the first measured owner (#27655). Owner tags never go in Git (this repository is public), so the list reaches
+the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
-**Before the first owner (once, its own change).** This step needs an operator with Secret Manager and
+**Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
 IAM rights in `based-hardware`; Release's `ro-prod` identity cannot verify or create secrets or grants.
 1. The operator creates the secret `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` with version 1 payload `none`
    (it admits nobody) and grants `roles/secretmanager.secretAccessor` on that secret to
@@ -558,13 +559,14 @@ IAM rights in `based-hardware`; Release's `ro-prod` identity cannot verify or cr
    runtimes, and adds the binding to the approved secret-binding baseline. A binding to a secret that does
    not exist stops the next revision of all four services from starting, so this PR merges only after
    step 1's receipt.
-3. Roll the four loaders. Record the secret version their serving revisions read: equal `latest`
-   references cannot show they loaded the same version.
+3. Roll the four loaders. Record the secret version their serving revisions read. The binding pins a
+   version number on all four (the activation manifest checks they are equal), never `latest`.
 
 **To admit an owner.**
 1. Take the owner's `owner=` tag from the `v3 reconcile blocked reason=v3_derived_budget` log line.
 2. The operator adds a new version of the secret whose payload is the full comma-separated tag list.
-   Never put a tag in Git or in an env edit.
+   Never put a tag in Git or in an env edit. A PR pins that version number on the four loaders (and the
+   approved secret-binding baseline).
 3. Roll a new revision of every runtime that runs `store.load()`: `backend` and `backend-integration`
    (the on-open builder), and `backend-sync` and `backend-sync-backfill` (builder tasks; the task handler
    can target either). `pusher` and `backend-listen` only mark pending and enqueue; they never load a
