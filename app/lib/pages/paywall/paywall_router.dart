@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
-import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
@@ -38,7 +37,6 @@ abstract final class PaywallRouter {
     void Function(Object? result)? onResult,
     Future<bool?> Function()? firstPresentation,
     VoidCallback? onOfferPresented,
-    Future<String?> Function(BuildContext context)? superwallArmResolver,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
@@ -56,9 +54,10 @@ abstract final class PaywallRouter {
     // right after a false return. Either way they count for their arm.
     PaywallExperiment.recordExposure(resolved, record: record);
     final opensPage = !resolved.isControl && !trialBlocked;
-    // The onboarding placement's Superwall experiment: null (not enrolled) keeps today's page.
+    // The onboarding placement's Superwall experiment: null (not enrolled) keeps today's page. Only
+    // an account the cached flag enrolls waits, for one bounded read.
     final superwallArm = opensPage && resolved.variant == PaywallVariant.trial && source == 'onboarding'
-        ? await (superwallArmResolver ?? _superwallArm)(context)
+        ? await _superwallArm(context)
         : null;
     if (!context.mounted) return false;
     var counted = true;
@@ -68,12 +67,9 @@ abstract final class PaywallRouter {
       counted = first;
     }
     if (superwallArm != null) SuperwallPaywallExperiment.recordExposure(superwallArm);
-    final superwallPage = superwallArm == SuperwallPaywallExperiment.superwall
-        ? await _prepareSuperwall(context, source, onOfferPresented)
-        : null;
-    if (!context.mounted) return false;
+    final superwall = superwallArm == SuperwallPaywallExperiment.superwall;
     if (counted) {
-      final variant = superwallPage != null ? PaywallVariantShownVariant.superwall : variantWire(resolved.variant);
+      final variant = superwall ? PaywallVariantShownVariant.superwall : variantWire(resolved.variant);
       const TypedEvents().emit(PaywallVariantShown(variant: variant, source: sourceWire(source)));
     }
     if (!opensPage) return false;
@@ -88,7 +84,11 @@ abstract final class PaywallRouter {
       PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
         OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      PaywallVariant.trial => superwallPage ?? TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
+      // The Superwall page loads the catalog and the SDK behind its own spinner, and hands the slot
+      // to today's trial page when they are not ready.
+      PaywallVariant.trial => superwall
+          ? SuperwallPaywallPage(source: source, onOfferPresented: onOfferPresented)
+          : TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
       PaywallVariant.control => null,
     };
     if (page == null) return false;
@@ -117,26 +117,6 @@ abstract final class PaywallRouter {
     );
     if (!eligible) return null;
     return SuperwallPaywallExperiment.arm(SharedPreferencesUtil().uid);
-  }
-
-  /// The Superwall page for an enrolled reader in the `superwall` arm, or null when the catalog
-  /// offer or the SDK is not ready in time: that reader gets today's trial page (an intent-to-treat
-  /// reader of the arm, counted by `Superwall Paywall Fallback`).
-  static Future<Widget?> _prepareSuperwall(BuildContext context, String source, VoidCallback? onOfferPresented) async {
-    final usage = context.read<UsageProvider>();
-    if (PaywallOffer.fromCatalog(usage.availablePlans) == null) {
-      try {
-        await usage.loadAvailablePlans().timeout(const Duration(seconds: 4));
-      } catch (_) {} // omi-ux-allow: silent-catch -- no catalog means today's paywall, counted as a not_ready fallback
-    }
-    final offer = PaywallOffer.fromCatalog(usage.availablePlans);
-    final ready = offer != null &&
-        await SuperwallService.prepare(SharedPreferencesUtil().uid, SuperwallPaywallPage.attributesFor(offer));
-    if (!ready) {
-      const TypedEvents().emit(const SuperwallPaywallFallback(reason: SuperwallPaywallFallbackReason.notReady));
-      return null;
-    }
-    return SuperwallPaywallPage(source: source, offer: offer, onOfferPresented: onOfferPresented);
   }
 
   static PaywallVariantShownVariant variantWire(PaywallVariant variant) => switch (variant) {

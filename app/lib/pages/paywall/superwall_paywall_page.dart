@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
@@ -26,7 +28,7 @@ class SuperwallPaywallPage extends StatefulWidget {
   const SuperwallPaywallPage({
     super.key,
     required this.source,
-    required this.offer,
+    this.offer,
     this.onOfferPresented,
     this.checkout,
     this.paywall,
@@ -37,8 +39,9 @@ class SuperwallPaywallPage extends StatefulWidget {
 
   final String source;
 
-  /// The catalog offer whose prices the paywall shows (as user attributes) and sells.
-  final PaywallOffer offer;
+  /// Test seam: the catalog offer whose prices the paywall shows and sells. Without it the page
+  /// loads the catalog and configures Superwall itself, behind its spinner.
+  final PaywallOffer? offer;
 
   final VoidCallback? onOfferPresented;
 
@@ -102,6 +105,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
   bool _busy = false;
   bool _closed = false;
   bool _declinePresented = false;
+  PaywallOffer? _offer;
   int _experimentId = 0;
   int _variantId = 0;
   Timer? _loadTimer;
@@ -109,8 +113,33 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
   @override
   void initState() {
     super.initState();
+    // Same pacing as today's trial page: this placement is the account's latest paywall.
+    PaywallPacing.markShown();
     SuperwallPaywallActions.attach(_onAction);
     _loadTimer = Timer(widget.loadTimeout, () => _fallback(SuperwallPaywallFallbackReason.timeout));
+    final offer = widget.offer;
+    if (offer != null) {
+      _offer = offer;
+    } else {
+      unawaited(_prepare());
+    }
+  }
+
+  /// The catalog offer, and Superwall configured for this account with its prices. Today's
+  /// paywall takes the slot when either is not ready.
+  Future<void> _prepare() async {
+    final usage = context.read<UsageProvider>();
+    if (PaywallOffer.fromCatalog(usage.availablePlans) == null) {
+      try {
+        await usage.loadAvailablePlans().timeout(const Duration(seconds: 4));
+      } catch (_) {} // omi-ux-allow: silent-catch -- no catalog means today's paywall, counted as a not_ready fallback
+    }
+    final offer = PaywallOffer.fromCatalog(usage.availablePlans);
+    final ready = offer != null &&
+        await SuperwallService.prepare(SharedPreferencesUtil().uid, SuperwallPaywallPage.attributesFor(offer));
+    if (!mounted || _phase != _Phase.loading) return;
+    if (!ready) return _fallback(SuperwallPaywallFallbackReason.notReady);
+    setState(() => _offer = offer);
   }
 
   @override
@@ -157,7 +186,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
   }
 
   void _onAction(String name) {
-    if (_closed || _phase == _Phase.fallback) return;
+    if (_closed || _phase == _Phase.fallback || _offer == null) return;
     switch (name) {
       case SuperwallPaywallActions.buyYearly:
         unawaited(_buy(yearly: true));
@@ -188,7 +217,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
 
   Future<void> _buy({required bool yearly}) async {
     if (_busy || _closed) return;
-    final price = yearly ? widget.offer.yearly : widget.offer.monthly;
+    final offer = _offer!;
+    final price = yearly ? offer.yearly : offer.monthly;
     final action = yearly ? SuperwallPaywallActionAction.buyYearly : SuperwallPaywallActionAction.buyMonthly;
     if (price == null) {
       _emitAction(action, SuperwallPaywallActionOutcome.failed);
@@ -215,7 +245,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
                 trialDays: TrialPaywallPage.trialDays,
                 currency: price.currency,
               );
-      outcome = await start(context, price, widget.offer.tierId);
+      outcome = await start(context, price, offer.tierId);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -281,7 +311,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
       placement: SuperwallService.onboardingPlacement,
       params: {
         'source': widget.source,
-        for (final entry in SuperwallPaywallPage.attributesFor(widget.offer).entries)
+        for (final entry in SuperwallPaywallPage.attributesFor(_offer!).entries)
           if (entry.value != null) entry.key: entry.value!,
       },
       onPresent: (info) => unawaited(() async {
@@ -329,7 +359,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            _embedded(callbacks),
+            if (_offer != null) _embedded(callbacks),
             if (_phase == _Phase.loading || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
           ],
         ),
