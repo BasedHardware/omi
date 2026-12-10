@@ -1,0 +1,57 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "pilot-list-scope-current-without-device",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "pilot.list.device-scope-validation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "device_scope=current requires X-App-Platform and X-Device-Id-Hash headers"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
+  "unit": "pilot",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer parity-test-admin-key:uid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories",
+    "query": [
+      [
+        "device_scope",
+        "current"
+      ]
+    ]
+  }
+}

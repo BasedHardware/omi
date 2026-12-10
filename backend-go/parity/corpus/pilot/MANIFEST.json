@@ -1,0 +1,110 @@
+{
+  "cases": [
+    {
+      "id": "pilot-create-account-pending-deletion",
+      "sha256": "e57371b9201611f463f9488c2291b5d8f092a66b14855a935064914c797004bd"
+    },
+    {
+      "id": "pilot-create-missing-content",
+      "sha256": "8834939f204097fc0148db792ef18eac61d0ee8881e4903c6dc864266ccdd91c"
+    },
+    {
+      "id": "pilot-create-no-authorization",
+      "sha256": "264f4a44b30b91f471b4225d496a34d3c2fea46a1de418f48d62a7f6dad96685"
+    },
+    {
+      "id": "pilot-create-registers-client-device-before-validation",
+      "sha256": "6a5293e2f6f1d73bd74723b12c4288d235d41a48a6d3a5c0646dcda0f9f0088e"
+    },
+    {
+      "id": "pilot-list-account-deletion-cancelled",
+      "sha256": "f7a6037367a4c845c2bc749dfa7048e194b3eea3def385b57f6b1ae164304eac"
+    },
+    {
+      "id": "pilot-list-account-malformed-marker",
+      "sha256": "447fd56787f5d56cacf63f4a9b21dddd0908f1ae5f4dcb04eb2568cd41521c32"
+    },
+    {
+      "id": "pilot-list-account-pending-deletion",
+      "sha256": "7daff30cfc2779b9e9f7c50f1475db85c507f52ed3f46d8b3b7e97eb52e078e5"
+    },
+    {
+      "id": "pilot-list-cursor-malformed",
+      "sha256": "31b8f4737e315eb68b79487c621a4337c632283f0440a2c0c66a0ada07303074"
+    },
+    {
+      "id": "pilot-list-cursor-with-offset",
+      "sha256": "5c7f28cccdb8c66489e480b7e28280bd3fd39ee49f2f5fc76b3ce5cd2231eb1a"
+    },
+    {
+      "id": "pilot-list-device-write-throttled",
+      "sha256": "a08b9a35b7a5e2c187101e9d0bd6a3eaba25aac7ca736329cc8c788b8a672aaa"
+    },
+    {
+      "id": "pilot-list-empty",
+      "sha256": "ff8e608f311d6e3d6fa7f3f54b7a82469ebeee345c9ca6b7c7a5fe0f0e990525"
+    },
+    {
+      "id": "pilot-list-historical-row",
+      "sha256": "15f7a5a2777d4902872a94cbc7e6105bbb9d438b62a8d719315f87cc16153a2a"
+    },
+    {
+      "id": "pilot-list-limit-clamped",
+      "sha256": "5915a3a0aebc33a40f7a340ad98613f7b0d0d3c459a7ecfe648b83b502332354"
+    },
+    {
+      "id": "pilot-list-limit-not-a-number",
+      "sha256": "f151831b201ddff0557a011b5a8186b7475dc51c1305b77b5962470dc3854b00"
+    },
+    {
+      "id": "pilot-list-limit-one",
+      "sha256": "648b12e42dd082ad9c4840a06d81660e824a582efe4682779ef2792a8317bf57"
+    },
+    {
+      "id": "pilot-list-malformed-authorization",
+      "sha256": "2547ca6a182502d11577a5d54a941b98def805a71f38a1cc85ef47400d425f3e"
+    },
+    {
+      "id": "pilot-list-newest-first",
+      "sha256": "0f6ce8da1be64ccc8747b7d104be2b96c73e56b00399f8fe6eba1ef50ce1988e"
+    },
+    {
+      "id": "pilot-list-no-authorization",
+      "sha256": "a2c60ee3c4bc6f9aaed69ef9b1e2e840ee5dbf296e08a484beea340b29748de1"
+    },
+    {
+      "id": "pilot-list-offset-one",
+      "sha256": "08237ce197b5d2550b51ed724c2b23447ae75b790af42a750089a943b668db8e"
+    },
+    {
+      "id": "pilot-list-other-tenant-hidden",
+      "sha256": "f27c8f9456c7a2e78008ef4b048d491406c3e3302827f664efb47ec23a0546a2"
+    },
+    {
+      "id": "pilot-list-registers-client-device",
+      "sha256": "9840ffa5ec72ba67c3f31dec2d3fcea173db49d3c37420e64fbde2f8393d3b8d"
+    },
+    {
+      "id": "pilot-list-scope-current-without-device",
+      "sha256": "595e7aa9664db4f0a9ccf4d027bbae02f3de673df58c12b83c897e92f7df218e"
+    },
+    {
+      "id": "pilot-list-scope-explicit-without-device",
+      "sha256": "6da4fdb4eaa2ba98017331e4a2167391a8ed538eb7552d0f9a2d1041de39a173"
+    },
+    {
+      "id": "pilot-list-scope-unknown",
+      "sha256": "a8afe6b87efe2677b56d216738f22dbf5ea4e53982c99ff2efa927fdb3e12496"
+    }
+  ],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/memories.py": "bf9147cfa09395b966fb5fd2518a4fa1581eb8563dba4efad890abcbaa0697cd",
+    "backend/routers/memories.py": "51564f26837f7ac34a29bb7917a201f05a61bb0372112a71c63a1f6733d724b4"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "pilot"
+}

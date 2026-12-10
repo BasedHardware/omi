@@ -1,0 +1,116 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/uid-test-1": {
+        "fields": {
+          "uid": {
+            "stringValue": "uid-test-1"
+          },
+          "wipe_status": {
+            "stringValue": "pending_deletion"
+          }
+        }
+      },
+      "users/uid-test-1/memories/mem-test-1": {
+        "fields": {
+          "category": {
+            "stringValue": "manual"
+          },
+          "content": {
+            "stringValue": "Prefers green tea in the morning"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T10:00:00Z"
+          },
+          "edited": {
+            "booleanValue": false
+          },
+          "id": {
+            "stringValue": "mem-test-1"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "manually_added": {
+            "booleanValue": true
+          },
+          "reviewed": {
+            "booleanValue": false
+          },
+          "tags": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "tea"
+                }
+              ]
+            }
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T10:00:00Z"
+          },
+          "user_review": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "pilot-list-account-pending-deletion",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "pilot.auth.deletion-fence"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "retryable": false,
+        "status": "pending_deletion"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "pilot",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer parity-test-admin-key:uid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories",
+    "query": []
+  }
+}

@@ -9,7 +9,11 @@ IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity
-.PHONY: cloud-doctor cloud-check
+.PHONY: cloud-doctor cloud-check parity-record parity-rerecord
+# The recorder's interpreter: the backend virtualenv, relative to ../backend.
+PYTHON ?= .venv/bin/python
+RECORD = cd ../backend && ../backend-go/scripts/with-cloud.sh ../backend-go/scripts/with-firestore.sh $(PYTHON) -m testing.port_goldens
+need-unit = @test -n "$(UNIT)" || { echo "set UNIT=<unit-id> (see parity/units.json)" >&2; exit 2; }
 build:
 	$(GO) build -o bin/jobd ./cmd/jobd
 
@@ -64,3 +68,14 @@ cloud-doctor:
 # Redis are required, so nothing skips silently, and root sessions use the system Postgres.
 cloud-check:
 	./scripts/with-cloud.sh $(MAKE) check
+
+# Write `then` for a unit's cases from the real Python backend on the Firestore emulator.
+# Expected values come only from here; nobody types one. CASE=<id> records a single case.
+parity-record:
+	$(need-unit)
+	$(RECORD) record --unit $(UNIT) $(if $(CASE),--case $(CASE))
+
+# Record the unit again, in reverse order, into a temp dir: every byte must match the corpus.
+parity-rerecord:
+	$(need-unit)
+	$(RECORD) record --unit $(UNIT) --check
