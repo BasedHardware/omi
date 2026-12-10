@@ -765,30 +765,6 @@
       "outside_role_split": "Scheduled Cloud Run job with its own image; outside the role split."
     },
     {
-      "name": "frame-request-retention-job",
-      "dockerfile": "backend/modal/Dockerfile.frame_request_retention_job",
-      "deployment_workflows": [
-        ".github/workflows/gcp_frame_request_retention_job.yml"
-      ],
-      "build_context": ".",
-      "source_root": "backend",
-      "entrypoint_source_root": "backend/modal",
-      "workdir": "/app",
-      "entrypoints": [
-        "frame_request_retention_job"
-      ],
-      "image_import_smoke": true,
-      "smoke_environment": {
-        "ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef"
-      },
-      "dependency_probe_smoke": true,
-      "pull_request_smoke": true,
-      "dependency_probe_exclusions": {
-        "omi_plugin_sdk": "models.structured imports the SDK only when a full checkout is present; job images use its built-in fallback."
-      },
-      "outside_role_split": "Scheduled Cloud Run job with its own image; outside the role split."
-    },
-    {
       "name": "day3-reengagement-email-job",
       "dockerfile": "backend/modal/Dockerfile.day3_reengagement_email_job",
       "deployment_workflows": [

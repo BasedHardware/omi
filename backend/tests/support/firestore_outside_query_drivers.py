@@ -142,23 +142,6 @@ def _keyframes(client, combo, trial):
         )
 
 
-def _inventory_cursors(client, combo, trial):
-    if not trial:
-        return
-    for path in ('canonical_memory_maintenance_control/cursor',):
-        client.documents[path] = {'schema_version': 1, 'last_uid': UID, 'generation': 0}
-    seed = f'users/{UID}/memory_state/apply_control'
-    client.documents[seed] = {'uid': UID, 'account_generation': 1, 'source_generation': 1}
-    for path in ('canonical_memory_maintenance_control/seed_cursor',):
-        client.documents[path] = {'schema_version': 1, 'last_uid': seed, 'last_path': seed, 'generation': 0}
-    client.documents['knowledge_ledger_migration_control/inventory_cursor'] = {
-        'schema_version': 1,
-        'last_path': seed,
-        'generation': 0,
-    }
-    client.documents['maintenance_state/frame_request_retention'] = {'cursor_uid': UID, 'retry_cursor_uid': UID}
-
-
 def _control(client, combo, trial):
     client.documents[f'users/{UID}/memory_state/apply_control'] = {
         'uid': UID,
@@ -214,21 +197,6 @@ _driver(
     neutrals={'device_retention_seconds': (None, 'local pruning only'), 'limit': LIMIT},
     setup=_keyframes,
     trials=2,
-)
-_driver(
-    'services.conversation_keyframes.prune_expired_conversation_keyframe_jobs',
-    base={'uid': UID},
-    neutrals={'now': NOW, 'limit': LIMIT},
-    profile='maintenance-keyframe-retention',
-    serving=False,
-)
-_driver(
-    'services.frame_request_retention._load_user_page',
-    base={'user_limit': 16},
-    setup=_inventory_cursors,
-    trials=2,
-    profile='maintenance-frame-retention',
-    serving=False,
 )
 _driver(
     'services.users.data_export_iterators.iter_user_subcollection',

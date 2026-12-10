@@ -2728,19 +2728,6 @@ overlay:
             value: 'on'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
-      frame-request-retention-job:
-        secrets:
-          SERVICE_ACCOUNT_JSON:
-            secret: SERVICE_ACCOUNT_JSON
-            version: latest
-        env:
-          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
-          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
-          OMI_CUSTOMER_DATA_PROJECT:
-            value: based-hardware
-          GOOGLE_CLOUD_PROJECT:
-            value: based-hardware
       day3-reengagement-email-job:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
@@ -2758,6 +2745,5 @@ overlay:
     - .github/workflows/gcp_backend.yml
     - .github/workflows/gcp_notifications_job.yml
     - .github/workflows/gcp_x_connector_sync_job.yml
-    - .github/workflows/gcp_frame_request_retention_job.yml
     - .github/workflows/gcp_day3_reengagement_email_job.yml
   data_plane_project: based-hardware

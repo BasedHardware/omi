@@ -1193,8 +1193,7 @@
       "risk": "high",
       "sources": [
         ".github/workflows/gcp_day3_reengagement_email_job.yml",
-        ".github/workflows/gcp_day3_reengagement_email_job_auto_dev.yml",
-        ".github/workflows/gcp_frame_request_retention_job.yml"
+        ".github/workflows/gcp_day3_reengagement_email_job_auto_dev.yml"
       ],
       "tests": [
         "tests/unit/test_scheduler_reconcile.py",

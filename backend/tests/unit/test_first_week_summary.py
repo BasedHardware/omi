@@ -373,7 +373,7 @@ def test_production_first_week_flag_matches_pr1_scope():
         assert value(cloud_run['services'][service]['env']) in {'true', 'false'}, service
     for service in services:
         assert value(cloud_run['services'][service]['env']) == 'false', service
-    jobs = ('notifications-job', 'x-connector-sync-job', 'frame-request-retention-job', 'day3-reengagement-email-job')
+    jobs = ('notifications-job', 'x-connector-sync-job', 'day3-reengagement-email-job')
     for job in jobs:
         assert value(cloud_run['jobs'][job]['env']) == 'false'
 

@@ -227,44 +227,7 @@ def reconcile_conversation_keyframe_jobs(
     return enqueued
 
 
-def prune_expired_conversation_keyframe_jobs(
-    uid: str,
-    *,
-    firestore_client: Any | None = None,
-    now: datetime | None = None,
-    limit: int = 32,
-) -> int:
-    """Delete bounded expired operational intents, independent of rollout.
-
-    Attached conversation evidence lives in the permanent photo/request rows,
-    not in this delivery intent. Expiring an unsatisfied or already-requested
-    intent therefore bounds dark/disabled metadata without shortening an
-    attached image's conversation lifetime.
-    """
-
-    if not 1 <= limit <= 128:
-        raise ValueError("keyframe job cleanup limit is outside the bounded window")
-    if account_deletion_blocks_user_work(uid):
-        return 0
-    current = _utc(now or datetime.now(timezone.utc))
-    rows = (
-        (firestore_client or get_data_plane_firestore_client())
-        .collection("users")
-        .document(uid)
-        .collection(_COLLECTION)
-        .where(filter=firestore.FieldFilter("expires_at", "<=", current))
-        .limit(limit)
-        .stream()
-    )
-    deleted = 0
-    for snapshot in rows:
-        snapshot.reference.delete()
-        deleted += 1
-    return deleted
-
-
 __all__ = [
     "ensure_conversation_keyframe_job",
-    "prune_expired_conversation_keyframe_jobs",
     "reconcile_conversation_keyframe_jobs",
 ]

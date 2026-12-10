@@ -93,7 +93,7 @@ backend-sync (main.py, Cloud Run)
   ├── ──────► Cloud Tasks queue `account-deletion` ──► POST /v1/users/account-deletion-wipes/run; `conversation-erasure` ──► POST /v1/conversations/deletion-batch-purges/run (OIDC, same service)
   └── ──────► Cloud Tasks queue `conversation-finalization` ──► POST /v1/conversation-finalization-jobs/run (OIDC, same service)
 
-Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.py`), and frame retention (`modal/frame_request_retention_job.py`).
+Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.py`), and day-3 re-engagement email (`modal/day3_reengagement_email_job.py`).
 ```
 
 Dream agent: `docs/runbooks/dream-agent.md`.

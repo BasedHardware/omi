@@ -99,8 +99,8 @@ jobs:
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
-      # Same deployer WIF lanes as the memory-maintenance and frame-retention
-      # job workflows; no JSON key.
+      # Same deployer WIF lanes as the other Cloud Run job
+      # workflows; no JSON key.
       - name: Google Auth (prod WIF)
         if: github.event.inputs.environment == 'prod'
         uses: google-github-actions/auth@v3

@@ -2041,46 +2041,6 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.frame_requests.cleanup_ambiguous_frame_upload_pixels',
-        base={'uid': UID, 'delete_storage': noop},
-        domains={'now': [None, T0], 'report_page': [False, True]},
-        neutrals={'limit': _FRAME_LIMIT},
-    )
-)
-_add(
-    DriverEntry(
-        'database.frame_requests.cleanup_conversation_frame_deletion_outbox',
-        base={'uid': UID, 'delete_storage': noop},
-        domains={'now': [None, T0], 'report_page': [False, True]},
-        neutrals={'limit': _FRAME_LIMIT},
-    )
-)
-_add(
-    DriverEntry(
-        'database.frame_requests.cleanup_expired_frame_vision_outputs',
-        base={'uid': UID},
-        domains={'now': [None, T0], 'report_page': [False, True]},
-        neutrals={'limit': _FRAME_LIMIT},
-    )
-)
-_add(
-    DriverEntry(
-        'database.frame_requests.cleanup_frame_request_pixels',
-        base={'uid': UID, 'delete_storage': noop},
-        domains={'now': [None, T0], 'report_page': [False, True]},
-        neutrals={'limit': _FRAME_LIMIT},
-    )
-)
-_add(
-    DriverEntry(
-        'database.frame_requests.delete_expired_frame_request_metadata',
-        base={'uid': UID},
-        domains={'now': [None, T0], 'report_page': [False, True]},
-        neutrals={'limit': _FRAME_LIMIT},
-    )
-)
-_add(
-    DriverEntry(
         'database.frame_requests.delete_frame_requests_for_conversation',
         base={'uid': UID, 'conversation_id': 'conv-1'},
         neutrals={'batch_size': _PAGE},
@@ -2127,14 +2087,6 @@ _add(
         'database.frame_requests.list_attached_frame_requests',
         base={'uid': UID, 'conversation_id': 'conv-1'},
         neutrals={'limit': (2, 'attached keyframe bound is capped at 2; fixed, not filter-affecting')},
-    )
-)
-_add(
-    DriverEntry(
-        'database.frame_requests.list_frame_request_storage_ids',
-        base={'uid': UID},
-        domains={'conversation_id': [None, 'conv-1']},
-        neutrals={'limit': (500, 'page bound; fixed, not filter-affecting')},
     )
 )
 _add(

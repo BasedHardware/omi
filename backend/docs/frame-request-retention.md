@@ -9,9 +9,11 @@ cleanup receipt, copies the temporary object into the permanent bucket, and
 then atomically changes the conversation photo and request metadata to the
 permanent storage ID. A retryable receipt removes the displaced temporary copy.
 
-Requested/claimed/uploaded objects are also removed eagerly by the scheduled
-retention worker after their Firestore row reaches a terminal cleanup state.
-An uploaded request without a conversation remains temporary. Retired JIT
+Requested/claimed/uploaded rows are pruned by the device polling path itself:
+`list_pending_frame_requests` and `list_recoverable_frame_requests` call
+`prune_expired_frame_requests` inline, and the temporary bucket's six-day
+lifecycle rule is the backstop for any unattached pixel. An uploaded request
+without a conversation remains temporary. Retired JIT
 vision consumers no longer read or promote these pixels; existing frame-request
 metadata and objects stay subject to the retention, export, and account-deletion
 paths below. Reading a retained request never extends its expiry.
@@ -26,33 +28,26 @@ to a bounded JPEG before storage or vision. The existing desktop recovery loop
 uploads and promotes the winner; missing/aged local captures terminalize as
 pruned without blocking the text conversation.
 
-The worker retries external deletion independently of queue delivery and the
-rollout kill switch. Per-account retries and population scans have independent
-cursors and finite page budgets, so a poison account cannot pin the population
-scan. A durable generation-fenced lease prevents overlapping workers from
-regressing either cursor; lease expiry recovers a crashed worker. Account
-deletion enumerates all queue pages, deletion outbox entries, and photo
-subcollections before deleting opaque objects. Conversation deletion persists
-an object-deletion outbox before deleting conversation metadata, so an external
-storage failure remains recoverable. An attached permanent object is never
-selected by temporary-request cleanup.
+There is no scheduled retention worker: the `frame-request-retention-hourly`
+Scheduler target, the `frame-request-retention-job` Cloud Run job, and the
+maintenance service that drove deletion retries were removed on 2026-12-10
+(SCA-7990) because prod never provisioned the bucket or job and the projected
+full-scan cost exceeded the Firestore read budget. Deletion-retry receipts
+written to `frame_deletion_outbox` and `frame_upload_orphans` now drain only
+through account deletion, which enumerates all queue pages, deletion outbox
+entries, and photo subcollections before deleting opaque objects. Conversation
+deletion persists an object-deletion outbox before deleting conversation
+metadata, so an external storage failure remains recoverable. An attached
+permanent object is never selected by temporary-request cleanup.
 
 Deployment evidence must include both exact bucket names, the permanent
 bucket's absence of an object-expiration lifecycle rule, the temporary bucket's
 six-day delete rule and zero-second soft-delete policy, and both runtime env
-bindings. This source tree does not mutate GCP; the live predeploy receipt is an
-integration gate.
+bindings. This source tree does not mutate GCP.
 
 Run the source-only check with `python backend/scripts/validate_frame_request_bucket_contract.py
 --source-only --runtime-env backend/deploy/runtime_env.yaml --contract
-backend/deploy/frame-request-bucket-contract.json`. Deployment must additionally
-pass the workflow's live `gcloud storage buckets describe` validation for both
-buckets' exact identity, location, tier-specific lifecycle, soft-delete,
-uniform bucket-level access, public-access prevention, and encryption posture.
-Runtime-env-only validation cannot claim the live bucket gate. The independent
-`frame-request-retention-hourly` Scheduler target is also a deployment gate; it
-is the sole retention owner since memory-maintenance-job (whose legacy cleanup
-call once bridged this job) was retired on 2026-10-26. The
+backend/deploy/frame-request-bucket-contract.json`. The
 desktop `device_id` is an owner-scoped routing and recovery identifier, not a
 standalone credential: Firebase authentication, account generation, and exact
 device matching remain authoritative. The current product does not claim

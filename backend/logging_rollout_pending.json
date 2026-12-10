@@ -27,14 +27,6 @@
     "basicConfig": 1,
     "missing_setup": 1
   },
-  "backend/modal/frame_request_retention_job.py::docker:backend/modal/Dockerfile.frame_request_retention_job:frame_request_retention_job": {
-    "basicConfig": 1,
-    "missing_setup": 1
-  },
-  "backend/modal/frame_request_retention_job.py::docker:backend/modal/Dockerfile.frame_request_retention_job:frame_request_retention_job.py": {
-    "basicConfig": 1,
-    "missing_setup": 1
-  },
   "backend/modal/job.py::docker:backend/modal/Dockerfile.notifications_job:job": {
     "basicConfig": 1,
     "missing_setup": 1

@@ -4577,28 +4577,6 @@
       ]
     },
     {
-      "collectionGroup": "frame_requests",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "cleanup_state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "cleanup_next_attempt_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "action_items",
       "queryScope": "COLLECTION",
       "fields": [
@@ -6274,28 +6252,6 @@
         },
         {
           "fieldPath": "finished_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "frame_requests",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "cleanup_state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "expires_at",
           "order": "ASCENDING"
         },
         {

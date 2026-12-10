@@ -466,12 +466,6 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('conversation_id'), _asc('state'), _asc('__name__')),
     ),
-    FirestoreIndexRequirement(
-        'frame_requests_cleanup_retry',
-        'frame_requests',
-        'COLLECTION',
-        (_asc('state'), _asc('cleanup_state'), _asc('cleanup_next_attempt_at'), _asc('__name__')),
-    ),
     # caller: unmapped
     FirestoreIndexRequirement(
         'action_items_conversation_id_asc_created_at_desc_name_desc',
@@ -1685,32 +1679,6 @@ SCREEN_ACTIVITY_KEYFRAME_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('clientDeviceId'), _asc('accountGeneration'), _desc('timestamp'), _desc('__name__')),
 )
 
-FRAME_VISION_OUTPUT_EXPIRY_QUERY = FirestoreQuerySpec(
-    identifier='frame_vision_receipts_output_expiry',
-    collection_group='frame_vision_receipts',
-    query_scope='COLLECTION',
-    filters=(FirestoreQueryFilter('output_expires_at', '<=', 'now'),),
-    # Served by Firestore's automatic same-direction single-field index.
-    index_fields=(_asc('output_expires_at'), _asc('__name__')),
-)
-
-FRAME_REQUEST_METADATA_EXPIRY_QUERY = FirestoreQuerySpec(
-    identifier='frame_requests_terminal_metadata_expiry',
-    collection_group='frame_requests',
-    query_scope='COLLECTION',
-    filters=(
-        FirestoreQueryFilter('state', 'in', 'terminal_states'),
-        FirestoreQueryFilter('cleanup_state', 'in', 'cleanup_states'),
-        FirestoreQueryFilter('expires_at', '<=', 'now'),
-    ),
-    index_fields=(
-        _asc('state'),
-        _asc('cleanup_state'),
-        _asc('expires_at'),
-        _asc('__name__'),
-    ),
-)
-
 # get_messages' session-scoped branch filters by chat_session_id instead of
 # plugin_id, same created_at descending order. Same missing-declaration story
 # as the app-scoped shape, and it 500s independently because a chat session's
@@ -1924,8 +1892,6 @@ QUERY_SPECS = (
     FINALIZATION_STALE_IN_PROGRESS_QUERY,
     CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY,
     SCREEN_ACTIVITY_KEYFRAME_QUERY,
-    FRAME_VISION_OUTPUT_EXPIRY_QUERY,
-    FRAME_REQUEST_METADATA_EXPIRY_QUERY,
     DAY3_REENGAGEMENT_SIGNUP_COHORT_QUERY,
     DAY3_REENGAGEMENT_DAY_ZERO_CONVERSATIONS_QUERY,
     DAY3_REENGAGEMENT_RETURNED_CONVERSATIONS_QUERY,
