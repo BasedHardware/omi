@@ -26,7 +26,6 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
     authoritative = (binding.record_origin or (policy or ProjectionPolicy()).authoritative_labels) and (
         payload.get('recovery_version') != 1 or vendor_turns
     )
-    unvoiced = [i for i, word in enumerate(aligned) if word['speaker'] is None] if owners is not None else ()
     if authoritative:
         # The legacy grouper imputes None from adjacent voices. Keep each gap an
         # explicit anonymous abstention instead of borrowing a speaker/owner.
@@ -43,10 +42,9 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
                 in_gap = False
             prepared.append(word)
         aligned = prepared
-    transcript_words = [{**word, 'text': word['word']} for word in aligned]
-    segments = postprocess_words(transcript_words, 0, preserve_timestamps=True, out=owners)
-    for index in unvoiced:
-        owners.pop(index, None)
+    segments = postprocess_words(
+        [{**word, 'text': word['word']} for word in aligned], 0, preserve_timestamps=True, out=owners
+    )
     if not segments:
         raise ValueError('successful batch result produced no transcript')
     # Legacy sync transcribes a VAD-isolated file whose capture timestamp is

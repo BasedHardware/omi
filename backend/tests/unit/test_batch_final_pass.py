@@ -2037,7 +2037,7 @@ def test_decode_uses_group_membership_across_overlapping_segments(lane, monkeypa
     ]
 
 
-def test_decode_abstains_for_split_source_word_and_unvoiced_gap(lane):
+def test_decode_abstains_for_split_source_word_and_places_unvoiced_gap(lane):
     lane.items['unit-a'] = replace(lane.items['unit-a'], duration_seconds=70)
     lane.audio['unit-a'] = bytes(32000 * 70)
     lane.payload.update(audio_seconds=70, speech_seconds=70, speech_spans=[{'start': 0, 'end': 70}])
@@ -2049,8 +2049,15 @@ def test_decode_abstains_for_split_source_word_and_unvoiced_gap(lane):
     ]
     segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
     assert [s.text for s in segments] == ['Long', 'Entry', 'Tail', 'Gap']
+    assert segments[3].speaker_match_source == 'batch_abstention'
     assert decoded_unit_words(lane, segments) == [
-        dict(text='tail', segment_id=segments[2].id, projection_speaker=('unit-a', 'SPEAKER_00'), timestamp=[61, 62])
+        dict(text='tail', segment_id=segments[2].id, projection_speaker=('unit-a', 'SPEAKER_00'), timestamp=[61, 62]),
+        dict(
+            text='gap',
+            segment_id=segments[3].id,
+            projection_speaker=('unit-a', segments[3].speaker),
+            timestamp=[68, 69],
+        ),
     ]
 
 
