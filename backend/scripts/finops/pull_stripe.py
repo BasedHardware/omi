@@ -46,6 +46,7 @@ import argparse
 import base64
 import collections
 import datetime as dt
+import hashlib
 import json
 import os
 import pathlib
@@ -65,6 +66,8 @@ FEE_FILE = "stripe_fee_daily.json"
 FEE_WINDOW_DAYS = 90
 FEE_MAX_PAGES = 2000
 TRIAL_FILE = "trial_conversion_daily.json"
+# Per-user trial windows for unit_cost_user_day.trial: hashed uid + Stripe trial bounds only.
+TRIAL_WINDOWS_FILE = "stripe_trial_windows.json"
 # First UTC day with a live daily plan_revenue_daily snapshot (pre-Nov 8 was backfilled).
 TRIAL_SERIES_START = "2026-11-08"
 TRIAL_STANDARD_MAX_DAYS = 31
@@ -484,6 +487,46 @@ def split_fees(get, window: list[str]) -> tuple[list[dict], str]:
     return aggregate_fees(get, window), "unavailable"
 
 
+def uid_hash(uid: str) -> str:
+    """The finops uid convention (`fs.uid_hash`, the gateway ledger): sha256(uid)[:16]."""
+    return hashlib.sha256(uid.strip().encode()).hexdigest()[:16]
+
+
+def trial_windows(subscriptions) -> dict:
+    """Hashed per-user Stripe trial windows, for the unit-cost `trial` flag.
+
+    Uses the subscription list this pull already reads (no extra API call). Same subscription
+    filter as `compute_trial_conversion_daily`: Omi plans only (no marketplace `app_id`), never
+    `incomplete`/`incomplete_expired`, and only subscriptions with a real trial interval. The
+    owning uid is `metadata.uid`, which checkout and the subscription webhooks write; a trial
+    without it cannot be joined to a user-day and is only counted in `unmapped_trial_subs`.
+    The raw uid is hashed in flight; no subscription or customer id is written.
+    """
+    rows, unmapped = [], 0
+    for s in subscriptions:
+        meta = s.get("metadata") or {}
+        if meta.get("app_id") or s.get("status") in ("incomplete", "incomplete_expired"):
+            continue
+        ts, te = s.get("trial_start"), s.get("trial_end")
+        if ts is None or te is None or te <= ts:
+            continue
+        uid = meta.get("uid")
+        if not isinstance(uid, str) or not uid.strip():
+            unmapped += 1
+            continue
+        ended = s.get("ended_at")
+        rows.append(
+            {
+                "uid_hash": uid_hash(uid),
+                "trial_start": int(ts),
+                "trial_end": int(te),
+                "ended_at": int(ended) if ended is not None else None,
+            }
+        )
+    rows.sort(key=lambda r: (r["uid_hash"], r["trial_start"]))
+    return {"status": "ready", "rows": rows, "unmapped_trial_subs": unmapped}
+
+
 def counted(sub: dict) -> bool:
     return sub["status"] in COUNTED_STATUSES and not (sub.get("metadata") or {}).get("app_id")
 
@@ -882,6 +925,11 @@ def main() -> None:
     raw = pathlib.Path(a.raw)
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "stripe_plan_mrr.json").write_text(json.dumps(book, indent=1))
+    windows = trial_windows(subs)
+    (raw / TRIAL_WINDOWS_FILE).write_text(json.dumps(windows))
+    sys.stderr.write(
+        "trial windows: %d mapped, %d without metadata.uid\n" % (len(windows["rows"]), windows["unmapped_trial_subs"])
+    )
     for x in book["by_plan"]:
         sys.stderr.write(
             "  %-24s paying=%-5d trial=%-4d mrr=$%-10.2f arpu=$%.2f\n"
