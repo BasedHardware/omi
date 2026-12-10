@@ -16155,6 +16155,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '等待处理';
+
+  @override
+  String get heldAudioWaitingStatus => '等待处理';
+
+  @override
+  String get heldAudioKeptNotice => '已保存在您的手机上。我们的服务器会保留 60 天。';
+
+  @override
+  String get heldAudioUpgradeToProcess => '升级以立即处理';
+
+  @override
   String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';
 
   @override
@@ -16177,16 +16189,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get heldProcessNothingWaiting => '没有待处理内容';
 
   @override
-  String get onTheWayCloudHeldTitle => '等待分钟数续订';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '您的分钟数将于 $date 续订，之后录音会免费处理';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 后免费处理';
   }
 
   @override

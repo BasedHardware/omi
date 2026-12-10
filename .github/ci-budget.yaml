@@ -3809,24 +3809,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "onboarding_figma_sync.yml/publish": {
-      "budget_p50_minutes": 5,
-      "display_name": "publish",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
-      "reusable": null,
-      "runner": "macos",
-      "runner_counts": {
-        "macos": 1
-      },
-      "runs_on": "macos-15"
-    },
     "openapi-contract.yml/openapi-contract": {
       "budget_p50_minutes": 3,
       "display_name": "Public Developer API contract",
@@ -7469,14 +7451,6 @@
             }
           }
         }
-      }
-    },
-    "onboarding_figma_sync.yml": {
-      "name": "Sync macOS onboarding to Figma source",
-      "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
-      "triggers": {
-        "workflow_dispatch": ""
       }
     },
     "openapi-contract.yml": {
