@@ -1446,6 +1446,9 @@ async def sync_local_files_v2(
             )
         )
         if session_pin is not None:
+            # batch-go-wire.md: the Go wire has no record or WAL boundary; the device keeps this WAL.
+            if record_snapshot.get('record_lane_owner'):
+                return sync_unavailable_response()
             record_response = RecordUploadRoute.BATCH
         elif repair_identity is not None:
             # Exact repair ownership is checked by batch admission before it

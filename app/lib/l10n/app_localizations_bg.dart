@@ -17243,6 +17243,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'Проверка на API ключа';
 
   @override
