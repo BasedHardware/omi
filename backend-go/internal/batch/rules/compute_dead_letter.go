@@ -86,7 +86,7 @@ func DecideHeldExpiry(row ComputeHeldRow, now time.Time, expiryEnabled, stagingE
 	return ComputeExpiryDecision{}
 }
 
-// RecordAdmissionExpiry settles a due record at its persisted deadline. After
+// RecordAdmissionExpiry settles a due record at its persisted or enqueue deadline. After
 // an unsuccessful attempt, only the owner of the current drain lease can
 // establish a deadline. For a partial coordinator, the first failed poll
 // starts the window and a successful poll clears it.
@@ -100,18 +100,17 @@ func RecordAdmissionExpiry(now, enqueuedAt time.Time, deadline *time.Time, enabl
 		}
 		return ComputeExpiryDecision{}
 	}
-	if !canStamp {
-		return ComputeExpiryDecision{}
+	stamp := now.Add(RecordAdmissionWindow)
+	if !partial && !enqueuedAt.IsZero() && !enqueuedAt.After(now) {
+		stamp = enqueuedAt.Add(RecordAdmissionWindow)
+		if !now.Before(stamp) {
+			return ComputeExpiryDecision{Cause: DeadRecordAdmission, StampDeadlineAt: &stamp}
+		}
 	}
-	start := now
-	if !partial && !enqueuedAt.IsZero() && enqueuedAt.Before(now) {
-		start = enqueuedAt
+	if canStamp {
+		return ComputeExpiryDecision{StampDeadlineAt: &stamp}
 	}
-	stamp := start.Add(RecordAdmissionWindow)
-	if !now.Before(stamp) {
-		return ComputeExpiryDecision{Cause: DeadRecordAdmission, StampDeadlineAt: &stamp}
-	}
-	return ComputeExpiryDecision{StampDeadlineAt: &stamp}
+	return ComputeExpiryDecision{}
 }
 
 // ComputeRedriveAction identifies the caller’s sanctioned redrive path.

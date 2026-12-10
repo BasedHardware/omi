@@ -32,6 +32,7 @@ from utils.batch_pipeline.upload_policy import (
     UPLOAD_TIMEOUT,
     UPLOAD_RETRY_SECONDS,
     UPLOAD_PENDING_SECONDS,
+    UPLOAD_START_GRACE_SECONDS,
     UploadStream,
 )
 
@@ -157,8 +158,8 @@ class ArtifactStore:
         # Durable deletion outbox precedes cloud IO, including uncertain uploads.
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
-        registered_at = time.monotonic()
-        receipt_started_at = leaf_timings.call(
+        fallback_start_by = time.monotonic() + UPLOAD_START_GRACE_SECONDS
+        start_by = leaf_timings.call(
             'artifact_register',
             self.register_artifact,
             item,
@@ -172,9 +173,7 @@ class ArtifactStore:
         if kind == 'voice_evidence':
             self.verify_voice_retention()
         sealed = self._seal(item, kind, context, body)
-        # The successful receipt write starts the deletion window. Time spent
-        # before that write (including transaction retries) consumes no margin.
-        if time.monotonic() - (receipt_started_at if receipt_started_at is not None else registered_at) > 30:
+        if time.monotonic() > (start_by if start_by is not None else fallback_start_by):
             raise TimeoutError('artifact registration too old to begin upload')
         blob = self.bucket.blob(name)
         blob.chunk_size = UPLOAD_CHUNK_BYTES

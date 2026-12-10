@@ -209,6 +209,15 @@ def _clock(value) -> float | None:
     return None
 
 
+def _admission_deadline(job, now) -> float | None:
+    deadline = _clock(job.get('record_admission_deadline_at'))
+    if deadline is None and not job.get('partial_coordinator'):
+        enqueued = _clock(job.get('enqueued_at'))
+        if enqueued is not None and enqueued <= now:
+            deadline = enqueued + RECORD_ADMISSION_RETRY_SECONDS
+    return deadline
+
+
 def _expire_admission(tx, segment, job, now):
     job.update(
         state='dead',
@@ -964,8 +973,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         now = time.time()
         if latest.get('state') != 'record_pending' or latest.get('available_at', 0) > now:
             return None, False
-        deadline = _clock(latest.get('record_admission_deadline_at'))
+        deadline = _admission_deadline(latest, now)
         if batch_held_dead_letter_enabled() and deadline is not None and deadline <= now:
+            latest['record_admission_deadline_at'] = deadline
             _expire_admission(tx, segment, latest, now)
             return None, True
         lease = now + lease_seconds
@@ -1028,12 +1038,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                     # after their first page admits. Bound failed runs only.
                     latest.pop('record_admission_deadline_at', None)
                 else:
-                    deadline = _clock(latest.get('record_admission_deadline_at'))
+                    deadline = _admission_deadline(latest, now)
                     if deadline is None:
                         deadline = now + RECORD_ADMISSION_RETRY_SECONDS
-                        if not latest.get('partial_coordinator'):
-                            deadline -= age
-                        latest['record_admission_deadline_at'] = deadline
+                    latest['record_admission_deadline_at'] = deadline
                     if deadline <= now:
                         _expire_admission(tx, segment, latest, now)
                         return False, True

@@ -124,7 +124,7 @@ func TestRecordAdmissionExpiry(t *testing.T) {
 	}{
 		{"enqueue window", enqueued, nil, true, true, false, "", enqueued.Add(time.Hour)},
 		{"partial failure window", enqueued, nil, true, true, true, "", now.Add(time.Hour)},
-		{"legacy aged failure", now.Add(-time.Hour), nil, true, true, false, DeadRecordAdmission, now},
+		{"aged before first attempt", now.Add(-time.Hour), nil, true, false, false, DeadRecordAdmission, now},
 		{"due at deadline", enqueued, &now, true, false, false, DeadRecordAdmission, time.Time{}},
 		{"no attempt to base a deadline on", enqueued, nil, true, false, false, "", time.Time{}},
 		{"flag off", enqueued, &now, false, true, false, "", time.Time{}},

@@ -199,11 +199,12 @@ async def test_pl487_kill_switch_stops_stamps_and_expiry_but_not_requeue(h, monk
         ValueError('retained capture tail not durable yet'),
     ],
 )
-async def test_pl487_old_rows_expire_after_a_failed_attempt(h, monkeypatch, error):
-    enqueued_at = T0 - 3 * 86400
+async def test_pl487_attempt_that_fails_at_deadline_expires(h, monkeypatch, error):
+    enqueued_at = T0 - RECORD_ADMISSION_RETRY_SECONDS + 1
     before = write(h, enqueued_at=enqueued_at)
 
     async def refuse(*_args, **_kwargs):
+        h.clock[0] = T0 + 1
         raise error
 
     monkeypatch.setattr(live, 'admit_recording', refuse)
@@ -215,17 +216,18 @@ async def test_pl487_old_rows_expire_after_a_failed_attempt(h, monkeypatch, erro
         'record_admission_deadline_at': enqueued_at + RECORD_ADMISSION_RETRY_SECONDS,
         'state': 'dead',
         'dead_letter_reason': RECORD_ADMISSION_AGED,
-        'record_dead_letter_at': T0,
+        'record_dead_letter_at': T0 + 1,
     }
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('race', ['successor-lease', 'admitted', 'privacy'])
 async def test_pl487_stale_worker_cannot_expire_a_new_owner_or_cross_privacy(h, monkeypatch, race):
-    before = write(h, enqueued_at=T0 - RECORD_ADMISSION_RETRY_SECONDS)
+    before = write(h, enqueued_at=T0 - RECORD_ADMISSION_RETRY_SECONDS + 1)
     observed = []
 
     async def race_then_refuse(store, _row):
+        h.clock[0] = T0 + 1
         if race == 'privacy':
             h.customer.block_privacy(h.uid('o'))
         else:

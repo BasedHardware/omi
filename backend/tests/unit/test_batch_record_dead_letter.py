@@ -129,21 +129,20 @@ async def test_flag_off_preserves_ordinary_defer_without_stamps_or_flips(drain, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'error',
-    [TimeoutError(), ValueError('retained capture tail not durable yet'), RuntimeError('store contention')],
-)
-async def test_failures_park_old_rows_after_one_final_attempt(drain, monkeypatch, error):
-    drain.rows['jobs', 'record']['enqueued_at'] = NOW - RECORD_ADMISSION_RETRY_SECONDS
+@pytest.mark.parametrize('overdue_by', [0, 60])
+async def test_first_claim_expires_overdue_record_without_admitting(drain, monkeypatch, overdue_by):
+    deadline = NOW - overdue_by
+    drain.rows['jobs', 'record']['enqueued_at'] = deadline - RECORD_ADMISSION_RETRY_SECONDS
 
-    async def refuse(*args, **kwargs):
-        raise error
+    async def unexpected_admission(*args, **kwargs):
+        pytest.fail('Overdue record started its first admission')
 
-    monkeypatch.setattr(live, 'admit_recording', refuse)
+    monkeypatch.setattr(live, 'admit_recording', unexpected_admission)
     await live.drain_recordings(drain)
     row = drain.rows['jobs', 'record']
     assert row['state'] == 'dead'
     assert row['dead_letter_reason'] == RECORD_ADMISSION_AGED
+    assert row['record_admission_deadline_at'] == deadline
 
 
 @pytest.mark.asyncio
@@ -275,7 +274,7 @@ async def test_defer_expiry_cannot_bypass_commit_privacy_fence(monkeypatch):
         'state': 'record_pending',
         'available_at': 0,
         'merge_pending': False,
-        'enqueued_at': NOW - RECORD_ADMISSION_RETRY_SECONDS,
+        'enqueued_at': NOW - RECORD_ADMISSION_RETRY_SECONDS + 1,
         'owner_id': 'owner',
         'conversation_id': 'capture',
         'privacy_generation': 3,
@@ -287,6 +286,7 @@ async def test_defer_expiry_cannot_bypass_commit_privacy_fence(monkeypatch):
     monkeypatch.setattr(store, 'due', lambda *args: ['record'])
 
     async def refuse(*args, **kwargs):
+        monkeypatch.setattr(live.time, 'time', lambda: NOW + 1)
         raise ValueError(BARRIER)
 
     monkeypatch.setattr(live, 'admit_recording', refuse)
@@ -355,7 +355,13 @@ def test_private_requeue_http_boundary(monkeypatch, outcome):
 async def test_retryable_defer_counts_only_the_committed_flip(drain, monkeypatch):
     from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
 
-    drain.rows['jobs', 'record']['enqueued_at'] = NOW - RECORD_ADMISSION_RETRY_SECONDS
+    drain.rows['jobs', 'record']['enqueued_at'] = NOW - RECORD_ADMISSION_RETRY_SECONDS + 1
+
+    async def refuse(*args, **kwargs):
+        monkeypatch.setattr(live.time, 'time', lambda: NOW + 1)
+        raise ValueError(BARRIER)
+
+    monkeypatch.setattr(live, 'admit_recording', refuse)
     original = drain.run
     calls = 0
 

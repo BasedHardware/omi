@@ -111,8 +111,15 @@ async def test_retry_counts_an_attempt_only(drain):
 
 
 @pytest.mark.asyncio
-async def test_committed_aged_flip_counts_once_and_keeps_the_existing_counter(drain):
-    drain.rows['jobs', 'record']['enqueued_at'] = NOW - live.RECORD_ADMISSION_RETRY_SECONDS
+async def test_committed_aged_flip_counts_once_and_keeps_the_existing_counter(drain, monkeypatch):
+    drain.rows['jobs', 'record']['enqueued_at'] = NOW - live.RECORD_ADMISSION_RETRY_SECONDS + 1
+    original = live.admit_recording
+
+    async def refuse_at_deadline(*args, **kwargs):
+        monkeypatch.setattr(live.time, 'time', lambda: NOW + 1)
+        await original(*args, **kwargs)
+
+    monkeypatch.setattr(live, 'admit_recording', refuse_at_deadline)
     counters = metrics()
     await live.drain_recordings(drain, metrics=counters)
     assert drain.rows['jobs', 'record']['state'] == 'dead'

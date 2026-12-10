@@ -517,14 +517,14 @@ thresholds, not production-calibrated values. No expiry metric proves recovery.
 
 ### Live admission retry deadline
 
-With `BATCH_HELD_DEAD_LETTER_ENABLED` on, an unsuccessful ordinary admission
-sets `record_admission_deadline_at` to one hour after enqueue. A missing or
-invalid enqueue clock starts the window at the first unsuccessful attempt. A
-legacy row without an admission deadline can still succeed on its first pass.
-If the pass fails after its window, the defer transaction expires it.
+With `BATCH_HELD_DEAD_LETTER_ENABLED` on, ordinary admission is due within an
+hour of enqueue. The claim uses that clock even before
+`record_admission_deadline_at` has been persisted. A missing or invalid enqueue
+clock starts the window at the first unsuccessful attempt. If the pass
+fails after its window, the defer transaction expires it.
 
 The existing backoffs apply up to the deadline. The drain claims no new attempt
-at or after a persisted deadline and settles the row as `dead` with
+at or after its deadline and settles the row as `dead` with
 `dead_letter_reason=record_admission_aged` and `merge_pending=false`. The due
 scan must reach the row and any active claim must finish or expire before
 settlement. The defer path checks that it still owns the lease. A completed,
@@ -534,8 +534,8 @@ blocks leave settlement to erasure.
 
 Barrier refusals retain bounded blocker labels and expose their deadline to the
 seal-repair scan. Retry logs carry a bounded stage and reason. Artifact staging
-measures the 30-second upload-start window from the successful receipt write
-attempt. The deletion receipt still precedes upload and the upload limits apply.
+measures the 30-second upload-start window from receipt commit acknowledgement.
+The pending deletion window must still cover the whole upload.
 
 The private worker-OIDC `POST /v2/batch-pipeline/requeue-record` accepts only
 retained admission dead letters, including legacy `record_barrier_aged`. It

@@ -2,8 +2,8 @@
 
 Live admission logs now identify the failed stage and use bounded reasons for
 `ValueError`, including exhausted Firestore transactions. Artifact upload
-keeps its 30-second start window from the receipt write attempt that commits.
-Firestore retries before that write no longer consume the window.
+gets up to 30 seconds to start after receipt commit acknowledgement. The
+pending deletion window still needs enough time for the upload to finish.
 
 An ordinary capture that has not admitted gets a one-hour retry window from
 enqueue. The drainer caps record backoff at the deadline and moves expired rows

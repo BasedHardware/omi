@@ -990,6 +990,7 @@ FIELD_SITES = {
                 'available_at',
                 'dead_letter_reason',
                 'merge_pending',
+                'record_admission_deadline_at',
                 'record_dead_letter_at',
                 'record_dead_letter_deadline_at',
                 'state',
@@ -3285,7 +3286,7 @@ FIELD_SITES = {
     ],
     'utils/batch_pipeline/live.py': [
         (
-            'drain_recordings.admit_and_defer.defer',
+            '_expire_admission',
             'state',
             "'dead'",
             ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),

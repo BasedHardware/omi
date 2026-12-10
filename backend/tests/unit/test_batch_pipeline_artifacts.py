@@ -1,6 +1,7 @@
 """Encrypted artifact boundary tests; synthetic identities and fake object IO."""
 
 from dataclasses import replace
+from functools import partial
 import hashlib
 import json
 import time
@@ -276,23 +277,31 @@ def test_stale_registration_never_starts_upload(monkeypatch):
     assert client.uploads == 0 and len(state.registered) == 1
 
 
-def test_slow_registration_before_receipt_write_keeps_the_full_upload_start_window(monkeypatch):
-    from utils.batch_pipeline import artifacts
+@pytest.mark.parametrize('commit_seconds,uploads', [(45, True), (700, False)])
+def test_upload_start_grace_follows_commit_within_pending_window(monkeypatch, commit_seconds, uploads):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+    from utils.batch_pipeline import retention
 
-    store, client, state = setup()
+    artifacts, objects, _ = setup()
+    firestore = SimpleNamespace(client=StrictFirestore(), namespace=artifacts.namespace)
     clock = [0.0]
+    original_commit = StrictFirestoreTransaction._commit
 
-    def register(*args):
-        clock[0] += 45
-        state.registered.append(args)
-        persisted_at = clock[0]
-        clock[0] += 1
-        return persisted_at
+    def slow_commit(transaction):
+        clock[0] += commit_seconds
+        return original_commit(transaction)
 
-    store.register_artifact = register
-    monkeypatch.setattr(artifacts.time, 'monotonic', lambda: clock[0])
-    store.stage_audio(item(), b'audio')
-    assert client.uploads == 1 and len(state.registered) == 1
+    monkeypatch.setattr(StrictFirestoreTransaction, '_commit', slow_commit)
+    monkeypatch.setattr(retention.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(retention, 'assert_batch_write_allowed', lambda *args, **kwargs: 0)
+    artifacts.register_artifact = partial(retention.batch_artifact_register, firestore)
+    if uploads:
+        artifacts.stage_audio(item(), b'audio')
+    else:
+        with pytest.raises(TimeoutError, match='too old'):
+            artifacts.stage_audio(item(), b'audio')
+    assert objects.uploads == int(uploads)
+    assert len(firestore.client.rows) == 1
 
 
 def test_slow_upload_stops_new_chunks_before_deletion_outbox_can_drop_the_name(monkeypatch):

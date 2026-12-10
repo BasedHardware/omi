@@ -28,7 +28,11 @@ from database.batch_privacy_attempt import current_attempt, scoped_privacy_attem
 from database import privacy_check_metrics
 from database.batch_pipeline_shadow_hook import mirror_refresh
 
-from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
+from utils.batch_pipeline.upload_policy import (
+    UPLOAD_FINISH_BUDGET_SECONDS,
+    UPLOAD_PENDING_SECONDS,
+    UPLOAD_START_GRACE_SECONDS,
+)
 from utils.batch_pipeline.voice_centroids import deadline as voice_deadline, FINALIZED_TTL
 from utils.audio_cleanup_custody import cleanup_hold_reason
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
@@ -289,7 +293,7 @@ def _register_batch_artifact(
             raise ValueError('result requires an existing owner job')
         existing = reference.get(transaction=transaction)
         if not existing.exists:
-            registered_at = time.monotonic()
+            pending_started_at = time.monotonic()
             transaction.create(
                 reference,
                 {
@@ -313,7 +317,7 @@ def _register_batch_artifact(
                     ),
                 },
             )
-            return registered_at
+            return pending_started_at + UPLOAD_PENDING_SECONDS
         old = existing.to_dict() or {}
         provenance = {}
         if origin is not None and old.get('record_origin') is None:
@@ -324,11 +328,21 @@ def _register_batch_artifact(
             provenance['record_lane_owner'] = lane
         if provenance:
             transaction.update(reference, provenance)
-        return None
+        pending_until = old.get('write_pending_until')
+        if pending_until is None:
+            return None
+        return time.monotonic() + (pending_until - datetime.now(timezone.utc)).total_seconds()
 
-    registered_at = register(client.transaction())
+    pending_until = register(client.transaction())
+    # The short grace starts at commit acknowledgement. The persisted pending
+    # window still has to cover the whole upload, even if that commit was slow.
+    start_by = (
+        min(time.monotonic() + UPLOAD_START_GRACE_SECONDS, pending_until - UPLOAD_FINISH_BUDGET_SECONDS)
+        if pending_until is not None
+        else None
+    )
     mirror_refresh(namespace, [('artifacts', artifact_id)])  # A2 shadow: no-op unless shadow mode
-    return artifact_id, registered_at
+    return artifact_id, start_by
 
 
 def _expire_completed_segment(store: Any, uid: str, segment_id: str, now: float) -> bool:
@@ -622,9 +636,9 @@ def batch_artifact_register(
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
 ) -> float | None:
-    """B's register_artifact(item, uri, kind, context) callback (before upload)."""
+    """Register the receipt and return its latest permissible monotonic upload start."""
     with scoped_privacy_attempt(item.owner_id):
-        _, registered_at = _register_batch_artifact(
+        _, start_by = _register_batch_artifact(
             store,
             item.owner_id,
             item.segment_id,
@@ -636,7 +650,7 @@ def batch_artifact_register(
             record_lane_owner=record_lane_owner,
         )
 
-    return registered_at
+    return start_by
 
 
 def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool = False) -> None:
