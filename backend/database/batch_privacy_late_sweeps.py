@@ -13,6 +13,7 @@ from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
+from google.cloud.firestore_v1.field_path import FieldPath
 
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database import legal_holds, rpc_deadline
@@ -221,7 +222,12 @@ def due_jobs(
 ) -> list:
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     field = 'execute_at' if execution else 'due_at'
-    query = client.collection(COLLECTION).where(filter=firestore.FieldFilter(field, '<=', now)).order_by(field)
+    query = (
+        client.collection(COLLECTION)
+        .where(filter=firestore.FieldFilter(field, '<=', now))
+        .order_by(field)
+        .order_by(FieldPath.document_id())
+    )
     if after is not None:
         query = query.start_after(after)
     return list(query.limit(limit).stream())

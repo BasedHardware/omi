@@ -351,13 +351,24 @@ def test_filtered_execution_pages_past_a_skipped_head(monkeypatch):
     size = late_sweeps.RESTRICTED_EXECUTE_SCAN
     head = [_Intent({'uid': 'u', 'reason': 'recording_policy', 'execute_at': COMMIT}) for _ in range(size)]
     wanted = _Intent({'uid': 'u', 'reason': 'account_deleted', 'execute_at': COMMIT})
-    pages, ran = {None: head, id(head[-1]): [wanted]}, []
+    for index, event in enumerate(head):
+        event.id = f'a-skipped-{index:04d}'
+    wanted.id = 'z-admitted'
+    rows = head + [wanted]
+    ran = []
+
+    def cursor_key(event):
+        return event.to_dict()['execute_at'], event.id
 
     def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
         if not execution:
             return []
         assert limit == size
-        return pages[None if after is None else id(after)]
+        remaining = sorted(rows, key=cursor_key)
+        if after is not None:
+            cursor = cursor_key(after)
+            remaining = [event for event in remaining if cursor_key(event) > cursor]
+        return remaining[:limit]
 
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
     monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
