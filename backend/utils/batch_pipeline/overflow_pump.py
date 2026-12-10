@@ -23,8 +23,11 @@ outbox row; the wake follows the commit, and a lost wake is re-woken by the outb
 unit also takes the merge class provider admission stamps (``fresh_on_vendor_route``), and a unit
 the merge would hold on the vendor route does not move. A scanned
 row the pump cannot move leaves the scan (``settle_in_transaction``), so it never holds the prefix.
-A row whose move raises cannot be written (the privacy fence refuses a blocked owner's job write), so
-it stays in the scan; the pass reads past a page that held such rows (``STUCK_SCAN_PAGES``).
+A row whose move or settle raises cannot be written that way, so the pass reads past a page that held
+such rows (``STUCK_SCAN_PAGES``). When the privacy fence refused the write (``BatchPrivacyBlocked``),
+the fence-exempt, overflow_due_at-only ``defer_privacy_blocked_overflow`` takes the row out of the
+scan for the record defer's window, ``RECORD_DRAIN_PRIVACY_DEFER_SECONDS`` (#27881). Any other error
+leaves the row as it is.
 
 A pass runs at most once per ``PUMP_INTERVAL_SECONDS`` fleet-wide (a Redis token): after each
 provider-stage delivery, which frees a slot, and from the enrichment maintenance sweep (every 2 min).
@@ -46,7 +49,9 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
 )
 from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
+from config.record_drain import record_drain_privacy_defer_seconds
 from config.policy import BatchUnitPolicy
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
@@ -78,6 +83,8 @@ class PumpPass:
     moved: int = 0
     # Scanned rows that could not move, taken out of the scan: re-dated to their wait's end, or unstamped.
     settled: int = 0
+    # Rows the privacy fence refused, taken out of the scan by the fence-exempt overflow_due_at defer.
+    deferred: int = 0
 
 
 def waited_since(job: dict) -> float:
@@ -243,7 +250,23 @@ def run_pass(
         cutoff = now - enter_seconds
         # Oldest first by the stamped due clock; the current threshold and a deferral's later availability are re-checked.
 
-        def settle(segment_id: str) -> bool:
+        defer_seconds = record_drain_privacy_defer_seconds()
+        defer = getattr(store, 'defer_privacy_blocked_overflow', None)
+
+        def refused(segment_id: str, error: Exception) -> None:
+            """Only a privacy-fence refusal is deferred; the defer rechecks the fence in its own transaction."""
+            if not isinstance(error, BatchPrivacyBlocked) or not defer_seconds or defer is None:
+                return
+            try:
+                result.deferred += bool(defer(segment_id, now + defer_seconds, now))
+            except Exception as defer_error:
+                logger.warning(
+                    'event=batch_vendor_overflow_privacy_defer outcome=error exception_type=%s',
+                    type(defer_error).__name__,
+                )
+
+        def settle(segment_id: str) -> bool | None:
+            """True when the row left the scan, False when it did not, None when the write raised."""
             try:
                 return bool(
                     store.run(lambda tx: settle_in_transaction(tx, segment_id, now=now, enter_seconds=enter_seconds))
@@ -252,21 +275,24 @@ def run_pass(
                 logger.warning(
                     'event=batch_vendor_overflow_settle outcome=error exception_type=%s', type(error).__name__
                 )
-                return False
+                refused(segment_id, error)
+                return None
 
         wakes: dict[str, str] = {}
         after = None
         for _ in range(STUCK_SCAN_PAGES):
             rows = aged(now, AGED_READY_SCAN_LIMIT) if after is None else aged(now, AGED_READY_SCAN_LIMIT, after=after)
             result.scanned += len(rows)
-            # Rows this page left in the scan because their move raised.
+            # Rows on this page whose move or settle raised.
             stuck = 0
             candidates = []
             for job in rows:
                 if movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD]):
                     candidates.append(job)
                 else:
-                    result.settled += bool(settle(job['segment_id']))
+                    settled = settle(job['segment_id'])
+                    result.settled += bool(settled)
+                    stuck += settled is None
             for job in candidates:
                 if result.moved >= MAX_MOVES_PER_PASS or not any(free.values()):
                     break
@@ -295,11 +321,14 @@ def run_pass(
                     logger.warning(
                         'event=batch_vendor_overflow_move outcome=error exception_type=%s', type(error).__name__
                     )
+                    refused(segment_id, error)
                 if not moved:
                     health.release_reservation(service, segment_id, lease)
                     if not failed:
                         # The fresh read refused it (changed, or no longer linked): out of the scan too.
-                        result.settled += bool(settle(segment_id))
+                        settled = settle(segment_id)
+                        result.settled += bool(settled)
+                        stuck += settled is None
                     continue
                 free[service] -= 1
                 result.moved += 1
@@ -325,10 +354,11 @@ def run_pass(
     if result.scanned:
         # Rows scanned on every pass that read any (the production-Firestore read contract).
         logger.info(
-            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d',
+            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d deferred=%d',
             result.scanned,
             result.moved,
             result.settled,
+            result.deferred,
         )
     return result
 

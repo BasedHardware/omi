@@ -677,6 +677,28 @@ class PostgresStore:
 
         return self.run(defer)
 
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        """Same fence recheck and overflow_due_at-only change as the Firestore overflow privacy defer."""
+        from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
+
+        def defer(tx: PostgresTransaction) -> bool:
+            job = tx.get('jobs', segment_id)
+            if not job or not overflow_defer_due(job, now):
+                return False
+            try:
+                tx.check_privacy(
+                    job['owner_id'],
+                    (job['conversation_id'],) if job.get('conversation_id') else (),
+                    job.get('privacy_generation'),
+                )
+            except BatchPrivacyBlocked:
+                # A shallow field update, not a put: flush must not re-run the (failing) fence.
+                tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **overflow_privacy_defer_update(until)})
+                return True
+            return False
+
+        return self.run(defer)
+
     def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
         # ``snapshots`` matches the Firestore surface. This backend leaves it
         # empty, so follow-up attempts keep their own ``store.read``.

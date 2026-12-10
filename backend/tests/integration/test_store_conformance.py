@@ -595,6 +595,35 @@ def test_privacy_defer_moves_only_due_blocked_record_pending_available_at(h):
     assert h.store.run(lambda tx: tx.get('jobs', 'missing')) == {}
 
 
+def test_overflow_privacy_defer_moves_only_due_blocked_stamped_ready_overflow_due_at(h):
+    # #27881: the overflow pump's scan defer, the same contract as the record defer above.
+    stamped = {'compute_decision': {'outcome': 'unattempted'}, 'overflow_language': 'en', 'overflow_due_at': 5.0}
+    put_all(
+        h,
+        [
+            ('jobs', 'due', job(h, 'due', **stamped)),
+            ('jobs', 'later', job(h, 'later', **{**stamped, 'overflow_due_at': 50.0})),
+            ('jobs', 'unstamped', job(h, 'unstamped', compute_decision={'outcome': 'unattempted'})),
+            ('jobs', 'offered', job(h, 'offered', **{**stamped, 'compute_decision': {'outcome': 'admitted'}})),
+            ('jobs', 'leased', job(h, 'leased', **{**stamped, 'state': 'leased'})),
+            ('jobs', 'other', job(h, 'other', owner='p', **stamped)),
+        ],
+    )
+    before = h.store.run(lambda tx: tx.get('jobs', 'due'))
+    assert h.store.defer_privacy_blocked_overflow('due', 910.0, 10.0) is False  # not blocked: the pump owns it
+    h.customer.block_privacy(h.uid('o'))
+    assert h.store.defer_privacy_blocked_overflow('due', 910.0, 10.0) is True
+    after = h.store.run(lambda tx: tx.get('jobs', 'due'))
+    assert after == {**before, 'overflow_due_at': 910.0}  # nothing but overflow_due_at changed
+    assert h.store.defer_privacy_blocked_overflow('due', 1810.0, 20.0) is False  # no longer due
+    for segment in ('later', 'unstamped', 'offered', 'leased', 'other'):
+        row = h.store.run(lambda tx, segment=segment: tx.get('jobs', segment))
+        assert h.store.defer_privacy_blocked_overflow(segment, 910.0, 10.0) is False, segment
+        assert h.store.run(lambda tx, segment=segment: tx.get('jobs', segment)) == row
+    assert h.store.defer_privacy_blocked_overflow('missing', 910.0, 10.0) is False  # purged: never created
+    assert h.store.run(lambda tx: tx.get('jobs', 'missing')) == {}
+
+
 # -- projection keyset scan -----------------------------------------------------------------------------
 def _projection_rows(h):
     states = ['pending', 'persisted', 'ready', 'completed', 'pending']
