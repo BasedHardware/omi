@@ -429,6 +429,48 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
     expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger', 'displayMessenger']);
+    await tester.runAsync(() => PlatformManager.instance.intercom.disposeForTesting());
+  });
+
+  testWidgets('failed support login shows a retry that opens only after identity succeeds', (tester) async {
+    _supportEnabled = true;
+    addTearDown(() => _supportEnabled = false);
+    AuthService.installLocalHarnessTokenGateway(_SupportGateway());
+    AuthService.instance.markAuthenticatedUser('uid-1234567');
+    const intercom = MethodChannel('maido.io/intercom');
+    final calls = <String>[];
+    var loginAttempts = 0;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(intercom, (call) async {
+      calls.add(call.method);
+      if (call.method == 'loginIdentifiedUserWithUserId' && ++loginAttempts == 1) {
+        throw PlatformException(code: 'login_failed');
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(intercom, null));
+
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('settings_row_contact_support')));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+    expect(calls.where((method) => method == 'displayMessenger'), isEmpty);
+    expect(loginAttempts, 1, reason: calls.toString());
+    expect(find.text(en.somethingWentWrong), findsOneWidget, reason: calls.toString());
+    expect(find.text(en.tryAgain), findsOneWidget);
+
+    await tester.tap(find.text(en.tryAgain));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+    expect(loginAttempts, 2);
+    expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger']);
+    await tester.runAsync(() => PlatformManager.instance.intercom.disposeForTesting());
   });
 
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {

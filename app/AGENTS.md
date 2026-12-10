@@ -159,6 +159,6 @@ Key rules:
 ### Support identity
 
 `IntercomManager` serializes native identity using AuthService session generations and its
-session-owned profile. Use its `displayMessenger()` wrapper; never open a stale SDK identity.
+session-owned profile. UI entries use `openSupportMessenger()` in `lib/utils/support_chat.dart`.
 Regressions: `test/unit/intercom_update_user_test.dart` (account switches, sign-out, failures,
 missing profile and anonymous sessions). Provider delivery requires an isolated test workspace.

@@ -51,6 +51,10 @@ class IntercomManager {
   Future<void> disposeForTesting() async {
     await _identityTail;
     await _sessionSubscription?.cancel();
+    _sessionSubscription = null;
+    _identityTail = Future<void>.value();
+    _nativeSession = null;
+    _anonymousRevision = null;
   }
 
   Intercom get intercom => Intercom.instance;
