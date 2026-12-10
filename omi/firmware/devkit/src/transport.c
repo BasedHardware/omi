@@ -323,14 +323,19 @@ static ssize_t audio_data_write_handler(struct bt_conn *conn,
                                         uint8_t flags)
 {
     uint16_t amount = 400;
-    bt_gatt_notify(conn, attr, &amount, sizeof(amount));
 #ifdef CONFIG_OMI_ENABLE_NOTIFICATION_CACHE
     if (notify_cache_is_playing()) {
         notify_cache_stop();
     }
     if (notify_cache_audio_lock(K_MSEC(20)) != 0) {
-        return len;
+        /* Tell the client instead of silently dropping the packet: a dropped
+         * write desyncs its 4-byte length header from the payload stream. */
+        return BT_GATT_ERR(BT_ATT_ERR_INSUFFICIENT_RESOURCES);
     }
+    notify_cache_note_ble_audio();
+#endif
+    bt_gatt_notify(conn, attr, &amount, sizeof(amount));
+#ifdef CONFIG_OMI_ENABLE_NOTIFICATION_CACHE
     amount = speak(len, buf);
     notify_cache_audio_unlock();
 #else

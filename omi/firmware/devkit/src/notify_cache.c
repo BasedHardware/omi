@@ -9,28 +9,30 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/crc.h>
+#include <zephyr/sys/atomic.h>
 
 #include "sdcard.h"
 #include "speaker.h"
 
 LOG_MODULE_REGISTER(notify_cache, CONFIG_LOG_DEFAULT_LEVEL);
 
-#if IS_ENABLED(CONFIG_OMI_ENABLE_NOTIFICATION_CACHE)
-
 #define NOTIFY_CACHE_WORK_Q_STACK 2048
 #define NOTIFY_CACHE_WORK_Q_PRIO 5
 #define NOTIFY_CACHE_PLAY_CHUNK 400 /* bytes, matches speaker packet size */
+/* A live BLE stream keeps packetizing for a while; don't start cached playback
+ * underneath it. */
+#define NOTIFY_CACHE_BLE_QUIET_MS 1000
 
 static K_MUTEX_DEFINE(cache_lock);
 static K_MUTEX_DEFINE(audio_mutex);
 static K_THREAD_STACK_DEFINE(cache_work_stack, NOTIFY_CACHE_WORK_Q_STACK);
 static struct k_work_q cache_work_q;
 static struct k_work_delayable sweep_work;
-static struct k_work play_work;
+static struct k_work_delayable play_work;
 static bool cache_ready;
 static bool playing;
-static bool stop_requested;
+static atomic_t stop_requested;
+static int64_t last_ble_audio_ms;
 static uint32_t device_epoch_s;
 static uint32_t device_epoch_uptime_s;
 
@@ -42,9 +44,24 @@ struct manifest_entry {
 
 static struct manifest_entry entries[NOTIFY_CACHE_MAX_CLIPS];
 
+static uint32_t notify_crc32_update(uint32_t crc, const uint8_t *data, size_t len)
+{
+    /* Standard reflected CRC-32 (IEEE 802.3), same result as Zephyr's
+     * crc32_ieee(), but incremental so streamed uploads can be verified
+     * without buffering the clip. */
+    crc = ~crc;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
+        }
+    }
+    return ~crc;
+}
+
 static uint32_t notify_crc32(const uint8_t *data, size_t len)
 {
-    return crc32_ieee(data, len);
+    return notify_crc32_update(0, data, len);
 }
 
 static void sanitize_id(const char *id, char *out, size_t out_len)
@@ -85,12 +102,73 @@ static void entry_path_for_id(const char *id, char *out, size_t out_len)
     snprintk(out, out_len, "%s/%s.npcm", NOTIFY_CACHE_DIR, safe);
 }
 
+static void upload_path_for_id(const char *id, char *out, size_t out_len)
+{
+    char safe[NOTIFY_CACHE_ID_LEN];
+    sanitize_id(id, safe, sizeof(safe));
+    snprintk(out, out_len, "%s/%s.part", NOTIFY_CACHE_DIR, safe);
+}
+
+static bool entry_path_known_locked(const char *path)
+{
+    for (size_t i = 0; i < NOTIFY_CACHE_MAX_CLIPS; i++) {
+        if (entries[i].used && strncmp(entries[i].path, path, sizeof(entries[i].path)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Drop clip files the manifest doesn't reference, e.g. leftovers from an
+ * upload that was aborted by a disconnect or a failed commit. */
+static void sweep_orphans(void)
+{
+    struct fs_dir_t dir;
+    fs_dir_t_init(&dir);
+    if (fs_opendir(&dir, NOTIFY_CACHE_DIR) != 0) {
+        return;
+    }
+    for (;;) {
+        struct fs_dirent ent;
+        if (fs_readdir(&dir, &ent) != 0 || ent.name[0] == '\0') {
+            break;
+        }
+        if (ent.type != FS_DIR_ENTRY_FILE) {
+            continue;
+        }
+        char path[64];
+        size_t dir_len = strlen(NOTIFY_CACHE_DIR);
+        if (dir_len + 1 + strlen(ent.name) >= sizeof(path)) {
+            continue;
+        }
+        memcpy(path, NOTIFY_CACHE_DIR, dir_len);
+        path[dir_len] = '/';
+        strcpy(path + dir_len + 1, ent.name);
+        if (strcmp(path, NOTIFY_CACHE_MANIFEST) == 0) {
+            continue;
+        }
+        k_mutex_lock(&cache_lock, K_FOREVER);
+        bool known = entry_path_known_locked(path);
+        k_mutex_unlock(&cache_lock);
+        if (!known) {
+            LOG_INF("Removing orphaned notification file %s", path);
+            fs_unlink(path);
+        }
+    }
+    fs_closedir(&dir);
+}
+
 static int write_manifest(void)
 {
     struct fs_file_t f;
     fs_file_t_init(&f);
-    int rc = fs_open(&f, NOTIFY_CACHE_MANIFEST, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+    int rc = fs_open(&f, NOTIFY_CACHE_MANIFEST, FS_O_CREATE | FS_O_WRITE);
     if (rc) {
+        return rc;
+    }
+    rc = fs_truncate(&f, 0);
+    if (rc) {
+        fs_close(&f);
         return rc;
     }
     for (size_t i = 0; i < NOTIFY_CACHE_MAX_CLIPS; i++) {
@@ -120,6 +198,10 @@ static void load_manifest(void)
             break;
         }
         if (n != sizeof(e) || !e.used || e.meta.magic != NOTIFY_CACHE_MAGIC || e.meta.version != NOTIFY_CACHE_VERSION) {
+            continue;
+        }
+        if (memchr(e.path, '\0', sizeof(e.path)) == NULL ||
+            strncmp(e.path, NOTIFY_CACHE_DIR "/", sizeof(NOTIFY_CACHE_DIR)) != 0) {
             continue;
         }
         for (size_t i = 0; i < NOTIFY_CACHE_MAX_CLIPS; i++) {
@@ -195,7 +277,7 @@ static int play_file(const char *path, uint32_t payload_len)
     speak(4, &header);
 
     uint8_t buf[NOTIFY_CACHE_PLAY_CHUNK];
-    while (remaining > 0 && !stop_requested) {
+    while (remaining > 0 && !atomic_get(&stop_requested)) {
         size_t to_read = remaining < sizeof(buf) ? remaining : sizeof(buf);
         /* Work around main 2.0.10 speaker bug: exact PACKET_SIZE remainder is not handled. */
         if (to_read == NOTIFY_CACHE_PLAY_CHUNK && remaining == NOTIFY_CACHE_PLAY_CHUNK) {
@@ -220,7 +302,7 @@ static int play_file(const char *path, uint32_t payload_len)
     }
 
     fs_close(&f);
-    return stop_requested ? -ECANCELED : 0;
+    return atomic_get(&stop_requested) ? -ECANCELED : 0;
 }
 
 static void play_work_handler(struct k_work *work)
@@ -229,6 +311,12 @@ static void play_work_handler(struct k_work *work)
     k_mutex_lock(&cache_lock, K_FOREVER);
     if (playing) {
         k_mutex_unlock(&cache_lock);
+        return;
+    }
+    /* Let an in-flight BLE stream finish instead of stealing its speaker. */
+    if (last_ble_audio_ms != 0 && k_uptime_get() - last_ble_audio_ms < NOTIFY_CACHE_BLE_QUIET_MS) {
+        k_mutex_unlock(&cache_lock);
+        k_work_reschedule_for_queue(&cache_work_q, &play_work, K_MSEC(500));
         return;
     }
     struct manifest_entry *next = NULL;
@@ -243,7 +331,7 @@ static void play_work_handler(struct k_work *work)
         return;
     }
     playing = true;
-    stop_requested = false;
+    atomic_clear(&stop_requested);
     struct notify_cache_clip_meta meta = next->meta;
     char path[64];
     strncpy(path, next->path, sizeof(path) - 1);
@@ -256,14 +344,22 @@ static void play_work_handler(struct k_work *work)
         rc = play_file(path, meta.payload_len);
         k_mutex_unlock(&audio_mutex);
     } else {
-        LOG_WRN("Audio busy, deferring clip %s", meta.id);
+        LOG_WRN("Audio busy, will retry clip %s", meta.id);
     }
 
     k_mutex_lock(&cache_lock, K_FOREVER);
-    /* delete-after-play */
     struct manifest_entry *e = find_entry_locked(meta.id);
-    if (e) {
-        remove_entry_locked(e);
+    if (rc == 0) {
+        /* Consumed: delete-after-play. */
+        if (e) {
+            remove_entry_locked(e);
+        }
+    } else if (rc == -ECANCELED) {
+        /* Interrupted by a live stream: keep it for the next trigger. */
+        LOG_INF("Clip %s interrupted, keeping it queued", meta.id);
+    } else if (rc != -EBUSY) {
+        /* Unreadable file: keep the entry but don't spin on it. */
+        LOG_ERR("Clip %s failed to play (%d), keeping it queued", meta.id, rc);
     }
     playing = false;
     bool more = false;
@@ -275,8 +371,10 @@ static void play_work_handler(struct k_work *work)
     }
     k_mutex_unlock(&cache_lock);
 
-    if (more && !stop_requested) {
-        k_work_submit_to_queue(&cache_work_q, &play_work);
+    if (rc == -EBUSY) {
+        k_work_reschedule_for_queue(&cache_work_q, &play_work, K_SECONDS(1));
+    } else if (rc == 0 && more && !atomic_get(&stop_requested)) {
+        k_work_reschedule_for_queue(&cache_work_q, &play_work, K_NO_WAIT);
     }
 }
 
@@ -309,10 +407,14 @@ static struct bt_uuid_128 ncc_rsp_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0xCC10A002, 0x0000, 0x4F4D, 0x4900, 0x000000000001));
 
 static bool ncc_notify_enabled;
+/* Defined with the attribute table below; referenced by the notifier. */
+static struct bt_gatt_service ncc_service;
 static struct {
     bool active;
     struct notify_cache_clip_meta meta;
     uint32_t received;
+    uint32_t crc;
+    char path[64];
     struct fs_file_t file;
 } put_state;
 
@@ -335,8 +437,14 @@ static void ncc_put_reset(void)
 {
     if (put_state.active) {
         fs_close(&put_state.file);
+        put_state.active = false;
     }
-    memset(&put_state, 0, sizeof(put_state));
+    if (put_state.path[0] != '\0') {
+        fs_unlink(put_state.path);
+        put_state.path[0] = '\0';
+    }
+    put_state.received = 0;
+    put_state.crc = 0;
 }
 
 static ssize_t ncc_cmd_write(struct bt_conn *conn,
@@ -405,15 +513,34 @@ static ssize_t ncc_cmd_write(struct bt_conn *conn,
         put_state.meta.id[NOTIFY_CACHE_ID_LEN - 1] = '\0';
         memcpy(&put_state.meta.crc32, &d[14 + NOTIFY_CACHE_ID_LEN], 4);
 
-        if (put_state.meta.payload_len == 0 || put_state.meta.payload_len > NOTIFY_CACHE_MAX_CLIP_BYTES) {
+        if (put_state.meta.format != NOTIFY_CACHE_FMT_PCM16_MONO_8K) {
+            ncc_notify_u8(0x90, 4);
+            return len;
+        }
+        if (put_state.meta.payload_len == 0 || put_state.meta.payload_len > NOTIFY_CACHE_MAX_CLIP_BYTES ||
+            (put_state.meta.payload_len % 2) != 0) {
             ncc_notify_u8(0x90, 1);
             return len;
         }
-        char path[64];
-        entry_path_for_id(put_state.meta.id, path, sizeof(path));
+        k_mutex_lock(&cache_lock, K_FOREVER);
+        bool id_exists = find_entry_locked(put_state.meta.id) != NULL;
+        k_mutex_unlock(&cache_lock);
+        if (id_exists) {
+            ncc_notify_u8(0x90, 5);
+            return len;
+        }
+        upload_path_for_id(put_state.meta.id, put_state.path, sizeof(put_state.path));
         fs_file_t_init(&put_state.file);
-        int rc = fs_open(&put_state.file, path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+        int rc = fs_open(&put_state.file, put_state.path, FS_O_CREATE | FS_O_WRITE);
         if (rc) {
+            put_state.path[0] = '\0';
+            ncc_notify_u8(0x90, 2);
+            return len;
+        }
+        put_state.active = true;
+        rc = fs_truncate(&put_state.file, 0);
+        if (rc) {
+            ncc_put_reset();
             ncc_notify_u8(0x90, 2);
             return len;
         }
@@ -423,8 +550,8 @@ static ssize_t ncc_cmd_write(struct bt_conn *conn,
             ncc_notify_u8(0x90, 3);
             return len;
         }
-        put_state.active = true;
         put_state.received = 0;
+        put_state.crc = 0;
         ncc_notify_u8(0x90, 0);
         return len;
     }
@@ -436,11 +563,12 @@ static ssize_t ncc_cmd_write(struct bt_conn *conn,
             return len;
         }
         int rc = fs_write(&put_state.file, &d[1], chunk);
-        if (rc < 0) {
+        if (rc != chunk) {
             ncc_put_reset();
             ncc_notify_u8(0x91, 2);
             return len;
         }
+        put_state.crc = notify_crc32_update(put_state.crc, &d[1], chunk);
         put_state.received += chunk;
         return len;
     }
@@ -452,38 +580,50 @@ static ssize_t ncc_cmd_write(struct bt_conn *conn,
         }
         fs_close(&put_state.file);
         put_state.active = false;
-        /* Index it by storing metadata-only path through store flow: simplest is to add manifest entry directly. */
-        k_mutex_lock(&cache_lock, K_FOREVER);
-        struct manifest_entry *e = find_entry_locked(put_state.meta.id);
-        bool is_new = (e == NULL);
-        if (!e) {
-            e = alloc_entry_locked();
+        if (put_state.crc != put_state.meta.crc32) {
+            LOG_WRN("Notification upload %s failed CRC (0x%08x != 0x%08x)",
+                    put_state.meta.id,
+                    put_state.crc,
+                    put_state.meta.crc32);
+            ncc_put_reset();
+            ncc_notify_u8(0x92, 2);
+            return len;
         }
+
+        char final_path[64];
+        entry_path_for_id(put_state.meta.id, final_path, sizeof(final_path));
+        k_mutex_lock(&cache_lock, K_FOREVER);
+        struct manifest_entry *e = alloc_entry_locked();
         int rc = 0;
         if (!e) {
             rc = -ENOMEM;
-        } else if (is_new && total_bytes_locked() + put_state.meta.payload_len > NOTIFY_CACHE_MAX_BYTES) {
+        } else if (total_bytes_locked() + put_state.meta.payload_len > NOTIFY_CACHE_MAX_BYTES) {
             rc = -ENOSPC;
         } else {
-            memset(e, 0, sizeof(*e));
-            e->used = true;
-            e->meta = put_state.meta;
-            entry_path_for_id(put_state.meta.id, e->path, sizeof(e->path));
-            rc = write_manifest();
-        }
-        if (rc) {
-            char p[64];
-            entry_path_for_id(put_state.meta.id, p, sizeof(p));
-            fs_unlink(p);
-            if (e && e->used && rc == -ENOSPC) {
+            fs_unlink(final_path);
+            rc = fs_rename(put_state.path, final_path);
+            if (rc == 0) {
                 memset(e, 0, sizeof(*e));
+                e->used = true;
+                e->meta = put_state.meta;
+                strncpy(e->path, final_path, sizeof(e->path) - 1);
+                rc = write_manifest();
+                if (rc) {
+                    memset(e, 0, sizeof(*e));
+                    fs_unlink(final_path);
+                }
             }
         }
         k_mutex_unlock(&cache_lock);
-        ncc_notify_u8(0x92, (uint8_t) (rc ? 1 : 0));
-        if (rc == 0) {
-            k_work_submit_to_queue(&cache_work_q, &play_work);
+        if (rc) {
+            LOG_ERR("Failed to index uploaded clip %s: %d", put_state.meta.id, rc);
+            ncc_put_reset();
+            ncc_notify_u8(0x92, 3);
+            return len;
         }
+        put_state.path[0] = '\0';
+        ncc_notify_u8(0x92, 0);
+        k_work_reschedule_for_queue(&cache_work_q, &play_work, K_NO_WAIT);
         return len;
     }
 
@@ -520,11 +660,12 @@ int notify_cache_init(void)
     k_work_queue_init(&cache_work_q);
     k_work_queue_start(
         &cache_work_q, cache_work_stack, K_THREAD_STACK_SIZEOF(cache_work_stack), NOTIFY_CACHE_WORK_Q_PRIO, NULL);
-    k_work_init(&play_work, play_work_handler);
+    k_work_init_delayable(&play_work, play_work_handler);
     k_work_init_delayable(&sweep_work, sweep_work_handler);
     cache_ready = true;
     k_mutex_unlock(&cache_lock);
 
+    sweep_orphans();
     bt_gatt_service_register(&ncc_service);
     k_work_reschedule_for_queue(&cache_work_q, &sweep_work, K_SECONDS(30));
     LOG_INF("Notification cache initialized");
@@ -580,8 +721,16 @@ int notify_cache_store(const char *id,
 
     struct fs_file_t f;
     fs_file_t_init(&f);
-    int rc = fs_open(&f, e->path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+    int rc = fs_open(&f, e->path, FS_O_CREATE | FS_O_WRITE);
     if (rc) {
+        memset(e, 0, sizeof(*e));
+        k_mutex_unlock(&cache_lock);
+        return rc;
+    }
+    rc = fs_truncate(&f, 0);
+    if (rc) {
+        fs_close(&f);
+        fs_unlink(e->path);
         memset(e, 0, sizeof(*e));
         k_mutex_unlock(&cache_lock);
         return rc;
@@ -604,7 +753,7 @@ int notify_cache_store(const char *id,
         return rc;
     }
 
-    k_work_submit_to_queue(&cache_work_q, &play_work);
+    k_work_reschedule_for_queue(&cache_work_q, &play_work, K_NO_WAIT);
     return 0;
 }
 
@@ -620,7 +769,7 @@ int notify_cache_play_next(void)
     if (!cache_ready) {
         return -EAGAIN;
     }
-    k_work_submit_to_queue(&cache_work_q, &play_work);
+    k_work_reschedule_for_queue(&cache_work_q, &play_work, K_NO_WAIT);
     return 0;
 }
 
@@ -680,8 +829,13 @@ bool notify_cache_is_playing(void)
 
 void notify_cache_stop(void)
 {
+    atomic_set(&stop_requested, 1);
+}
+
+void notify_cache_note_ble_audio(void)
+{
     k_mutex_lock(&cache_lock, K_FOREVER);
-    stop_requested = true;
+    last_ble_audio_ms = k_uptime_get();
     k_mutex_unlock(&cache_lock);
 }
 
@@ -715,69 +869,3 @@ uint32_t notify_cache_get_epoch(void)
     uint32_t now_up = (uint32_t) (k_uptime_get() / 1000);
     return base + (now_up - base_up);
 }
-
-#else
-
-int notify_cache_init(void)
-{
-    return -ENOTSUP;
-}
-int notify_cache_store(const char *id,
-                       uint32_t created_at,
-                       uint32_t expires_at,
-                       uint16_t format,
-                       const uint8_t *data,
-                       uint32_t len)
-{
-    ARG_UNUSED(id);
-    ARG_UNUSED(created_at);
-    ARG_UNUSED(expires_at);
-    ARG_UNUSED(format);
-    ARG_UNUSED(data);
-    ARG_UNUSED(len);
-    return -ENOTSUP;
-}
-int notify_cache_enqueue_file(const char *path)
-{
-    ARG_UNUSED(path);
-    return -ENOTSUP;
-}
-int notify_cache_play_next(void)
-{
-    return -ENOTSUP;
-}
-int notify_cache_delete(const char *id)
-{
-    ARG_UNUSED(id);
-    return -ENOTSUP;
-}
-int notify_cache_expire_sweep(uint32_t now_epoch_s)
-{
-    ARG_UNUSED(now_epoch_s);
-    return -ENOTSUP;
-}
-size_t notify_cache_count(void)
-{
-    return 0;
-}
-bool notify_cache_is_playing(void)
-{
-    return false;
-}
-void notify_cache_stop(void) {}
-int notify_cache_audio_lock(k_timeout_t timeout)
-{
-    ARG_UNUSED(timeout);
-    return 0;
-}
-void notify_cache_audio_unlock(void) {}
-void notify_cache_set_epoch(uint32_t epoch_s)
-{
-    ARG_UNUSED(epoch_s);
-}
-uint32_t notify_cache_get_epoch(void)
-{
-    return 0;
-}
-
-#endif

@@ -22,7 +22,13 @@
 #define NOTIFY_CACHE_VERSION 1
 #define NOTIFY_CACHE_MAX_CLIPS 32
 #define NOTIFY_CACHE_MAX_BYTES (2U * 1024U * 1024U)
-#define NOTIFY_CACHE_MAX_CLIP_BYTES (128U * 1024U)
+/*
+ * The speaker path stages a clip into a 10000-byte slab and expands every mono
+ * 16-bit sample into two channel words (2 bytes written per source byte), so
+ * the largest clip it can carry is 5000 bytes (~2.5 s of 8 kHz PCM16 mono).
+ * Raise this together with speaker.c's staging buffer, not before.
+ */
+#define NOTIFY_CACHE_MAX_CLIP_BYTES 5000U
 #define NOTIFY_CACHE_ID_LEN 32
 
 enum notify_cache_format {
@@ -58,6 +64,9 @@ int notify_cache_expire_sweep(uint32_t now_epoch_s);
 size_t notify_cache_count(void);
 bool notify_cache_is_playing(void);
 void notify_cache_stop(void);
+/* Called by the BLE transport for every accepted speaker packet so playback
+ * can defer while a live stream is in progress. */
+void notify_cache_note_ble_audio(void);
 int notify_cache_audio_lock(k_timeout_t timeout);
 void notify_cache_audio_unlock(void);
 void notify_cache_set_epoch(uint32_t epoch_s);
