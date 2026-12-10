@@ -82,13 +82,21 @@ operator CLI needs and nothing more:
 
 - Firestore read/write on the production database (`roles/datastore.user`).
 - Firebase Auth user lookup by email (`roles/firebaseauth.viewer`).
-- Storage read on the private-cloud-sync and recordings buckets, and object
-  create on `based-hardware-privacy-exports` (DSAR export, retention check).
-- Object list, read, and metadata update (`storage.objects.list`,
-  `storage.objects.get`, `storage.objects.update`) on
-  `based-hardware-batch-pipeline-staging` (scanning owner staging prefixes and
-  setting/clearing legal-hold temporary holds), and the object delete rights the
-  owner cancel's eraser already uses (held-upload cancel).
+- Object read (`roles/storage.objectViewer`) on the buckets DSAR export and
+  the retention check read: `omi-private-cloud-sync`, `memories-recordings`,
+  `omi-audio-canonical-uc1` and `omi-audio-derived-uc1`.
+- Object create and read on `based-hardware-privacy-exports`
+  (`roles/storage.objectCreator` + `roles/storage.objectViewer`). DSAR export
+  uploads the zip there, and the V4 URL it signs can only read what its signer
+  can read, so without object read every download link answers 403.
+- Object list, read, and metadata update on
+  `based-hardware-batch-pipeline-staging` (`roles/storage.objectViewer` plus a
+  custom role with only `storage.objects.update`): scanning owner staging
+  prefixes and setting/clearing legal-hold temporary holds. No delete there.
+- Object delete (a custom role with only `storage.objects.delete`) on
+  `omi-private-cloud-sync`: the held-upload cancel's eraser removes the fenced
+  holds' audio under `chunks/{uid}/cap-held/` and the upload's unlinked
+  originals from that bucket, and nowhere else.
 - `roles/iam.serviceAccountTokenCreator` on itself, so DSAR export can sign the
   V4 URL through IAM `signBlob`. No JSON key is ever created.
 - `roles/secretmanager.secretAccessor` on the `ENCRYPTION_SECRET` secret only.
@@ -101,6 +109,10 @@ operator CLI needs and nothing more:
 | `FIRESTORE_DATABASE_ID` | `omi-uc1` |
 | `OMI_ENV_STAGE` | `prod` |
 | `BUCKET_BATCH_PIPELINE` | `based-hardware-batch-pipeline-staging` |
+| `BUCKET_PRIVATE_CLOUD_SYNC` | `omi-private-cloud-sync` |
+| `BUCKET_MEMORIES_RECORDINGS` | `memories-recordings` |
+| `BUCKET_AUDIO_CANONICAL_REGIONAL` | `omi-audio-canonical-uc1` (no default: unset, the retention check skips this bucket) |
+| `BUCKET_AUDIO_DERIVED` | `omi-audio-derived-uc1` (no default: unset, the retention check skips this bucket) |
 | `SYNC_JOB_OWNER_CANCEL_ENABLED` | as on `backend` (the owner-cancel kill switch; off refuses held-upload cancels) |
 | `SUPPORT_API_AUDIENCE` | the service URL (`https://omi-support-api-<hash>-uc.a.run.app`), read after the first deploy |
 | `SUPPORT_API_ALLOWED_CALLERS` | `support-operator@based-hardware.iam.gserviceaccount.com` |
@@ -111,12 +123,16 @@ operator CLI needs and nothing more:
 
 Production changes go through the release owner (an issue in `Release: Omi prod`).
 The commands below are what that release runs; do not run them ad hoc. Use the image
-digest the current `backend` revision serves, so the support API runs reviewed code:
+digest the current `backend` revision serves, so the support API runs reviewed code,
+and only once that image's release SHA contains this service
+(`git merge-base --is-ancestor <support-api merge commit> <release_sha>`). The
+deployer needs `roles/iam.serviceAccountUser` (actAs) on the runtime service account.
 
 ```bash
 REGION=us-central1
 IMAGE=$(gcloud run services describe backend --region "$REGION" --project based-hardware \
   --format='value(spec.template.spec.containers[0].image)')
+OWNER_CANCEL=<value of SYNC_JOB_OWNER_CANCEL_ENABLED on backend>
 
 gcloud run deploy omi-support-api \
   --project based-hardware --region "$REGION" \
@@ -126,7 +142,7 @@ gcloud run deploy omi-support-api \
   --command python --args=-m,uvicorn,support_api:app,--host,0.0.0.0,--port,8080 \
   --cpu 1 --memory 2Gi --concurrency 4 --timeout 3600 \
   --min-instances 0 --max-instances 2 \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=based-hardware,OMI_CUSTOMER_DATA_PROJECT=based-hardware,OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware,FIRESTORE_DATABASE_ID=omi-uc1,OMI_ENV_STAGE=prod,BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging,SUPPORT_API_ALLOWED_CALLERS=support-operator@based-hardware.iam.gserviceaccount.com,OMI_BACKEND_RELEASE_SHA=<sha>" \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=based-hardware,OMI_CUSTOMER_DATA_PROJECT=based-hardware,OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware,FIRESTORE_DATABASE_ID=omi-uc1,OMI_ENV_STAGE=prod,BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging,BUCKET_PRIVATE_CLOUD_SYNC=omi-private-cloud-sync,BUCKET_MEMORIES_RECORDINGS=memories-recordings,BUCKET_AUDIO_CANONICAL_REGIONAL=omi-audio-canonical-uc1,BUCKET_AUDIO_DERIVED=omi-audio-derived-uc1,SYNC_JOB_OWNER_CANCEL_ENABLED=$OWNER_CANCEL,SUPPORT_API_ALLOWED_CALLERS=support-operator@based-hardware.iam.gserviceaccount.com,OMI_BACKEND_RELEASE_SHA=<sha>" \
   --set-secrets "ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest"
 
 URL=$(gcloud run services describe omi-support-api --region "$REGION" --project based-hardware --format='value(status.url)')
