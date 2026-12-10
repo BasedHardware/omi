@@ -49,13 +49,14 @@ def _values() -> dict:
     return yaml.safe_load(PROD_VALUES.read_text(encoding='utf-8'))
 
 
-def test_live_hpa_carries_a_resource_cpu_metric_beside_latency():
+def test_live_hpa_scales_on_cpu_and_carries_no_unserved_metric():
     (hpa,) = _render(PROD_VALUES)['HorizontalPodAutoscaler']
     metrics = hpa['spec']['metrics']
     resources = [m['resource'] for m in metrics if m['type'] == 'Resource']
     assert resources == [{'name': 'cpu', 'target': {'type': 'Utilization', 'averageUtilization': 40}}]
-    externals = [m['external']['metric']['name'] for m in metrics if m['type'] == 'External']
-    assert externals == ['diarizer_request_latency_p99']
+    # An unavailable metric makes the HPA skip every scale-down. The latency
+    # metric returns only with a verified adapter rule (see the values comment).
+    assert [m['type'] for m in metrics] == ['Resource']
     assert hpa['spec']['minReplicas'] == 1, 'the floor is unchanged; this fix adds no standing T4 cost'
 
 
