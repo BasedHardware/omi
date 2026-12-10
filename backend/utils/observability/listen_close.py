@@ -140,21 +140,26 @@ def live_failure_source(supervisor_reason: Any = None, *, operation_error: bool 
     return f'supervisor_{reason}' if reason in SUPERVISOR_REASONS else 'supervisor_other'
 
 
-def log_live_teardown_failure(state: Any, attempt: Any) -> None:
+def teardown_failure_cause(state: Any) -> str:
+    """Which flag made ``_finish_live_transcription`` choose ``failure``, in its precedence order."""
+    if getattr(state, 'stt_terminal_failure', False):
+        return 'stt_terminal'
+    if getattr(state, 'close_code', None) == 1011:
+        return 'close_1011'
+    return 'listen_failed'
+
+
+def log_live_teardown_failure(state: Any, attempt: Any, cause: str) -> None:
     """One bounded line per live attempt terminalized as ``failure`` at teardown. Never raises.
 
     ``omi_live_stt_terminal_total{phase="teardown",outcome="failure"}`` folds three flags into one
     outcome; this line names which one fired and who closed the socket, so a failure class can be
-    attributed by provider, platform and language without reading any session. Fields are closed
-    vocabularies or bounded patterns only; never uid, session or conversation identifiers.
+    attributed by provider, platform and language without reading any session. ``cause`` is fixed
+    when the attempt terminalizes; the close fields are read when this runs, after teardown has
+    observed or performed the close. Fields are closed vocabularies or bounded patterns only;
+    never uid, session or conversation identifiers.
     """
     try:
-        if getattr(state, 'stt_terminal_failure', False):
-            cause = 'stt_terminal'
-        elif getattr(state, 'close_code', None) == 1011:
-            cause = 'close_1011'
-        else:
-            cause = 'listen_failed'
         language = str(getattr(attempt, 'language', '') or '')
         initiator = getattr(state, 'ws_close_initiator', None)
         logger.warning(
@@ -164,7 +169,7 @@ def log_live_teardown_failure(state: Any, attempt: Any) -> None:
             getattr(attempt, 'platform', 'unknown'),
             getattr(attempt, 'source', 'unknown'),
             language if _LANGUAGE.fullmatch(language) else 'other',
-            cause,
+            cause if cause in ('stt_terminal', 'close_1011', 'listen_failed') else 'other',
             getattr(state, 'live_transcription_failure_source', None) or 'none',
             initiator if initiator in INITIATORS else 'unknown',
             close_code_class(getattr(state, 'ws_close_code', None)),

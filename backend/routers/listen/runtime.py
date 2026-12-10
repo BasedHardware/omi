@@ -76,6 +76,7 @@ from utils.observability.listen_close import (
     log_live_teardown_failure,
     note_ws_close,
     record_listen_ws_close,
+    teardown_failure_cause,
 )
 from utils.observability.listen_loop import ensure_loop_lag_probe
 from utils.observability.listen_rollout import socket_for as rollout_socket_for
@@ -364,9 +365,10 @@ class ListenSessionRuntime:
             if self.state.live_transcription_failed or self.state.stt_terminal_failure or self.state.close_code == 1011
             else 'cancelled'
         )
+        was_finished = getattr(attempt, 'finished', False) is True
         attempt.finish(outcome, phase='teardown')
-        if outcome == 'failure':
-            log_live_teardown_failure(self.state, attempt)
+        if outcome == 'failure' and not was_finished:
+            self.state.live_teardown_failure = (attempt, teardown_failure_cause(self.state))
         client_attempt = getattr(self.state, 'client_live_transcription_attempt', None)
         if client_attempt is not None and not client_attempt.finished:
             if outcome == 'failure':
@@ -1425,6 +1427,8 @@ class ListenSessionRuntime:
             await self._teardown_components()
         finally:
             record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            if (failed_attempt := getattr(self.state, 'live_teardown_failure', None)) is not None:
+                log_live_teardown_failure(self.state, *failed_attempt)
             try:
                 record_background_transport_teardown(self, ended_at=teardown_started_at)
             except Exception as error:
