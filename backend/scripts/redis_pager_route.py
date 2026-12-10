@@ -37,6 +37,7 @@ QUEUE_OWNER_UIDS = frozenset(
         'omi-flow-enrichment-parked',
         'omi-flow-allowance-refusals',
         'omi-flow-cap-snapshot-stale',
+        'omi-flow-cap-paid-hold-age',
     }
 )
 

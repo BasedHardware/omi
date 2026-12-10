@@ -119,8 +119,9 @@ def test_real_route_six_members_one_traversal_both_namespaces(monkeypatch, world
     leader, *followers = [world.arm(cid) for cid in cids]
     generation = _dispatch(world, leader)
     _seed(world, cids, others=210)
-    reads, parked, shadows, originals = [], [], [], []
+    reads, parked, union, shadows, originals = [], [], [], [], []
     owner_query, artifact_query = purge.queries.owner_documents, purge.queries.artifacts_by_owner_id
+    union_query = purge.queries.owner_artifacts
 
     def counted(*args, **kwargs):
         reads.append((args[1], args[2]))
@@ -131,7 +132,13 @@ def test_real_route_six_members_one_traversal_both_namespaces(monkeypatch, world
         return artifact_query(*args, **kwargs)
 
     monkeypatch.setattr(purge.queries, 'owner_documents', counted)
+
+    def counted_union(*args, **kwargs):
+        union.append(args[1])
+        return union_query(*args, **kwargs)
+
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', counted_parked)
+    monkeypatch.setattr(purge.queries, 'owner_artifacts', counted_union)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda ns, uid: shadows.append(ns))
     monkeypatch.setattr(purge, 'conversation_objects', lambda uid, cid, **k: originals.append(cid) or [])
     monkeypatch.setattr(scans.jobs, 'UNIT_YIELD_SECONDS', 0)
@@ -145,7 +152,8 @@ def test_real_route_six_members_one_traversal_both_namespaces(monkeypatch, world
     assert response.status_code == 200 and response.json()['outcome'] == 'purged'
     assert reads.count(('batch_pipeline_prod', 'results')) == 4
     assert reads.count(('batch_pipeline_dev', 'results')) == 4
-    assert len(parked) == 4 and set(originals) == set(cids)
+    # One owner_key OR owner_id artifact traversal per namespace; the parked pass reads nothing (SCA-3897).
+    assert parked == [] and set(union) == set(purge.NAMESPACES) and set(originals) == set(cids)
     assert shadows == list(purge.NAMESPACES)
     _assert_erased(world, cids)
     assert _run(world, leader, generation) == 'missing'
@@ -179,7 +187,14 @@ def test_rollback_after_discovery_uses_canonical_member_bindings(monkeypatch, wo
             monkeypatch.setenv(scans.SWITCH, 'false')
         return original(client, namespace, table, key, **kwargs)
 
+    union_page = purge.queries.owner_artifacts
+
+    def stop_at_union_artifacts(client, namespace, key, uid, **kwargs):
+        monkeypatch.setenv(scans.SWITCH, 'false')
+        return union_page(client, namespace, key, uid, **kwargs)
+
     monkeypatch.setattr(purge.queries, 'owner_documents', stop_at_artifacts)
+    monkeypatch.setattr(purge.queries, 'owner_artifacts', stop_at_union_artifacts)
     assert _run(world, leader, generation) == 'superseded'
     for job in (leader, follower):
         row = world.client.collection(jobs.COLLECTION).document(job).get().to_dict()
@@ -330,7 +345,17 @@ def test_legal_hold_between_group_units_preserves_all_obligations(monkeypatch, w
             placed.append(True)
         return rows
 
+    union_page = purge.queries.owner_artifacts
+
+    def place_hold_on_union(client, namespace, key, uid, **kwargs):
+        rows = union_page(client, namespace, key, uid, **kwargs)
+        if not placed:
+            legal_holds.place_legal_hold(world.uid, issuer='admin', active=True)
+            placed.append(True)
+        return rows
+
     monkeypatch.setattr(purge.queries, 'owner_documents', place_hold)
+    monkeypatch.setattr(purge.queries, 'owner_artifacts', place_hold_on_union)
     assert _run(world, leader, generation) == 'held'
     for job in (leader, follower):
         assert world.client.collection(jobs.COLLECTION).document(job).get().exists
@@ -587,7 +612,9 @@ def test_pending_artifact_defers_group_until_parked_receipt_replays(world):
     assert saved['last_outcome'] == 'artifact_pending'
     assert saved['attempts'] == 0 and saved['lease_until'] is None
     assert saved['due_at'] >= before + timedelta(seconds=jobs.ARTIFACT_RETRY_SECONDS)
-    assert saved['owner_scan']['position']['phase'] == 'parked'
+    # The union artifact page (SCA-3897) reaches the owner-id-only receipt in dependents, not parked.
+    # The pending page raised before its checkpoint, so it replays from the start of the union pass.
+    assert saved['owner_scan']['position']['phase'] == 'dependents'
     assert receipt.get().get('erasure_requested') is True
     assert jobs.segment_records(leader, 'batch_pipeline_prod', firestore_client=world.client)
 

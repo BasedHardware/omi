@@ -14691,6 +14691,16 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Annuale: $monthly/mese il primo anno';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Fatturato annualmente: $price il primo anno, poi $yearly all\'anno';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Stesso piano, pagato una volta all\'anno';
 
   @override
@@ -14702,10 +14712,23 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primo anno';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mese, $price all\'anno';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Da pagare oggi';
 
   @override
   String get yearlySwitchRenews => 'Rinnovo';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date a $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Include un credito per il resto di questo mese.';
@@ -15670,6 +15693,12 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Ordine effettuato. Controlla l\'email per la conferma.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Riscatta un codice prepagato';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Qui è possibile riscattare solo codici interamente prepagati.';
 
   @override
   String get prepaidCodeEntry => 'Hai un codice?';
@@ -17243,4 +17272,13 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
+
+  @override
+  String get captureCheckSttKey => 'Verifica chiave API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte dell\'audio non trascritta';
+
+  @override
+  String get capturePhoneWarm => 'Telefono caldo, pausa';
 }

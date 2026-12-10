@@ -419,7 +419,12 @@ reads saturated from a 10-minute backlog and stops below 5 minutes.
   every provider-stt delivery and by the `enrichment-maintenance` sweep (every
   2 min, the bootstrap). A pass reads 3 indexed queries of at most 40 rows when
   something has aged, 3 reads when nothing has, and nothing when no vendor has
-  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`.
+  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`
+  (`settled=` and `deferred=` follow). `deferred` counts privacy-blocked rows the
+  fence-exempt `defer_privacy_blocked_overflow` took out of the scan: it changes
+  `overflow_due_at` only, for `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (900 s; 0 turns
+  it and the record drainer's defer off). See
+  `docs/listen_pusher_pipeline/changes/2026-12-09-overflow-pump-privacy-defer.md`.
 - **Vendor slots.** Each vendor has a fleet-wide in-flight bound, a Redis
   sorted set `vh:v1:<service>:inflight` (600 s lease per unit). The pump takes
   the slot before its move; the provider stage takes or renews it at the mint

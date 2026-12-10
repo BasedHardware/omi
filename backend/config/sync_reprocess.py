@@ -92,25 +92,24 @@ def settle_seconds() -> int:
 
 
 STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV = 'ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF'
-# Each stuck-custody poll waits a quarter of the time the episode has already
-# waited: the resume delay this adds is at most 25% of the wait so far.
+# Only the live-custody causes back off progressively (SCA-7791); redirect_unresolved and
+# conversation_missing keep the six-hour grace and then hourly polls.
+STUCK_DEFER_PROGRESSIVE_REASONS = frozenset({'open_live_target', 'pending_live_bridge'})
+# Each poll waits a quarter of the time the episode has already waited: the resume delay
+# this adds is at most 25% of the wait so far, and never more than the hourly ceiling.
 STUCK_DEFER_BACKOFF_FRACTION = 0.25
-STUCK_DEFER_LONG_EPISODE_SECONDS = 24 * 3600
-STUCK_DEFER_LONG_POLL_SECONDS = 6 * 3600
 
 
-def stuck_defer_wait_seconds(episode_age: float, grace_seconds: float, poll_seconds: float) -> float:
+def stuck_defer_wait_seconds(reason: object, episode_age: float, grace_seconds: float, poll_seconds: float) -> float:
     """The least wait before the next poll of a stuck custody deferral that is ``episode_age`` old.
 
-    Default: ``episode_age * 0.25``, capped at ``poll_seconds`` until the episode is a day old
-    and at six hours after that. The caller's own requested wake stays a floor, so a fresh
-    episode keeps its 30-120 s cadence for its first minutes. The poll is the only resume path
-    for these causes; the backoff bounds the added delay instead of removing it.
-
-    ``ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF`` set to a false word restores the cliff: no
-    extra wait inside ``grace_seconds``, then ``poll_seconds`` (read on every call).
+    Default (and every reason outside ``STUCK_DEFER_PROGRESSIVE_REASONS``): no extra wait inside
+    ``grace_seconds``, then ``poll_seconds``. With ``ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF``
+    on (default off, read on every call), a live-custody episode waits ``episode_age * 0.25``,
+    capped at ``poll_seconds`` at every age. The caller's own requested wake stays a floor, so a
+    fresh episode keeps its 30-120 s cadence for its first minutes. The poll is the only resume
+    path for these causes; the backoff bounds the added delay instead of removing it.
     """
-    if not default_on(STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV):
-        return poll_seconds if episode_age >= grace_seconds else 0.0
-    cap = poll_seconds if episode_age < STUCK_DEFER_LONG_EPISODE_SECONDS else STUCK_DEFER_LONG_POLL_SECONDS
-    return min(max(episode_age, 0.0) * STUCK_DEFER_BACKOFF_FRACTION, cap)
+    if reason in STUCK_DEFER_PROGRESSIVE_REASONS and default_off(STUCK_DEFER_PROGRESSIVE_BACKOFF_ENV):
+        return min(max(episode_age, 0.0) * STUCK_DEFER_BACKOFF_FRACTION, poll_seconds)
+    return poll_seconds if episode_age >= grace_seconds else 0.0
