@@ -363,3 +363,103 @@ def test_attempt_cap_embeds_the_label_with_the_most_speech_first(original):
     assert stage.resolve_speakers_for_processing(UID, lane.conversation, max_embedding_attempts=1)
     # One attempt: the 6s label, not the 1.2s backchannel listed first.
     assert len(calls) == 1 and len(calls[0]) > 5 * 32000
+
+
+def test_service_without_staging_bucket_refuses_before_any_read(original, monkeypatch, caplog):
+    """Pusher has no staging bucket: refuse typed, never raise RuntimeError from artifacts_for (SCA-8151)."""
+    from utils.batch_pipeline import artifact_policy
+
+    lane, cache, calls = original
+    monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
+    monkeypatch.setattr(batch, 'artifacts_for', artifact_policy.artifacts_for)
+    monkeypatch.setattr(batch, 'read_unit_references', lambda *a, **kw: pytest.fail('read without a bucket'))
+    result = resolve(lane)
+    assert result.speaker_resolution.status == 'unavailable'
+    assert result.owner_recognition_diagnostics['current_resolver']['reason'] == 'endpoint_unconfigured'
+    assert 'event=batch_identity_evidence' not in caplog.text
+    assert not calls and not cache
+
+
+def test_reserve_scales_with_units_and_never_takes_most_of_the_budget():
+    from utils.conversations import batch_identity_evidence as evidence
+
+    one = evidence.revalidation_reserve(0, [], 45)
+    many = evidence.revalidation_reserve(47, [0.2] * 47, 45)
+    assert one == pytest.approx(3 * 0.5 * 1.5 + 3)
+    assert many == pytest.approx(3 * 6 * 0.2 * 1.5 + 3)
+    assert evidence.revalidation_reserve(300, [1.0] * 300, 45) == pytest.approx(18)
+    assert evidence.revalidation_reserve(0, [], 5) == pytest.approx(2)
+
+
+def test_check_all_runs_concurrently_and_keeps_context():
+    import contextvars
+    import threading
+    from utils.conversations import batch_identity_evidence as evidence
+
+    marker = contextvars.ContextVar('marker', default=None)
+    marker.set('caller')
+    barrier = threading.Barrier(4, timeout=5)
+    seen = []
+
+    def check():
+        barrier.wait()  # Deadlocks unless four checks run at once.
+        seen.append(marker.get())
+        return True
+
+    assert evidence.check_all([check] * 4)
+    assert seen == ['caller'] * 4
+    assert not evidence.check_all([lambda: True, lambda: False])
+
+    def refuse():
+        raise PermissionError('batch evidence changed')
+
+    with pytest.raises(PermissionError):
+        evidence.check_all([lambda: True, refuse])
+
+
+def test_decoding_stops_in_time_for_revalidation(original, monkeypatch):
+    """A long conversation keeps its decoded units instead of failing revalidation past the deadline."""
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    lane, cache, calls = original
+    tick = [0.0]
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+    deadline = 45.0
+    checked = []
+
+    def validate():
+        if tick[0] >= deadline:
+            raise ArtifactReadLimit('artifact read deadline')
+        checked.append(tick[0])
+        return True
+
+    def read(store, uid, conversation, units, budget, diagnostics, failure):
+        return {'u': ('item', 'uri', SimpleNamespace(private_cloud_sync_enabled=True), 'policy')}
+
+    def decode(uid, conversation, references, store, artifacts, budget, deadline_arg, *a, **kw):
+        assert deadline_arg == deadline
+        while True:
+            tick[0] += 2.0  # Each unit costs two seconds of reads.
+            if tick[0] >= budget.deadline:
+                raise ArtifactReadLimit('artifact read deadline')
+            yield SimpleNamespace(segment_id='u', capture_at=0), b'', [], validate
+
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    reasons = []
+    result = evidence.load(
+        UID,
+        lane.conversation,
+        deadline,
+        cache={},
+        clip_seconds={},
+        extract=lambda *a, **kw: pytest.fail('no labels to embed'),
+        max_attempts=10,
+        reason=reasons.append,
+    )
+    assert reasons == ['read_budget']
+    assert tick[0] < deadline
+    result.validate()  # Later revalidation still has time left.
+    assert checked and max(checked) < deadline
