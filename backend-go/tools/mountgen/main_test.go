@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,11 +30,11 @@ func tree(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-func gen(t *testing.T, args ...string) (code int, stdout, stderr string) {
+func gen(t *testing.T, args ...string) (code int, stderr string) {
 	t.Helper()
 	var out, errs bytes.Buffer
 	code = run(args, &out, &errs)
-	return code, out.String(), errs.String()
+	return code, errs.String()
 }
 
 func TestTheListIsEveryMountFileSortedByName(t *testing.T) {
@@ -47,7 +48,7 @@ func TestTheListIsEveryMountFileSortedByName(t *testing.T) {
 		"main.go":               "package main\n\nfunc main() {}\n",
 		generated:               "package main\n\nfunc mountStale() {}\n",
 	})
-	if code, _, stderr := gen(t, dir); code != 0 {
+	if code, stderr := gen(t, dir); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, generated))
@@ -85,7 +86,7 @@ func mounts() []mount {
 func TestADirectoryWithNoMountFilesGetsAnEmptyList(t *testing.T) {
 	t.Parallel()
 	dir := tree(t, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
-	if code, _, stderr := gen(t, dir); code != 0 {
+	if code, stderr := gen(t, dir); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, generated))
@@ -100,16 +101,16 @@ func TestADirectoryWithNoMountFilesGetsAnEmptyList(t *testing.T) {
 func TestCheckFailsOnAStaleListAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	dir := tree(t, map[string]string{"mount_ledgers.go": mountFile("mountLedgers")})
-	if code, _, stderr := gen(t, "-check", dir); code != 1 || !strings.Contains(stderr, "is stale") {
+	if code, stderr := gen(t, "-check", dir); code != 1 || !strings.Contains(stderr, "is stale") {
 		t.Fatalf("a missing list: exit %d: %s", code, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(dir, generated)); err == nil {
 		t.Fatal("-check wrote the list")
 	}
-	if code, _, stderr := gen(t, dir); code != 0 {
+	if code, stderr := gen(t, dir); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if code, _, stderr := gen(t, "-check", dir); code != 0 {
+	if code, stderr := gen(t, "-check", dir); code != 0 {
 		t.Fatalf("a fresh list: exit %d: %s", code, stderr)
 	}
 	// A unit arrives: the list no longer names every mount file.
@@ -120,7 +121,7 @@ func TestCheckFailsOnAStaleListAndWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := gen(t, "-check", dir); code != 1 || !strings.Contains(stderr, "is stale") {
+	if code, stderr := gen(t, "-check", dir); code != 1 || !strings.Contains(stderr, "is stale") {
 		t.Fatalf("a new mount file: exit %d: %s", code, stderr)
 	}
 	after, err := os.ReadFile(filepath.Join(dir, generated))
@@ -131,7 +132,7 @@ func TestCheckFailsOnAStaleListAndWritesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, generated), append(after, []byte("\n// by hand\n")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, _ := gen(t, "-check", dir); code != 1 {
+	if code, _ := gen(t, "-check", dir); code != 1 {
 		t.Fatal("a hand-edited list passed -check")
 	}
 }
@@ -182,7 +183,7 @@ func TestAMountFileDeclaresExactlyOneMountFunctionNamedForItWithTheContractSigna
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := tree(t, tc.files)
-			code, _, stderr := gen(t, dir)
+			code, stderr := gen(t, dir)
 			if code != 1 || !strings.Contains(stderr, tc.want) {
 				t.Fatalf("exit %d, stderr %q, want it to mention %q", code, stderr, tc.want)
 			}
@@ -195,13 +196,28 @@ func TestAMountFileDeclaresExactlyOneMountFunctionNamedForItWithTheContractSigna
 
 func TestUsage(t *testing.T) {
 	t.Parallel()
-	if code, _, stderr := gen(t); code != 2 || !strings.Contains(stderr, "usage") {
+	if code, stderr := gen(t); code != 2 || !strings.Contains(stderr, "usage") {
 		t.Fatalf("no directory: exit %d: %s", code, stderr)
 	}
-	if code, _, _ := gen(t, "-nope", "."); code != 2 {
+	if code, _ := gen(t, "-nope", "."); code != 2 {
 		t.Fatalf("unknown flag: exit %d", code)
 	}
-	if code, _, stderr := gen(t, filepath.Join(t.TempDir(), "missing")); code != 1 || stderr == "" {
+	if code, stderr := gen(t, filepath.Join(t.TempDir(), "missing")); code != 1 || stderr == "" {
 		t.Fatalf("missing directory: exit %d: %s", code, stderr)
+	}
+}
+
+type closedPipe struct{}
+
+func (closedPipe) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+func TestAnOutcomeThatCannotBeWrittenIsNeverSuccess(t *testing.T) {
+	t.Parallel()
+	dir := tree(t, map[string]string{"mount_ledgers.go": mountFile("mountLedgers")})
+	if code := run([]string{dir}, closedPipe{}, closedPipe{}); code != 1 {
+		t.Fatalf("exit %d after the list was written but the report was not, want 1", code)
+	}
+	if code := run(nil, closedPipe{}, closedPipe{}); code != 2 {
+		t.Fatalf("exit %d for a usage error with no stream to report it, want 2", code)
 	}
 }
