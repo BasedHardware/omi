@@ -79,8 +79,8 @@ def meeting_to_event(meeting: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     event: Dict[str, Any] = {
         'id': str(meeting.get('id') or meeting.get('calendar_event_id') or ''),
         'summary': _text(meeting.get('title')) or 'No title',
-        'start': {'dateTime': start.isoformat()},
-        'end': {'dateTime': end.isoformat()},
+        'start': {'dateTime': start.isoformat()},  # not-model-facing: payload; rendered via format_span
+        'end': {'dateTime': end.isoformat()},  # not-model-facing: payload; rendered via format_span
     }
     if attendees:
         event['attendees'] = attendees
