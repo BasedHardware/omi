@@ -55,6 +55,10 @@ class SweepReport(TypedDict):
     scan_error: int
 
 
+class BadRow(ValueError):
+    """A discovered row this sweeper cannot classify; it is that row's disposition, not the run's."""
+
+
 def _exact_page(job_ids, limit):
     """A discovery page must be bounded, unique, exact job ids (keyed pages carry their sort value)."""
     ids = [entry[0] if isinstance(entry, tuple) else entry for entry in job_ids] if isinstance(job_ids, list) else None
@@ -253,12 +257,12 @@ def sweep(
             if any(not isinstance(v, str) or not v or '/' in v for v in (uid, cid)):
                 # One malformed row is this row's disposition, not the whole hourly run's (SCA-7909).
                 counts['malformed_job'] += 1
-                raise ValueError('malformed job')
+                raise BadRow('malformed job')
             row = store.run(lambda tx: tx.get('conversations', f'{uid}/{cid}'))
             budget.check()
             if not row:
                 counts['missing_conversation'] += 1
-                raise ValueError('missing conversation')
+                raise BadRow('missing conversation')
             report['classified'] += 1
             # The refusal clock is meaningful only while audio is unclosed.
             # Repair/nojob seals may retain a stale stamp; exclude it from all gauges.
@@ -319,11 +323,11 @@ def sweep(
             report['oldest_unsealed_seconds'] = max(report['oldest_unsealed_seconds'], age)
             return outcome
 
-        # Pages run past parked, malformed and unreadable rows until the seal slots are full; the
-        # rest of a page is still classified for the backlog report, as before.
+        # Pages run past parked and malformed rows until the seal slots are full; the rest of a page is
+        # still classified for the backlog report, as before. A read error still fails the run closed.
         scan = GuardedScan(
             'record_seal_sweeper', page_size=discovery_limit, max_pages=DISCOVERY_PAGES, progress_budget=seal_limit
-        ).run(fetch, classify, key=lambda entry: (entry[1], entry[0]), log=False)
+        ).run(fetch, classify, key=lambda entry: (entry[1], entry[0]), catch=(BadRow,), log=False)
         report['discovered'] = scan.read
         report['discovery_saturated'] = not scan.complete
         report['scan_read'] = scan.read

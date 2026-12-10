@@ -12,10 +12,9 @@ from database.guarded_scan import GuardedScan
 # detached bounded storage/transaction leaves after an interrupted upload.
 ORPHAN_GRACE = timedelta(hours=2)
 # Rows a receipt-level skip leaves due (erasure requested, accepted pre-unit custody) stay in the scan
-# for good; the scan reads past them and rotates across passes instead of stopping at the head. Each
-# stayed row costs a transaction (up to five reads), so the leader reaps at most once a minute, not on
-# every 20 s serving tick: a reservation is only due two hours after its deadline anyway.
-REAP_SCAN = GuardedScan('staging_reaper', page_size=100, max_pages=3, deadline_seconds=60, min_interval_seconds=60)
+# for good; the scan reads past them and rotates across passes instead of stopping at the head. A pass
+# still reaps at most 100 rows on each serving tick, as before; two pages bound what stayed rows cost.
+REAP_SCAN = GuardedScan('staging_reaper', page_size=100, max_pages=2, deadline_seconds=60)
 
 
 def artifact_id(segment_id: str, uri: str) -> str:

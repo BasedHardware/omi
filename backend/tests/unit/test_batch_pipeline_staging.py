@@ -118,3 +118,65 @@ def test_owner_pin_protects_audio_before_the_go_ledger_bind():
     store.rows['owners', owner_key(work.owner_id)] = {'batch_engine': 'to_go', 'batch_engine_epoch': 8}
     assert not reap_one(store, key, NOW)
     assert 'cleanup_after' not in store.rows['artifacts', key]
+
+
+def test_a_cleaned_receipt_with_no_uri_is_retired_without_reading_its_job(monkeypatch):
+    """SCA-7909: a cleaned `results` receipt kept its reservation and raised KeyError on every pass."""
+    store = MemoryStore()
+    deadline = datetime(2026, 11, 3, 4, 15, tzinfo=timezone.utc)
+    store.rows['artifacts', 'cleaned'] = {
+        'segment_id': 'segment',
+        'owner_id': 'synthetic-owner',
+        'kind': 'results',
+        'write_pending_until': deadline,
+        'expires_at': NOW,
+    }
+    reads = []
+    get = MemoryTransaction.get
+    monkeypatch.setattr(MemoryTransaction, 'get', lambda tx, table, key: reads.append(table) or get(tx, table, key))
+    assert reap_one(store, 'cleaned', NOW)
+    assert reads == ['artifacts']
+    assert store.rows['artifacts', 'cleaned'] == {
+        'segment_id': 'segment',
+        'owner_id': 'synthetic-owner',
+        'kind': 'results',
+        'late_erasure_pending_until': deadline,
+        'expires_at': NOW,
+    }
+
+
+def test_a_raising_row_and_a_page_of_staying_rows_never_stop_the_reaper(monkeypatch):
+    from database import batch_pipeline_staging as staging
+
+    store = MemoryStore()
+    old = NOW - ORPHAN_GRACE - timedelta(days=30)
+    # Raises inside reap_one (no segment_id), then 100 receipts the reaper must leave due.
+    store.rows['artifacts', '000-poison'] = {
+        'uri': 'gs://synthetic/poison',
+        'kind': 'audio',
+        'write_pending_until': old,
+    }
+    for n in range(100):
+        store.rows['artifacts', f'001-erasure-{n:03}'] = {
+            'segment_id': f'erasure-{n}',
+            'uri': f'gs://synthetic/erasure-{n}',
+            'kind': 'audio',
+            'erasure_requested': True,
+            'write_pending_until': old,
+        }
+    work, key = stage(store)
+
+    def unsettled(_client, _namespace, before, limit, after=None):
+        due = sorted(
+            (row['write_pending_until'], name)
+            for (table, name), row in store.rows.items()
+            if table == 'artifacts' and row.get('write_pending_until') and row['write_pending_until'] <= before
+        )
+        return [(name, due_at) for due_at, name in due if after is None or (due_at, name) > tuple(after)][:limit]
+
+    monkeypatch.setattr(staging, 'unsettled', unsettled)
+    store.client, store.namespace = object(), 'batch_pipeline_test'
+    staging.REAP_SCAN.reset()
+    assert staging.reap(store, NOW) == 1
+    assert store.rows['artifacts', key]['cleanup_after'] == NOW
+    assert 'write_pending_until' in store.rows['artifacts', '000-poison']

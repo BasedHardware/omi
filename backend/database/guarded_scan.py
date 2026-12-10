@@ -65,6 +65,9 @@ LAST_PROGRESS = Gauge(
     multiprocess_mode='livemax',
 )
 
+# For services that serve a private registry (the GKE batch worker and record-seal worker).
+COLLECTORS = (ROWS, LAST_PASS, LAST_PROGRESS)
+
 Row = TypeVar('Row')
 
 
@@ -154,14 +157,16 @@ class GuardedScan(Generic[Row]):
         *,
         stop: Callable[[], bool] | None = None,
         propagate: tuple[type[BaseException], ...] = (),
+        catch: tuple[type[BaseException], ...] = (Exception,),
         extra: Tally | None = None,
         clock: Callable[[], float] = time.monotonic,
         log: bool = True,
     ) -> ScanPass:
         """Run one pass. ``fetch(after, limit)`` returns due rows after ``after`` (``None``: the head),
         oldest first; ``key(row)`` is the value the next page starts after. A handler that returns a
-        bool means progressed (True) or stayed (False/None). Raises only ``propagate`` exceptions and
-        errors from ``fetch`` itself (a failed page read is the caller's existing retry path)."""
+        bool means progressed (True) or stayed (False/None). A row error of a ``catch`` type is counted
+        and the scan moves on; ``propagate`` types, anything outside ``catch`` and errors from ``fetch``
+        (a failed page read is the caller's existing retry path) end the pass."""
         result = ScanPass(self.loop, extra=extra if extra is not None else Tally())
         is_legacy = legacy(self.loop)
         started = clock()
@@ -193,7 +198,7 @@ class GuardedScan(Generic[Row]):
                         ended_early = True
                         break
                     result.scanned += 1
-                    outcome = self._handle(handle, row, result, propagate)
+                    outcome = self._handle(handle, row, result, propagate, catch)
                     if outcome is Outcome.HELD and not held:
                         held, hold = True, prev
                     prev = key(row)
@@ -225,6 +230,7 @@ class GuardedScan(Generic[Row]):
         handle: Callable[[Row], Outcome | bool | None],
         *,
         propagate: tuple[type[BaseException], ...] = (),
+        catch: tuple[type[BaseException], ...] = (Exception,),
         extra: Tally | None = None,
         log: bool = True,
     ) -> ScanPass:
@@ -234,7 +240,7 @@ class GuardedScan(Generic[Row]):
             for row in rows:
                 result.read += 1
                 result.scanned += 1
-                self._handle(handle, row, result, propagate)
+                self._handle(handle, row, result, propagate, catch)
             result.complete = True
         finally:
             self._export(result, log)
@@ -243,12 +249,12 @@ class GuardedScan(Generic[Row]):
     def _past_deadline(self, started: float, clock: Callable[[], float]) -> bool:
         return self.deadline_seconds is not None and clock() - started >= self.deadline_seconds
 
-    def _handle(self, handle, row, result: ScanPass, propagate) -> Outcome:
+    def _handle(self, handle, row, result: ScanPass, propagate, catch) -> Outcome:
         try:
             raw = handle(row)
         except propagate:
             raise
-        except Exception as error:
+        except catch as error:
             result.error += 1
             result.errors[type(error).__name__] += 1
             if result.error <= MAX_ERROR_LINES_PER_PASS:

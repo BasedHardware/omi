@@ -42,6 +42,7 @@ def _env(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     for name in ('BATCH_VENDOR_OVERFLOW_ENABLED', 'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', health_config.THRESHOLDS_ENV):
         monkeypatch.delenv(name, raising=False)
+    pump.PUMP_SCAN.reset()  # The resume cursor is process-local; each test starts at the head.
 
 
 def health(clock=None, *, shared=None, limits=None, enabled=True):
@@ -344,14 +345,46 @@ def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
     assert pages == [{}]
 
 
-def test_the_stuck_scan_is_bounded(store, monkeypatch):
-    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)
+def test_the_stuck_scan_is_bounded_and_the_next_pass_resumes_past_it(store, monkeypatch):
+    monkeypatch.setattr(pump.PUMP_SCAN, 'max_pages', 2)
     for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
         gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     store.customer.block_privacy(OWNERS[1])
     result = run(store, Outbox(), health())
     assert (result.scanned, result.moved) == (2 * AGED_READY_SCAN_LIMIT, 0)
+    # SCA-7909: #27885 restarted every pass at the head; the cursor now carries past the stuck rows.
+    second = run(store, Outbox(), health())
+    assert (second.scanned, second.moved) == (6, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+
+
+def test_a_page_of_fenced_rows_whose_settle_fails_never_holds_the_scan(store):
+    """SCA-7909: non-candidates go to settle; a fenced settle raised, was not counted, and the pass stopped."""
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'fenced-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
+    result = run(store, Outbox(), health(), in_cohort=in_cohort)
+    assert (result.scanned, result.settled, result.moved) == (AGED_READY_SCAN_LIMIT + 21, 0, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    assert store.get('jobs', 'fenced-000')['state'] == 'ready'
+
+
+def test_a_unit_waiting_for_its_vendor_is_held_first_in_line(store):
+    for index in range(3):
+        gpu_unit(
+            store, f'spanish-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
+        )
+    gpu_unit(store, 'english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    vendors = {'es': ('soniox',), 'en': ('modulate',)}
+    h = health(limits={'soniox': 1, 'modulate': 4})
+    assert h.reserve_slot('soniox', 'elsewhere') is not None  # Soniox is full.
+    result = pump.run_pass(store, Outbox(), h, now=NOW, vendors_for=vendors.get, in_cohort=lambda job: True)
+    assert result.moved == 1 and store.get('jobs', 'english')['state'] == PENDING
+    assert pump.PUMP_SCAN.cursor is None  # The held Spanish units are first again on the next pass.
+    assert all(store.get('jobs', f'spanish-{index}')['state'] == 'ready' for index in range(3))
 
 
 def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):

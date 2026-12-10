@@ -33,6 +33,7 @@ from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
+from database.guarded_scan import COLLECTORS as SCAN_LOOP_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
 from config.go_batch import compute_endpoint
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
@@ -214,6 +215,8 @@ def health_server(
     ):
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
+    for collector in SCAN_LOOP_COLLECTORS:  # Lease/retry recovery under the PUMP_RECOVERY lease (SCA-7909).
+        registry.register(collector)
     for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.
         registry.register(collector)
 

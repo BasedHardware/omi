@@ -65,7 +65,7 @@ CONTENTION_BACKOFF_CAP_SECONDS = 30.0
 # Recovery scans (SCA-7909): a due row whose recovery raises or is refused never blocks the rows behind
 # it. Retry rows are paged past and resumed after on the next pass; lease discovery is a bounded hint
 # list, so its rows are guarded one by one.
-RETRY_RECOVERY_SCAN = GuardedScan('batch_retry_recovery', page_size=100, max_pages=3)
+RETRY_RECOVERY_SCAN = GuardedScan('batch_retry_recovery', page_size=100, max_pages=2)
 LEASE_RECOVERY_SCAN = GuardedScan('batch_lease_recovery', page_size=100, max_pages=1)
 PULL_CLAIM_SECONDS = 30.0
 logger = logging.getLogger(__name__)
