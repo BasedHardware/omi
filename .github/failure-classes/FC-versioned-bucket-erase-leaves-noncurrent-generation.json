@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-versioned-bucket-erase-leaves-noncurrent-generation",
+  "family": "security-privacy-boundary",
+  "violated_contract": "An erasure that reports user content as erased must remove every stored generation of the objects it names. On a GCS bucket with object versioning, a delete without a generation only makes the live object noncurrent: plain listings and reads stop seeing it, so the erasure looks complete, but the bytes stay in the bucket until a noncurrent lifecycle rule (if any) removes them. The held-audio eraser deleted cap-held chunk objects this way in the versioned private sync bucket, which has no noncurrent rule under chunks/, so owner-cancelled and recovered held audio stayed stored indefinitely (#27924).",
+  "canonical_prevention": "Erase an object on a versioned bucket by listing its exact name with versions=True (prefix listings also return longer names, so keep only exact matches) and deleting each generation with if_generation_match, treating NotFound as already gone. Test with a versioned fake bucket in which a delete without a generation only hides the live copy, so a regression to a plain delete leaves generations behind and fails.",
+  "canonical_prevention_artifact": [
+    "backend/utils/sync/cap_hold_erasure.py",
+    "backend/tests/unit/test_held_content_deletion.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/sync/cap_hold_erasure.py",
+    "backend/utils/sync/cap_hold_recovery.py",
+    "backend/utils/sync/owner_cancel_legacy.py"
+  ],
+  "status": "open"
+}
