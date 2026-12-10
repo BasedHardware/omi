@@ -76,7 +76,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language, retitle
 from utils.llm import margin_attribution
@@ -626,8 +626,9 @@ async def _wake_unvisited_unlocked(uid, page, token, scheduled_at=None):
         # An omitted window may already be due. Its next scan cannot depend on
         # the selected groups' deadlines or on the presence of pending recordings.
         scheduled_at = now + timedelta(minutes=1)
-        # The pass's lease token names the task, so an earlier same-minute wake cannot swallow it.
-        await run_blocking(db_executor, enqueue, uid, source='self_unvisited', at=scheduled_at, wake_key=token)
+        # Named apart from the plain minute wake (lease token or owner-minute), so an earlier one cannot swallow it.
+        kind = wake_coalesce.continuation_name('unvisited', token)
+        await run_blocking(db_executor, enqueue, uid, source='self_unvisited', at=scheduled_at, **kind)
     return scheduled_at
 
 
@@ -638,7 +639,8 @@ async def _wake_after_backoff(uid, page, token):
         return
     until, _ = await run_blocking(db_executor, store.backoff_state, uid)
     at = max(until or datetime.now(timezone.utc), datetime.now(timezone.utc)) + timedelta(seconds=5)
-    await run_blocking(db_executor, enqueue, uid, source='self_backoff', at=at, wake_key=token)
+    kind = wake_coalesce.continuation_name('backoff', token)
+    await run_blocking(db_executor, enqueue, uid, source='self_backoff', at=at, **kind)
 
 
 def _measure_reconcile_writes(run):
@@ -838,40 +840,42 @@ async def _after_projection(
     lock_delay,
     now,
 ):
+    wakes = wake_coalesce.OrdinaryWakes(derive)  # SCA-6050 C2: only the earliest ordinary wake is created
     if moved:
         # Live speech arrived during the pass: the snapshot's windows are committed and the moved
         # recordings stay owed. Wake the owner at the next minute instead of an immediate re-pass,
         # which would race the same live recording again.
         metrics.safe_metric(lambda: metrics.RACES.labels('source_moved').inc())
-        await run_blocking(db_executor, enqueue, uid, source='self_race', at=datetime.now(timezone.utc) + RACE_RETRY)
+        at = datetime.now(timezone.utc) + RACE_RETRY
+        await wakes.add(at, partial(enqueue, uid, source='self_race', at=at))
     for group in groups if not derive else ():
         if not (group['locked'] if custom_timing else group['finished']):
             # A different minute than the currently executing task avoids
             # Cloud Tasks' completed-name dedupe swallowing the continuation.
             delay = lock_delay if group['outline_ready'] else min(silence_gap, lock_delay)
             settle_from = group.get('settle_from', group['end'])
-            await run_blocking(
-                db_executor, enqueue, uid, source='self_group', at=max(settle_from + delay, now + timedelta(minutes=1))
-            )
+            at = max(settle_from + delay, now + timedelta(minutes=1))
+            await wakes.add(at, partial(enqueue, uid, source='self_group', at=at))
     holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
     if holds and not derive:
         # A held manual-end cut applies when its wait ends, even if no transcript lands.
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
-        await run_blocking(
-            db_executor, enqueue, uid, source='self_hold', at=max(min(holds), now + timedelta(minutes=1))
-        )
+        at = max(min(holds), now + timedelta(minutes=1))
+        await wakes.add(at, partial(enqueue, uid, source='self_hold', at=at))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
     unscheduled = False  # a settlement wake that could not be created: the pass reports more work
+    dues = []  # settlement deadlines given their own task
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.settle_older().inc())
         # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
-        for due in sorted({due for due in settling if due > now}):
+        dues = sorted({due for due in settling if due > now}) + ([now + RACE_RETRY] if min(settling) <= now else [])
+        # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
+        # wake's own name, retried while the builder is busy.
+        for due in dues:
             unscheduled |= not await _wake_settlement(uid, due)
-        if any(due <= now for due in settling):
-            # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
-            # wake's own name, retried while the builder is busy.
-            unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
+    first_due = min(dues) if dues and settle_older_enabled(uid) else None  # off: no settlement task exists
+    await wakes.create_earliest(first_due, unscheduled)
     metrics.observe_projection_rows(rows, existing, now)
     if not derive and not on_open and live_title_enabled():
         for row in rows:
