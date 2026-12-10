@@ -17242,7 +17242,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Összes letöltése';
 
   @override
   String get captureCheckSttKey => 'API-kulcs ellenőrzése';

@@ -17176,7 +17176,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Stáhnout vše';
 
   @override
   String get captureCheckSttKey => 'Zkontrolovat klíč API';
