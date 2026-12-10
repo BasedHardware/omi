@@ -41,6 +41,17 @@ type Store interface {
 	Label() string
 }
 `,
+		"internal/api/ledgers/reasons.go": `package ledgers
+
+import "` + module + `/internal/platform/apix"
+
+const (
+	ReasonMissing apix.Reason = "missing"
+	reasonStale   apix.Reason = "stale"
+)
+
+func Reasons() []apix.Reason { return []apix.Reason{ReasonMissing, reasonStale} }
+`,
 		"internal/api/ledgers/ledgers_test.go":     testFile("ledgers", "Ledgers"),
 		"internal/api/ledgers/README.md":           "# ledgers\n\n`TestLedgers`\n",
 		"internal/api/ledgers/wire/wire.go":        "package wire\n\n// Entry is one row.\ntype Entry struct{ ID string }\n",
@@ -332,5 +343,47 @@ func escape(call apix.Call, ch chan func(), submit func(func())) func() {
 	}
 	if len(found) != want {
 		t.Fatalf("got %d diagnostics, want %d:\n%s", len(found), want, strings.Join(found, "\n"))
+	}
+}
+
+func TestReasonsListsEveryReasonConstantOfAnAPIPackageOnce(t *testing.T) {
+	t.Parallel()
+	const head = "\n\nimport \"" + module + "/internal/platform/apix\"\n\n"
+	root := write(t, map[string]string{
+		"internal/queue/queue.go":        queueStub,
+		"internal/platform/apix/apix.go": apixStub,
+		// Complete, with a constant in another file, an unexported one and unrelated constants.
+		"internal/api/credits/reasons.go": "package credits" + head +
+			"const ReasonMissing apix.Reason = \"missing\"\nconst Label = \"credits\"\nconst limit int = 3\n" +
+			"func Reasons() []apix.Reason { return []apix.Reason{ReasonMissing, reasonStale} }\n",
+		"internal/api/credits/more.go": "package credits" + head + "const reasonStale apix.Reason = \"stale\"\n",
+		// A package with no reasons needs no lister.
+		"internal/api/credits/wire/wire.go": "package wire\n\nconst Version = 1\n",
+		"internal/api/ledgers/reasons.go": "package ledgers" + head +
+			"const ReasonMissing apix.Reason = \"missing\"\nconst reasonStale apix.Reason = \"stale\"\n" +
+			"func Reasons() []apix.Reason { return []apix.Reason{ReasonMissing} }\n",
+		"internal/api/payouts/reasons.go": "package payouts" + head +
+			"const ReasonMissing apix.Reason = \"missing\"\n" +
+			"func Reasons() []apix.Reason { return []apix.Reason{ReasonMissing, ReasonMissing, \"typed_here\"} }\n",
+		"internal/api/invoices/reasons.go": "package invoices" + head + "const ReasonMissing apix.Reason = \"missing\"\n",
+		"internal/api/refunds/reasons.go": "package refunds" + head +
+			"const ReasonMissing apix.Reason = \"missing\"\nfunc Reasons() []string { return []string{string(ReasonMissing)} }\n",
+		"internal/api/refunds/wire/reasons.go": "package wire" + head +
+			"const ReasonMissing apix.Reason = \"missing\"\n" +
+			"func Reasons() []apix.Reason { all := []apix.Reason{ReasonMissing}; return all }\n",
+		// A job family may name a function Reasons; the rule is the API role's.
+		"internal/billing/reasons.go": "package billing\n\nfunc Reasons() []string { return nil }\n",
+	})
+	found, err := checkTypes(t.Context(), root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, found, "internal/api/ledgers/reasons.go", "got [ReasonMissing], want [ReasonMissing reasonStale]")
+	expect(t, found, "internal/api/payouts/reasons.go", "got [<expression> ReasonMissing ReasonMissing], want [ReasonMissing]")
+	expect(t, found, "internal/api/invoices", "declares apix.Reason constants [ReasonMissing] but no func Reasons()")
+	expect(t, found, "internal/api/refunds/reasons.go", "Reasons must be func Reasons() []apix.Reason")
+	expect(t, found, "internal/api/refunds/wire/reasons.go", "got [], want [ReasonMissing]")
+	if len(found) != 5 {
+		t.Fatalf("unexpected diagnostics:\n%s", strings.Join(found, "\n"))
 	}
 }

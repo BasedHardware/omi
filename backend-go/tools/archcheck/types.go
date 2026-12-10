@@ -62,7 +62,8 @@ func checkTypes(ctx context.Context, root, module string) ([]string, error) {
 		dir := strings.TrimPrefix(pkg.ImportPath, module+"/")
 		switch roleOf(dir) {
 		case roleQueue, roleRoot, roleFamily, roleAdapter, roleConformance, roleAPI:
-			found, err := checkPackage(pkg, fset, &cfg, capabilityPaths{queue: module + "/" + queuePackage, apix: module + "/" + apixPackage})
+			paths := capabilityPaths{queue: module + "/" + queuePackage, apix: module + "/" + apixPackage}
+			found, err := checkPackage(pkg, fset, &cfg, paths, roleOf(dir) == roleAPI)
 			if err != nil {
 				return nil, err
 			}
@@ -73,7 +74,7 @@ func checkTypes(ctx context.Context, root, module string) ([]string, error) {
 	return problems, nil
 }
 
-func checkPackage(build buildPackage, fset *token.FileSet, cfg *types.Config, paths capabilityPaths) ([]string, error) {
+func checkPackage(build buildPackage, fset *token.FileSet, cfg *types.Config, paths capabilityPaths, api bool) ([]string, error) {
 	var files []*ast.File
 	for _, name := range build.GoFiles {
 		file, err := parser.ParseFile(fset, filepath.Join(build.Dir, name), nil, parser.SkipObjectResolution)
@@ -93,6 +94,9 @@ func checkPackage(build buildPackage, fset *token.FileSet, cfg *types.Config, pa
 		if pkg.Path() == paths.queue {
 			problems = append(problems, closedLists(file, pkg, info)...)
 		}
+	}
+	if api {
+		problems = append(problems, reasonLists(files, fset, pkg, info, paths.apix)...)
 	}
 	return problems, nil
 }
