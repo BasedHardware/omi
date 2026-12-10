@@ -89,7 +89,8 @@ class Upload:
 
         ``send_by`` (epoch seconds) aborts the upload before its last byte once
         passed, so a slow link can never deliver a body after the caller's
-        custody lease ends.
+        custody lease ends. Passed before any body byte is sent, the request is
+        refused (``GoAdmissionRefused``): workerd cannot have admitted it.
         """
         keys = self._keys()
         handle = self.handle()
@@ -108,6 +109,8 @@ class Upload:
             raise GoAdmissionRefused('session chunk exceeds the admission body limit')
         if record is not None and sum(length for _, length in self._chunks) + len(self._chunks) - 1 > budget:
             raise GoAdmissionRefused('native record exceeds one admission request')
+        if send_by is not None and time.time() >= send_by:
+            raise GoAdmissionRefused('admission send deadline passed before sending')
         self._file.seek(0)
         part = []
         remaining = budget
@@ -125,9 +128,16 @@ class Upload:
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
+class _NotSent(Exception):
+    """The send deadline passed before any request body byte left this process."""
+
+
 def _bounded(payload, send_by):
     for offset in range(0, len(payload), SEND_SLICE_BYTES):
         if time.time() >= send_by:
+            if offset == 0:
+                raise _NotSent
+            # Part of the body left: ambiguous to the caller, never a refusal.
             raise TimeoutError('admission send deadline passed')
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
@@ -154,6 +164,8 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     refused = False
     try:
         token = fetch_id_token(GoogleRequest(), audience)
+        if send_by is not None and time.time() >= send_by:
+            raise _NotSent
         if not isinstance(token, str) or not token:
             raise ValueError('missing workerd identity token')
         with httpx.stream(
@@ -177,9 +189,11 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
-    except Exception:
+    except Exception as error:
         if refused:
             raise GoAdmissionRefused('session workerd refused the request') from None
+        if isinstance(error, _NotSent):
+            raise GoAdmissionRefused('session admission send deadline passed before sending') from None
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
 
 
