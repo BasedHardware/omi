@@ -585,11 +585,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
                     ),
                   ]),
                   const SizedBox(height: OmiSpacing.md),
-                  // Hide Gmail while Google CASA verification for gmail.readonly is pending,
-                  // unless the user already holds a connected grant carrying the scope.
-                  ...IntegrationApp.values
-                      .where((app) => app.isListed && (app != IntegrationApp.gmail || provider.isAppConnected(app)))
-                      .map((app) => _buildAppTile(app, isLoading)),
+                  ...IntegrationApp.values.where((app) => app.isListed).map((app) => _buildAppTile(app, isLoading)),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
                     child: Divider(color: OmiColors.border, thickness: 1),

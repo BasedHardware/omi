@@ -160,7 +160,6 @@ void main() {
 
     expect(find.text('Apple Calendar'), findsOneWidget);
     expect(find.text('Google Calendar'), findsOneWidget);
-    expect(find.text('Gmail'), findsNothing);
     await captureRenderFrame(tester, '001-mobile-ios-integrations-device-calendar');
     debugDefaultTargetPlatformOverride = null;
   });
