@@ -256,7 +256,8 @@ func Bearer(header string) (string, BearerProblem) {
 
 // ClientAddress picks the client address the way the limiter keys it. With no trusted
 // proxy it is the connection's remote host. With n trusted proxy hops it is the entry n
-// from the right of X-Forwarded-For; when the header is shorter than that, the remote host.
+// from the right of X-Forwarded-For; when the header is shorter than that, or the entry is
+// longer than any address (it becomes part of a counter's key), the remote host.
 func ClientAddress(remoteAddr string, forwardedFor []string, trustedHops int) string {
 	if trustedHops > 0 {
 		var entries []string
@@ -268,11 +269,17 @@ func ClientAddress(remoteAddr string, forwardedFor []string, trustedHops int) st
 			}
 		}
 		if len(entries) >= trustedHops {
-			return entries[len(entries)-trustedHops]
+			if entry := entries[len(entries)-trustedHops]; len(entry) <= maxAddressLength {
+				return entry
+			}
 		}
 	}
 	return hostOf(remoteAddr)
 }
+
+// maxAddressLength is longer than any textual IP address with a zone (an IPv6 address is
+// at most 45 characters).
+const maxAddressLength = 64
 
 func hostOf(addr string) string {
 	if strings.HasPrefix(addr, "[") {

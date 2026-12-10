@@ -179,6 +179,7 @@ func TestClientAddress(t *testing.T) {
 		{"two trusted proxies skip the nearest entry", "10.0.0.1:1", []string{"198.51.100.1, 203.0.113.7"}, 2, "198.51.100.1"},
 		{"a client cannot push its own entry past the trusted hops", "10.0.0.1:1", []string{"6.6.6.6", "198.51.100.1, 203.0.113.7"}, 1, "203.0.113.7"},
 		{"a header shorter than the trusted hops falls back to the connection", "10.0.0.1:1", []string{"198.51.100.1"}, 2, "10.0.0.1"},
+		{"a forwarded entry longer than any address is not used as a key", "10.0.0.1:1", []string{strings.Repeat("9", 65)}, 1, "10.0.0.1"},
 		{"an IPv6 connection loses its brackets and port", "[2001:db8::1]:443", nil, 0, "2001:db8::1"},
 		{"an address with no port is used as it is", "2001:db8::1", nil, 0, "2001:db8::1"},
 	}

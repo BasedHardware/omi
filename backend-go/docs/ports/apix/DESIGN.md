@@ -173,7 +173,7 @@ Departures specific to the shell:
 
 | Python | Why not here |
 | --- | --- |
-| `LOCAL_DEVELOPMENT` token bypass returning uid `123` (`endpoints.py:194-212`) | inert by its own rule whenever a real credential is configured; tests use the admin-key form instead |
+| `LOCAL_DEVELOPMENT` mode's fixed test uid (`endpoints.py:194-212`) | a test-harness path that the Python source keeps inert whenever a real credential is configured; Go has no such mode, and tests use the admin-key form instead |
 | `dependencies.py:65-89` second Firebase path with its own 401 texts | the unit that mounts those routes sets the detail through its authenticator; one verifier (`firebaseauth`) |
 | Websocket auth and close codes (`endpoints.py:468-682`) | the listen edge is frozen for the swarm (`internal/stream/listen`) |
 | `rate_limit_custom` process dictionary (`endpoints.py:685-742`) | replaced by A3 |
