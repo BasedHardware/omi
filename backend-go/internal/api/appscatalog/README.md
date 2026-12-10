@@ -29,7 +29,10 @@ place, `rules.Decide`, for every surface.
 | Query parameters are parsed and refused as FastAPI does. | `TestQueryIntParsesAndBounds`, `TestQueryFloatParsesAndBounds`, `TestQueryBoolAcceptsPydanticsSpellings`, `TestQueryParametersAreRefusedInFastAPIsShape` |
 | Every route has a full policy; public routes have no tenant. | `TestEveryRouteHasAFullPolicy` |
 | Static lists, plans, enabled ids and the tester check. | `TestStaticListsAndPlans`, `TestEnabledAndTesterCheck` |
+| Configuration is parsed as Python parses it; a plugin transport registration and Play billing by cohort refuse the mount. | `TestConfigFromParsesAsPythonDoesAndRefusesWhatIsNotBuilt` |
 
-Not built here: usage counts on a counter-cache miss, signed setup links for apps with a
-plugin transport registration, and Play cohort membership. Each is a request under
-`docs/ports/apps-catalog/requests/`.
+Not built here: usage counts on a counter-cache miss
+(`docs/ports/apps-catalog/requests/docstore-count-global-children.md`), signed setup links
+for apps with a plugin transport registration, and Play cohort membership. `ConfigFrom`
+refuses the two configurations where the last two would change a response
+(`docs/ports/apps-catalog/requests/registration.md`).
