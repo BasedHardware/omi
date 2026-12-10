@@ -1132,9 +1132,9 @@ class RingStorageSyncImpl implements RingStorageSync {
       });
     }
 
-    void receivedTransferData() {
+    void receivedTransferData({required bool data}) {
       firstDataReceived = true;
-      pass.legacy?.lastDataAt = _clock();
+      if (data) pass.legacy?.lastDataAt = _clock(); // READ_BEGIN arms timers but is not survival.
       firstDataTimer?.cancel();
       idleTimer?.cancel();
       idleTimer = _transferTimer(const Duration(seconds: 15), () {
@@ -1590,10 +1590,10 @@ class RingStorageSyncImpl implements RingStorageSync {
         // Observe radio progress before queueing disk/custody work: a slow
         // flush must not masquerade as a silent peripheral. Control chatter
         // and empty DATA cannot extend the transfer's lifetime.
-        if ((opcode == RingProtocol.notifyData && snapshot.length > 1) ||
-            (!firstDataReceived && begin?.transferStartSeq == readStart)) {
+        final data = opcode == RingProtocol.notifyData && snapshot.length > 1;
+        if (data || (!firstDataReceived && begin?.transferStartSeq == readStart)) {
           observations?.readerChanged(true);
-          receivedTransferData();
+          receivedTransferData(data: data);
         } else if (opcode == RingProtocol.notifyDone && RingProtocol.parseDoneNotification(snapshot) != null) {
           observations?.readerChanged(false);
           // Radio delivery has ended; validating DONE may still be queued

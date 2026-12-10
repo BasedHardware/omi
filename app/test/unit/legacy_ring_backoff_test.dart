@@ -1,6 +1,7 @@
 // Off-charger shutdown backoff for CV1 3.0.20/3.0.21 ring reads: a sagging
 // cell powers off on the 5 s battery sample during any read, so repeated early
 // link losses defer reads instead of re-triggering the shutdown every 15 s.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -205,8 +206,9 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
-    RingStorageSyncImpl syncFor(LegacyRingModel ring, LegacyRingFakeLocalSync local, DateTime Function() clock) {
-      final sync = _ListedRing(LegacyRingTestListener(), clock: clock)
+    RingStorageSyncImpl syncFor(LegacyRingModel ring, LegacyRingFakeLocalSync local, DateTime Function() clock,
+        {Timer Function(Duration, void Function())? transferTimer}) {
+      final sync = _ListedRing(LegacyRingTestListener(), clock: clock, transferTimer: transferTimer)
         ..testConnection = ring
         ..testCustody = PendantRingCustody(walValidator: (_) async => false)
         ..testLiveMarkSettle = Duration.zero;
@@ -248,6 +250,35 @@ void main() {
       expect(ring.readSeq, 200);
     });
 
+    test('a READ_BEGIN after the last DATA does not extend survival when the pendant then goes silent', () async {
+      // The first window's DATA arrives at [lastData]; the next window's
+      // READ_BEGIN arrives at 21 s, then nothing until the idle timer ends the pass.
+      Future<int> strikesAfterPass(Duration lastData) async {
+        await LegacyRingBrownoutBackoff.shared.clear('cv1', 'test');
+        for (var i = 0; i < 2; i++) {
+          await LegacyRingBrownoutBackoff.shared.strike('cv1', t0);
+        }
+        final ring = _StallingRing(readSeq: 0, writeSeq: 100, firmware: '3.0.21');
+        var now = t0;
+        ring.beforeRead = (read) {
+          now = t0.add(read == 0 ? lastData : const Duration(seconds: 21));
+          ring.silentAfterBegin = read > 0;
+        };
+        final sync = syncFor(ring, LegacyRingFakeLocalSync(), () => now,
+            transferTimer: (d, cb) =>
+                Timer(d == const Duration(seconds: 15) ? const Duration(milliseconds: 10) : d, cb));
+        await sync.syncAll();
+        expect(ring.reads, hasLength(greaterThanOrEqualTo(2)), reason: 'the second window began and stalled');
+        expect(ring.readSeq, lessThan(100));
+        return LegacyRingBrownoutBackoff.shared.strikes('cv1', t0);
+      }
+
+      expect(await strikesAfterPass(const Duration(seconds: 20)), 0,
+          reason: 'DATA received 20 s after the first READ is survival');
+      expect(await strikesAfterPass(const Duration(seconds: 19)), 2,
+          reason: 'a READ_BEGIN with no DATA after it is not survival');
+    });
+
     test('a user retry on the coordinated path is a manual sync when the independent drain is off', () async {
       final ring = LegacyRingModel(readSeq: 0, writeSeq: 200, firmware: '3.0.21');
       final local = LegacyRingFakeLocalSync();
@@ -274,10 +305,23 @@ void main() {
 
 /// Ring sync with a fixed WAL list: discovery is not under test.
 class _ListedRing extends RingStorageSyncImpl {
-  _ListedRing(super.listener, {super.clock});
+  _ListedRing(super.listener, {super.clock, super.transferTimer});
 
   @override
   Future<void> refreshWalsFromDevice() async {}
+}
+
+/// A legacy pendant that lets the test move the clock before each READ.
+class _StallingRing extends LegacyRingModel {
+  _StallingRing({required super.readSeq, required super.writeSeq, required super.firmware});
+
+  void Function(int read)? beforeRead;
+
+  @override
+  Future<bool> readRingFromSeq(int startSeq, {int? packetCount, bool Function()? canStart}) {
+    beforeRead?.call(reads.length);
+    return super.readRingFromSeq(startSeq, packetCount: packetCount, canStart: canStart);
+  }
 }
 
 class _IdlePhone extends LocalWalSyncImpl {
