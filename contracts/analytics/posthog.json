@@ -3807,6 +3807,22 @@
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
+  },
+  "Subscription Cancel Offer Accepted": {
+   "est_events_per_day": 4,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/cancel-flow-offer.sql"
+   ]
+  },
+  "Subscription Cancel Offer Shown": {
+   "est_events_per_day": 30,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/cancel-flow-offer.sql"
+   ]
   }
  }
 }

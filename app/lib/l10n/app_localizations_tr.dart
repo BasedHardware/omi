@@ -17161,4 +17161,67 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days gün daha ücretsiz kullan. Deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days gün daha ücretsiz al';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Tamam. Ücretsiz deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'İlk yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'Sonraki yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planın yıllığa geçiyor. Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/ay ile kal';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Tamam. $amount tutarı $date tarihinde tahsil edilecek.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date tarihinde tahsil edilir)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planın yıllığa geçiyor. Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Planımı koru';
 }

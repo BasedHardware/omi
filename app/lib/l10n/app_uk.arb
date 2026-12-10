@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Зателефонувати в стоматологію до середи й підтвердити пʼятницю о 10",
     "homeSampleConversationLine1": "Добрий день, це стоматологія. Нам потрібно перенести вашу чистку в четвер.",
     "homeSampleConversationLine2": "Пʼятниця може підійти. Я перевірю й передзвоню.",
-    "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо."
+    "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.",
+    "cancelOfferMoreDaysBody": "Отримайте ще {days} днів безкоштовно. Тепер ваш пробний період триває до {date}.",
+    "cancelOfferMoreDaysAccept": "Отримати ще {days} днів безкоштовно",
+    "cancelOfferMoreDaysApplied": "Готово. Тепер ваш безкоштовний пробний період триває до {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/міс. у перший рік",
+    "cancelOfferPerMonthNextYear": "{price}/міс. у наступний рік",
+    "cancelOfferBilledYearly": "Оплата раз на рік: {amount} {date}, потім {renewal} на рік. Сьогодні нічого не списується.",
+    "cancelOfferSwitchToYearly": "Ваш план переходить на річну оплату. Оплата раз на рік: {amount} {date}, потім {renewal} на рік. Сьогодні нічого не списується.",
+    "cancelOfferStayPerMonth": "Залишитися за {price}/міс.",
+    "cancelOfferBilledApplied": "Готово. Сума {amount} буде списана {date}.",
+    "cancelOfferConfirmTitle": "{amount} буде списано {date}",
+    "cancelOfferConfirmBody": "Це {price}/міс. протягом року, потім {renewal} на рік. Сьогодні нічого не списується.",
+    "cancelOfferConfirmSwitchBody": "Ваш план переходить на річну оплату. Це {price}/міс. протягом року, потім {renewal} на рік. Сьогодні нічого не списується.",
+    "cancelOfferConfirmKeep": "Зберегти мій план"
 }

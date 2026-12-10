@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10",
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
-    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga."
+    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "cancelOfferMoreDaysBody": "Uzmite još {days} dana besplatno. Vaš probni period sada traje do {date}.",
+    "cancelOfferMoreDaysAccept": "Uzmite još {days} dana besplatno",
+    "cancelOfferMoreDaysApplied": "Gotovo. Vaš besplatni probni period sada traje do {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mj. prve godine",
+    "cancelOfferPerMonthNextYear": "{price}/mj. sljedeće godine",
+    "cancelOfferBilledYearly": "Godišnja naplata: {amount} dana {date}, zatim {renewal} godišnje. Danas se ništa ne naplaćuje.",
+    "cancelOfferSwitchToYearly": "Vaš plan prelazi na godišnji. Godišnja naplata: {amount} dana {date}, zatim {renewal} godišnje. Danas se ništa ne naplaćuje.",
+    "cancelOfferStayPerMonth": "Ostanite za {price}/mj.",
+    "cancelOfferBilledApplied": "Gotovo. Naplatit ćemo vam {amount} dana {date}.",
+    "cancelOfferConfirmTitle": "{amount} bit će naplaćeno {date}",
+    "cancelOfferConfirmBody": "To je {price}/mj. tokom godine, zatim {renewal} godišnje. Danas se ništa ne naplaćuje.",
+    "cancelOfferConfirmSwitchBody": "Vaš plan prelazi na godišnji. To je {price}/mj. tokom godine, zatim {renewal} godišnje. Danas se ništa ne naplaćuje.",
+    "cancelOfferConfirmKeep": "Zadrži moj plan"
 }

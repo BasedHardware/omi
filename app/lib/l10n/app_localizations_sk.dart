@@ -17143,4 +17143,67 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Získajte $days dní navyše zadarmo. Vaša skúšobná verzia teraz trvá do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Získať $days dní navyše zadarmo';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Hotovo. Vaša bezplatná skúšobná verzia teraz trvá do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes. prvý rok';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes. ďalší rok';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Účtované ročne: $amount dňa $date, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Váš plán sa mení na ročný. Účtované ročne: $amount dňa $date, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Zostať za $price/mes.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Hotovo. Suma $amount vám bude účtovaná dňa $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bude zaúčtované $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To je $price/mes. počas roka, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Váš plán sa mení na ročný. To je $price/mes. počas roka, potom $renewal ročne. Dnes sa nič neúčtuje.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Ponechať môj plán';
 }

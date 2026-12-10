@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Πάρτε το οδοντιατρείο έως την Τετάρτη για να επιβεβαιώσετε Παρασκευή στις 10",
     "homeSampleConversationLine1": "Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.",
     "homeSampleConversationLine2": "Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.",
-    "homeSampleConversationLine3": "Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε."
+    "homeSampleConversationLine3": "Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.",
+    "cancelOfferMoreDaysBody": "Πάρτε {days} επιπλέον ημέρες δωρεάν. Η δοκιμή σας διαρκεί τώρα έως τις {date}.",
+    "cancelOfferMoreDaysAccept": "Πάρτε {days} επιπλέον ημέρες δωρεάν",
+    "cancelOfferMoreDaysApplied": "Έγινε. Η δωρεάν δοκιμή σας διαρκεί τώρα έως τις {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/μήνα τον πρώτο χρόνο",
+    "cancelOfferPerMonthNextYear": "{price}/μήνα τον επόμενο χρόνο",
+    "cancelOfferBilledYearly": "Ετήσια χρέωση: {amount} στις {date}, μετά {renewal} τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.",
+    "cancelOfferSwitchToYearly": "Το πρόγραμμά σας αλλάζει σε ετήσιο. Ετήσια χρέωση: {amount} στις {date}, μετά {renewal} τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.",
+    "cancelOfferStayPerMonth": "Μείνετε με {price}/μήνα",
+    "cancelOfferBilledApplied": "Έγινε. Θα χρεωθείτε {amount} στις {date}.",
+    "cancelOfferConfirmTitle": "Χρέωση {amount} στις {date}",
+    "cancelOfferConfirmBody": "Δηλαδή {price}/μήνα για έναν χρόνο, μετά {renewal} τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.",
+    "cancelOfferConfirmSwitchBody": "Το πρόγραμμά σας αλλάζει σε ετήσιο. Δηλαδή {price}/μήνα για έναν χρόνο, μετά {renewal} τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.",
+    "cancelOfferConfirmKeep": "Διατήρηση του προγράμματός μου"
 }

@@ -5233,5 +5233,18 @@
     "homeSampleConversationTask": "Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát",
     "homeSampleConversationLine1": "Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.",
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
-    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk."
+    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
+    "cancelOfferMoreDaysBody": "Kérj még {days} ingyenes napot. A próbaidőszakod most {date}-ig tart.",
+    "cancelOfferMoreDaysAccept": "Kérek még {days} ingyenes napot",
+    "cancelOfferMoreDaysApplied": "Kész. Az ingyenes próbaidőszakod most {date}-ig tart.",
+    "cancelOfferPerMonthFirstYear": "{price}/hó az első évben",
+    "cancelOfferPerMonthNextYear": "{price}/hó a következő évben",
+    "cancelOfferBilledYearly": "Éves számlázás: {amount}, időpont: {date}, utána évi {renewal}. Ma semmit nem terhelünk.",
+    "cancelOfferSwitchToYearly": "Az előfizetésed éves lesz. Éves számlázás: {amount}, időpont: {date}, utána évi {renewal}. Ma semmit nem terhelünk.",
+    "cancelOfferStayPerMonth": "Maradok {price}/hó áron",
+    "cancelOfferBilledApplied": "Kész. Terhelés: {amount}, időpont: {date}.",
+    "cancelOfferConfirmTitle": "{amount} terhelése: {date}",
+    "cancelOfferConfirmBody": "Ez {price}/hó egy évig, utána évi {renewal}. Ma semmit nem terhelünk.",
+    "cancelOfferConfirmSwitchBody": "Az előfizetésed éves lesz. Ez {price}/hó egy évig, utána évi {renewal}. Ma semmit nem terhelünk.",
+    "cancelOfferConfirmKeep": "Megtartom az előfizetésem"
 }

@@ -17199,4 +17199,67 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Zyskaj $days dni więcej za darmo. Twój okres próbny trwa teraz do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Zyskaj $days dni więcej za darmo';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gotowe. Twój darmowy okres próbny trwa teraz do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mies. przez pierwszy rok';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mies. przez kolejny rok';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Płatność raz w roku: $amount dnia $date, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Twój plan zmienia się na roczny. Płatność raz w roku: $amount dnia $date, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Zostań za $price/mies.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gotowe. Pobierzemy $amount dnia $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount zostanie pobrane $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To $price/mies. przez rok, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Twój plan zmienia się na roczny. To $price/mies. przez rok, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Zachowaj mój plan';
 }

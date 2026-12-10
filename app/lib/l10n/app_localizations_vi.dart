@@ -17147,4 +17147,67 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Nhận thêm $days ngày miễn phí. Bản dùng thử của bạn giờ kéo dài đến $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Nhận thêm $days ngày miễn phí';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Xong. Bản dùng thử miễn phí của bạn giờ kéo dài đến $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/tháng cho năm đầu tiên';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/tháng cho năm tiếp theo';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Thanh toán mỗi năm một lần: $amount vào $date, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Gói của bạn chuyển sang thanh toán theo năm. Thanh toán mỗi năm một lần: $amount vào $date, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Ở lại với $price/tháng';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Xong. Bạn sẽ bị tính $amount vào $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, thanh toán vào $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Tương đương $price/tháng trong một năm, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Gói của bạn chuyển sang thanh toán theo năm. Tương đương $price/tháng trong một năm, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Giữ gói của tôi';
 }

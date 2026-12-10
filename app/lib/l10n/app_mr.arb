@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "शुक्रवारी 10 वाजता निश्चित करण्यासाठी बुधवारपर्यंत डेंटल क्लिनिकला फोन करा",
     "homeSampleConversationLine1": "नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.",
     "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
-    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू."
+    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.",
+    "cancelOfferMoreDaysBody": "आणखी {days} दिवस मोफत मिळवा. तुमची चाचणी आता {date} पर्यंत चालेल.",
+    "cancelOfferMoreDaysAccept": "आणखी {days} दिवस मोफत मिळवा",
+    "cancelOfferMoreDaysApplied": "झाले. तुमची मोफत चाचणी आता {date} पर्यंत चालेल.",
+    "cancelOfferPerMonthFirstYear": "पहिल्या वर्षासाठी {price}/महिना",
+    "cancelOfferPerMonthNextYear": "पुढील वर्षासाठी {price}/महिना",
+    "cancelOfferBilledYearly": "वर्षातून एकदा बिल: {amount} ({date} रोजी), त्यानंतर दरवर्षी {renewal}. आज काहीही आकारले जात नाही.",
+    "cancelOfferSwitchToYearly": "तुमची योजना वार्षिक होईल. वर्षातून एकदा बिल: {amount} ({date} रोजी), त्यानंतर दरवर्षी {renewal}. आज काहीही आकारले जात नाही.",
+    "cancelOfferStayPerMonth": "{price}/महिना दराने सुरू ठेवा",
+    "cancelOfferBilledApplied": "झाले. {amount} रक्कम {date} रोजी आकारली जाईल.",
+    "cancelOfferConfirmTitle": "{amount} चे बिल {date} रोजी",
+    "cancelOfferConfirmBody": "म्हणजे वर्षभर {price}/महिना, त्यानंतर दरवर्षी {renewal}. आज काहीही आकारले जात नाही.",
+    "cancelOfferConfirmSwitchBody": "तुमची योजना वार्षिक होईल. म्हणजे वर्षभर {price}/महिना, त्यानंतर दरवर्षी {renewal}. आज काहीही आकारले जात नाही.",
+    "cancelOfferConfirmKeep": "माझी योजना कायम ठेवा"
 }

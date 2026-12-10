@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Iki trečiadienio paskambinti į odontologijos kliniką ir patvirtinti penktadienį 10 val.",
     "homeSampleConversationLine1": "Laba diena, skambiname iš odontologijos klinikos. Turime perkelti jūsų ketvirtadienio dantų valymą.",
     "homeSampleConversationLine2": "Penktadienis galėtų tikti. Pasitikrinsiu ir perskambinsiu.",
-    "homeSampleConversationLine3": "Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime."
+    "homeSampleConversationLine3": "Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.",
+    "cancelOfferMoreDaysBody": "Gaukite dar {days} dienų nemokamai. Jūsų bandomasis laikotarpis dabar tęsiasi iki {date}.",
+    "cancelOfferMoreDaysAccept": "Gauti dar {days} dienų nemokamai",
+    "cancelOfferMoreDaysApplied": "Atlikta. Jūsų nemokamas bandomasis laikotarpis dabar tęsiasi iki {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mėn. pirmaisiais metais",
+    "cancelOfferPerMonthNextYear": "{price}/mėn. kitais metais",
+    "cancelOfferBilledYearly": "Mokama kartą per metus: {amount} {date}, vėliau {renewal} per metus. Šiandien nieko nenuskaičiuojama.",
+    "cancelOfferSwitchToYearly": "Jūsų planas keičiamas į metinį. Mokama kartą per metus: {amount} {date}, vėliau {renewal} per metus. Šiandien nieko nenuskaičiuojama.",
+    "cancelOfferStayPerMonth": "Likti už {price}/mėn.",
+    "cancelOfferBilledApplied": "Atlikta. {amount} bus nuskaičiuota {date}.",
+    "cancelOfferConfirmTitle": "{amount} bus nuskaičiuota {date}",
+    "cancelOfferConfirmBody": "Tai {price}/mėn. metus, vėliau {renewal} per metus. Šiandien nieko nenuskaičiuojama.",
+    "cancelOfferConfirmSwitchBody": "Jūsų planas keičiamas į metinį. Tai {price}/mėn. metus, vėliau {renewal} per metus. Šiandien nieko nenuskaičiuojama.",
+    "cancelOfferConfirmKeep": "Palikti mano planą"
 }

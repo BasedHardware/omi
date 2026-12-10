@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Telefon klinik pergigian sebelum Rabu untuk sahkan Jumaat pukul 10",
     "homeSampleConversationLine1": "Helo, ini klinik pergigian. Kami perlu menukar sesi cuci gigi anda pada hari Khamis.",
     "homeSampleConversationLine2": "Jumaat mungkin boleh. Saya semak dan telefon semula.",
-    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan."
+    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.",
+    "cancelOfferMoreDaysBody": "Dapatkan {days} hari lagi secara percuma. Percubaan anda kini berlangsung hingga {date}.",
+    "cancelOfferMoreDaysAccept": "Dapatkan {days} Hari Lagi Percuma",
+    "cancelOfferMoreDaysApplied": "Selesai. Percubaan percuma anda kini berlangsung hingga {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/bln untuk tahun pertama anda",
+    "cancelOfferPerMonthNextYear": "{price}/bln untuk tahun seterusnya",
+    "cancelOfferBilledYearly": "Dibilkan setahun sekali: {amount} pada {date}, kemudian {renewal} setahun. Tiada caj hari ini.",
+    "cancelOfferSwitchToYearly": "Pelan anda bertukar kepada tahunan. Dibilkan setahun sekali: {amount} pada {date}, kemudian {renewal} setahun. Tiada caj hari ini.",
+    "cancelOfferStayPerMonth": "Kekal dengan {price}/bln",
+    "cancelOfferBilledApplied": "Selesai. Anda akan dicaj {amount} pada {date}.",
+    "cancelOfferConfirmTitle": "{amount} dibilkan pada {date}",
+    "cancelOfferConfirmBody": "Bersamaan {price}/bln selama setahun, kemudian {renewal} setahun. Tiada caj hari ini.",
+    "cancelOfferConfirmSwitchBody": "Pelan anda bertukar kepada tahunan. Bersamaan {price}/bln selama setahun, kemudian {renewal} setahun. Tiada caj hari ini.",
+    "cancelOfferConfirmKeep": "Kekalkan pelan saya"
 }

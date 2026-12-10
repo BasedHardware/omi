@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Truca a la clínica dental abans de dimecres per confirmar divendres a les 10",
     "homeSampleConversationLine1": "Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.",
     "homeSampleConversationLine2": "Divendres em podria anar bé. Ho miro i us torno a trucar.",
-    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem."
+    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem.",
+    "cancelOfferMoreDaysBody": "Aconsegueix {days} dies més gratis. La teva prova ara dura fins al {date}.",
+    "cancelOfferMoreDaysAccept": "Aconsegueix {days} dies més gratis",
+    "cancelOfferMoreDaysApplied": "Fet. La teva prova gratuïta ara dura fins al {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mes el primer any",
+    "cancelOfferPerMonthNextYear": "{price}/mes l'any vinent",
+    "cancelOfferBilledYearly": "Facturació anual: {amount} el {date} i després {renewal} a l'any. Avui no es cobra res.",
+    "cancelOfferSwitchToYearly": "El teu pla passa a ser anual. Facturació anual: {amount} el {date} i després {renewal} a l'any. Avui no es cobra res.",
+    "cancelOfferStayPerMonth": "Queda't per {price}/mes",
+    "cancelOfferBilledApplied": "Fet. Se't cobraran {amount} el {date}.",
+    "cancelOfferConfirmTitle": "{amount} facturats el {date}",
+    "cancelOfferConfirmBody": "Són {price}/mes durant l’any i després {renewal} a l’any. Avui no es cobra res.",
+    "cancelOfferConfirmSwitchBody": "El teu pla passa a ser anual. Són {price}/mes durant l’any i després {renewal} a l’any. Avui no es cobra res.",
+    "cancelOfferConfirmKeep": "Mantenir el meu pla"
 }

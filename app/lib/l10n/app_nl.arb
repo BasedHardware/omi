@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen",
     "homeSampleConversationLine1": "Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.",
     "homeSampleConversationLine2": "Vrijdag zou kunnen. Ik kijk het na en bel u terug.",
-    "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij."
+    "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.",
+    "cancelOfferMoreDaysBody": "Krijg {days} extra dagen gratis. Je proefperiode loopt nu tot {date}.",
+    "cancelOfferMoreDaysAccept": "Krijg {days} extra dagen gratis",
+    "cancelOfferMoreDaysApplied": "Klaar. Je gratis proefperiode loopt nu tot {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mnd in je eerste jaar",
+    "cancelOfferPerMonthNextYear": "{price}/mnd in je volgende jaar",
+    "cancelOfferBilledYearly": "Jaarlijks gefactureerd: {amount} op {date}, daarna {renewal} per jaar. Vandaag wordt er niets afgeschreven.",
+    "cancelOfferSwitchToYearly": "Je abonnement wordt jaarlijks. Jaarlijks gefactureerd: {amount} op {date}, daarna {renewal} per jaar. Vandaag wordt er niets afgeschreven.",
+    "cancelOfferStayPerMonth": "Blijf voor {price}/mnd",
+    "cancelOfferBilledApplied": "Klaar. {amount} wordt afgeschreven op {date}.",
+    "cancelOfferConfirmTitle": "{amount}, gefactureerd op {date}",
+    "cancelOfferConfirmBody": "Dat is {price}/mnd voor een jaar, daarna {renewal} per jaar. Vandaag wordt er niets afgeschreven.",
+    "cancelOfferConfirmSwitchBody": "Je abonnement wordt jaarlijks. Dat is {price}/mnd voor een jaar, daarna {renewal} per jaar. Vandaag wordt er niets afgeschreven.",
+    "cancelOfferConfirmKeep": "Mijn abonnement behouden"
 }

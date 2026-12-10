@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10",
     "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
     "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
-    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin."
+    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.",
+    "cancelOfferMoreDaysBody": "Makakuha ng {days} pang araw nang libre. Tatagal na ngayon ang iyong trial hanggang {date}.",
+    "cancelOfferMoreDaysAccept": "Kumuha ng {days} Pang Araw nang Libre",
+    "cancelOfferMoreDaysApplied": "Tapos na. Tatagal na ngayon ang iyong libreng trial hanggang {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/buwan sa unang taon mo",
+    "cancelOfferPerMonthNextYear": "{price}/buwan sa susunod na taon mo",
+    "cancelOfferBilledYearly": "Sinisingil isang beses kada taon: {amount} sa {date}, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferSwitchToYearly": "Magiging taunan ang iyong plan. Sinisingil isang beses kada taon: {amount} sa {date}, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferStayPerMonth": "Manatili sa {price}/buwan",
+    "cancelOfferBilledApplied": "Tapos na. Sisingilin ka ng {amount} sa {date}.",
+    "cancelOfferConfirmTitle": "{amount} na sisingilin sa {date}",
+    "cancelOfferConfirmBody": "Katumbas ito ng {price}/buwan sa loob ng isang taon, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferConfirmSwitchBody": "Magiging taunan ang iyong plan. Katumbas ito ng {price}/buwan sa loob ng isang taon, pagkatapos {renewal} kada taon. Walang sisingilin ngayong araw.",
+    "cancelOfferConfirmKeep": "Panatilihin ang Plan Ko"
 }

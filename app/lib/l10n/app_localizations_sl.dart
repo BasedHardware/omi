@@ -17172,4 +17172,67 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Pridobite še $days dni brezplačno. Vaše preizkusno obdobje zdaj traja do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Pridobite še $days dni brezplačno';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Končano. Vaše brezplačno preizkusno obdobje zdaj traja do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes. prvo leto';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes. naslednje leto';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Letno obračunavanje: $amount dne $date, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Vaš načrt preide na letno plačilo. Letno obračunavanje: $amount dne $date, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Ostanite za $price/mes.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Končano. Zaračunali vam bomo $amount dne $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bo zaračunano $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To je $price/mes. za eno leto, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Vaš načrt preide na letno plačilo. To je $price/mes. za eno leto, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Obdrži moj načrt';
 }

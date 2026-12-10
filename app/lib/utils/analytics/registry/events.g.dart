@@ -4380,6 +4380,72 @@ final class SubscriptionCancelHelpTapped extends RegisteredEvent {
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
+enum SubscriptionCancelOfferShownArm {
+  control("control"),
+  offer("offer");
+  const SubscriptionCancelOfferShownArm(this.wireName);
+  final String wireName;
+}
+
+enum SubscriptionCancelOfferShownOffer {
+  none("none"),
+  trialExtension("trial_extension"),
+  firstYear199("first_year_199"),
+  yearlyFirstYear199("yearly_first_year_199");
+  const SubscriptionCancelOfferShownOffer(this.wireName);
+  final String wireName;
+}
+
+enum SubscriptionCancelOfferShownReason {
+  tooExpensive("too_expensive"),
+  notUsingEnough("not_using_enough"),
+  missingFeatures("missing_features"),
+  audioQuality("audio_quality"),
+  batteryDrain("battery_drain"),
+  foundAlternative("found_alternative"),
+  other("other"),
+  none("none"),
+  unknown("unknown");
+  const SubscriptionCancelOfferShownReason(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelOfferShown extends RegisteredEvent {
+  const SubscriptionCancelOfferShown({required this.arm, required this.offer, required this.reason});
+  final SubscriptionCancelOfferShownArm arm;
+  final SubscriptionCancelOfferShownOffer offer;
+  final SubscriptionCancelOfferShownReason reason;
+  @override
+  String get wireName => "Subscription Cancel Offer Shown";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "offer": offer.wireName, "reason": reason.wireName};
+}
+
+enum SubscriptionCancelOfferAcceptedOffer {
+  trialExtension("trial_extension"),
+  firstYear199("first_year_199"),
+  yearlyFirstYear199("yearly_first_year_199");
+  const SubscriptionCancelOfferAcceptedOffer(this.wireName);
+  final String wireName;
+}
+
+enum SubscriptionCancelOfferAcceptedOutcome {
+  applied("applied"),
+  failed("failed");
+  const SubscriptionCancelOfferAcceptedOutcome(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelOfferAccepted extends RegisteredEvent {
+  const SubscriptionCancelOfferAccepted({required this.offer, required this.outcome});
+  final SubscriptionCancelOfferAcceptedOffer offer;
+  final SubscriptionCancelOfferAcceptedOutcome outcome;
+  @override
+  String get wireName => "Subscription Cancel Offer Accepted";
+  @override
+  Map<String, Object> get properties => {"offer": offer.wireName, "outcome": outcome.wireName};
+}
+
 enum ConversationManualEndResult {
   accepted("accepted"),
   notAccepted("not_accepted");

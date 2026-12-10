@@ -17040,4 +17040,67 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'احصل على $days يومًا إضافيًا مجانًا. تستمر فترتك التجريبية الآن حتى $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'احصل على $days يومًا إضافيًا مجانًا';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'تم. تستمر فترتك التجريبية المجانية الآن حتى $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/شهر في سنتك الأولى';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/شهر في سنتك القادمة';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'فوترة سنوية: $amount في $date، ثم $renewal سنويًا. لن يُخصم أي مبلغ اليوم.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'تتحول خطتك إلى خطة سنوية. فوترة سنوية: $amount في $date، ثم $renewal سنويًا. لن يُخصم أي مبلغ اليوم.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'ابقَ مقابل $price/شهر';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'تم. سيُخصم منك $amount في $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return 'سيتم تحصيل $amount في $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'أي $price/شهر لمدة عام، ثم $renewal سنويًا. لن يُخصم أي مبلغ اليوم.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'تتحول خطتك إلى خطة سنوية. أي $price/شهر لمدة عام، ثم $renewal سنويًا. لن يُخصم أي مبلغ اليوم.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'الإبقاء على خطتي';
 }

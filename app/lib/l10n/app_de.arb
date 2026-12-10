@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Bis Mittwoch die Zahnarztpraxis anrufen und Freitag um 10 bestätigen",
     "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
     "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
-    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei."
+    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.",
+    "cancelOfferMoreDaysBody": "Hol dir {days} weitere Tage gratis. Deine Testphase läuft jetzt bis zum {date}.",
+    "cancelOfferMoreDaysAccept": "{days} weitere Tage gratis holen",
+    "cancelOfferMoreDaysApplied": "Erledigt. Deine kostenlose Testphase läuft jetzt bis zum {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/Monat im ersten Jahr",
+    "cancelOfferPerMonthNextYear": "{price}/Monat im nächsten Jahr",
+    "cancelOfferBilledYearly": "Jährliche Abrechnung: {amount} am {date}, danach {renewal} pro Jahr. Heute wird nichts berechnet.",
+    "cancelOfferSwitchToYearly": "Dein Plan wird auf jährlich umgestellt. Jährliche Abrechnung: {amount} am {date}, danach {renewal} pro Jahr. Heute wird nichts berechnet.",
+    "cancelOfferStayPerMonth": "Für {price}/Monat bleiben",
+    "cancelOfferBilledApplied": "Erledigt. Dir werden {amount} am {date} berechnet.",
+    "cancelOfferConfirmTitle": "{amount}, abgebucht am {date}",
+    "cancelOfferConfirmBody": "Das sind {price}/Monat für ein Jahr, danach {renewal} pro Jahr. Heute wird nichts berechnet.",
+    "cancelOfferConfirmSwitchBody": "Dein Plan wird auf jährlich umgestellt. Das sind {price}/Monat für ein Jahr, danach {renewal} pro Jahr. Heute wird nichts berechnet.",
+    "cancelOfferConfirmKeep": "Meinen Plan behalten"
 }

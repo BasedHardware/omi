@@ -17239,4 +17239,67 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Ottieni altri $days giorni gratis. La tua prova ora dura fino al $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Ottieni altri $days giorni gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Fatto. La tua prova gratuita ora dura fino al $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mese per il primo anno';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mese per il prossimo anno';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Fatturazione annuale: $amount il $date, poi $renewal all\'anno. Oggi non ti viene addebitato nulla.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Il tuo piano passa all\'annuale. Fatturazione annuale: $amount il $date, poi $renewal all\'anno. Oggi non ti viene addebitato nulla.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Resta a $price/mese';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Fatto. Ti verranno addebitati $amount il $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount addebitati il $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Sono $price/mese per un anno, poi $renewal all’anno. Oggi non ti viene addebitato nulla.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Il tuo piano passa all’annuale. Sono $price/mese per un anno, poi $renewal all’anno. Oggi non ti viene addebitato nulla.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mantieni il mio piano';
 }

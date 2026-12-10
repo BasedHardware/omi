@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Ring tannlegen innen onsdag og bekreft fredag kl. 10",
     "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
     "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
-    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av."
+    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.",
+    "cancelOfferMoreDaysBody": "Få {days} dager til gratis. Prøveperioden din varer nå til {date}.",
+    "cancelOfferMoreDaysAccept": "Få {days} dager til gratis",
+    "cancelOfferMoreDaysApplied": "Ferdig. Den gratis prøveperioden din varer nå til {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mnd. det første året",
+    "cancelOfferPerMonthNextYear": "{price}/mnd. det neste året",
+    "cancelOfferBilledYearly": "Faktureres årlig: {amount} den {date}, deretter {renewal} i året. Ingenting belastes i dag.",
+    "cancelOfferSwitchToYearly": "Abonnementet ditt endres til årlig. Faktureres årlig: {amount} den {date}, deretter {renewal} i året. Ingenting belastes i dag.",
+    "cancelOfferStayPerMonth": "Bli for {price}/mnd.",
+    "cancelOfferBilledApplied": "Ferdig. Du blir belastet {amount} den {date}.",
+    "cancelOfferConfirmTitle": "{amount} belastes den {date}",
+    "cancelOfferConfirmBody": "Det tilsvarer {price}/mnd. i et år, deretter {renewal} i året. Ingenting belastes i dag.",
+    "cancelOfferConfirmSwitchBody": "Abonnementet ditt endres til årlig. Det tilsvarer {price}/mnd. i et år, deretter {renewal} i året. Ingenting belastes i dag.",
+    "cancelOfferConfirmKeep": "Behold abonnementet mitt"
 }

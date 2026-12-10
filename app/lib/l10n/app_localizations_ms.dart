@@ -17189,4 +17189,67 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Dapatkan $days hari lagi secara percuma. Percubaan anda kini berlangsung hingga $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Dapatkan $days Hari Lagi Percuma';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Selesai. Percubaan percuma anda kini berlangsung hingga $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/bln untuk tahun pertama anda';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/bln untuk tahun seterusnya';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Dibilkan setahun sekali: $amount pada $date, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Pelan anda bertukar kepada tahunan. Dibilkan setahun sekali: $amount pada $date, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Kekal dengan $price/bln';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Selesai. Anda akan dicaj $amount pada $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount dibilkan pada $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Bersamaan $price/bln selama setahun, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Pelan anda bertukar kepada tahunan. Bersamaan $price/bln selama setahun, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Kekalkan pelan saya';
 }

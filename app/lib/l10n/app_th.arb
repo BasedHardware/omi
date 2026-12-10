@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "โทรหาคลินิกทันตกรรมภายในวันพุธเพื่อยืนยันวันศุกร์ 10 โมง",
     "homeSampleConversationLine1": "สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ",
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
-    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ"
+    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
+    "cancelOfferMoreDaysBody": "รับฟรีเพิ่มอีก {days} วัน ช่วงทดลองใช้ของคุณจะมีถึง {date}",
+    "cancelOfferMoreDaysAccept": "รับฟรีเพิ่มอีก {days} วัน",
+    "cancelOfferMoreDaysApplied": "เรียบร้อย ช่วงทดลองใช้ฟรีของคุณมีถึง {date}",
+    "cancelOfferPerMonthFirstYear": "{price}/เดือน ในปีแรก",
+    "cancelOfferPerMonthNextYear": "{price}/เดือน ในปีถัดไป",
+    "cancelOfferBilledYearly": "เรียกเก็บปีละครั้ง: {amount} ในวันที่ {date} จากนั้นปีละ {renewal} วันนี้ไม่มีการเรียกเก็บเงิน",
+    "cancelOfferSwitchToYearly": "แผนของคุณจะเปลี่ยนเป็นรายปี เรียกเก็บปีละครั้ง: {amount} ในวันที่ {date} จากนั้นปีละ {renewal} วันนี้ไม่มีการเรียกเก็บเงิน",
+    "cancelOfferStayPerMonth": "อยู่ต่อในราคา {price}/เดือน",
+    "cancelOfferBilledApplied": "เรียบร้อย คุณจะถูกเรียกเก็บ {amount} ในวันที่ {date}",
+    "cancelOfferConfirmTitle": "{amount} เรียกเก็บในวันที่ {date}",
+    "cancelOfferConfirmBody": "เท่ากับ {price}/เดือน ตลอดหนึ่งปี จากนั้นปีละ {renewal} วันนี้ไม่มีการเรียกเก็บเงิน",
+    "cancelOfferConfirmSwitchBody": "แผนของคุณจะเปลี่ยนเป็นรายปี เท่ากับ {price}/เดือน ตลอดหนึ่งปี จากนั้นปีละ {renewal} วันนี้ไม่มีการเรียกเก็บเงิน",
+    "cancelOfferConfirmKeep": "คงแผนของฉันไว้"
 }

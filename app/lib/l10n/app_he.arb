@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10",
     "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
     "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
-    "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו."
+    "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.",
+    "cancelOfferMoreDaysBody": "קבל עוד {days} ימים בחינם. תקופת הניסיון שלך נמשכת עכשיו עד {date}.",
+    "cancelOfferMoreDaysAccept": "קבל עוד {days} ימים בחינם",
+    "cancelOfferMoreDaysApplied": "בוצע. תקופת הניסיון החינמית שלך נמשכת עכשיו עד {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/חודש בשנה הראשונה",
+    "cancelOfferPerMonthNextYear": "{price}/חודש בשנה הבאה",
+    "cancelOfferBilledYearly": "חיוב שנתי: {amount} ב-{date}, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferSwitchToYearly": "התוכנית שלך עוברת לחיוב שנתי. חיוב שנתי: {amount} ב-{date}, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferStayPerMonth": "הישאר ב-{price}/חודש",
+    "cancelOfferBilledApplied": "בוצע. תחויב ב-{amount} ב-{date}.",
+    "cancelOfferConfirmTitle": "{amount} יחויבו ב-{date}",
+    "cancelOfferConfirmBody": "כלומר {price}/חודש למשך שנה, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferConfirmSwitchBody": "התוכנית שלך עוברת לחיוב שנתי. כלומר {price}/חודש למשך שנה, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferConfirmKeep": "השארת התוכנית שלי"
 }

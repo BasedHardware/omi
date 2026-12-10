@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "Патэлефанаваць у стаматалогію да серады і пацвердзіць пятніцу а 10",
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
-    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем."
+    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "cancelOfferMoreDaysBody": "Атрымайце яшчэ {days} дзён бясплатна. Цяпер ваш пробны перыяд доўжыцца да {date}.",
+    "cancelOfferMoreDaysAccept": "Атрымаць яшчэ {days} дзён бясплатна",
+    "cancelOfferMoreDaysApplied": "Гатова. Цяпер ваш бясплатны пробны перыяд доўжыцца да {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/мес. у першы год",
+    "cancelOfferPerMonthNextYear": "{price}/мес. у наступны год",
+    "cancelOfferBilledYearly": "Аплата раз на год: {amount} {date}, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferSwitchToYearly": "Ваш план пераходзіць на гадавую аплату. Аплата раз на год: {amount} {date}, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferStayPerMonth": "Застацца за {price}/мес.",
+    "cancelOfferBilledApplied": "Гатова. Сума {amount} будзе спісана {date}.",
+    "cancelOfferConfirmTitle": "{amount} будзе спісана {date}",
+    "cancelOfferConfirmBody": "Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferConfirmSwitchBody": "Ваш план пераходзіць на гадавую аплату. Гэта {price}/мес. на год, потым {renewal} у год. Сёння нічога не спісваецца.",
+    "cancelOfferConfirmKeep": "Захаваць мой план"
 }

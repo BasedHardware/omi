@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10",
     "homeSampleConversationLine1": "Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.",
     "homeSampleConversationLine2": "Perjantai voisi sopia. Tarkistan ja soitan takaisin.",
-    "homeSampleConversationLine3": "Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan."
+    "homeSampleConversationLine3": "Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.",
+    "cancelOfferMoreDaysBody": "Ota {days} päivää lisää ilmaiseksi. Kokeilusi on nyt voimassa {date} asti.",
+    "cancelOfferMoreDaysAccept": "Ota {days} päivää lisää ilmaiseksi",
+    "cancelOfferMoreDaysApplied": "Valmis. Ilmainen kokeilusi on nyt voimassa {date} asti.",
+    "cancelOfferPerMonthFirstYear": "{price}/kk ensimmäisenä vuonna",
+    "cancelOfferPerMonthNextYear": "{price}/kk seuraavana vuonna",
+    "cancelOfferBilledYearly": "Laskutetaan kerran vuodessa: {amount} {date}, sen jälkeen {renewal} vuodessa. Tänään ei veloiteta mitään.",
+    "cancelOfferSwitchToYearly": "Pakettisi vaihtuu vuosilaskutukseen. Laskutetaan kerran vuodessa: {amount} {date}, sen jälkeen {renewal} vuodessa. Tänään ei veloiteta mitään.",
+    "cancelOfferStayPerMonth": "Jatka hintaan {price}/kk",
+    "cancelOfferBilledApplied": "Valmis. Sinulta veloitetaan {amount} {date}.",
+    "cancelOfferConfirmTitle": "{amount} veloitetaan {date}",
+    "cancelOfferConfirmBody": "Se on {price}/kk vuoden ajan, sen jälkeen {renewal} vuodessa. Tänään ei veloiteta mitään.",
+    "cancelOfferConfirmSwitchBody": "Pakettisi vaihtuu vuosilaskutukseen. Se on {price}/kk vuoden ajan, sen jälkeen {renewal} vuodessa. Tänään ei veloiteta mitään.",
+    "cancelOfferConfirmKeep": "Pidä pakettini"
 }

@@ -17206,4 +17206,67 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Llévate $days días más gratis. Tu prueba ahora dura hasta el $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Obtener $days días más gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Listo. Tu prueba gratuita ahora dura hasta el $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes durante tu primer año';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes durante tu próximo año';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturación anual: $amount el $date y después $renewal al año. Hoy no se cobra nada.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Tu plan pasa a ser anual. Facturación anual: $amount el $date y después $renewal al año. Hoy no se cobra nada.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Quedarme por $price/mes';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Listo. Se te cobrarán $amount el $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount se cobrarán el $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Son $price/mes durante un año y después $renewal al año. Hoy no se cobra nada.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Tu plan pasa a ser anual. Son $price/mes durante un año y después $renewal al año. Hoy no se cobra nada.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mantener mi plan';
 }

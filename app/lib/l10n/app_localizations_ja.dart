@@ -16887,4 +16887,67 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'あと$days日間、無料で使えます。トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'あと$days日間無料にする';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完了しました。無料トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '最初の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '次の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'プランが年払いに切り替わります。年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/月で続ける';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完了しました。$amountが$dateに請求されます。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（$dateに請求）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'プランが年払いに切り替わります。1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'プランを継続する';
 }

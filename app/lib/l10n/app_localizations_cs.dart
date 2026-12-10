@@ -17141,4 +17141,67 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Získejte $days dní navíc zdarma. Vaše zkušební verze teď běží do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Získat $days dní navíc zdarma';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Hotovo. Vaše bezplatná zkušební verze teď běží do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/měs. první rok';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/měs. další rok';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Účtováno ročně: $amount dne $date, poté $renewal ročně. Dnes se nic neúčtuje.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Váš plán se mění na roční. Účtováno ročně: $amount dne $date, poté $renewal ročně. Dnes se nic neúčtuje.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Zůstat za $price/měs.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Hotovo. Částka $amount vám bude účtována $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bude naúčtováno $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To je $price/měs. po dobu roku, poté $renewal ročně. Dnes se nic neúčtuje.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Váš plán se mění na roční. To je $price/měs. po dobu roku, poté $renewal ročně. Dnes se nic neúčtuje.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Ponechat můj plán';
 }

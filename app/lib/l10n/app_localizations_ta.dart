@@ -17287,4 +17287,67 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'மேலும் $days நாட்கள் இலவசமாகப் பெறுங்கள். உங்கள் சோதனை இப்போது $date வரை நீடிக்கும்.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'மேலும் $days நாட்கள் இலவசமாகப் பெறுக';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'முடிந்தது. உங்கள் இலவச சோதனை இப்போது $date வரை நீடிக்கும்.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'முதல் ஆண்டுக்கு $price/மாதம்';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'அடுத்த ஆண்டுக்கு $price/மாதம்';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'ஆண்டுக்கு ஒருமுறை கட்டணம்: $amount ($date அன்று), பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். ஆண்டுக்கு ஒருமுறை கட்டணம்: $amount ($date அன்று), பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/மாதம் கட்டணத்தில் தொடரவும்';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'முடிந்தது. $amount தொகை $date அன்று வசூலிக்கப்படும்.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date அன்று வசூலிக்கப்படும்)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'அதாவது ஆண்டு முழுவதும் $price/மாதம், பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். அதாவது ஆண்டு முழுவதும் $price/மாதம், பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'என் திட்டத்தைத் தொடரவும்';
 }

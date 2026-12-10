@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Chiamare lo studio dentistico entro mercoledì per confermare venerdì alle 10",
     "homeSampleConversationLine1": "Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.",
     "homeSampleConversationLine2": "Venerdì potrebbe andare. Controllo e vi richiamo.",
-    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo."
+    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.",
+    "cancelOfferMoreDaysBody": "Ottieni altri {days} giorni gratis. La tua prova ora dura fino al {date}.",
+    "cancelOfferMoreDaysAccept": "Ottieni altri {days} giorni gratis",
+    "cancelOfferMoreDaysApplied": "Fatto. La tua prova gratuita ora dura fino al {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mese per il primo anno",
+    "cancelOfferPerMonthNextYear": "{price}/mese per il prossimo anno",
+    "cancelOfferBilledYearly": "Fatturazione annuale: {amount} il {date}, poi {renewal} all'anno. Oggi non ti viene addebitato nulla.",
+    "cancelOfferSwitchToYearly": "Il tuo piano passa all'annuale. Fatturazione annuale: {amount} il {date}, poi {renewal} all'anno. Oggi non ti viene addebitato nulla.",
+    "cancelOfferStayPerMonth": "Resta a {price}/mese",
+    "cancelOfferBilledApplied": "Fatto. Ti verranno addebitati {amount} il {date}.",
+    "cancelOfferConfirmTitle": "{amount} addebitati il {date}",
+    "cancelOfferConfirmBody": "Sono {price}/mese per un anno, poi {renewal} all’anno. Oggi non ti viene addebitato nulla.",
+    "cancelOfferConfirmSwitchBody": "Il tuo piano passa all’annuale. Sono {price}/mese per un anno, poi {renewal} all’anno. Oggi non ti viene addebitato nulla.",
+    "cancelOfferConfirmKeep": "Mantieni il mio piano"
 }

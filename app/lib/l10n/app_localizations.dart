@@ -30014,6 +30014,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
+
+  /// Cancel flow offer: extra free trial days, with the new trial end date
+  ///
+  /// In en, this message translates to:
+  /// **'Take {days} more days free. Your trial now runs until {date}.'**
+  String cancelOfferMoreDaysBody(int days, String date);
+
+  /// Cancel flow offer button: accept extra free trial days
+  ///
+  /// In en, this message translates to:
+  /// **'Get {days} More Days Free'**
+  String cancelOfferMoreDaysAccept(int days);
+
+  /// Toast after the extra free days were added
+  ///
+  /// In en, this message translates to:
+  /// **'Done. Your free trial now runs until {date}.'**
+  String cancelOfferMoreDaysApplied(String date);
+
+  /// Cancel flow offer headline: yearly plan price shown per month, first year
+  ///
+  /// In en, this message translates to:
+  /// **'{price}/mo for your first year'**
+  String cancelOfferPerMonthFirstYear(String price);
+
+  /// Cancel flow offer headline for a yearly subscriber: per month price for the next year
+  ///
+  /// In en, this message translates to:
+  /// **'{price}/mo for your next year'**
+  String cancelOfferPerMonthNextYear(String price);
+
+  /// Under the per month price: the yearly amount, the charge date and the renewal price
+  ///
+  /// In en, this message translates to:
+  /// **'Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferBilledYearly(String amount, String date, String renewal);
+
+  /// Under the per month price for a monthly subscriber: plan switches to yearly, amount, charge date, renewal price
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan switches to yearly. Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal);
+
+  /// Cancel flow offer button: keep the plan at the per month price
+  ///
+  /// In en, this message translates to:
+  /// **'Stay for {price}/mo'**
+  String cancelOfferStayPerMonth(String price);
+
+  /// Toast after the yearly offer was applied
+  ///
+  /// In en, this message translates to:
+  /// **'Done. You\'ll be billed {amount} on {date}.'**
+  String cancelOfferBilledApplied(String amount, String date);
+
+  /// Confirm dialog title before a discounted yearly plan is applied: the amount billed and the date (the most prominent price)
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} billed on {date}'**
+  String cancelOfferConfirmTitle(String amount, String date);
+
+  /// Confirm dialog body: per month equivalent, renewal price, nothing charged today
+  ///
+  /// In en, this message translates to:
+  /// **'That\'s {price}/mo for the year, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferConfirmBody(String price, String renewal);
+
+  /// Confirm dialog body for a monthly plan switching to yearly
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan switches to yearly. That\'s {price}/mo for the year, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferConfirmSwitchBody(String price, String renewal);
+
+  /// Confirm dialog button: apply the discounted yearly price and keep the plan
+  ///
+  /// In en, this message translates to:
+  /// **'Keep My Plan'**
+  String get cancelOfferConfirmKeep;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

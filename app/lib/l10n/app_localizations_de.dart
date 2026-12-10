@@ -17287,4 +17287,67 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Hol dir $days weitere Tage gratis. Deine Testphase läuft jetzt bis zum $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days weitere Tage gratis holen';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Erledigt. Deine kostenlose Testphase läuft jetzt bis zum $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/Monat im ersten Jahr';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/Monat im nächsten Jahr';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Jährliche Abrechnung: $amount am $date, danach $renewal pro Jahr. Heute wird nichts berechnet.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Dein Plan wird auf jährlich umgestellt. Jährliche Abrechnung: $amount am $date, danach $renewal pro Jahr. Heute wird nichts berechnet.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Für $price/Monat bleiben';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Erledigt. Dir werden $amount am $date berechnet.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, abgebucht am $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Das sind $price/Monat für ein Jahr, danach $renewal pro Jahr. Heute wird nichts berechnet.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Dein Plan wird auf jährlich umgestellt. Das sind $price/Monat für ein Jahr, danach $renewal pro Jahr. Heute wird nichts berechnet.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Meinen Plan behalten';
 }

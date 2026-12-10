@@ -5172,5 +5172,18 @@
     "homeSampleConversationTask": "Appeler le cabinet dentaire avant mercredi pour confirmer vendredi à 10 h",
     "homeSampleConversationLine1": "Bonjour, c'est le cabinet dentaire. Nous devons déplacer votre détartrage de jeudi.",
     "homeSampleConversationLine2": "Vendredi pourrait aller. Je vérifie et je vous rappelle.",
-    "homeSampleConversationLine3": "D'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde."
+    "homeSampleConversationLine3": "D'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.",
+    "cancelOfferMoreDaysBody": "Profitez de {days} jours de plus offerts. Votre essai dure maintenant jusqu'au {date}.",
+    "cancelOfferMoreDaysAccept": "Obtenir {days} jours de plus offerts",
+    "cancelOfferMoreDaysApplied": "C'est fait. Votre essai gratuit dure maintenant jusqu'au {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mois la première année",
+    "cancelOfferPerMonthNextYear": "{price}/mois l'année suivante",
+    "cancelOfferBilledYearly": "Facturation annuelle : {amount} le {date}, puis {renewal} par an. Rien n'est facturé aujourd'hui.",
+    "cancelOfferSwitchToYearly": "Votre forfait passe à l'annuel. Facturation annuelle : {amount} le {date}, puis {renewal} par an. Rien n'est facturé aujourd'hui.",
+    "cancelOfferStayPerMonth": "Rester pour {price}/mois",
+    "cancelOfferBilledApplied": "C'est fait. {amount} vous seront facturés le {date}.",
+    "cancelOfferConfirmTitle": "{amount} facturés le {date}",
+    "cancelOfferConfirmBody": "Soit {price}/mois pendant un an, puis {renewal} par an. Rien n’est facturé aujourd’hui.",
+    "cancelOfferConfirmSwitchBody": "Votre forfait passe à l’annuel. Soit {price}/mois pendant un an, puis {renewal} par an. Rien n’est facturé aujourd’hui.",
+    "cancelOfferConfirmKeep": "Garder mon forfait"
 }

@@ -17184,4 +17184,67 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Атрымайце яшчэ $days дзён бясплатна. Цяпер ваш пробны перыяд доўжыцца да $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Атрымаць яшчэ $days дзён бясплатна';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Гатова. Цяпер ваш бясплатны пробны перыяд доўжыцца да $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/мес. у першы год';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/мес. у наступны год';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Аплата раз на год: $amount $date, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Ваш план пераходзіць на гадавую аплату. Аплата раз на год: $amount $date, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Застацца за $price/мес.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Гатова. Сума $amount будзе спісана $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount будзе спісана $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Гэта $price/мес. на год, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Ваш план пераходзіць на гадавую аплату. Гэта $price/мес. на год, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Захаваць мой план';
 }

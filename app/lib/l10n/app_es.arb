@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Llamar a la clínica dental antes del miércoles para confirmar el viernes a las 10",
     "homeSampleConversationLine1": "Hola, te llamamos de la clínica dental. Tenemos que cambiar tu limpieza del jueves.",
     "homeSampleConversationLine2": "El viernes me podría ir bien. Lo miro y les vuelvo a llamar.",
-    "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos."
+    "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.",
+    "cancelOfferMoreDaysBody": "Llévate {days} días más gratis. Tu prueba ahora dura hasta el {date}.",
+    "cancelOfferMoreDaysAccept": "Obtener {days} días más gratis",
+    "cancelOfferMoreDaysApplied": "Listo. Tu prueba gratuita ahora dura hasta el {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mes durante tu primer año",
+    "cancelOfferPerMonthNextYear": "{price}/mes durante tu próximo año",
+    "cancelOfferBilledYearly": "Facturación anual: {amount} el {date} y después {renewal} al año. Hoy no se cobra nada.",
+    "cancelOfferSwitchToYearly": "Tu plan pasa a ser anual. Facturación anual: {amount} el {date} y después {renewal} al año. Hoy no se cobra nada.",
+    "cancelOfferStayPerMonth": "Quedarme por {price}/mes",
+    "cancelOfferBilledApplied": "Listo. Se te cobrarán {amount} el {date}.",
+    "cancelOfferConfirmTitle": "{amount} se cobrarán el {date}",
+    "cancelOfferConfirmBody": "Son {price}/mes durante un año y después {renewal} al año. Hoy no se cobra nada.",
+    "cancelOfferConfirmSwitchBody": "Tu plan pasa a ser anual. Son {price}/mes durante un año y después {renewal} al año. Hoy no se cobra nada.",
+    "cancelOfferConfirmKeep": "Mantener mi plan"
 }

@@ -607,6 +607,8 @@ SCHEMA_GROUPS = {
             'PaymentUpgradeSubscriptionResponse',
             'CustomerPortalSessionResponse',
             'RetentionOfferResponse',
+            'CancelFlowOfferResponse',
+            'CancelFlowOfferRequest',
             'YearlySwitchResponse',
             'PlanLimits',
             'routers__payment__PricingOption',

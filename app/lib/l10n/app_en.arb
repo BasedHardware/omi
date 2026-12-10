@@ -21253,5 +21253,144 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "cancelOfferMoreDaysBody": "Take {days} more days free. Your trial now runs until {date}.",
+    "@cancelOfferMoreDaysBody": {
+        "description": "Cancel flow offer: extra free trial days, with the new trial end date",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferMoreDaysAccept": "Get {days} More Days Free",
+    "@cancelOfferMoreDaysAccept": {
+        "description": "Cancel flow offer button: accept extra free trial days",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            }
+        }
+    },
+    "cancelOfferMoreDaysApplied": "Done. Your free trial now runs until {date}.",
+    "@cancelOfferMoreDaysApplied": {
+        "description": "Toast after the extra free days were added",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferPerMonthFirstYear": "{price}/mo for your first year",
+    "@cancelOfferPerMonthFirstYear": {
+        "description": "Cancel flow offer headline: yearly plan price shown per month, first year",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferPerMonthNextYear": "{price}/mo for your next year",
+    "@cancelOfferPerMonthNextYear": {
+        "description": "Cancel flow offer headline for a yearly subscriber: per month price for the next year",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferBilledYearly": "Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferBilledYearly": {
+        "description": "Under the per month price: the yearly amount, the charge date and the renewal price",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferSwitchToYearly": "Your plan switches to yearly. Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferSwitchToYearly": {
+        "description": "Under the per month price for a monthly subscriber: plan switches to yearly, amount, charge date, renewal price",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferStayPerMonth": "Stay for {price}/mo",
+    "@cancelOfferStayPerMonth": {
+        "description": "Cancel flow offer button: keep the plan at the per month price",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferBilledApplied": "Done. You'll be billed {amount} on {date}.",
+    "@cancelOfferBilledApplied": {
+        "description": "Toast after the yearly offer was applied",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmTitle": "{amount} billed on {date}",
+    "@cancelOfferConfirmTitle": {
+        "description": "Confirm dialog title before a discounted yearly plan is applied: the amount billed and the date (the most prominent price)",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmBody": "That's {price}/mo for the year, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferConfirmBody": {
+        "description": "Confirm dialog body: per month equivalent, renewal price, nothing charged today",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmSwitchBody": "Your plan switches to yearly. That's {price}/mo for the year, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferConfirmSwitchBody": {
+        "description": "Confirm dialog body for a monthly plan switching to yearly",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmKeep": "Keep My Plan",
+    "@cancelOfferConfirmKeep": {
+        "description": "Confirm dialog button: apply the discounted yearly price and keep the plan"
     }
 }

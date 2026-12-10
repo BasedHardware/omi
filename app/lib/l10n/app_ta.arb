@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "வெள்ளிக்கிழமை 10 மணியை உறுதிசெய்ய புதன்கிழமைக்குள் பல் மருத்துவமனையை அழைக்கவும்",
     "homeSampleConversationLine1": "வணக்கம், பல் மருத்துவமனையிலிருந்து பேசுகிறோம். உங்கள் வியாழக்கிழமை சுத்தம் செய்யும் நேரத்தை மாற்ற வேண்டும்.",
     "homeSampleConversationLine2": "வெள்ளிக்கிழமை சரியாக இருக்கலாம். பார்த்துவிட்டு திரும்ப அழைக்கிறேன்.",
-    "homeSampleConversationLine3": "சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்."
+    "homeSampleConversationLine3": "சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.",
+    "cancelOfferMoreDaysBody": "மேலும் {days} நாட்கள் இலவசமாகப் பெறுங்கள். உங்கள் சோதனை இப்போது {date} வரை நீடிக்கும்.",
+    "cancelOfferMoreDaysAccept": "மேலும் {days} நாட்கள் இலவசமாகப் பெறுக",
+    "cancelOfferMoreDaysApplied": "முடிந்தது. உங்கள் இலவச சோதனை இப்போது {date} வரை நீடிக்கும்.",
+    "cancelOfferPerMonthFirstYear": "முதல் ஆண்டுக்கு {price}/மாதம்",
+    "cancelOfferPerMonthNextYear": "அடுத்த ஆண்டுக்கு {price}/மாதம்",
+    "cancelOfferBilledYearly": "ஆண்டுக்கு ஒருமுறை கட்டணம்: {amount} ({date} அன்று), பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferSwitchToYearly": "உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். ஆண்டுக்கு ஒருமுறை கட்டணம்: {amount} ({date} அன்று), பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferStayPerMonth": "{price}/மாதம் கட்டணத்தில் தொடரவும்",
+    "cancelOfferBilledApplied": "முடிந்தது. {amount} தொகை {date} அன்று வசூலிக்கப்படும்.",
+    "cancelOfferConfirmTitle": "{amount} ({date} அன்று வசூலிக்கப்படும்)",
+    "cancelOfferConfirmBody": "அதாவது ஆண்டு முழுவதும் {price}/மாதம், பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferConfirmSwitchBody": "உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். அதாவது ஆண்டு முழுவதும் {price}/மாதம், பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferConfirmKeep": "என் திட்டத்தைத் தொடரவும்"
 }

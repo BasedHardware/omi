@@ -5172,5 +5172,18 @@
     "homeSampleConversationTask": "Zadzwonić do gabinetu stomatologicznego do środy i potwierdzić piątek o 10",
     "homeSampleConversationLine1": "Dzień dobry, tu gabinet stomatologiczny. Musimy przełożyć pana czyszczenie zębów z czwartku.",
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
-    "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin."
+    "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
+    "cancelOfferMoreDaysBody": "Zyskaj {days} dni więcej za darmo. Twój okres próbny trwa teraz do {date}.",
+    "cancelOfferMoreDaysAccept": "Zyskaj {days} dni więcej za darmo",
+    "cancelOfferMoreDaysApplied": "Gotowe. Twój darmowy okres próbny trwa teraz do {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mies. przez pierwszy rok",
+    "cancelOfferPerMonthNextYear": "{price}/mies. przez kolejny rok",
+    "cancelOfferBilledYearly": "Płatność raz w roku: {amount} dnia {date}, potem {renewal} rocznie. Dziś nic nie zostanie pobrane.",
+    "cancelOfferSwitchToYearly": "Twój plan zmienia się na roczny. Płatność raz w roku: {amount} dnia {date}, potem {renewal} rocznie. Dziś nic nie zostanie pobrane.",
+    "cancelOfferStayPerMonth": "Zostań za {price}/mies.",
+    "cancelOfferBilledApplied": "Gotowe. Pobierzemy {amount} dnia {date}.",
+    "cancelOfferConfirmTitle": "{amount} zostanie pobrane {date}",
+    "cancelOfferConfirmBody": "To {price}/mies. przez rok, potem {renewal} rocznie. Dziś nic nie zostanie pobrane.",
+    "cancelOfferConfirmSwitchBody": "Twój plan zmienia się na roczny. To {price}/mies. przez rok, potem {renewal} rocznie. Dziś nic nie zostanie pobrane.",
+    "cancelOfferConfirmKeep": "Zachowaj mój plan"
 }

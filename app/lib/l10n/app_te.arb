@@ -12643,5 +12643,18 @@
     "homeSampleConversationTask": "శుక్రవారం 10 గంటలు ఖరారు చేయడానికి బుధవారం లోపు డెంటల్ క్లినిక్‌కు కాల్ చేయండి",
     "homeSampleConversationLine1": "నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.",
     "homeSampleConversationLine2": "శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.",
-    "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం."
+    "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.",
+    "cancelOfferMoreDaysBody": "మరో {days} రోజులు ఉచితంగా పొందండి. మీ ట్రయల్ ఇప్పుడు {date} వరకు ఉంటుంది.",
+    "cancelOfferMoreDaysAccept": "మరో {days} రోజులు ఉచితంగా పొందండి",
+    "cancelOfferMoreDaysApplied": "పూర్తయింది. మీ ఉచిత ట్రయల్ ఇప్పుడు {date} వరకు ఉంటుంది.",
+    "cancelOfferPerMonthFirstYear": "మొదటి సంవత్సరం {price}/నెల",
+    "cancelOfferPerMonthNextYear": "తదుపరి సంవత్సరం {price}/నెల",
+    "cancelOfferBilledYearly": "ఏడాదికి ఒకసారి బిల్లు: {amount} ({date}న), తర్వాత ఏడాదికి {renewal}. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.",
+    "cancelOfferSwitchToYearly": "మీ ప్లాన్ వార్షికంగా మారుతుంది. ఏడాదికి ఒకసారి బిల్లు: {amount} ({date}న), తర్వాత ఏడాదికి {renewal}. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.",
+    "cancelOfferStayPerMonth": "{price}/నెలకు కొనసాగండి",
+    "cancelOfferBilledApplied": "పూర్తయింది. {amount} మొత్తం {date}న ఛార్జ్ చేయబడుతుంది.",
+    "cancelOfferConfirmTitle": "{amount} ({date}న బిల్ చేయబడుతుంది)",
+    "cancelOfferConfirmBody": "అంటే ఏడాది పాటు {price}/నెల, తర్వాత ఏడాదికి {renewal}. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.",
+    "cancelOfferConfirmSwitchBody": "మీ ప్లాన్ వార్షికంగా మారుతుంది. అంటే ఏడాది పాటు {price}/నెల, తర్వాత ఏడాదికి {renewal}. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.",
+    "cancelOfferConfirmKeep": "నా ప్లాన్‌ను కొనసాగించు"
 }

@@ -17274,4 +17274,67 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Πάρτε $days επιπλέον ημέρες δωρεάν. Η δοκιμή σας διαρκεί τώρα έως τις $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Πάρτε $days επιπλέον ημέρες δωρεάν';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Έγινε. Η δωρεάν δοκιμή σας διαρκεί τώρα έως τις $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/μήνα τον πρώτο χρόνο';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/μήνα τον επόμενο χρόνο';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Ετήσια χρέωση: $amount στις $date, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Το πρόγραμμά σας αλλάζει σε ετήσιο. Ετήσια χρέωση: $amount στις $date, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Μείνετε με $price/μήνα';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Έγινε. Θα χρεωθείτε $amount στις $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return 'Χρέωση $amount στις $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Δηλαδή $price/μήνα για έναν χρόνο, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Το πρόγραμμά σας αλλάζει σε ετήσιο. Δηλαδή $price/μήνα για έναν χρόνο, μετά $renewal τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Διατήρηση του προγράμματός μου';
 }

@@ -17127,4 +17127,67 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days दिन और मुफ़्त पाएं। आपका ट्रायल अब $date तक चलेगा।';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days दिन और मुफ़्त पाएं';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'हो गया। आपका मुफ़्त ट्रायल अब $date तक चलेगा।';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'पहले साल $price/माह';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'अगले साल $price/माह';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'साल में एक बार बिल: $amount ($date को), फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'आपकी योजना सालाना हो जाएगी। साल में एक बार बिल: $amount ($date को), फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/माह पर बने रहें';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'हो गया। $amount का शुल्क $date को लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount का बिल $date को';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'यानी साल भर $price/माह, फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'आपकी योजना सालाना हो जाएगी। यानी साल भर $price/माह, फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'मेरी योजना रखें';
 }

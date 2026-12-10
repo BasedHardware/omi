@@ -5179,5 +5179,18 @@
     "homeSampleConversationTask": "Ring til tandlægen inden onsdag og bekræft fredag kl. 10",
     "homeSampleConversationLine1": "Hej, det er fra tandlægen. Vi bliver nødt til at flytte din tandrensning torsdag.",
     "homeSampleConversationLine2": "Fredag kunne passe. Jeg tjekker og ringer tilbage.",
-    "homeSampleConversationLine3": "Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den."
+    "homeSampleConversationLine3": "Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.",
+    "cancelOfferMoreDaysBody": "Få {days} dage mere gratis. Din prøveperiode varer nu til {date}.",
+    "cancelOfferMoreDaysAccept": "Få {days} dage mere gratis",
+    "cancelOfferMoreDaysApplied": "Færdig. Din gratis prøveperiode varer nu til {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/md. det første år",
+    "cancelOfferPerMonthNextYear": "{price}/md. det næste år",
+    "cancelOfferBilledYearly": "Faktureres årligt: {amount} den {date}, derefter {renewal} om året. Der trækkes intet i dag.",
+    "cancelOfferSwitchToYearly": "Din plan skifter til årlig. Faktureres årligt: {amount} den {date}, derefter {renewal} om året. Der trækkes intet i dag.",
+    "cancelOfferStayPerMonth": "Bliv for {price}/md.",
+    "cancelOfferBilledApplied": "Færdig. Du bliver opkrævet {amount} den {date}.",
+    "cancelOfferConfirmTitle": "{amount} opkræves den {date}",
+    "cancelOfferConfirmBody": "Det svarer til {price}/md. i et år, derefter {renewal} om året. Der trækkes intet i dag.",
+    "cancelOfferConfirmSwitchBody": "Din plan skifter til årlig. Det svarer til {price}/md. i et år, derefter {renewal} om året. Der trækkes intet i dag.",
+    "cancelOfferConfirmKeep": "Behold min plan"
 }

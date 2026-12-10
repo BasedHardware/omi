@@ -5137,5 +5137,18 @@
     "homeSampleConversationTask": "Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10",
     "homeSampleConversationLine1": "Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.",
     "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
-    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho."
+    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.",
+    "cancelOfferMoreDaysBody": "Získajte {days} dní navyše zadarmo. Vaša skúšobná verzia teraz trvá do {date}.",
+    "cancelOfferMoreDaysAccept": "Získať {days} dní navyše zadarmo",
+    "cancelOfferMoreDaysApplied": "Hotovo. Vaša bezplatná skúšobná verzia teraz trvá do {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/mes. prvý rok",
+    "cancelOfferPerMonthNextYear": "{price}/mes. ďalší rok",
+    "cancelOfferBilledYearly": "Účtované ročne: {amount} dňa {date}, potom {renewal} ročne. Dnes sa nič neúčtuje.",
+    "cancelOfferSwitchToYearly": "Váš plán sa mení na ročný. Účtované ročne: {amount} dňa {date}, potom {renewal} ročne. Dnes sa nič neúčtuje.",
+    "cancelOfferStayPerMonth": "Zostať za {price}/mes.",
+    "cancelOfferBilledApplied": "Hotovo. Suma {amount} vám bude účtovaná dňa {date}.",
+    "cancelOfferConfirmTitle": "{amount} bude zaúčtované {date}",
+    "cancelOfferConfirmBody": "To je {price}/mes. počas roka, potom {renewal} ročne. Dnes sa nič neúčtuje.",
+    "cancelOfferConfirmSwitchBody": "Váš plán sa mení na ročný. To je {price}/mes. počas roka, potom {renewal} ročne. Dnes sa nič neúčtuje.",
+    "cancelOfferConfirmKeep": "Ponechať môj plán"
 }
