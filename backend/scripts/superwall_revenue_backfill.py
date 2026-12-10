@@ -13,7 +13,10 @@ Two jobs, one builder (``utils.superwall_revenue.build_events``, the webhook's o
   window by accounts the Superwall paywall layer reserves today. ``--write-marker`` then writes
   the marker onto those subscriptions (a Stripe metadata write, with ``--apply`` only) so the
   webhook reports their renewals and cancellations from then on. Without it their later events
-  are never reported.
+  are never reported. Adoption is wider than the checkout marker: a subscription does not record
+  the phone platform or the paywall that sold it, so this takes every subscription of a reserved
+  account, Android, web and native-paywall sales included. Use it only for a window in which
+  every sale of those accounts was a Superwall sale, and read the dry run first.
 
 Reads ``STRIPE_API_KEY`` and, to send, ``SUPERWALL_CUSTOM_STORE_API_KEY`` from the environment;
 ``--adopt-layer`` needs read access to the flag store (``OMI_FLAGS_FIRESTORE_PROJECT``). Dry run

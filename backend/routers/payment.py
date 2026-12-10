@@ -167,6 +167,8 @@ class CreateCheckoutRequest(BaseModel):
     trial_days: Optional[int] = Field(None, ge=1, le=30)
     # The currency the app displayed for this price. Checkout refuses a different one.
     currency: Optional[str] = Field(None, pattern=r'^[A-Za-z]{3}$')
+    # True: the app started this checkout from a Superwall paywall. False: from its own. Absent: older build.
+    superwall_paywall: Optional[bool] = None
 
 
 class UpgradeSubscriptionRequest(BaseModel):
@@ -1042,8 +1044,8 @@ def create_checkout_session_endpoint(
             checkout_options['coupon_id'] = new_owner_coupon_id
         if checkout_currency is not None:
             checkout_options['local_currency_code'] = checkout_currency
-        # Metadata only: an account outside the Superwall paywall layer gets today's call unchanged.
-        superwall_metadata = superwall_revenue.checkout_metadata(uid)
+        # Metadata only: a checkout that no Superwall paywall sold gets today's call unchanged.
+        superwall_metadata = superwall_revenue.checkout_metadata(uid, x_app_platform, request.superwall_paywall)
         if superwall_metadata:
             checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(

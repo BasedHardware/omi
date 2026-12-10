@@ -1,7 +1,8 @@
 """The Superwall marker at checkout and the revenue report after the Stripe webhook.
 
-Checkout: an account in the Superwall paywall layer gets one extra subscription metadata key and
-nothing else changes; every other account gets today's call, byte for byte.
+Checkout: a checkout a Superwall paywall sold (the rule enrolls the account on the phone platform
+that asked, and the app did not say otherwise) gets one extra subscription metadata key and
+nothing else changes; every other checkout gets today's call, byte for byte.
 Webhook: the report is scheduled after the handler, only for a marked subscription, and nothing
 it does can change the webhook's answer.
 """
@@ -24,17 +25,24 @@ CTID = '9f2c1d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f'
 # --- checkout -------------------------------------------------------------------------------
 
 
-def _checkout(in_layer, **request_fields):
+FLAG_KEY = superwall_revenue.omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+# The planned rule: half of the accounts, iPhone only. 'uid_1' is enrolled, 'uid_out' is not.
+IOS_RULE = superwall_revenue.omi_flags.FlagRule.from_doc(
+    FLAG_KEY, {'active': True, 'rollout_percentage': 100, 'platforms': ['ios'], 'deny_uids': ['uid_out']}
+)
+
+
+def _checkout(platform='ios', uid='uid_1', rule=IOS_RULE, **request_fields):
     calls = []
 
     def create_session(uid, price_id, idempotency_key, **options):
         calls.append(options)
         return SimpleNamespace(url='https://checkout.stripe.com/c/pay/cs_test', id='cs_test')
 
-    def layer(uid):
-        if isinstance(in_layer, Exception):
-            raise in_layer
-        return in_layer
+    def snapshot():
+        if isinstance(rule, Exception):
+            raise rule
+        return superwall_revenue.omi_flags.Snapshot(1, {FLAG_KEY: rule} if rule else {})
 
     with (
         patch.object(payment, 'is_purchasable_price_id', return_value=True),
@@ -44,10 +52,14 @@ def _checkout(in_layer, **request_fields):
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=None),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
-        patch.object(superwall_revenue.omi_flags, 'in_superwall_paywall_layer', side_effect=layer),
+        patch.object(payment, '_new_buyer_checkout_currency', return_value=None),
+        patch.object(superwall_revenue.omi_flags, 'snapshot', side_effect=snapshot),
     ):
         result = payment.create_checkout_session_endpoint(
-            CreateCheckoutRequest(price_id='price_1', trial_days=7, **request_fields), uid='uid_1'
+            CreateCheckoutRequest(price_id='price_1', trial_days=7, **request_fields),
+            uid=uid,
+            x_app_platform=platform,
+            x_storefront_region=None,
         )
     assert result == {'url': 'https://checkout.stripe.com/c/pay/cs_test', 'session_id': 'cs_test'}
     (options,) = calls
@@ -57,16 +69,41 @@ def _checkout(in_layer, **request_fields):
 BASELINE = {'customer_id': None, 'promotion_code_id': None, 'trial_period_days': 7}
 
 
-def test_account_in_the_layer_is_marked():
-    assert _checkout(True) == BASELINE | {'superwall_metadata': {'superwall': '1'}}
+MARKED = BASELINE | {'superwall_metadata': {'superwall': '1'}}
 
 
-def test_account_outside_the_layer_gets_todays_call():
-    assert _checkout(False) == BASELINE
+@pytest.mark.parametrize(
+    'platform,uid,request_fields,expected',
+    [
+        ('ios', 'uid_1', {'superwall_paywall': True}, MARKED),
+        ('ios', 'uid_1', {}, MARKED),  # a build from before the field
+        ('ios', 'uid_1', {'superwall_paywall': False}, BASELINE),  # the app's own paywall
+        ('android', 'uid_1', {'superwall_paywall': True}, BASELINE),
+        ('android', 'uid_1', {}, BASELINE),
+        (None, 'uid_1', {'superwall_paywall': True}, BASELINE),  # web checkout, no header
+        (None, 'uid_1', {}, BASELINE),
+        ('web', 'uid_1', {}, BASELINE),
+        ('ios', 'uid_out', {'superwall_paywall': True}, BASELINE),  # a client cannot mark itself
+        ('ios', 'uid_out', {}, BASELINE),
+    ],
+)
+def test_only_a_checkout_a_superwall_paywall_sold_is_marked(platform, uid, request_fields, expected):
+    assert _checkout(platform, uid, **request_fields) == expected
+
+
+def test_no_rule_is_todays_call():
+    assert _checkout(rule=None, superwall_paywall=True) == BASELINE
 
 
 def test_unreadable_flag_store_is_todays_call():
-    assert _checkout(RuntimeError('flag store down')) == BASELINE
+    assert _checkout(rule=RuntimeError('flag store down'), superwall_paywall=True) == BASELINE
+
+
+def test_superwall_paywall_must_be_a_boolean_when_sent():
+    assert CreateCheckoutRequest(price_id='price_1').superwall_paywall is None
+    assert CreateCheckoutRequest(price_id='price_1', superwall_paywall=False).superwall_paywall is False
+    with pytest.raises(ValueError):
+        CreateCheckoutRequest(price_id='price_1', superwall_paywall='paywall')
 
 
 def _session_params(**options):

@@ -1986,6 +1986,7 @@ export interface CreateCheckoutRequest {
   currency?: string | null;
   price_id: string;
   promotion_code?: string | null;
+  superwall_paywall?: boolean | null;
   trial_days?: number | null;
 }
 

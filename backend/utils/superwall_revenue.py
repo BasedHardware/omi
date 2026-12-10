@@ -1,8 +1,8 @@
 """Report Superwall-sold Stripe subscriptions to Superwall's custom store.
 
-Superwall renders the paywall for accounts in one Omi flag layer; the checkout is still ours. A
-subscription sold that way carries ``superwall: "1"`` in its Stripe metadata (written at Checkout
-creation), and this module turns the verified Stripe events of such a subscription into custom
+Superwall renders the paywall for accounts one Omi flag rule enrolls; the checkout is still ours.
+A subscription sold from such a paywall carries ``superwall: "1"`` in its Stripe metadata (written
+at Checkout creation, see ``checkout_metadata``), and this module turns the verified Stripe events of such a subscription into custom
 store events so Superwall's experiments see revenue.
 
 Reporting follows the marker, never the live flag, so pausing the flag leaves no hole in the
@@ -129,14 +129,20 @@ def valid_custom_transaction_id(value: Any) -> str | None:
     return value if isinstance(value, str) and _UUID.fullmatch(value) else None
 
 
-def checkout_metadata(uid: str) -> dict[str, str]:
-    """Stripe metadata that marks a new subscription as Superwall-sold; empty for everyone else.
+def checkout_metadata(uid: str, platform: str | None, superwall_paywall: bool | None) -> dict[str, str]:
+    """Stripe metadata that marks a new subscription as sold by a Superwall paywall; empty otherwise.
 
-    Only an account the Superwall paywall layer reserves is marked. An unreadable flag store, or
-    any error reading it, marks nobody: the checkout then is exactly today's.
+    Marked only when the Superwall paywall rule enrolls this account on the phone platform that
+    asked (``X-App-Platform``; no or unknown platform is never enrolled) and the app did not say
+    the checkout started somewhere else (``superwall_paywall`` False). True and absent are the
+    same: a build from before the field exists is trusted on the rule alone, and a client can
+    never mark an account the rule does not enroll. An unreadable flag store, or any error reading
+    it, marks nobody: the checkout then is exactly today's.
     """
+    if superwall_paywall is False:
+        return {}
     try:
-        if not omi_flags.in_superwall_paywall_layer(uid):
+        if not omi_flags.shows_superwall_paywall(uid, platform):
             return {}
     except Exception as error:
         logger.warning('superwall checkout marker skipped error_type=%s', type(error).__name__)

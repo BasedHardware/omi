@@ -184,7 +184,7 @@ def _install_stub_modules() -> None:
 
     # Nothing here is Superwall-sold.
     superwall_mod = sys.modules["utils.superwall_revenue"]
-    superwall_mod.checkout_metadata = lambda uid: {}
+    superwall_mod.checkout_metadata = lambda uid, platform, superwall_paywall: {}
     superwall_mod.wants = lambda event: False
 
     users_db_mod = sys.modules["database.users"]

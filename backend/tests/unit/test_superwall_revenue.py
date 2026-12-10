@@ -418,10 +418,58 @@ def test_backfill_can_vouch_for_a_subscription_sold_before_the_marker():
 # --- checkout marker ------------------------------------------------------------------------
 
 
-def test_marker_only_for_accounts_in_the_layer(monkeypatch):
-    monkeypatch.setattr(sw.omi_flags, 'in_superwall_paywall_layer', lambda uid: uid == 'in-layer')
-    assert sw.checkout_metadata('out-of-layer') == {}
-    assert sw.checkout_metadata('in-layer') == {'superwall': '1'}
+def _rule(monkeypatch, **doc):
+    key = sw.omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    rule = sw.omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100, **doc})
+    monkeypatch.setattr(sw.omi_flags, 'snapshot', lambda: sw.omi_flags.Snapshot(1, {key: rule}))
+
+
+MARKED = {'superwall': '1'}
+
+
+@pytest.mark.parametrize(
+    'uid,platform,superwall_paywall,expected',
+    [
+        ('enrolled', 'ios', True, MARKED),
+        ('enrolled', 'ios', None, MARKED),  # a build from before the field
+        ('enrolled', 'ios', False, {}),  # the app's own paywall sold it
+        ('enrolled', 'android', True, {}),
+        ('enrolled', 'android', None, {}),
+        ('enrolled', None, True, {}),  # web checkout, no header
+        ('enrolled', None, None, {}),
+        ('enrolled', 'web', True, {}),
+        ('enrolled', 'macos', None, {}),
+        ('enrolled', 'iOS', True, {}),  # the phone's own flag read is exact too
+        ('outside', 'ios', True, {}),  # a client cannot mark itself
+        ('outside', 'ios', None, {}),
+    ],
+)
+def test_marker_needs_the_rule_the_platform_and_no_denial_from_the_app(
+    monkeypatch, uid, platform, superwall_paywall, expected
+):
+    _rule(monkeypatch, platforms=['ios'], deny_uids=['outside'])
+    assert sw.checkout_metadata(uid, platform, superwall_paywall) == expected
+
+
+@pytest.mark.parametrize('platform,expected', [('ios', MARKED), ('android', MARKED), (None, {}), ('web', {})])
+def test_rule_without_a_platform_limit_still_marks_phones_only(monkeypatch, platform, expected):
+    _rule(monkeypatch)
+    assert sw.checkout_metadata('anyone', platform, None) == expected
+
+
+def test_no_rule_or_an_inactive_rule_marks_nobody(monkeypatch):
+    monkeypatch.setattr(sw.omi_flags, 'snapshot', lambda: sw.omi_flags.Snapshot(1, {}))
+    assert sw.checkout_metadata('enrolled', 'ios', True) == {}
+    _rule(monkeypatch, active=False)
+    assert sw.checkout_metadata('enrolled', 'ios', True) == {}
+
+
+def test_a_denial_from_the_app_reads_no_flag(monkeypatch):
+    def flag_must_not_be_read():
+        raise AssertionError('a checkout the app disowned needs no flag read')
+
+    monkeypatch.setattr(sw.omi_flags, 'snapshot', flag_must_not_be_read)
+    assert sw.checkout_metadata('enrolled', 'ios', False) == {}
 
 
 @pytest.mark.parametrize('junk', ['', 'not-a-uuid', CTID + '0', CTID.replace('-', ''), f' {CTID}', 123, ['x'], None])
@@ -431,11 +479,14 @@ def test_anything_but_a_uuid_is_not_a_transaction_id(junk):
 
 
 def test_unreadable_flag_store_marks_nobody(monkeypatch):
-    def unreadable(uid):
+    def unreadable():
         raise RuntimeError('flag store down')
 
-    monkeypatch.setattr(sw.omi_flags, 'in_superwall_paywall_layer', unreadable)
-    assert sw.checkout_metadata('in-layer') == {}
+    fallbacks = []
+    monkeypatch.setattr(sw.omi_flags, 'snapshot', unreadable)
+    monkeypatch.setattr(sw, 'record_fallback', lambda **labels: fallbacks.append(labels))
+    assert sw.checkout_metadata('enrolled', 'ios', True) == {}
+    assert [(f['from_mode'], f['to_mode']) for f in fallbacks] == [('superwall_checkout_marker', 'unmarked')]
 
 
 # --- reporting: off switches and fail-open ----------------------------------------------------
@@ -533,10 +584,10 @@ def test_reporting_follows_the_marker_not_the_live_flag(reporter, monkeypatch):
     use, _fallbacks, _counts = reporter
     client = use(_accepted())
 
-    def flag_must_not_be_read(uid):
+    def flag_must_not_be_read(*_args):
         raise AssertionError('the reporter must not consult the flag')
 
-    monkeypatch.setattr(sw.omi_flags, 'in_superwall_paywall_layer', flag_must_not_be_read)
+    monkeypatch.setattr(sw.omi_flags, 'snapshot', flag_must_not_be_read)
     asyncio.run(sw.report_stripe_event(_CANCEL))
     assert len(client.calls) == 1
 

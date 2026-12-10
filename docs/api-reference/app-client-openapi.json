@@ -12896,6 +12896,17 @@
             ],
             "title": "Promotion Code"
           },
+          "superwall_paywall": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superwall Paywall"
+          },
           "trial_days": {
             "anyOf": [
               {
