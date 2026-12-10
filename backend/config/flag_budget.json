@@ -966,6 +966,11 @@
       "owner": "omi-pipeline / privblock",
       "review_by": "2026-12-06"
     },
+    "BATCH_SCAN_PARKING": {
+      "owner": "Goal: Margin / SCA-7495",
+      "review_by": "2027-01-15",
+      "registry": "config/feature-flags.yaml"
+    },
     "PROJECTION_PRIVACY_REFUSAL_RESUME": {
       "owner": "omi-pipeline / refusal-resume",
       "review_by": "2026-12-06",
