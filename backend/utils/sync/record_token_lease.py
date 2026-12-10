@@ -98,8 +98,11 @@ def custody_upload(fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
                     'event=record_token_lease_completion outcome=unavailable exception_type=%s', type(error).__name__
                 )
                 if not state.get('no_append'):
+                    # The answer is the same either way; keep the inner not-durable reason when that was the cause.
+                    marker = getattr(error, capture_receipt_telemetry.MARKER_ATTR, None)
+                    reason = 'custody_not_durable' if marker and marker[0] == 'custody_not_durable' else None
                     raise _custody_503(
-                        'Retain local audio and retry custody admission', 'custody_finish_unavailable'
+                        'Retain local audio and retry custody admission', reason or 'custody_finish_unavailable'
                     ) from error
             finally:
                 _upload.reset(token)

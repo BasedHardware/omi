@@ -92,6 +92,37 @@ def test_unmarked_http_exception_is_unknown_not_dropped():
     assert _count(**labels) == before + 1
 
 
+def test_unlisted_token_codes_never_reach_a_label():
+    async def endpoint():
+        return JSONResponse(status_code=409, content={'code': 'u123abc'})
+
+    before = _count(status='409', reason='unknown', branch='body_code_unlisted')
+    _client(endpoint).post(SYNC)
+    assert _count(status='409', reason='unknown', branch='body_code_unlisted') == before + 1
+
+
+def test_not_durable_cause_survives_the_finalizer_rewrap(monkeypatch):
+    """Reviewer finding: a 2xx without a durable append is caught by the finalizer's own except."""
+    monkeypatch.setattr(record_token_lease.lease, 'token_lease_mode', lambda: 'on')
+
+    async def finish(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(record_token_lease, 'run_blocking', finish)
+
+    @record_token_lease.custody_upload
+    async def endpoint():
+        record_token_lease._upload.get().update(uid='u', cid='c', session='custody:j')
+        return JSONResponse(status_code=202, content={'job_id': 'j'})
+
+    labels = {'status': '503', 'reason': 'custody_not_durable', 'branch': 'custody_lease'}
+    before = _count(**labels)
+    response = _client(endpoint).post(SYNC)
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Retain local audio and retry custody admission'}  # unchanged answer
+    assert _count(**labels) == before + 1
+
+
 def test_free_text_codes_never_reach_a_label():
     async def endpoint():
         return JSONResponse(status_code=409, content={'code': 'Owner 1234 said: no!'})

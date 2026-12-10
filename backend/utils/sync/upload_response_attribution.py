@@ -52,6 +52,33 @@ _OFF = frozenset({'false', '0', 'off', 'no'})
 _STATUSES = frozenset({200, 202, 204, 400, 401, 403, 404, 409, 410, 413, 415, 422, 429, 500, 502, 503, 504})
 # A JSON body larger than this is never a refusal; do not parse it for a code.
 _MAX_CODE_BODY = 4096
+# Fixed label set for body codes: the typed answers these routes produce today. Any other
+# code is counted as ``unknown`` on branch ``body_code_unlisted`` so it can be added here.
+BODY_CODES = frozenset(
+    {
+        'backfill_capacity',
+        'backfill_lookback_exceeded',
+        'capture_clock_identity_required',
+        'capture_manifest_mismatch',
+        'dispatch_hold',
+        'end_checkpoint_owner_mismatch',
+        'invalid_file',
+        'malformed_multipart',
+        'record_capture_byok_conflict',
+        'record_capture_pending',
+        'record_capture_privacy_blocked',
+        'sync_batch_unavailable',
+        'sync_content_in_progress',
+        'sync_content_retry_later',
+        'sync_dispatch_unavailable',
+        'sync_job_cancel_disabled',
+        'sync_ledger_fence_cutover',
+        'sync_repair_bundle_changed',
+        'sync_v1_retired',
+        'too_large',
+        'too_many_parts',
+    }
+)
 
 RESPONSES = Counter(
     'omi_sync_upload_responses_total',
@@ -103,7 +130,9 @@ def attribute(answer: Any) -> tuple[str, str, str, str]:
             return status, 'accepted', '-', '-'
         code = _body_code(answer)
         if code is not None:
-            return status, code, 'body_code', '-'
+            return (
+                (status, code, 'body_code', '-') if code in BODY_CODES else (status, UNKNOWN, 'body_code_unlisted', '-')
+            )
         branch = 'http_exception' if hasattr(answer, 'detail') else 'unmarked'
         return status, UNKNOWN, branch, '-'
     except Exception:  # noqa: BLE001 - attribution must never change the answer
