@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/lep"
+)
+
+func testRelay(t *testing.T, upstream http.HandlerFunc, percent float64) (*httptest.Server, chan struct{}) {
+	t.Helper()
+	backend := httptest.NewServer(upstream)
+	t.Cleanup(backend.Close)
+	target, err := url.Parse(wsURL(backend.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := make(chan struct{})
+	s, _, err := newServer(config{upstream: *target}, drain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.percent, s.drainJitter = percent, 0
+	server := httptest.NewServer(http.HandlerFunc(s.listen))
+	t.Cleanup(func() {
+		s.startDrain()
+		server.Close()
+		s.sessions.Wait()
+	})
+	t.Cleanup(func() {
+		select {
+		case <-drain:
+		default:
+			close(drain)
+		}
+	})
+	return server, drain
+}
+
+func wsURL(httpURL string) string { return "ws" + strings.TrimPrefix(httpURL, "http") }
+
+func TestPassthroughPreservesQueryHeadersAndFrames(t *testing.T) {
+	t.Parallel()
+	query := "codec=opus&language=%20&language=&raw=%2f"
+	server, _ := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != query || r.Header.Get("Authorization") != "Bearer original" ||
+			r.Header.Get("X-Byok-Openai") != "provided" || r.Header.Get("X-Omi-Edge") != "" ||
+			r.Header.Get("X-Omi-Via-Lb") != "" {
+			t.Error("upstream received different query or headers")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		u := websocket.Upgrader{}
+		ws, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer closeQuietly(ws)
+		kind, data, err := ws.ReadMessage()
+		if err == nil {
+			err = ws.WriteMessage(kind, data)
+		}
+		if err == nil {
+			err = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "refresh"),
+				time.Now().Add(time.Second))
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}, 0)
+	headers := http.Header{
+		"Authorization": {"Bearer original"}, "X-Byok-Openai": {"provided"},
+		"X-Omi-Edge": {"forged"}, "X-Omi-Via-Lb": {"true"},
+	}
+	conn := dialRelay(t, server.URL+"/v4/listen?"+query, headers)
+	raw := []byte{1, 2, 3, 4}
+	if err := conn.WriteMessage(websocket.BinaryMessage, raw); err != nil {
+		t.Fatal(err)
+	}
+	kind, body, err := conn.ReadMessage()
+	if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(body, raw) {
+		t.Fatalf("echo: kind=%d body=%x err=%v", kind, body, err)
+	}
+	_, _, err = conn.ReadMessage()
+	var peer *websocket.CloseError
+	if !errors.As(err, &peer) || peer.Code != 4001 || peer.Text != "refresh" {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+func TestEdgeFlushesBeforeTextAndHandlesTiny(t *testing.T) {
+	t.Parallel()
+	captured := make(chan listenMessage, 4)
+	server, _ := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Omi-Edge") != "lep1" {
+			t.Error("missing LEP1 marker")
+		}
+		u := websocket.Upgrader{}
+		ws, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer closeQuietly(ws)
+		if err := ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"edge_control","version":1,"coalesce_ms":200,"vad":false}`)); err != nil {
+			t.Error(err)
+			return
+		}
+		for range 3 {
+			kind, data, err := ws.ReadMessage()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			captured <- listenMessage{kind, data}
+		}
+	}, 100)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"test"}`))
+	conn := dialRelay(t, server.URL+"/v4/listen", http.Header{"Authorization": {"Bearer e30." + payload + ".test"}})
+	claim := `{"type":"capture_evidence_frame"}`
+	control := `{"type":"end_checkpoint"}`
+	send(t, conn, websocket.TextMessage, []byte(claim))
+	send(t, conn, websocket.BinaryMessage, []byte{0, 128, 255})
+	send(t, conn, websocket.TextMessage, []byte(control))
+	send(t, conn, websocket.BinaryMessage, []byte{42})
+	first := take(t, captured)
+	batch, err := lep.Decode(first.data)
+	if err != nil || first.kind != websocket.BinaryMessage || batch.Seq != 0 || len(batch.Frames) != 1 {
+		t.Fatalf("first batch: %v %v", batch, err)
+	}
+	frame := batch.Frames[0]
+	if string(frame.Claim) != claim || !bytes.Equal(frame.PCM, []byte{0, 128, 0, 0, 0, 127}) {
+		t.Fatalf("decoded frame: %#v", frame)
+	}
+	text := take(t, captured)
+	if text.kind != websocket.TextMessage || string(text.data) != control {
+		t.Fatalf("text barrier: %#v", text)
+	}
+	tiny := take(t, captured)
+	batch, err = lep.Decode(tiny.data)
+	if err != nil || batch.Kind != lep.KindTiny || batch.Seq != 1 {
+		t.Fatalf("tiny batch: %v %v", batch, err)
+	}
+}
+
+type listenMessage struct {
+	kind int
+	data []byte
+}
+
+func dialRelay(t *testing.T, addr string, headers http.Header) *websocket.Conn {
+	t.Helper()
+	dial := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
+	conn, resp, err := dial.Dial(wsURL(addr), headers)
+	if resp != nil {
+		t.Cleanup(func() { closeQuietly(resp.Body) })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeQuietly(conn) })
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func send(t *testing.T, conn *websocket.Conn, kind int, data []byte) {
+	t.Helper()
+	if err := conn.WriteMessage(kind, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func take(t *testing.T, captured <-chan listenMessage) listenMessage {
+	t.Helper()
+	select {
+	case message := <-captured:
+		return message
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream did not receive a message")
+		return listenMessage{}
+	}
+}
+
+func TestDrainClosesBothSides(t *testing.T) {
+	t.Parallel()
+	upstreamEnd := make(chan error, 1)
+	server, drain := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
+		u := websocket.Upgrader{}
+		ws, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer closeQuietly(ws)
+		_, _, err = ws.ReadMessage()
+		upstreamEnd <- err
+	}, 0)
+	conn := dialRelay(t, server.URL+"/v4/listen", nil)
+	close(drain)
+	_, _, err := conn.ReadMessage()
+	var peer *websocket.CloseError
+	if !errors.As(err, &peer) || peer.Code != websocket.CloseServiceRestart {
+		t.Fatalf("client drain: %v", err)
+	}
+	select {
+	case err := <-upstreamEnd:
+		if !errors.As(err, &peer) || peer.Code != websocket.CloseGoingAway {
+			t.Fatalf("upstream drain: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream did not close")
+	}
+}
+
+func TestExplicitLEP1RefusalFallsBackToPassthrough(t *testing.T) {
+	t.Parallel()
+	server, _ := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Omi-Edge") == "lep1" {
+			w.Header().Set("X-Omi-Edge-Refused", "lep1")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		u := websocket.Upgrader{}
+		ws, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer closeQuietly(ws)
+		kind, data, err := ws.ReadMessage()
+		if err == nil {
+			err = ws.WriteMessage(kind, data)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}, 100)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"test"}`))
+	conn := dialRelay(t, server.URL+"/v4/listen", http.Header{"Authorization": {"Bearer e30." + payload + ".test"}})
+	raw := []byte{1, 2, 3}
+	send(t, conn, websocket.BinaryMessage, raw)
+	kind, data, err := conn.ReadMessage()
+	if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(data, raw) {
+		t.Fatalf("fallback echo: kind=%d body=%x err=%v", kind, data, err)
+	}
+}

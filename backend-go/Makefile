@@ -8,7 +8,7 @@ KIT ?=
 IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
-.PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity
+.PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity test-listend-native
 build:
 	$(GO) build -o bin/jobd ./cmd/jobd
 
@@ -52,3 +52,7 @@ test-public: build
 test-transcript-parity:
 	cd ../backend && bash test.sh tests/unit/test_enrichment_route.py::test_wrong_key_transcript_keeps_ciphertext_and_retries
 	TEST_FIRESTORE_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./cmd/workerd
+
+# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend.
+test-listend-native:
+	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
