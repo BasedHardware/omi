@@ -7801,7 +7801,7 @@ environments:
               category: lifecycle_email
               value: 'true'
             DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
-              value: 'false'
+              value: 'true'
               category: lifecycle_email
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
