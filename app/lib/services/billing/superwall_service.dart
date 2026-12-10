@@ -190,12 +190,16 @@ abstract final class SuperwallPurchases {
     if (yearly == null) return PurchaseResult.failed('Omi does not sell $productId');
     final handler = _handlers.lastOrNull;
     if (handler == null) return PurchaseResult.failed('No Omi paywall is open');
+    _checkoutSession = null;
     final SuperwallPurchaseOutcome outcome;
     try {
       outcome = await handler.buy(yearly: yearly);
     } catch (_) {
+      _checkoutSession = null;
       return PurchaseResult.failed('Checkout failed');
     }
+    // Only a finished purchase keeps its session, for the report in [completed].
+    if (outcome != SuperwallPurchaseOutcome.purchased) _checkoutSession = null;
     switch (outcome) {
       case SuperwallPurchaseOutcome.purchased:
         // The checkout finished; the plan read that confirms it may still be on its way.
@@ -213,16 +217,25 @@ abstract final class SuperwallPurchases {
   /// Where a finished purchase's Superwall transaction id goes: our backend, which names it on the
   /// revenue events it sends Superwall. Replaced in tests.
   @visibleForTesting
-  static Future<void> Function(String customTransactionId) report = reportSuperwallTransaction;
+  static Future<void> Function(String customTransactionId, {String? sessionId}) report = reportSuperwallTransaction;
+
+  static String? _checkoutSession;
+
+  /// The Stripe Checkout session the purchase in flight opened. The page showing the paywall sets
+  /// it; it is forgotten when that purchase does not finish and once it has been reported.
+  static void checkoutSession(String sessionId) => _checkoutSession = sessionId;
 
   static final _uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 
   /// The SDK finished a purchase. For a custom store product its transaction id is the UUID the
   /// SDK made for that purchase (readable only now, after the checkout); anything else is not ours
-  /// to report. Nothing waits on the report and its failure changes nothing.
+  /// to report. The Checkout session goes along when the app still holds it. Nothing waits on the
+  /// report, its answer is never read and its failure changes nothing.
   static void completed(String? transactionId) {
+    final sessionId = _checkoutSession;
+    _checkoutSession = null;
     if (transactionId == null || !_uuid.hasMatch(transactionId)) return;
-    unawaited(report(transactionId).catchError((_) {}));
+    unawaited(report(transactionId, sessionId: sessionId).catchError((_) {}));
   }
 
   /// A restore the SDK asked for: the shipped restore. A free answer is a restore that found

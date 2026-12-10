@@ -30,8 +30,9 @@ when their account is enrolled. Exposure: `$feature_flag_called` with
 
 **What Superwall shows.** Placement `omi_onboarding_paywall` for the paywall after sign-up,
 `omi_paywall` with param `source` for every other opener, `omi_checkout_abandoned` when the reader
-leaves the yearly checkout (a campaign may show a decline paywall there). The paywalls are English
-only: campaigns are limited to the user attribute `omi_locale == "en"`. A reader Superwall has no
+leaves the yearly checkout (a campaign may show a decline paywall there; the app asks once per
+visit, so a reader who closes it and leaves the checkout again is not shown it twice). The paywalls
+are English only: campaigns are limited to the user attribute `omi_locale == "en"`. A reader Superwall has no
 paywall for (another language, a holdout, a paused campaign, an error, a paywall that does not
 load within 8 s) gets today's paywall for that opener, counted as `Superwall Paywall Fallback`.
 
@@ -43,6 +44,15 @@ restore. Pro is granted and revoked by the same Stripe webhook as today. The pri
 are user attributes from our catalog (`omi_yearly_price`, `omi_monthly_price`,
 `omi_yearly_per_month`, `omi_trial_days`); none is typed into the Superwall editor. The billed
 amount stays the most prominent price (App Review 3.1.2).
+
+**Which checkouts are Superwall's.** Every checkout request says so itself:
+`POST /v1/payments/checkout-session` carries `superwall_paywall`, `true` when a Superwall paywall
+started it (the purchase controller on iOS, the custom buy actions on Android) and `false` from
+every other paywall, sheet and offer. A build older than this field sends nothing. When Superwall
+finishes a purchase the app posts its transaction id, and the Stripe Checkout session it opened
+when it still holds it, to `POST /v1/payments/superwall-transaction`; the call is fire and forget
+and the reader never sees its answer. A card Stripe declines is corrected on Stripe's page: the
+app hears nothing until the reader pays or leaves, and leaving is `cancelled`, not `failed`.
 
 **Android.** The Flutter plugin (2.9.0) refuses custom store products in its Android bridge before
 the purchase reaches the app. Android paywalls therefore use the custom actions `omi_buy_yearly` /
