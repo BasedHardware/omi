@@ -116,19 +116,12 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     )
 
 
-def _retrieve(subscription_id: str):
-    sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-    customer_id = _get(sub, 'customer')
-    customer = stripe.Customer.retrieve(customer_id) if customer_id else None
-    return sub, customer
-
-
 def get_offer(subscription_id: Optional[str]) -> RetentionOffer:
     """Never raises: a Stripe failure hides the offer instead of breaking the cancel flow."""
     if not subscription_id:
         return _ineligible('no_subscription')
     try:
-        sub, customer = _retrieve(subscription_id)
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id)
         return evaluate(sub, customer)
     except Exception as exc:  # noqa: BLE001 - offer is optional
         logger.warning('retention offer lookup failed: %s', type(exc).__name__)
@@ -162,18 +155,15 @@ def accept(subscription_id: str) -> RetentionOffer:
       offer never returns after the 3 discounted months end.
     A retry after any partial failure finishes the same redemption. Raises ValueError(reason).
     """
-    sub, _ = _retrieve(subscription_id)
-    customer_id = _get(sub, 'customer')
-    if not customer_id:
-        raise ValueError('no_customer')
+    _, customer = offer_redemption.retrieve_subscription(subscription_id)
+    customer_id = customer['id']
     token = offer_redemption.acquire_lock(customer_id)
     if not token:
         raise ValueError('in_progress')
     try:
         # Decide only on state read under the lease: a request that read before another worker
         # redeemed must see that redemption, not its stale copy.
-        sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-        customer = stripe.Customer.retrieve(customer_id)
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id, expected_customer=customer_id)
         claimed_by = _get(_get(customer, 'metadata') or {}, offer_redemption.STAY_CLAIM)
         if _has_cancel_offer(sub, customer) or (claimed_by and claimed_by != subscription_id):
             raise ValueError('already_used')

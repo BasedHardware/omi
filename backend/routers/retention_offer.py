@@ -132,9 +132,6 @@ def accept_cancel_flow_offer_endpoint(
             lambda: users_db.get_onboarding_paywall_test_arms(uid),
         )
     except ValueError as exc:
-        if str(exc) == 'already_applied':
-            logger.info(f'Cancel flow offer already applied uid={uid}')
-            return CancelFlowOfferResponse(experiment=cancel_flow_offer.OFFER_FLAG_KEY, arm=cancel_flow_offer.OFFER)
         raise HTTPException(status_code=409, detail=f"Offer not available: {exc}")
     except Exception as e:
         logger.error(f"Error applying cancel flow offer: {sanitize(str(e))}")

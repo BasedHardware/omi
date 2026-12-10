@@ -19,6 +19,32 @@ _RENEW_IF_OWNER = (
 )
 
 
+def _retrieve_customer(customer_id: str):
+    """Both offers need the live customer's claim metadata, including during reconciliation."""
+    if not isinstance(customer_id, str) or not customer_id or customer_id.strip() != customer_id:
+        raise ValueError('no_customer')
+    customer = stripe.Customer.retrieve(customer_id)
+    if (
+        not isinstance(customer, dict)
+        or customer.get('object') != 'customer'
+        or customer.get('id') != customer_id
+        or customer.get('deleted', False) is not False
+        or not isinstance(customer.get('metadata'), dict)
+    ):
+        raise ValueError('no_customer')
+    return customer
+
+
+def retrieve_subscription(subscription_id: str, *, expected_customer: Optional[str] = None):
+    sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
+    if sub.get('id') != subscription_id:
+        raise ValueError('no_subscription')
+    customer_id = sub.get('customer')
+    if expected_customer is not None and customer_id != expected_customer:
+        raise ValueError('no_customer')
+    return sub, _retrieve_customer(customer_id)
+
+
 def hold_lock(customer_id: str, token: str) -> None:
     """Renews the lease right before a Stripe write; a worker that lost it stops without writing."""
     if not redis_db.r.eval(_RENEW_IF_OWNER, 1, f'retention_offer:{customer_id}', token, LOCK_TTL_SECONDS):
@@ -53,7 +79,7 @@ def claim(customer_id: str, subscription_id: str, metadata_key: str) -> None:
     except stripe.IdempotencyError:
         raise ValueError('already_used')
     except stripe.StripeError:
-        claimed_by = (stripe.Customer.retrieve(customer_id).get('metadata') or {}).get(metadata_key)
+        claimed_by = _retrieve_customer(customer_id)['metadata'].get(metadata_key)
     if claimed_by == subscription_id:
         return  # the write landed even though the response failed
     if claimed_by:
