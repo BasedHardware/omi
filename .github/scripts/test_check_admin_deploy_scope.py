@@ -240,6 +240,24 @@ class AdminDeployScopeAdmissionTests(unittest.TestCase):
     def test_rejects_scope_bypasses_or_cloud_access(self) -> None:
         cases = (
             (
+                "production push",
+                '    branches: ["development"]\n',
+                '    branches: ["main", "development"]\n',
+                "admin deploy must limit push triggers to development",
+            ),
+            (
+                "unfiltered push",
+                '    branches: ["development"]\n',
+                "",
+                "admin deploy must limit push triggers to development",
+            ),
+            (
+                "additional trigger",
+                "  workflow_dispatch:\n",
+                "  schedule:\n    - cron: '0 0 * * *'\n  workflow_dispatch:\n",
+                "admin deploy must use only push and workflow_dispatch triggers",
+            ),
+            (
                 "scope dependency",
                 "    needs: scope\n",
                 "",

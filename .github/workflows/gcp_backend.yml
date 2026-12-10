@@ -1156,17 +1156,40 @@ jobs:
           ERASE_TLS_SECRET: ${{ vars.WORKERD_ERASE_TLS_SECRET }}
           ERASE_AUDIENCE: ${{ vars.WORKERD_ERASE_AUDIENCE }}
           ERASE_CALLER_SUBJECT: ${{ vars.WORKERD_ERASE_CALLER_SUBJECT }}
+          ENABLE_WORKERD_INTAKE: ${{ vars.WORKERD_INTAKE_ENABLED }}
+          INTAKE_ADDRESS: ${{ vars.WORKERD_INTAKE_INTERNAL_IP }}
+          INTAKE_TLS_SECRET: ${{ vars.WORKERD_INTAKE_TLS_SECRET }}
+          INTAKE_EDGE_SECRET: ${{ vars.WORKERD_INTAKE_EDGE_SECRET }}
+          INTAKE_BUCKET: ${{ vars.WORKERD_INTAKE_BUCKET }}
+          INTAKE_NAMESPACE: ${{ vars.WORKERD_INTAKE_NAMESPACE }}
+          INTAKE_COMPUTE_AUDIENCE: ${{ vars.WORKERD_INTAKE_COMPUTE_AUDIENCE }}
+          INTAKE_COMPUTE_SUBJECT: ${{ vars.WORKERD_INTAKE_COMPUTE_SUBJECT }}
+          INTAKE_PRIVACY_SUBJECT: ${{ vars.WORKERD_INTAKE_PRIVACY_SUBJECT }}
+          INTAKE_SUMMARY_QUEUE: ${{ vars.WORKERD_INTAKE_SUMMARY_QUEUE }}
+          INTAKE_SUMMARY_HANDLER: ${{ vars.WORKERD_INTAKE_SUMMARY_HANDLER }}
+          INTAKE_SUMMARY_INVOKER: ${{ vars.WORKERD_INTAKE_SUMMARY_INVOKER }}
         run: |
           set -euo pipefail
           # The identity check and install use the same release values.
           if [[ "$RELEASE" == prod-omi-batchshadow ]]; then
             printf 'enabled: true\n' > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
-          elif [[ "$ACTION" == install && "$ENABLE_WORKERD_ERASE" == true ]]; then
-            jq -n --arg address "$ERASE_ADDRESS" --arg tls "$ERASE_TLS_SECRET" \
-              --arg audience "$ERASE_AUDIENCE" --arg subject "$ERASE_CALLER_SUBJECT" \
-              '{erase:{enabled:true,loadBalancerIP:$address,tlsSecret:$tls,audience:$audience,callerSubject:$subject}}' \
-              > "$RUNNER_TEMP/release-values.yaml"
+          elif [[ "$ACTION" == install ]]; then
+            jq -n --arg erase "$ENABLE_WORKERD_ERASE" --arg eraseAddress "$ERASE_ADDRESS" \
+              --arg eraseTLS "$ERASE_TLS_SECRET" --arg eraseAudience "$ERASE_AUDIENCE" --arg eraseSubject "$ERASE_CALLER_SUBJECT" \
+              --arg intake "$ENABLE_WORKERD_INTAKE" --arg intakeAddress "$INTAKE_ADDRESS" \
+              --arg intakeTLS "$INTAKE_TLS_SECRET" --arg edge "$INTAKE_EDGE_SECRET" \
+              --arg bucket "$INTAKE_BUCKET" --arg namespace "$INTAKE_NAMESPACE" \
+              --arg audience "$INTAKE_COMPUTE_AUDIENCE" --arg compute "$INTAKE_COMPUTE_SUBJECT" \
+              --arg privacy "$INTAKE_PRIVACY_SUBJECT" --arg queue "$INTAKE_SUMMARY_QUEUE" \
+              --arg handler "$INTAKE_SUMMARY_HANDLER" --arg invoker "$INTAKE_SUMMARY_INVOKER" '
+                (if $erase == "true" then {erase:{enabled:true,loadBalancerIP:$eraseAddress,
+                  tlsSecret:$eraseTLS,audience:$eraseAudience,callerSubject:$eraseSubject}} else {} end) +
+                (if $intake == "true" then {intake:{enabled:true,loadBalancerIP:$intakeAddress,
+                  tlsSecret:$intakeTLS,edgeSecret:$edge,bucket:$bucket,namespace:$namespace,
+                  computeAudience:$audience,computeSubject:$compute,privacySubject:$privacy,
+                  summaryQueue:$queue,summaryHandler:$handler,summaryInvoker:$invoker}} else {} end)
+              ' > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
           else
             echo "RELEASE_VALUES=" >> "$GITHUB_ENV"
@@ -1205,6 +1228,7 @@ jobs:
         env:
           REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
           ERASE_ROLLBACK_DISARMED: ${{ vars.WORKERD_ERASE_ROLLBACK_DISARMED }}
+          INTAKE_ROLLBACK_DISARMED: ${{ vars.WORKERD_INTAKE_ROLLBACK_DISARMED }}
         run: |
           set -euo pipefail
           if ! status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)"; then
@@ -1231,16 +1255,18 @@ jobs:
           helm -n "$NAMESPACE" history "$RELEASE" --max 5
           # A normal install or rollback must preserve routes with live consumers.
           live_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --all -o json)"
-          live_intake="$(jq -r '.intake.enabled // false' <<< "$live_values")"
-          if [[ "$RELEASE" == prod-omi-workerd && "$(jq -r '.erase.enabled // false' <<< "$live_values")" == true ]]; then
-            target_values='{}'
-            if [[ "$ACTION" == rollback ]]; then
-              [[ "$REQUESTED_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
-              target_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REQUESTED_REVISION" --all -o json)"
-            elif [[ -n "$RELEASE_VALUES" ]]; then
-              # Workerd protected values are generated as JSON before the Helm steps.
-              target_values="$(cat "$RELEASE_VALUES")"
-            fi
+          if [[ "$RELEASE" != prod-omi-workerd ]]; then
+            exit 0
+          fi
+          target_values='{}'
+          if [[ "$ACTION" == rollback ]]; then
+            [[ "$REQUESTED_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
+            target_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REQUESTED_REVISION" --all -o json)"
+          elif [[ -n "$RELEASE_VALUES" ]]; then
+            target_values="$(cat "$RELEASE_VALUES")"
+          fi
+          bash backend-go/deploy/workerd/check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"
+          if [[ "$(jq -r '.erase.enabled // false' <<< "$live_values")" == true ]]; then
             if ! jq -e --argjson live "$live_values" '
               def listener: .erase | {enabled, loadBalancerIP, tlsSecret, audience, callerSubject};
               (.erase.enabled == true) and (listener == ($live | listener))
@@ -1252,10 +1278,6 @@ jobs:
                 exit 1
               }
             fi
-          fi
-          if [[ "$live_intake" != false ]]; then
-            echo "::error::$RELEASE has intake.enabled=$live_intake; refusing $ACTION while private intake is live." >&2
-            exit 1
           fi
 
       - name: Verify release identity
@@ -1346,13 +1368,6 @@ jobs:
             exit 0
           fi
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::workerd_helm_revision must be a Helm revision number.' >&2; exit 1; }
-          # Rollback restores the worker only. Private intake has its own approval and must
-          # never come back through a rollback, so refuse a target revision with it enabled.
-          intake="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json | jq -r '.intake.enabled // false')"
-          if [[ "$intake" != false ]]; then
-            echo "::error::Helm revision $REVISION has intake.enabled=$intake; refusing a rollback that would enable private intake." >&2
-            exit 1
-          fi
           helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
 
       - name: Verify rollout and readiness
@@ -1394,10 +1409,10 @@ jobs:
             echo "- **First install failed; no prior revision to restore.**" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          intake="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json | jq -r '.intake.enabled // false')"
-          if [[ "$intake" != false ]]; then
-            echo "::error::Helm revision $REVISION has intake.enabled=$intake; not restoring it automatically." >&2
-            exit 1
+          if [[ "$RELEASE" == prod-omi-workerd ]]; then
+            prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
+            install_values="$(cat "$RELEASE_VALUES")"
+            bash backend-go/deploy/workerd/check-intake-transition.sh restore "" "$install_values" "$prior_values"
           fi
           helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m

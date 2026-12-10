@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +31,12 @@ AccessoryPick _picked(String id) => AccessoryPick(
 
 final _l10n = AppLocalizationsEn();
 
+const _closedChecklistLines = [
+  'No light? Press the button once to turn it on.',
+  'Still no light? Charge it for a few minutes.',
+  'Hold your device next to your phone, then try again.',
+];
+
 void main() {
   group('AccessoryPairingStep (onboarding, iOS 18+)', () {
     testWidgets('closing the sheet offers Try again, Having trouble and Not now, never the scan list', (tester) async {
@@ -49,6 +56,11 @@ void main() {
       await tester.pump();
 
       expect(find.text(_l10n.pairingPickerClosed), findsOneWidget);
+      final checklist = find.byKey(const Key('pairing_accessory_closed_checklist'));
+      expect(checklist, findsOneWidget);
+      for (final line in _closedChecklistLines) {
+        expect(find.descendant(of: checklist, matching: find.text(line)), findsOneWidget);
+      }
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_trouble')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_not_now')), findsOneWidget);
@@ -60,8 +72,35 @@ void main() {
       await tester.pump();
       expect(connected, ['ID-1']);
       expect(find.text(_l10n.pairingReadyTitle), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(done, isTrue);
+    });
+
+    testWidgets('closing the picker updates one live region with the status and checklist', (tester) async {
+      final pending = Completer<AccessoryPick>();
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () => pending.future,
+        connect: (_) async => true,
+      )));
+      await tester.pump();
+      await tester.pump();
+
+      final pickingRegion = tester.getSemantics(find.bySemanticsLabel(_l10n.pairingLookingForOmi));
+      final pickingRegionId = pickingRegion.id;
+
+      pending.complete(const AccessoryPick(AccessoryPickOutcome.cancelled));
+      await tester.pump();
+      await tester.pump();
+
+      final announcement = ['The pairing window was closed.', ..._closedChecklistLines].join('\n');
+      final liveRegion = find.bySemanticsLabel(announcement);
+      expect(liveRegion, findsOneWidget);
+      final closedRegion = tester.getSemantics(liveRegion);
+      expect(closedRegion.id, pickingRegionId);
+      expect(closedRegion.getSemanticsData().hasFlag(SemanticsFlag.isLiveRegion), isTrue);
     });
 
     testWidgets('a pick that does not connect explains it and offers Try again', (tester) async {
@@ -76,6 +115,7 @@ void main() {
       await tester.pump();
       expect(find.text(_l10n.pairingConnectFailed), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.tap(find.byKey(const Key('pairing_accessory_not_now')));
       expect(skipped, isTrue);
     });
@@ -118,9 +158,11 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text(_l10n.pairingConnecting), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       expect(find.byKey(const Key('pairing_accessory_choose_different')), findsNothing);
       await tester.pump(const Duration(seconds: 21));
       expect(find.text(_l10n.pairingStillConnecting), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       expect(find.byKey(const Key('pairing_accessory_choose_different')), findsOneWidget);
       await tester.tap(find.byKey(const Key('pairing_accessory_back')));
       expect(back, isTrue);
@@ -163,6 +205,25 @@ void main() {
       await tester.pump();
       expect(find.text(_l10n.pairingPickerUnavailable), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
+    });
+
+    testWidgets('no checklist while the sheet is up', (tester) async {
+      final pending = Completer<AccessoryPick>();
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () => pending.future,
+        connect: (_) async => true,
+      )));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.pairingLookingForOmi), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
+      pending.complete(const AccessoryPick(AccessoryPickOutcome.cancelled));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsOneWidget);
     });
   });
 

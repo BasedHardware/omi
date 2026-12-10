@@ -14,35 +14,13 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
-from config.go_batch import session_cohort_contains, session_edge_key, workerd_endpoint
-from database.batch_engine_pin import EnginePin
+from config.go_batch import session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
-PYTHON_PIN = EnginePin()
-
-
-def owner_pin(uid, store=None):
-    from database.batch_engine_pin import owner_reference, read_pin
-    from database.batch_pipeline_store import FirestoreStore
-    from utils.sync.stage import current_stage
-
-    if store is None:
-        store = FirestoreStore(f'batch_pipeline_{current_stage()}')
-    snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
-    return read_pin(snapshot.to_dict() or {})
-
-
-async def admission_pin(uid, store=None):
-    """Use one non-retrying point read for cohort uploads and none for other owners."""
-    from utils.executors import db_executor, run_blocking
-
-    if not session_cohort_contains(uid):
-        return PYTHON_PIN
-    return await run_blocking(db_executor, owner_pin, uid, store)
 
 
 def is_handle(handle):
@@ -90,11 +68,14 @@ class Upload:
     def close(self):
         self._file.close()
 
-    def submit(self, total_files, lane):
+    def submit(self, total_files, lane, *, content_id=None):
         keys = sorted({key for key, _ in self._chunks})
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
         handle = 'bp_go_' + digest
-        envelope = _json_bytes({'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys})
+        wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
+        if content_id is not None:
+            wire['content_id'] = content_id
+        envelope = _json_bytes(wire)
         head, tail = envelope[:-1] + b',"chunks":[', b']}'
         budget = MAX_ADMISSION_BYTES - len(head) - len(tail)
         if any(length > budget for _, length in self._chunks):
@@ -105,7 +86,9 @@ class Upload:
         accepted = False
         for _, length in self._chunks:
             if length + bool(part) > remaining:
-                accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+                accepted = (
+                    _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True) or accepted
+                )
                 part.clear()
                 remaining = budget
             part.append(self._file.read(length))
@@ -173,12 +156,13 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed')
 
 
-def _submit(uid, body, handle):
+def _submit(uid, body, handle, *, allow_staged=False):
     reply = _call('POST', ADMISSION_PATH, uid, body, byok=False)
+    dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
         or reply.get('version') != 1
-        or reply.get('disposition') not in {'accepted', 'cache_hit'}
+        or reply.get('disposition') not in dispositions
         or reply.get('upload_id') != handle
     ):
         raise GoAdmissionUnavailable('session admission has no accepted receipt')
@@ -192,3 +176,36 @@ def status(uid, handle):
     if reply is not None and reply.get('job_id') != handle:
         raise GoAdmissionUnavailable('session status receipt mismatch')
     return reply
+
+
+def sealed_receipts(uid, epoch, after):
+    if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
+        raise ValueError('invalid Go Batch engine epoch')
+    reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
+    if (
+        reply is None
+        or reply.get('version') != 1
+        or reply.get('epoch') != epoch
+        or type(reply.get('drained')) is not bool
+        or not isinstance(reply.get('receipts'), list)
+        or len(reply['receipts']) > 100
+    ):
+        raise GoAdmissionUnavailable('session seal receipt mismatch')
+    if not reply['drained']:
+        raise GoAdmissionUnavailable('Go Batch custody still draining')
+    receipts = []
+    for row in reply['receipts']:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get('content_id'), str)
+            or not isinstance(row.get('handle'), str)
+        ):
+            raise GoAdmissionUnavailable('session seal receipt malformed')
+        content_id, handle = row['content_id'], row['handle']
+        if not re.fullmatch(r'[a-f0-9]{64}', content_id) or content_id <= after or not is_handle(handle):
+            raise GoAdmissionUnavailable('session seal receipt malformed')
+        if type(row.get('cancelled')) is not bool:
+            raise GoAdmissionUnavailable('session seal receipt malformed')
+        receipts.append((content_id, handle, row['cancelled']))
+        after = content_id
+    return receipts

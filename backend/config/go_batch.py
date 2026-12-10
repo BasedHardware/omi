@@ -4,6 +4,11 @@ import logging
 import os
 from urllib.parse import urlsplit
 
+from config.policy.batch import cohort_bucket
+from config.rollout_cohorts import runtime_percent, valid_uid
+
+GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
+
 logger = logging.getLogger(__name__)
 
 
@@ -19,9 +24,31 @@ def session_edge_key() -> str:
     return os.getenv('GO_BATCH_SESSION_EDGE_KEY', '')
 
 
+def production_session_cohort() -> bool:
+    return os.getenv('OMI_ENV_STAGE') == 'prod'
+
+
+def step0_session_cohort_contains(uid: str) -> bool:
+    """The protected UID is independent of the external ramp."""
+    owners = [item.strip() for item in os.getenv('GO_BATCH_SESSION_UID_ALLOWLIST', '').split(',') if item.strip()]
+    return uid in owners and (not production_session_cohort() or len(owners) == 1)
+
+
+def external_session_cohort_contains(uid: str) -> bool:
+    if not production_session_cohort() or not valid_uid(uid):
+        return False
+    percent = runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=0.0)
+    return percent > 0 and cohort_bucket(uid, GO_BATCH_BUCKET_PERCENT) < percent
+
+
+def external_batch_rollback_active() -> bool:
+    # A missing or unavailable control closes the admission gate without
+    # transferring any custody. Handback needs an observed operator zero.
+    return production_session_cohort() and runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=-1.0) == 0
+
+
 def session_cohort_contains(uid: str) -> bool:
-    """Keep the custody cohort in place while Go owns uploads, even during a transport outage."""
-    return uid in {item.strip() for item in os.getenv('GO_BATCH_SESSION_UID_ALLOWLIST', '').split(',') if item.strip()}
+    return step0_session_cohort_contains(uid) or external_session_cohort_contains(uid)
 
 
 def session_log_configured() -> bool:

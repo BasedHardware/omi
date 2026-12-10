@@ -568,6 +568,11 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
         legacy_packet, prefix=prefix, uid=uid, capture_evidence=context, words=words, inputs=kwargs
     )
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
+    if kwargs.get('quality_rules'):
+        # Owner grounding belongs to this conversation and stays outside the shared prompt prefix.
+        legacy_packet['writer_rules'] = kwargs['quality_rules']
+        packet = {**packet, 'writer_rules': kwargs['quality_rules']}
+        evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False, default=str)
     if serving_for('NOTES_PACKET_V2_MODE', uid):
         evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
         mount = replace(mount, instructions=mount.instructions + '\n\n' + PACKET_RULES + '\n\n' + OUTPUT_RULES)

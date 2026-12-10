@@ -7,9 +7,15 @@ so deployed code must not assume real bucket semantics
 (backend/utils/other/ARCHITECTURE.md).
 """
 
-from utils.other.private_sync_get_metrics import Reader, object_get_reader
+from utils.other.private_sync_get_metrics import Reader, object_get_reader, observed_read
 from config.refactor_modes import default_on
-from utils.other.gcs_read_reuse import ReadMemo
+from utils.other.gcs_read_reuse import (
+    ReadMemo,
+    REPLACEMENT_CALLS,
+    WAVE1_EVENTS,
+    avoided,
+    chunk_metadata,
+)
 from utils.observability.sync_phases import sync_phase
 import datetime
 import base64
@@ -23,7 +29,6 @@ import time
 import wave
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-from itertools import chain
 from config import audio_archive, backend_sync_workers
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from utils.other.audio_singleflight import coalesce_rebuild
@@ -34,7 +39,8 @@ from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
 from utils.other.audio_raw_read_metrics import log_failure
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
-from utils.other.audio_frame_table import has_frame_receipt, append_projection_entries
+from utils.other.audio_frame_table import has_frame_receipt
+from utils.other.gcs_audio_discovery import list_chunk_inventory
 from utils.other.audio_frame_playback import group_frame_jobs, read_frame_fragments
 from utils.other.raw_audio_read import (
     list_packs,
@@ -42,9 +48,7 @@ from utils.other.raw_audio_read import (
     pcm_for_span,
     pcm_for_projection,
     invalidate_pack_index,
-    finish_audio_listing,
     select_raw_pcm,
-    raw_chunks_for_listing,
 )
 from utils.other.raw_audio import provenance, filename_provenance, packet_provenance
 from pathlib import Path
@@ -68,9 +72,8 @@ from database import live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
-from utils.sync.staged_prefetch import MAX_FILE_BYTES, StagedBytes, staged_prefetch
 from utils.cloud_tasks import enqueue_audio_merge_job, is_audio_merge_dispatch_enabled
-from database.audio_chunk_metadata import PRIVATE_CLOUD_EXTENSIONS, audio_chunk_entry
+from database.audio_chunk_metadata import PRIVATE_CLOUD_EXTENSIONS
 from database.audio_timeline import (
     chunk_span,
     chunk_span_bounds,
@@ -746,22 +749,9 @@ def download_syncing_temporal_file(file_path: str, *, max_bytes: int | None = No
     directory = os.path.dirname(file_path)
     if directory:
         os.makedirs(directory, exist_ok=True)
-    prepared = staged_prefetch.take(file_path)
     for name in dict.fromkeys(filter(None, (os.getenv('BUCKET_AUDIO_DERIVED'), syncing_local_bucket))):
         try:
             blob = _get_storage_client().bucket(name).blob(file_path)
-            if prepared is not None and prepared.bucket == name:
-                # Lifecycle deletion, replacement, or a higher-priority derived
-                # object must win over cached bytes. Never resurrect expired audio.
-                blob.reload()
-                if int(blob.generation) == prepared.generation and not blob.content_encoding:
-                    if max_bytes is not None and len(prepared.data) > max_bytes:
-                        from utils.sync.input_limits import BackfillInputLimitExceeded
-
-                        raise BackfillInputLimitExceeded('backfill staged bytes exceeded')
-                    _write_prefetched_bytes(file_path, prepared.data, map_pressure=max_bytes is not None)
-                    logger.info('event=sync_owner_prefetch outcome=hit')
-                    return True
             if max_bytes is None:
                 blob.download_to_filename(file_path)
             else:
@@ -770,20 +760,6 @@ def download_syncing_temporal_file(file_path: str, *, max_bytes: int | None = No
         except BlobNotFound:
             continue
     return False
-
-
-def _write_prefetched_bytes(file_path: str, data: bytes, *, map_pressure: bool) -> None:
-    try:
-        with open(file_path, 'wb') as output:
-            output.write(data)
-    except Exception as error:
-        if os.path.exists(file_path):
-            os.remove(file_path)
-        if map_pressure:
-            from utils.sync.input_limits import raise_sync_storage_pressure
-
-            raise_sync_storage_pressure(error)
-        raise
 
 
 def _download_blob_bounded(blob, file_path: str, max_bytes: int) -> None:
@@ -808,26 +784,6 @@ def _download_blob_bounded(blob, file_path: str, max_bytes: int) -> None:
             os.remove(file_path)
         raise_sync_storage_pressure(error)
         raise
-
-
-def prefetch_syncing_temporal_file(file_path: str) -> StagedBytes | None:
-    """Read a small immutable generation; never write job paths or cloud state."""
-    for name in dict.fromkeys(filter(None, (os.getenv('BUCKET_AUDIO_DERIVED'), syncing_local_bucket))):
-        try:
-            blob = _get_storage_client().bucket(name).blob(file_path)
-            blob.reload(timeout=(1, 3), retry=None)
-            if blob.size is None or blob.size > MAX_FILE_BYTES or blob.content_encoding:
-                return None
-            generation = int(blob.generation)
-            data = blob.download_as_bytes(
-                start=0, end=MAX_FILE_BYTES, if_generation_match=generation, timeout=(1, 3), retry=None
-            )
-            if len(data) == blob.size:
-                return StagedBytes(data, name, generation)
-            return None
-        except BlobNotFound:
-            continue
-    return None
 
 
 # ************************************************
@@ -1248,6 +1204,7 @@ def _delete_audio_chunks_in(bucket: Any, uid: str, conversation_id: str, timesta
                 deleted_batch_paths.add(blob.name)
 
 
+@object_get_reader(Reader.PLAYBACK_INVENTORY)
 def list_audio_chunks(
     uid: str,
     conversation_id: str,
@@ -1263,6 +1220,9 @@ def list_audio_chunks(
     client: Any = None,
     source_metadata: bool = False,
     raw_memo: ReadMemo | None = None,
+    strict_refresh: bool = False,
+    playback_sources: list[dict[str, Any]] | None = None,
+    listing_memo: ReadMemo | None = None,
 ) -> List[Dict[str, Any]]:
     """
     List conversation chunks; ``include_archive=False`` selects encoded inventory only.
@@ -1271,58 +1231,27 @@ def list_audio_chunks(
     Returns:
         List of dicts with chunk info: {'timestamp': float, 'path': str, 'size': int}
     """
-    client = _get_storage_client() if client is None else client
-    bucket = client.bucket(private_cloud_sync_bucket)
-    prefix = f'chunks/{uid}/{conversation_id}/'
-    blobs = (
-        bucket.list_blobs(prefix=prefix)
-        if timeout is None
-        else bucket.list_blobs(prefix=prefix, timeout=timeout, retry=retry, page_size=1000)
-    )
-
-    regional = os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
-    if regional and regional != private_cloud_sync_bucket:
-        derived_bucket = client.bucket(regional)
-        derived_blobs = (
-            derived_bucket.list_blobs(prefix=prefix)
-            if timeout is None
-            else derived_bucket.list_blobs(prefix=prefix, timeout=timeout, retry=retry, page_size=1000)
-        )
-        blobs = chain(blobs, derived_blobs)
-
-    chunks: List[Dict[str, Any]] = []
-    memo = None if include_raw or require_archive or deadline is not None else raw_memo
-    for index, blob in enumerate(blobs):
-        if max_count is not None and index >= max_count:
-            raise TimeoutError('speaker audio listing budget exhausted')
-        if deadline is not None and (time.monotonic() >= deadline or index >= 10000):
-            raise TimeoutError('speaker audio listing budget exhausted')
-        entry = audio_chunk_entry(blob, source_identity=source_identity, primary_bucket=private_cloud_sync_bucket)
-        if entry is not None:
-            if source_metadata and hasattr(blob, 'metadata'):
-                entry['metadata'] = blob.metadata or {}
-                entry['metageneration'] = getattr(blob, 'metageneration', None)
-            append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo)
-
-    if regional and regional != private_cloud_sync_bucket:
-        chunks = list({(item['path'], item.get('raw_offset_samples')): item for item in chunks}.values())
-    raw_chunks = raw_chunks_for_listing(
-        bucket,
+    return list_chunk_inventory(
+        _get_storage_client() if client is None else client,
+        private_cloud_sync_bucket,
+        os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
         uid,
         conversation_id,
-        chunks,
-        include_raw=include_raw,
-        enabled=include_raw
-        or (include_archive and audio_archive.admitted(uid, 'READ') and timeout is None and deadline is None),
         timeout=timeout,
+        retry=retry,
         deadline=deadline,
         max_count=max_count,
+        source_identity=source_identity,
         require_archive=require_archive,
+        include_raw=include_raw,
+        include_archive=include_archive,
+        source_metadata=source_metadata,
+        raw_memo=raw_memo,
+        listing_memo=listing_memo,
+        strict_refresh=strict_refresh,
+        playback_sources=playback_sources,
         list_raw=list_packs,
-        source_metadata=source_metadata and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED'),
-        memo=raw_memo,
     )
-    return finish_audio_listing(chunks, raw_chunks, source_identity)
 
 
 def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> int:
@@ -1409,6 +1338,8 @@ def download_and_decode_chunk_blob(
     download_kwargs: Optional[Dict[str, Any]] = None,
     on_failure: Optional[Callable[[str], None]] = None,
     raw_memo: ReadMemo | None = None,
+    observed_generation: int | None = None,
+    _metadata_fallback: bool = False,
 ) -> bytes | None:
     """Download one stored chunk blob (single or batch) and decode/decrypt it by extension to PCM16."""
     if path.startswith(f'raw-live/{uid}/'):
@@ -1420,10 +1351,26 @@ def download_and_decode_chunk_blob(
             if on_failure:
                 on_failure('decode_failed')
             return None
-    if audio_archive.admitted(uid, 'READ') and path.startswith(f'chunks/{uid}/') and sample_rate == 16000:
+    projection_read = audio_archive.admitted(uid, 'READ') and path.startswith(f'chunks/{uid}/') and sample_rate == 16000
+    metageneration = (
+        chunk_metadata(raw_memo, getattr(bucket, 'name', None), uid, path, observed_generation)
+        if projection_read
+        else None
+    )
+    original = download_kwargs or {}
+    if metageneration is not None and (
+        original.get('if_generation_match', observed_generation) != observed_generation
+        or original.get('if_metageneration_match', metageneration) != metageneration
+    ):
+        metageneration = None
+    if projection_read and metageneration is None:
         try:
             blob = bucket.blob(path)
-            blob.reload(**(download_kwargs or {}))
+            if _metadata_fallback:
+                REPLACEMENT_CALLS.labels('private_sync_metadata', 'metadata').inc()
+                observed_read(blob.reload, state=[], **original)
+            else:
+                blob.reload(**original)
             span = parse_span_blob_metadata(blob.metadata)
             raw_pcm = (
                 pcm_for_projection(
@@ -1458,7 +1405,38 @@ def download_and_decode_chunk_blob(
     is_opus = ext in ('opus.enc', 'opus')
 
     try:
-        chunk_data = bucket.blob(path).download_as_bytes(**(download_kwargs or {}))
+        if metageneration is None:
+            download = bucket.blob(path).download_as_bytes
+            if _metadata_fallback:
+                REPLACEMENT_CALLS.labels('private_sync_metadata', 'payload').inc()
+                chunk_data = observed_read(download, state=[], **original)
+            else:
+                chunk_data = download(**original)
+        else:
+            try:
+                chunk_data = observed_read(
+                    bucket.blob(path).download_as_bytes,
+                    state=[],
+                    **{
+                        **original,
+                        'if_generation_match': observed_generation,
+                        'if_metageneration_match': metageneration,
+                    },
+                )
+            except (NotFound, PreconditionFailed):
+                WAVE1_EVENTS.labels('private_sync_metadata', 'retry').inc()
+                WAVE1_EVENTS.labels('private_sync_metadata', 'fallback').inc()
+                return download_and_decode_chunk_blob(
+                    bucket,
+                    path,
+                    uid,
+                    sample_rate,
+                    download_kwargs=download_kwargs,
+                    on_failure=on_failure,
+                    raw_memo=raw_memo,
+                    _metadata_fallback=True,
+                )
+            avoided('private_sync_metadata', 'metadata')
     except NotFound:
         regional = os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
         if (
@@ -1474,6 +1452,7 @@ def download_and_decode_chunk_blob(
                 sample_rate,
                 download_kwargs=download_kwargs,
                 on_failure=on_failure,
+                _metadata_fallback=_metadata_fallback,
             )
         if on_failure:
             on_failure('missing_blob')
@@ -1583,6 +1562,11 @@ def download_audio_chunks_and_merge(
                 else None
             ),
             raw_memo=raw_memo,
+            **(
+                {'observed_generation': entry['generation']}
+                if entry.get('generation') and default_on('PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED')
+                else {}
+            ),
         )
 
     def download_single_chunk(timestamp: float) -> tuple[float, bytes | None]:

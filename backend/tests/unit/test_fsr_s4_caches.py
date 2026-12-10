@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 import time
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from datetime import datetime, timezone
 from contextvars import Context
 from types import SimpleNamespace
@@ -339,7 +339,11 @@ def test_fresh_usage_aggregates_hourly_totals_with_rpc_bound(env, monkeypatch, s
     recorded = Mock()
     monkeypatch.setattr(user_usage, 'record_firestore_read', recorded)
     caller_counter = probe.FIRESTORE_BILLED_READS_BY_CALLER.labels(
-        collection='users/hourly_usage', kind='query', caller='database.user_usage:read_hourly_usage_for_shadow'
+        collection='users/hourly_usage',
+        kind='query',
+        caller='database.user_usage:read_hourly_usage_for_shadow',
+        engine='other',
+        population='other',
     )
     origin_counter = probe.FIRESTORE_BILLED_READS_BY_ORIGIN.labels(
         collection='users/hourly_usage', kind='query', origin='job:usage_month_total_shadow'
@@ -719,7 +723,7 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
     monkeypatch.setattr(auth, '_recover_locked_content_if_request', lambda *args: None)
     monkeypatch.setattr(auth, '_enforce_cutover_http_if_request', lambda *args: None)
     monkeypatch.setattr(router, 'is_marketplace_reviewer', lambda uid: False)
-    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', lambda uid, sub, **kwargs: sub)
+    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(router, 'get_paid_plan_definitions', lambda: [])
     monkeypatch.setattr(router, 'should_hide_subscription_ui', lambda *args: False)
     monkeypatch.setattr(

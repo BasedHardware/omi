@@ -2963,7 +2963,7 @@ def create_goal(
     goal_data = {
         'id': f"goal_{uuid.uuid4().hex[:12]}",
         'title': request.title.strip(),
-        'desired_outcome': request.desired_outcome or request.title.strip(),
+        'desired_outcome': (request.desired_outcome or '').strip() or request.title.strip(),
         'why_it_matters': request.why_it_matters,
         'success_criteria': request.success_criteria,
         'horizon_at': request.horizon_at,

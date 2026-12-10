@@ -4,14 +4,13 @@ import os
 from functools import lru_cache
 from typing import Any
 
-import redis
-
 from database import redis_db
+from database.redis_connection import create_shared_redis_client
 
 
 @lru_cache(maxsize=1)
 def _client(host: str, port: int, password: str | None) -> Any:
-    return redis.Redis(
+    return create_shared_redis_client(
         host=host,
         port=port,
         password=password,

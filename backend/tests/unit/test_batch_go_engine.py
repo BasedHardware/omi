@@ -188,6 +188,7 @@ def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkey
 
 
 def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '7200')
     # Keep the two-hour capture clock and exercise real serialization and splitting
     # with small chunks. Two one-second PCM chunks exceed this scaled body budget.
@@ -415,8 +416,66 @@ def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
     point_read = MagicMock(return_value=EnginePin('go', 4))
-    monkeypatch.setattr(go_session, 'owner_pin', point_read)
-    assert asyncio.run(go_session.admission_pin('ordinary-python')) == EnginePin()
+    monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin()
     point_read.assert_not_called()
-    assert asyncio.run(go_session.admission_pin(OWNER)) == EnginePin('go', 4)
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
     point_read.assert_called_once_with(OWNER, None)
+
+
+def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypatch):
+    from database import redis_db
+    from redis.exceptions import ConnectionError
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    point_read = MagicMock(return_value=EnginePin('go', 4))
+    monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    monkeypatch.setattr(go_session_intake.time, 'time', lambda: go_session_intake.DAY_SECONDS)
+    attempts = MagicMock(side_effect=[(True, 1, 86400), (False, 0, None), ConnectionError()])
+    monkeypatch.setattr(redis_db, 'reserve_rate_limit_slot', attempts)
+
+    assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin()
+    attempts.assert_not_called()
+
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='daily attempt limit'):
+        asyncio.run(go_session_intake.admission_pin(OWNER))
+    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='counter unavailable'):
+        asyncio.run(go_session_intake.admission_pin(OWNER))
+    point_read.assert_called_once_with(OWNER, None)
+    assert attempts.call_count == 3
+    key, policy, limit, window = attempts.call_args.args
+    assert key.startswith('1:') and OWNER not in key
+    assert (policy, limit, window) == ('batch-session-step0', 500, 86400)
+
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', f'{OWNER},other')
+    assert asyncio.run(go_session_intake.admission_pin('other')) == EnginePin()
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin()
+    assert attempts.call_count == 3
+
+
+def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monkeypatch):
+    from config import go_batch
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    percent = [10]
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: percent[0])
+    monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: {'inside': 1, 'outside': 10}[uid])
+    point_read = MagicMock(return_value=EnginePin('go', 4))
+    reserve = MagicMock()
+    monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    monkeypatch.setattr(go_session_intake, '_reserve_step0_attempt', reserve)
+
+    assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin()
+    point_read.assert_not_called()
+    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin('go', 4)
+    point_read.assert_called_once_with('inside', None)
+    reserve.assert_not_called()
+
+    percent[0] = 0
+    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin()
+    point_read.assert_called_once()
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
+    reserve.assert_called_once_with(OWNER)

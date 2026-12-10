@@ -42,7 +42,6 @@ from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation_enums import ConversationStatus
 from utils.conversations import finalization_status
-from utils.sync import go_finalization
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
@@ -64,7 +63,6 @@ from utils.llm.gateway_error_contract import (
 )
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_sync_intake_outcome
-from utils.rollout.go_finalization_admission import record_admission
 from utils.other.storage import count_retained_raw_conversation_objects
 from utils.journey_metrics_contract import bounded_client_kind
 from utils.observability.journeys import record_client_journey_accepted, record_journey_accepted
@@ -237,20 +235,16 @@ def ingest_sync_conversation(
     if recovery_checkpoint is not None:
         before, after = sync_cap_recovery.ingest_hooks(uid, recovery_checkpoint, incoming)
         checkpoint_hooks = {'before_assign': before, 'after_assign': after}
-    if target_id is None and recovery_checkpoint is None and go_finalization.select_new_source(uid):
-        checkpoint_hooks['can_pin_go_source'] = go_finalization.new_source_byok_check(uid)
     assigned, created, survivors = conversations_db.assign_sync_conversation(
         uid, incoming, candidate_id=candidate_id, target_id=target_id, **checkpoint_hooks
     )
     if assigned.get('recording'):
         from utils.conversations.v3.triggers import changed
 
-        changed(uid, assigned['id'])
+        changed(uid, assigned['id'], source='sync_assign')
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
     record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
     if created:
-        if assigned.get('finalization_engine') == 'pending':
-            record_admission('go', 'admitted')
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors
 
@@ -682,7 +676,11 @@ def reacquire_deferred_processing(uid: str, conversation_id: str, admitted_at: d
 
 
 def recover_deferred_processing_failure(
-    uid: str, conversation_id: str, *, expected_admitted_at: datetime | None = None
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_admitted_at: datetime | None = None,
+    expected_idle_open_at: datetime | None = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment and expose a non-spinning terminal.
 
@@ -690,7 +688,9 @@ def recover_deferred_processing_failure(
     partial recovery write cannot strand a row in ``processing`` while the
     stale sweep intentionally excludes deferred conversations.
     """
-    return jobs_db.recover_deferred_processing_failure(uid, conversation_id, expected_admitted_at=expected_admitted_at)
+    return jobs_db.recover_deferred_processing_failure(
+        uid, conversation_id, expected_admitted_at=expected_admitted_at, expected_idle_open_at=expected_idle_open_at
+    )
 
 
 def begin_merge(uid: str, conversation_id: str) -> bool:

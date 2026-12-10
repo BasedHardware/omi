@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
@@ -78,7 +77,6 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
   /// memory added.
   static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
-  static String firstMemoryKey(String uid) => 'onboarding/pocket/v3/firstMemoryMade/$uid';
 
   /// Set when the flow went past the first-memory step for want of an Omi; cleared when the step
   /// opens. Kept on disk so Back takes the same path after a relaunch.
@@ -190,7 +188,6 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// After the first conversation, show the button walkthrough for CV1.
   Future<void> _leaveFirstMemory({required bool made}) async {
     PlatformManager.instance.analytics.onboardingStepCompleted(made ? 'First Memory' : 'First Memory Skipped');
-    if (made) SharedPreferencesUtil().saveBool(firstMemoryKey(SharedPreferencesUtil().uid), true);
     if (_deviceConnected && _needsDeviceTutorial()) {
       await routeToPage(context, const InteractiveDeviceOnboardingWrapper());
       if (!mounted) return;
@@ -206,16 +203,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (usage.subscription?.subscription.plan.isPaid != true) {
       SharedPreferencesUtil().homeTrialSheetPending = true;
     }
-    // The reader's own first conversation is already on its way to Home. Only when they skipped it
-    // does Home get the sample one; a slow or failed seed never holds onboarding.
-    if (!SharedPreferencesUtil().getBool(firstMemoryKey(uid))) {
-      await seedOnboardingConversation().timeout(const Duration(seconds: 4), onTimeout: () => false);
-    }
-    if (!mounted) return;
     final saved = await widget.onComplete(paywallShown: false);
     if (saved) {
       SharedPreferencesUtil().remove(resumeKey(uid));
-      SharedPreferencesUtil().remove(firstMemoryKey(uid));
       SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));
     }
     _finishing = false;

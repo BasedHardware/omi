@@ -5,6 +5,7 @@ No admission flag is consulted: already accepted work drains after rollback.
 """
 
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
+from config.batch_idle_backlog import stamp_idle_contributor
 from config.policy import ProjectionPolicy, kill_switch
 from config.policy.batch import cohort_bucket
 from config.policy.stages import projection_phase_sample_percent
@@ -41,7 +42,7 @@ from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
-from utils.batch_pipeline.projection_delivery import assert_delivery_claim
+from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
@@ -81,7 +82,7 @@ from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_c
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
-from utils.batch_pipeline.projection_segments import projection_segments
+from utils.batch_pipeline.projection_segments import projection_segments, projection_strict_spans
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -304,15 +305,15 @@ def build_incoming(
     segments = projection_segments(item, binding, payload, batch_segment_id=batch_segment_id, policy=policy)
     started = datetime.fromtimestamp(item.capture_at, timezone.utc)
     finished = datetime.fromtimestamp(item.capture_at + max(s.end for s in segments), timezone.utc)
-    # Projected sync must use the same narrow admission rules as legacy sync.
-    # Keep original clocks/accounting; shadow retains the identical segments.
-    segments, admission_receipts = filter_admission(item.owner_id, segments, origin='sync')
-    for reason in sorted({receipt.rule for receipt in admission_receipts}):
+    # Projected sync uses the same admission rules as legacy sync, preserving clocks/accounting.
+    spans = projection_strict_spans(item, payload)
+    segments, receipts = filter_admission(item.owner_id, segments, origin='sync', projected=True, strict_spans=spans)
+    for reason in sorted({r.rule for r in receipts}):
         logger.info(
             'event=batch_media_admission reason=%s count=%d serving=%s',
             reason,
-            sum(receipt.rule == reason for receipt in admission_receipts),
-            str(any(receipt.dropped for receipt in admission_receipts)).lower(),
+            sum(r.rule == reason for r in receipts),
+            str(any(r.dropped for r in receipts)).lower(),
         )
     create = CreateConversation(
         started_at=started,
@@ -341,39 +342,6 @@ def build_incoming(
 
     apply_capture_evidence_dark_write(incoming, None, segments)
     return incoming
-
-
-def publish_client_completion(binding, result: dict) -> None:
-    """A current Redis lease publishes only the already durable ledger result.
-
-    Missing Redis jobs are recovered by intake/WAL from the content ledger;
-    they must never make an accepted job eligible for legacy compute again.
-    """
-    from database.sync_jobs import (
-        get_sync_job,
-        try_acquire_sync_job_run_lock,
-        release_job_run_lock,
-        fenced_finalize_sync_job_from_durable_ledger,
-    )
-
-    if binding.native_record:
-        return
-    job = get_sync_job(binding.job_id)
-    if job is None:
-        return
-    if job.get('uid') != binding.owner_id or job.get('content_id') != binding.content_id:
-        raise ProjectionBlocked('client job binding mismatch')
-    if job.get('status') == 'completed' and job.get('result') == result:
-        return
-    token = try_acquire_sync_job_run_lock(binding.job_id)
-    if token is None:
-        raise ProjectionBlocked('client job publication lease busy')
-    try:
-        mutation = fenced_finalize_sync_job_from_durable_ledger(binding.job_id, token, result)
-        if not mutation.applied:
-            raise ProjectionBlocked('client job publication fenced')
-    finally:
-        release_job_run_lock(binding.job_id, token)
 
 
 def record_speech_step(binding, source: str, previous: float, committed: float) -> None:
@@ -419,8 +387,9 @@ def record_speech(binding, accounting: dict, now: float) -> None:
     if not accounting['completed']:
         steps = list(accounting.get('steps') or [0.0])
         times: list[float | None] = list(accounting.get('step_times') or [None] * (len(steps) - 1))
-        if accounting['seconds'] > steps[-1]:
-            steps.append(accounting['seconds'])
+        fair_use_seconds = accounting.get('fair_use_seconds', accounting['seconds'])
+        if fair_use_seconds > steps[-1]:
+            steps.append(fair_use_seconds)
             times.append(now)
         record_speech_steps(binding, accounting['source'], steps, times, now)
 
@@ -735,6 +704,7 @@ class Projector:
         serial lookup would have run, for the span the words predict. Returns
         (span, future), or None when the span cannot be predicted.
         """
+        from database.firestore_read_origin import carry_read_origin
         from utils.executors import db_executor
 
         try:
@@ -743,7 +713,7 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                conversations_db.get_closest_conversation_to_timestamps, binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
             )
         except Exception:
             return None
@@ -1199,6 +1169,7 @@ class Projector:
                             policy=policy,
                             receipt_source=None if context.target_id else item,
                         )
+                    stamp_idle_contributor(incoming, job, self.clock)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:

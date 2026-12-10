@@ -466,14 +466,6 @@ INVENTORY: dict[str, Writer] = {
         'Status completed and discarded True (stuck_backfill.py:108-113) on a stuck row with no status fence beyond _fences (:47-83); likely in_progress. Txn fn; the only runner is close_noise',
         'backend/database/stuck_backfill.py::close_noise',
     ),
-    'backend/database/sync_dead_letters.py::confirm_dead_letter': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,158)',
-    ),
-    'backend/database/sync_dead_letters.py::record_dead_letter_pending': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,123)',
-    ),
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
         '(1) Redis job JSON (sync_jobs.py:253)',
@@ -554,10 +546,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/speaker_tag_prompts.py::restore_ignored_voice': _writer(
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
-    ),
-    'backend/routers/sync.py::run_sync_job': _writer(
-        NOT_LIVE,
-        "Writes sync_job docs (sync.py:2807 dispatch_mode) and sequencer leases. 'status' is only in job reads and JSONResponse bodies.",
     ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
@@ -689,6 +677,11 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/sync/assignment.py::assign_in_transaction': _writer(
         BUMP,
         'A transaction body that writes donor redirects with deleted and discarded True (assignment.py:1583-1588, applied :1764-1768). Targets can be in_progress live rows (:475,:1094).',
+        'backend/database/conversations.py::assign_sync_conversation',
+    ),
+    'backend/utils/sync/assignment_policy.py::apply_idle_contribution': _writer(
+        BUMP,
+        'Sets deferred in the assignment payload. The sync assignment transaction bumps the canonical conversation epoch.',
         'backend/database/conversations.py::assign_sync_conversation',
     ),
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(

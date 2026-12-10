@@ -536,14 +536,6 @@ def _completed_status_enabled(client):
 
 
 _driver(
-    'utils.sync.completed_status.get_completed_legacy_status',
-    base={'job_id': 'legacy-job', 'uid': UID, 'job': None},
-    patchers=(_completed_status_enabled,),
-    profile='expired-legacy-handle',
-)
-
-
-_driver(
     'utils.sync.owner_cancel_legacy.find_legacy_content',
     base={'uid': UID, 'job_id': 'legacy-job'},
     patchers=(_completed_status_enabled,),

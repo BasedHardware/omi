@@ -41,6 +41,24 @@
       ]
     },
     {
+      "collectionGroup": "conversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "folder_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "discarded",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "conversation_finalization_jobs",
       "queryScope": "COLLECTION",
       "fields": [
@@ -390,6 +408,290 @@
         },
         {
           "fieldPath": "blocked_byok_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "enqueued_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "enqueued_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "owner_key",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "audio_staged_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "capture_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "idle_clock_check_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "idle_clock_check_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "owner_key",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "audio_staged_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "capture_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "idle_clock_check_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "priority",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "idle_clock_check_at",
           "order": "ASCENDING"
         },
         {
@@ -975,152 +1277,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "owner_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "merge_pending",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "capture_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "segment_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_prod_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "owner_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "merge_pending",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "fresh_capture",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "capture_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "segment_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_dev_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "owner_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "merge_pending",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "capture_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "segment_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_dev_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "owner_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "merge_pending",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "fresh_capture",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "capture_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "segment_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_prod_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "enqueued_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_dev_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "state",
           "order": "ASCENDING"
         },
@@ -1136,24 +1292,6 @@
     },
     {
       "collectionGroup": "batch_pipeline_prod_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "record_dead_letter_deadline_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_dev_jobs",
       "queryScope": "COLLECTION",
       "fields": [
         {
@@ -1256,28 +1394,6 @@
         },
         {
           "fieldPath": "record_snapshot.finished_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
-          "fieldPath": "record_lane_owner",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "finished_at",
           "order": "ASCENDING"
         },
         {
@@ -2421,32 +2537,6 @@
       ]
     },
     {
-      "collectionGroup": "batch_pipeline_dev_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "dead_letter_reason",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "input_expiring_leg",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "enqueued_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "sync_backfill_pending",
       "queryScope": "COLLECTION",
       "fields": [
@@ -2651,24 +2741,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "owner_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "recovery_state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_prod_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "state",
           "order": "ASCENDING"
         },
@@ -2710,28 +2782,6 @@
         },
         {
           "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_prod_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "priority",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "enqueued_at",
           "order": "ASCENDING"
         },
         {
@@ -2931,24 +2981,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "owner_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "recovery_state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_dev_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "state",
           "order": "ASCENDING"
         },
@@ -2990,28 +3022,6 @@
         },
         {
           "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "batch_pipeline_dev_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "priority",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "enqueued_at",
           "order": "ASCENDING"
         },
         {
@@ -3273,6 +3283,50 @@
       ]
     },
     {
+      "collectionGroup": "batch_pipeline_prod_control",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "p3_active",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_service",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_batch_available_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_control",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "p3_active",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_service",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_live_available_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "batch_pipeline_dev_control",
       "queryScope": "COLLECTION",
       "fields": [
@@ -3396,6 +3450,50 @@
         },
         {
           "fieldPath": "p2_live_available_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_control",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "p3_active",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_service",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_batch_available_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_control",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "p3_active",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_service",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "p3_live_available_at",
           "order": "ASCENDING"
         },
         {
@@ -3646,36 +3744,6 @@
         },
         {
           "fieldPath": "unknown_count",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "discarded",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "folder_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "starred",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
           "order": "ASCENDING"
         },
         {
@@ -4193,24 +4261,6 @@
       ]
     },
     {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "source_state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "updated_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "memory_operations",
       "queryScope": "COLLECTION",
       "fields": [
@@ -4513,62 +4563,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "device_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "account_generation",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "dedupe_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "dedupe_window",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "attempt_number",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "frame_requests",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "device_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "account_generation",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "dedupe_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "attempt_number",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "frame_requests",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "conversation_id",
           "order": "ASCENDING"
         },
@@ -4609,24 +4603,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "completed",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "due_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "action_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "conversation_id",
           "order": "ASCENDING"
         },
@@ -4637,90 +4613,6 @@
         {
           "fieldPath": "__name__",
           "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "action_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "due_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "action_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "export_platform",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "exported",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "updated_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "announcements",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "active",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "type",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "app_version_numeric",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "announcements",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "type",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "firmware_version_numeric",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "active",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
         }
       ]
     },
@@ -4756,32 +4648,6 @@
         },
         {
           "fieldPath": "updated_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "apps_results",
-          "arrayConfig": "CONTAINS"
-        },
-        {
-          "fieldPath": "discarded",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
           "order": "DESCENDING"
         },
         {
@@ -4860,32 +4726,6 @@
         },
         {
           "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "discarded",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "folder_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
           "order": "DESCENDING"
         },
         {
@@ -5041,64 +4881,6 @@
         {
           "fieldPath": "__name__",
           "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
-          "fieldPath": "discarded",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "daily_usage",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "year",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "month",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "day",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "dev_api_keys",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "user_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
         }
       ]
     },
@@ -5139,42 +4921,6 @@
       ]
     },
     {
-      "collectionGroup": "flash_sessions",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "goals",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "is_active",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "hourly_usage",
       "queryScope": "COLLECTION",
       "fields": [
@@ -5197,47 +4943,11 @@
       ]
     },
     {
-      "collectionGroup": "hourly_usage",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
-          "fieldPath": "month",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "year",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "import_jobs",
       "queryScope": "COLLECTION",
       "fields": [
         {
           "fieldPath": "uid",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "mcp_api_keys",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "user_id",
           "order": "ASCENDING"
         },
         {
@@ -5269,164 +4979,6 @@
       ]
     },
     {
-      "collectionGroup": "memories",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "category",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "scoring",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memories",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "is_dismissed",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "scoring",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memories",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "tags",
-          "arrayConfig": "CONTAINS"
-        },
-        {
-          "fieldPath": "scoring",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memories",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "visibility",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
-          "fieldPath": "account_generation",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "tier",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "processing_state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "graph_ready",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "updated_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "messages",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "botName",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "timestamp",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "messages",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "chat_session_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "plugin_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "messages",
       "queryScope": "COLLECTION",
       "fields": [
@@ -5449,123 +5001,11 @@
       "queryScope": "COLLECTION_GROUP",
       "fields": [
         {
-          "fieldPath": "chat_session_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "messages",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
           "fieldPath": "rating",
           "order": "ASCENDING"
         },
         {
           "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "messages",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
-          "fieldPath": "session_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "offline_sync_jobs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "uid",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "plugins",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "visible_in_store",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "category",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "plugins_data",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "category",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "sub_count",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "plugins_data",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "category",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "username",
           "order": "ASCENDING"
         },
         {
@@ -5611,90 +5051,6 @@
       ]
     },
     {
-      "collectionGroup": "staged_tasks",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "completed",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "relevance_score",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "usage_history",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "type",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "timestamp",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "users",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "signup_platform",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "signup_platform_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "discarded",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "starred",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "conversations",
       "queryScope": "COLLECTION",
       "fields": [
@@ -5717,28 +5073,6 @@
       ]
     },
     {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "source",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "stt_cap_holds",
       "queryScope": "COLLECTION",
       "fields": [
@@ -5753,24 +5087,6 @@
         {
           "fieldPath": "__name__",
           "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "stt_cap_holds",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [
-        {
-          "fieldPath": "state",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "seconds",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
         }
       ]
     },
@@ -5811,51 +5127,11 @@
       ]
     },
     {
-      "collectionGroup": "episodes",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "home_visible",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "home_sort_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "conversations",
       "queryScope": "COLLECTION",
       "fields": [
         {
           "fieldPath": "home_visible",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "home_sort_at",
-          "order": "DESCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "home_visible",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "home_standalone",
           "order": "ASCENDING"
         },
         {
@@ -6497,166 +5773,6 @@
       ]
     },
     {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "kind",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_scope",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "kind",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_scope",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "slot",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "kind",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_scope",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_entity_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "kind",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_scope",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_entity_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "slot",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "kind",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_scope",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "normalized_content_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "memory_items",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "kind",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_scope",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subject_entity_id",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "normalized_content_key",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "memories",
       "queryScope": "COLLECTION",
       "fields": [
@@ -7025,24 +6141,6 @@
         {
           "fieldPath": "__name__",
           "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "conversations",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "discarded",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
         }
       ]
     },
@@ -8074,6 +7172,432 @@
     {
       "collectionGroup": "llm_gateway_attempts",
       "fieldPath": "keyed_notes_result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "actual_model_version",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "api_surface",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "app_platform",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "attempt_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cache_field_reported",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cache_mode",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cache_status",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cache_storage_token_seconds",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cache_write_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cache_write_ttl",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cacheable_prefix_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cached_input_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "caller",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "client_platform",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "configured_model",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cost_attribution_status",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cost_basis",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cost_exclusion",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "cost_status",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "error_class",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "estimated_cache_savings_micro_usd",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "fallback_reason",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "image_count",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "image_quality",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "image_size",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "invocation_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "lane_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "occurred_at",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "outcome",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "output_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "output_tokens_include_reasoning",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "plan_attribution_status",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "plan_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "product_lane",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "prompt_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "provider_response_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "rate_card_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "reasoning_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "request_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "resolved_model",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "retry_ordinal",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "route_artifact_id",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "subscription_tier",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "tool_use_prompt_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "total_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "traffic_type",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "uncached_input_tokens",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "unit_type",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "usage_status",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "usage_units_v1",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "usage_units_v2",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "capture_at",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "conversation_ids",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "duration_seconds",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "kind",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "late_erasure_pending_until",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "privacy_generation",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "record_lane_owner",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "record_origin",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "shadow",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_artifacts",
+      "fieldPath": "uri",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "capture_at",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "conversation_ids",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "duration_seconds",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "kind",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "late_erasure_pending_until",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "privacy_generation",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "record_lane_owner",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "record_origin",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "shadow",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_dev_artifacts",
+      "fieldPath": "uri",
       "ttl": false,
       "indexes": []
     },

@@ -11,6 +11,39 @@ Wal _row(int start, WalStatus status, {WalStorage storage = WalStorage.disk}) =>
     Wal(timerStart: start, codec: BleAudioCodec.opus, seconds: 30, status: status, storage: storage);
 
 void main() {
+  test('legacy pending lists and counts only the phone copy of an uploaded device twin', () {
+    final device = _row(1700000000, WalStatus.miss, storage: WalStorage.sdcard);
+    final phone = _row(1700000000, WalStatus.uploaded)..originalStorage = WalStorage.sdcard;
+    final views = WalDerivedViews([device]);
+    addTearDown(views.dispose);
+    expect(views.legacyPending, [device]);
+
+    views.sync([device, phone]);
+    expect(views.legacyPendingCount, 1);
+    final pending = views.legacyPending;
+    expect(pending, [phone]);
+    expect(views.legacyPending, same(pending));
+
+    phone.serverHeld = true;
+    views.refresh();
+    expect(views.legacyPendingCount, 0);
+    expect(views.legacyPending, isEmpty);
+    expect(views.synced, [phone]);
+  });
+
+  test('legacy pending hides device twins of synced phone rows until those rows disappear', () {
+    final device = _row(1700000000, WalStatus.miss, storage: WalStorage.flashPage);
+    final phone = _row(1700000000, WalStatus.synced);
+    final views = WalDerivedViews([device, phone]);
+    addTearDown(views.dispose);
+    expect(views.legacyPendingCount, 0);
+    expect(views.legacyPending, isEmpty);
+
+    views.sync([device]);
+    expect(views.legacyPendingCount, 1);
+    expect(views.legacyPending, [device]);
+  });
+
   test('all pending surfaces expire uploaded handles and fold device twins', () {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final stale = _row(now - 40 * 86400, WalStatus.uploaded)..uploadedAt = now - 90000;

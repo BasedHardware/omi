@@ -1174,8 +1174,6 @@ def _reprocess_conversation_after_update(
                 raise SyncConversationPersistenceFenced('hold completion snapshot changed')
             context['hold_skipped'] = True
             return sync_result('no_op')
-        if hold_enabled and not force and REPAIR_CONTEXT.get() is None:
-            go_finalization.admit_ready_hold(uid, conversation_id, conversation_data)
         context['hold_snapshot'] = processing_hold.content_snapshot(conversation_data)
 
     conversation_data = render_title(conversation_data)

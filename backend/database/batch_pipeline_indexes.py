@@ -14,6 +14,29 @@ def _desc(field):
 BATCH_PIPELINE_INDEX_REQUIREMENTS = (
     *(
         FirestoreIndexRequirement(
+            f'batch_pipeline_{stage}_ready_age',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            tuple(_asc(field) for field in ('priority', 'state', 'enqueued_at', '__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_{name}', f'batch_pipeline_{stage}_jobs', 'COLLECTION', tuple(_asc(f) for f in fields)
+        )
+        for stage in ('prod', 'dev')
+        for name, fields in (
+            ('idle_ready_page', ('priority', 'state', '__name__')),
+            ('idle_owner_processing', ('owner_key', 'priority', 'state', '__name__')),
+            ('idle_ready_staged', ('priority', 'state', 'audio_staged_at', '__name__')),
+            ('idle_legacy_capture_count', ('state', 'capture_at', '__name__')),
+            ('idle_bad_clock', ('state', 'idle_clock_check_at', '__name__')),
+            ('idle_bad_clock_ready', ('priority', 'state', 'idle_clock_check_at', '__name__')),
+        )
+    ),
+    *(
+        FirestoreIndexRequirement(
             f'{stage}_batch_projection_outbox_due',
             f'batch_pipeline_{stage}_results',
             'COLLECTION',
@@ -113,39 +136,18 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         for stage in ('prod', 'dev')
         for pending in (False, True)
     ),
-    *(
-        FirestoreIndexRequirement(
-            f'{stage}_batch_{"fresh_" if fresh else ""}pending_nonterminal',
-            f'batch_pipeline_{stage}_jobs',
-            'COLLECTION',
-            tuple(
-                _asc(field)
-                for field in ('owner_key', 'merge_pending')
-                + (('fresh_capture',) if fresh else ())
-                + ('capture_at', 'segment_id', 'state', '__name__')
-            ),
-        )
-        for stage in ('prod', 'dev')
-        for fresh in (False, True)
-    ),
     # Repair keeps the existing ascending index for result-ready consumers and rollback.
-    *(
-        FirestoreIndexRequirement(
-            f'{namespace}_record_repair_newest',
-            f'{namespace}_jobs',
-            'COLLECTION',
-            (_asc('state'), _desc('enqueued_at'), _desc('__name__')),
-        )
-        for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
+    FirestoreIndexRequirement(
+        'batch_pipeline_prod_record_repair_newest',
+        'batch_pipeline_prod_jobs',
+        'COLLECTION',
+        (_asc('state'), _desc('enqueued_at'), _desc('__name__')),
     ),
-    *(
-        FirestoreIndexRequirement(
-            f'{namespace}_record_repair_deadline',
-            f'{namespace}_jobs',
-            'COLLECTION',
-            (_asc('state'), _asc('record_dead_letter_deadline_at'), _asc('__name__')),
-        )
-        for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
+    FirestoreIndexRequirement(
+        'batch_pipeline_prod_record_repair_deadline',
+        'batch_pipeline_prod_jobs',
+        'COLLECTION',
+        (_asc('state'), _asc('record_dead_letter_deadline_at'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
         'record_seal_repair_newest_completed',
@@ -172,12 +174,6 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             (_asc('state'), _asc('record_snapshot.finished_at'), _asc('__name__')),
         )
         for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
-    ),
-    FirestoreIndexRequirement(
-        'record_seal_repair_oldest_completed',
-        'conversations',
-        'COLLECTION_GROUP',
-        (_asc('record_lane_owner'), _asc('status'), _asc('finished_at'), _asc('__name__')),
     ),
     # Newest-first operator discovery for the reversible no-speech terminal.
     # Equality on owner/status, then the capture clock descending.
@@ -438,19 +434,16 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         for stage in ('prod', 'dev')
         for clock, field in (('enqueue', 'enqueued_at'), ('audio', 'audio_staged_at'))
     ),
-    *(
-        FirestoreIndexRequirement(
-            f'{stage}_batch_staged_allowance_dead_enqueue',
-            f'batch_pipeline_{stage}_jobs',
-            'COLLECTION',
-            (
-                _asc('dead_letter_reason'),
-                _asc('input_expiring_leg'),
-                _asc('state'),
-                _asc('enqueued_at'),
-                _asc('__name__'),
-            ),
-        )
-        for stage in ('prod', 'dev')
+    FirestoreIndexRequirement(
+        'prod_batch_staged_allowance_dead_enqueue',
+        'batch_pipeline_prod_jobs',
+        'COLLECTION',
+        (
+            _asc('dead_letter_reason'),
+            _asc('input_expiring_leg'),
+            _asc('state'),
+            _asc('enqueued_at'),
+            _asc('__name__'),
+        ),
     ),
 )

@@ -44,6 +44,15 @@ FIELD_SITES = {
     'utils/batch_pipeline/frame_outcomes.py': [
         ('completed_ranges', 'status', 'status', ('capture_root', 'clock_epoch', 'end', 'start', 'status')),
     ],
+    # External Batch projects the sealed workerd handle into the replay ledger.
+    'database/batch_engine_pin.py': [
+        (
+            '_project_external_receipts.project',
+            'status',
+            "'owner_cancelled' if cancelled else 'go_session_receipt'",
+            ('engine', 'engine_epoch', 'expires_at', 'job_id', 'status'),
+        ),
+    ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
         (
@@ -2831,9 +2840,6 @@ FIELD_SITES = {
             ('summary_blocked_reason', 'summary_due_at', 'summary_empty_failures'),
         )
     ],
-    'database/sync_backfill_sequencer.py': [
-        ('retire_expired.commit', 'status', "'retryable'", ('job_id', 'status', 'updated_at'))
-    ],
     'database/sync_cap_holds.py': [
         (
             'mark_content_held.commit',
@@ -2851,28 +2857,6 @@ FIELD_SITES = {
             ),
         ),
         ('settle_hold.commit', 'status', "'completed'", ('expires_at', 'status')),
-    ],
-    'database/sync_dead_letters.py': [
-        (
-            'confirm_dead_letter._txn',
-            'status',
-            "STATUS_DEAD_LETTER; literal aliases=[('STATUS_DEAD_LETTER', " "('dead_letter',))]",
-            ('dead_lettered_at', 'status'),
-        ),
-        (
-            'confirm_dead_letter._txn',
-            'status',
-            "STATUS_DEAD_LETTER; literal aliases=[('STATUS_DEAD_LETTER', " "('dead_letter',))]",
-            ('dead_lettered_at', 'status'),
-        ),
-        (
-            'record_dead_letter_pending._txn',
-            'status',
-            "existing.get('status') if existing.get('status') == STATUS_DEAD_LETTER else "
-            "STATUS_PENDING; literal aliases=[('STATUS_DEAD_LETTER', ('dead_letter',)), "
-            "('STATUS_PENDING', ('pending',))]",
-            ('attempt_count', 'created_at', 'failure_code', 'failure_stage', 'job_id', 'lane', 'status', 'uid'),
-        ),
     ],
     'database/sync_jobs.py': [
         (
@@ -2978,14 +2962,6 @@ FIELD_SITES = {
             "'completed'",
             ('completed_at', 'expires_at', 'result', 'status', 'updated_at'),
         ),
-    ],
-    'database/sync_redrive.py': [
-        (
-            'prepare',
-            'status',
-            "'redrive_required'",
-            ('accepted_at', 'deadline_kind', 'job_id', 'marked_at', 'payload', 'source_deadline_at', 'status', 'uid'),
-        )
     ],
     'database/usage_units.py': [
         (
@@ -4658,24 +4634,6 @@ FIELD_SITES = {
             ('sync_bridge_pending',),
         ),
     ],
-    'utils/sync/completed_status.py': [
-        (
-            'get_completed_legacy_status.read',
-            'status',
-            "'completed'",
-            (
-                'completed_at',
-                'failed_segments',
-                'job_id',
-                'lane',
-                'processed_segments',
-                'result',
-                'status',
-                'successful_segments',
-                'total_segments',
-            ),
-        )
-    ],
     'utils/sync/late_audio.py': [
         (
             'ingest_late_transcript',
@@ -4729,15 +4687,6 @@ FIELD_SITES = {
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
-    ],
-    'utils/sync/processing_hold.py': [
-        (
-            'settlement_patch',
-            'summary_due_at',
-            "existing.get('summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing))",
-            ('summary_due_at',),
-        ),
-        ('settlement_patch', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
     ],
     'utils/sync/retired_handle_ack.py': [
         (

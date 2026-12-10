@@ -215,7 +215,7 @@ async def test_accept_upload_marks_evidence_only_on_a_fresh_admission(monkeypatc
 
     world = _language_world(monkeypatch, owner='batch_sync_v1')
     world.client.rows[CONVERSATION]['language'] = 'en'
-    world.client.rows[USER]['live_stt_language_sessions'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
+    world.client.rows[USER]['live_stt_language_sessions_v2'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
     store = world.store
     monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
@@ -512,3 +512,18 @@ async def test_durable_legacy_owner_landing_is_not_counted(monkeypatch, _router)
         module.create_sync_job.assert_called_once()
     finally:
         _restore(saved)
+
+
+async def test_mixed_sample_never_probes_or_reuses_proof_for_silence(monkeypatch):
+    from utils.stt.batch_language import LanguageDecision
+
+    units = [SimpleNamespace(wav=wav, duration_seconds=3) for wav in (b'silent', b'voiced', b'silent')]
+    monkeypatch.setattr(intake, '_speech_windows', lambda wav: [b'packed'] if wav == b'voiced' else None)
+    decision = LanguageDecision('en', 0.99, 'audio_lid')
+    classify = AsyncMock(return_value=(decision, None))
+    monkeypatch.setattr(intake, '_classify_unit', classify)
+    _, decisions = await intake._sample_language_units(
+        iter(units), lambda unit, index: index, None, 'multi', UID, {}, {}, None, lambda phase: None, None
+    )
+    classify.assert_awaited_once_with(None, None, 1, 'multi', b'packed')
+    assert [d.evidence for d in decisions.values()] == ['unavailable', 'audio_lid', 'unavailable']

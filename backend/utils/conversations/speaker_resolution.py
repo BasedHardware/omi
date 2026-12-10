@@ -14,6 +14,8 @@ from config.batch_conversation_speakers import (
     original_evidence_enabled,
 )
 from utils.conversations.speaker_clips import MAX_CLIP_SECONDS, SAMPLE_RATE, verified_clip as _verified_clip
+from utils.conversations.speaker_clips import verified_speech_seconds
+from utils.conversations.speaker_embed_order import paced_clips
 from utils.conversations.speaker_sync_store import in_store, single_store_placements
 from utils.conversations.speaker_window_cohort import per_window_evidence
 from utils.speakers import processing as speaker_evidence
@@ -28,7 +30,7 @@ import os
 import struct
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import config.speaker_match_scores as match_scores
 
@@ -52,6 +54,7 @@ from utils.conversations.audio_placement import (
 from utils.conversations.audio_inventory import (
     chunk_actual_bounds as _chunk_actual_bounds,
     finite_number as _finite_number,
+    strict_pair_refusal,
     unreconciled_extents as _unreconciled_extents,
     window_covered as _window_covered,
 )
@@ -132,9 +135,12 @@ PER_WINDOW_MAX_PCM_BYTES = 128 * 1024 * 1024
 
 
 def resolver_reason(reason: str) -> None:
+    public = (
+        'disabled' if reason in {'global_disabled', 'skip_automatic_non_claimed', 'final_record_bypass'} else reason
+    )
     speaker_evidence.reason(reason)
-    retry_resolver_reason(reason)
-    owner_diagnostics.resolver_reason(reason)
+    retry_resolver_reason(public)
+    owner_diagnostics.resolver_reason(public)
 
 
 def resolution_enabled() -> bool:
@@ -335,13 +341,12 @@ def _embed_missing(
         index = bisect.bisect_left(midpoints, start)
         return index < len(midpoints) and (next_start is None or midpoints[index] < next_start)
 
-    def clips():
-        base_ids: set[str] = set()
+    base_ids: set[str] = set()
+
+    def base_clips():
         if session is not None:
 
             def cached_chunks(read_session: AudioChunkReadSession):
-                # Mirror the base iterator's wanted/filter/order semantics, but
-                # read only the already generation-verified invocation cache.
                 chunks = sorted(read_session.chunks, key=lambda c: c.get('span', {}).get('start', c['timestamp']))
                 for index, chunk in enumerate(chunks):
                     if time.monotonic() > deadline:
@@ -387,31 +392,30 @@ def _embed_missing(
                         base_ids.add(segment.id)
                 actual_start = chunk_start + max(0, int(round((begin - chunk_start) * SAMPLE_RATE))) / SAMPLE_RATE
                 yield segment, clip, (actual_start, actual_start + len(clip) / (SAMPLE_RATE * 2))
-        if session is not None:
-            for segment in pending:
-                if segment.id in base_ids:
-                    continue
-                if time.monotonic() > deadline:
-                    return
-                windows: List[Tuple[float, float]] = []
-                clip, reason = _verified_clip(session, *window_of(segment), windows=windows, store=store_of(segment))
-                if clip is None:
-                    diagnostics.clip_skips += 1
-                    if reason == 'clip_too_short':
-                        diagnostics.clip_too_short += 1
-                    elif reason == 'chunk_boundary':
-                        diagnostics.chunk_boundary += 1
-                    continue
-                if not windows:
-                    continue
-                yield segment, clip, (windows[0][0], windows[-1][1])
+
+    def verified(segment: TranscriptSegment):
+        assert session is not None  # Passed as the fallback only for a verified read session.
+        windows: List[Tuple[float, float]] = []
+        clip, reason = _verified_clip(session, *window_of(segment), windows=windows, store=store_of(segment))
+        if clip is None:
+            diagnostics.clip_skips += 1
+            diagnostics.clip_too_short += reason == 'clip_too_short'
+            diagnostics.chunk_boundary += reason == 'chunk_boundary'
+        return (segment, clip, (windows[0][0], windows[-1][1])) if clip is not None and windows else None
+
+    def speech_seconds(segment: TranscriptSegment) -> float:
+        assert session is not None  # Ranking runs only with the verified fallback.
+        return verified_speech_seconds(session, *window_of(segment), store_of(segment), segment.speaker_word_seconds)
 
     with httpx.Client(timeout=EMBED_TIMEOUT_SECONDS) as client:
         if session is not None and time.monotonic() > deadline:
             return embedded, 'budget'
         if session is not None and limit <= 0:
             return embedded, 'max_embeddings'
-        for segment, clip, measured_window in clips():
+        fallback = verified if session is not None else None
+        for segment, clip, measured_window in paced_clips(
+            base_clips(), pending, base_ids, fallback, lambda: deadline - time.monotonic(), speech_seconds
+        ):
             segment_id = segment.id
             if segment_id is None or segment_id in done:
                 continue
@@ -468,6 +472,9 @@ def _verified_read_session(
     """
     # Superseded by per-window abstention for the per_window_evidence cohort
     per_window = per_window_evidence(uid, conversation.transcript_segments)
+    owner_diagnostics.resolver_counts(
+        inventory_mode='per_window' if per_window else 'strict', audio_store='conversation_id'
+    )
     session = AudioChunkReadSession(uid, conversation.id, SAMPLE_RATE)
     session.deadline = min(session.deadline, deadline)
     if per_window:
@@ -499,39 +506,18 @@ def _verified_read_session(
     manifest_present = (
         isinstance(audio_files, Sequence) and not isinstance(audio_files, (str, bytes)) and len(audio_files) > 0
     )
+    owner_diagnostics.inventory_counts(
+        conversation.id, audio_files if manifest_present else (), len(expected), len(chunks)
+    )
     if manifest_present and not per_window:
         if len(expected) != len(chunks):
             resolver_reason('inventory_count_mismatch')
             return None
-        actual = []
-        for chunk in chunks:
-            ts = cast(float, _finite_number(chunk['timestamp']))
-            span = chunk.get('span')
-            if span is None:
-                actual.append((ts, None))
-                continue
-            bounds = _chunk_actual_bounds(chunk)
-            if bounds is None or bounds[1] is None:
-                resolver_reason('inventory_pair_mismatch')
-                return None
-            actual.append((ts, bounds))
-        for (expected_ts, expected_bounds), (actual_ts, actual_bounds) in zip(sorted(expected), sorted(actual)):
-            if abs(expected_ts - actual_ts) > COVERAGE_TOLERANCE_SECONDS:
-                resolver_reason('inventory_pair_mismatch')
-                return None
-            if (expected_bounds is None) != (actual_bounds is None):
-                resolver_reason('inventory_pair_mismatch')
-                return None
-            if (
-                expected_bounds is not None
-                and actual_bounds is not None
-                and (
-                    abs(expected_bounds[0] - actual_bounds[0]) > COVERAGE_TOLERANCE_SECONDS
-                    or abs(expected_bounds[1] - actual_bounds[1]) > COVERAGE_TOLERANCE_SECONDS
-                )
-            ):
-                resolver_reason('inventory_pair_mismatch')
-                return None
+        predicate = strict_pair_refusal(expected, chunks)
+        if predicate:
+            owner_diagnostics.resolver_counts(inventory_predicate=predicate)
+            resolver_reason('inventory_pair_mismatch')
+            return None
     bounds_by_path = {}
     for chunk in chunks:
         bounds = _chunk_actual_bounds(chunk)
@@ -555,6 +541,7 @@ def _verified_read_session(
             refusals['no_proven_window'] += 1
             continue
         if any(start < window[1] and end > window[0] for start, end in unreconciled):
+            owner_diagnostics.resolver_counts(inventory_predicate='unreconciled_extent')
             first_refusal = first_refusal or 'inventory_pair_mismatch'
             refusals['inventory_pair_mismatch'] += 1
             continue
@@ -854,6 +841,7 @@ def resolve_speakers_for_processing(
     allow_owner_audio_repair: bool = True,
     final_pass_runner=None,
     skip_automatic: bool = False,
+    claim_state: Optional[str] = None,
 ) -> bool:
     """Resolve voices and return whether the manual receipt was read and applied."""
     trace = resolver_trace()
@@ -877,7 +865,6 @@ def resolve_speakers_for_processing(
             )
         resolution.input_membership_sha256 = membership
     evidence_token = None if skip_automatic else speaker_evidence.begin(conversation)
-    resolver_reason('disabled')
     try:
         updates = [s.speaker_match_scores for s in conversation.transcript_segments if s.speaker_match_scores]
         if updates:
@@ -913,7 +900,6 @@ def resolve_speakers_for_processing(
         )
         # The kill switch also stops linking/naming when speaker evidence serves.
         if batch_record and not batch_resolution and not skip_automatic:
-            resolver_reason('batch_authoritative')
             # Legacy owner-safe abstention; manual receipts still win below.
             trusted = _capture_trusted(conversation.transcript_segments)
             _without_resolution(conversation, 'batch_authoritative', force_unavailable=not trusted)
@@ -934,7 +920,13 @@ def resolve_speakers_for_processing(
                 (segment.speaker_id_scope or '').startswith('final:') for segment in conversation.transcript_segments
             )
         )
-        if resolution_enabled() and not final_record and not skip_automatic:
+        enabled = resolution_enabled()
+        gate = owner_diagnostics.resolver_gate(
+            skip_automatic, batch_record and not batch_resolution, final_record, enabled
+        )
+        if gate:
+            resolver_reason(gate)
+        if enabled and not final_record and not skip_automatic:
             if conversation.speaker_resolution is not None:
                 conversation.speaker_resolution.owner_profile_compared = None
             _resolve(
@@ -1508,6 +1500,7 @@ def _resolve(
         cache_hits=sum(s.id in keys and keys[s.id] in cache_snapshot for s in embeddable),
         valid_vectors=len(vectors),
         stop=stop,
+        stop_reason=stop,
     )
     voiceprints = load_voiceprints_for_resolution(uid, allow_audio_repair=allow_owner_audio_repair)
     owner_diagnostics.resolver_counts(owner_profile_available=int(OWNER_IDENTITY in voiceprints))
@@ -1570,7 +1563,7 @@ def _resolve(
         contradicted_segment_ids=resolution.contradicted_segment_ids,
         scope=f'{BATCH_CONVERSATION_SCOPE}{conversation.id}' if batch_resolution else None,
     )
-    owner_diagnostics.resolver_counts(coverage=resolution.coverage)
+    owner_diagnostics.owner_matches(resolution)
     if resolution.coverage >= MIN_RESOLVED_COVERAGE:
         conversation.speaker_resolution = ConversationSpeakers(
             status='resolved',
@@ -1653,6 +1646,9 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             ),
             reason=resolver_reason,
         )
+        if evidence is None:
+            conversation.speaker_resolution = ConversationSpeakers(status='unavailable', version=RESOLUTION_VERSION)
+            return
         keys = batch_provider_keys(conversation.transcript_segments)
         abstained = {
             s.id
@@ -1673,12 +1669,13 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
         )
         evidence.validate()
         owner_diagnostics.resolver_counts(
+            owner_profile_available=OWNER_IDENTITY in voiceprints,
             attempted=evidence.attempted,
             successful=evidence.successful,
             cache_hits=evidence.cache_hits,
             valid_vectors=len(evidence.vectors),
-            coverage=result.coverage if result else 0,
         )
+        owner_diagnostics.owner_matches(result)
         if evidence.successful:
             # Bounded per-conversation encrypted cache, with existing erasure.
             # Never publish original-unit centroids as enrollment candidates.

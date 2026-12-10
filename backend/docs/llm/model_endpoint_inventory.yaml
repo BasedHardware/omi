@@ -30,6 +30,7 @@ model_config_features:
     - conv_folder
     - open_loop_card
     - open_loop_daily
+    - open_loop_daily_fallback
     - conv_structure
     - daily_summary
     - daily_summary_simple
@@ -135,7 +136,7 @@ surfaces:
   - utils/llm/conversation_folder.py::feature:conv_folder
   - utils/open_loops/card.py::feature:open_loop_card
   - utils/open_loops/daily.py::feature:open_loop_daily
-  - utils/open_loops/daily.py::feature:daily_summary_simple
+  - utils/open_loops/daily.py::feature:open_loop_daily_fallback
   - utils/llm/conversation_processing.py::feature:conv_discard
   - utils/sync/minimal_redrive.py::feature:sync_redrive_title
   - utils/llm/conversation_processing.py::feature:conv_structure

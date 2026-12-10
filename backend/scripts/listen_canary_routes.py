@@ -17,6 +17,12 @@ PROJECT = 'based-hardware'
 URL_MAP = 'custom-domains-49a4'
 HOST = 'api.omi.me'
 PATHS = frozenset(('/v3/listen', '/v4/listen', '/v4/web/listen'))
+# Production's URL map serves display-only live words from the same listen
+# backend in the same rule as the capture paths (patched 2026-12-04), so a
+# weighted stage moves both onto the candidate build. Declared, not tolerated:
+# any other path in the rule still fails closed.
+DISPLAY_PATHS = frozenset(('/v4/live-words',))
+RULE_PATHS = PATHS | DISPLAY_PATHS
 BACKEND_ROOT = f'https://www.googleapis.com/compute/v1/projects/{PROJECT}/global/backendServices/'
 INCUMBENT = BACKEND_ROOT + 'custom-domains-api-omi-me-backend-listen-49a4-be'
 SECOND_SLOT = BACKEND_ROOT + 'custom-domains-api-omi-me-backend-listen-slot-b-49a4-be'
@@ -33,9 +39,15 @@ def listen_rule(snapshot: dict, matchers: list[dict]) -> dict:
     if len(matched) != 1 or matched[0].get('routeRules'):
         raise ValueError('expected one path-rule matcher for the Listen host')
     rules = [rule for rule in matched[0]['pathRules'] if PATHS.intersection(rule['paths'])]
-    if len(rules) != 1 or frozenset(rules[0]['paths']) != PATHS or len(rules[0]['paths']) != len(PATHS):
-        raise ValueError('expected the three Listen paths in one exclusive rule')
+    # Select the capture rule by the identity of its paths. A separate rule that
+    # carries only the declared display paths is the documented end state and is
+    # left untouched (display then stays on the incumbent through a stage); an
+    # undeclared path inside the capture rule still fails closed.
+    if len(rules) != 1 or not PATHS <= frozenset(rules[0]['paths']):
+        raise ValueError('expected one rule carrying the Listen capture paths')
     rule = rules[0]
+    if frozenset(rule['paths']) - RULE_PATHS:
+        raise ValueError('expected the declared Listen paths in one exclusive rule')
     if rule.get('urlRedirect'):
         raise ValueError('Listen path unexpectedly redirects')
     return rule

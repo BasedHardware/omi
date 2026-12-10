@@ -4,16 +4,26 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 """
 
 import hashlib
+import heapq
 import json
 import math
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
-from config.conversations_v3 import sitdown_at_default_enabled, surgical_cohesion_enabled
+from config.conversations_v3 import (
+    owner_perspective_guard_enabled,
+    sitdown_at_default_enabled,
+    surgical_cohesion_enabled,
+)
+from utils.conversations import quality_text
 from utils.conversations.v3 import policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
+from config.output_language import episode_output_language_pinned
+from utils.llm.output_language import capture_output_language, normalize_language
+from utils.user_language import LANGUAGE_NAME_TO_BASE, PRIMARY_LANGUAGE_OPTIONS
 
 
 def utc(value):
@@ -174,6 +184,61 @@ COHESION_OVERRIDE = (
     + ' '
     + PASSIVE_RULE
 )
+
+
+# The prompt and its examples are English, and its closing language rule alone left about nine in ten
+# non-English stretches with English titles and lines (#27805). A stretch whose resolved output language
+# (``utils.llm.output_language``: the owner's preference, else the capture language its speech agrees with)
+# is a specific non-English language names it in the volatile instructions. Every other stretch keeps its
+# messages, and so its cache keys, byte for byte.
+CAPTURE_LANGUAGE = 'capture_language'
+OUTLINE_LANGUAGE = 'outline_language'
+LANGUAGE_RULE = (
+    'The language of this recording is {name} (language code {code}). Write every "title", every section '
+    '"title" and every "line" in {name}, never in English, even though these instructions and examples are '
+    'in English. Keep proper names as spoken.'
+)
+LANGUAGE_NAMES = {
+    **{code: name.title() for name, code in LANGUAGE_NAME_TO_BASE.items()},
+    **{code: name.split(' (')[0] for code, name in PRIMARY_LANGUAGE_OPTIONS if '-' not in code},
+}
+# Local detection costs about half a millisecond a line and runs on every pass, so it reads the longest lines only.
+LANGUAGE_SAMPLE_LINES = 40
+
+
+def _language_base(value):
+    """The base code of a stored language; '' when missing, a sentinel (``multi``) or not a named language."""
+    code = normalize_language(value if isinstance(value, str) else None).split('-')[0]
+    return code if code in LANGUAGE_NAMES else ''
+
+
+def stretch_language(lines, languages):
+    """The specific non-English language more than half of the lines were recorded in, else ''.
+
+    ``languages`` maps a recording id to its row's ``language``."""
+    counts = Counter(_language_base(languages.get(line['conversation_id'])) for line in lines)
+    code, count = counts.most_common(1)[0] if counts else ('', 0)
+    return code if code and code != 'en' and count * 2 > len(lines) else ''
+
+
+def pin_language(group, preference=''):
+    """Store the stretch's resolved output language on the group when it is a specific non-English language.
+
+    ``preference`` is the owner's explicit language (``output_language.language_preference``). The shared
+    kill switch ``EPISODE_OUTPUT_LANGUAGE_PIN`` restores the unpinned prompt here as on every other surface."""
+    group.pop(OUTLINE_LANGUAGE, None)
+    if not episode_output_language_pinned():
+        return
+    sample = None
+    if not normalize_language(preference) and group.get(CAPTURE_LANGUAGE):
+        sample = heapq.nlargest(LANGUAGE_SAMPLE_LINES, group['lines'], key=lambda line: len(line['text']))
+    code = _language_base(capture_output_language(group.get(CAPTURE_LANGUAGE), sample, preference=preference))
+    if code and code != 'en':
+        group[OUTLINE_LANGUAGE] = code
+
+
+def language_rule(code):
+    return LANGUAGE_RULE.format(name=LANGUAGE_NAMES[code], code=code)
 
 
 def cohesion_prompt(prompt):
@@ -397,10 +462,10 @@ def stretches(
     receipt_pairs = receipt_copy.paired_sources(members) if dedupe_sync_repeats else {}
     unconfirmed = set()
     if receipt_pairs:
-        # A receipt the matcher corroborates is trimmed word by word (receipt_copy.shown) and leaves the duplicate
-        # rule. An uncorroborated one is dropped only as an exact repeat: a near repeat may hold BLE-gap words.
-        matched = receipt_copy.matched_ids(_timed_lines(members), {row['id']: row for row in members})
-        unconfirmed = receipt_pairs.keys() - matched
+        # Corroborated copies trim word by word (receipt_copy.shown); only uncorroborated receipts bypass fuzzy dedupe.
+        rows = {row['id']: row for row in members}
+        matched = receipt_copy.matched_ids(_timed_lines(members), rows)
+        unconfirmed = {rid for rid in receipt_pairs if receipt_copy.receipt(rows[rid])} - matched
         receipt_pairs = {rid: live for rid, live in receipt_pairs.items() if rid in matched}
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])
@@ -668,6 +733,7 @@ def stretches(
     for group in groups:
         group.pop('awaits', None)
         group.pop('first', None)
+    languages = {row['id']: row.get('language') for row in members}
     for index, group in enumerate(groups):
         tail = group['lines'][-1]
         native_source = tail['conversation_id']
@@ -717,6 +783,9 @@ def stretches(
                 sort_keys=True,
             ).encode()
         ).hexdigest()
+        # Set only for a specific non-English stretch, and never part of the fingerprint or the stretch key.
+        if language := stretch_language(group['lines'], languages):
+            group[CAPTURE_LANGUAGE] = language
     if settle_older and settle_on_landing:
         groups = _settle_older(groups, members, settle_now or now, silence_gap, lock_delay)
     return groups
@@ -1082,6 +1151,11 @@ def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=Fal
     else:
         labels = [line['speaker'] for line in lines]
         correction = ''
+    if owner_perspective_guard_enabled():
+        state = quality_text.owner_state(line.get('segment') or {} for line in lines)
+        correction += '\n' + quality_text.outline_owner_rule(state)
+    if group.get(OUTLINE_LANGUAGE):
+        correction += '\n' + language_rule(group[OUTLINE_LANGUAGE])
     rendered = [
         f"[L{i} {line['start'].astimezone(tz):%H:%M}] {label}: {line['text']}"
         for i, (line, label) in enumerate(zip(lines, labels), 1)

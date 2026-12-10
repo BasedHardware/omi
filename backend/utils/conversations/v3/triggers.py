@@ -20,7 +20,7 @@ from config.conversations_v3 import (
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
-from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics
+from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ def committed_sync_assignment(uid, assigned, *, attempts=3):
     failure = 'none'
     for attempt in range(attempts):
         try:
-            changed(uid, assigned['id'], batch_landed_at=batch_landed_at)
+            changed(uid, assigned['id'], source='batch_commit', batch_landed_at=batch_landed_at)
             return
         except Exception as error:
             failure = type(error).__name__
@@ -116,6 +116,7 @@ def queue(kind=None):
 def enqueue(
     uid,
     *,
+    source,
     at=None,
     manual_end_id=None,
     native_manual_ready=None,
@@ -124,6 +125,8 @@ def enqueue(
     settlement=False,
     finish_wake=None,
 ):
+    """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
+    create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else."""
     if settlement and not settle_older_enabled(uid):
         return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
@@ -158,26 +161,32 @@ def enqueue(
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
-    base = task_base()
-    builder_queue = queue()
-    url = base + RECONCILE_PATH
-    created = None
-    # A user's End travels on its own queue for an account whose stages are split (handoff.py); the task
-    # then groups the account and writes that conversation's summary back to back. If that queue refuses
-    # the task, the wake goes out exactly as before.
-    lane = handoff.wake_lane(
-        uid, user_end=bool(manual_end_id) or native_manual_ready is not None or finish_wake is not None
-    )
-    if lane == handoff.USER:
-        try:
-            created = enqueue_named_task(
-                queue(handoff.USER), url, task_id, {**payload, 'lane': lane}, schedule_at=scheduled
-            )
-        except Exception as error:
-            handoff.fell_back('user_wake', error)
-            lane = handoff.BACKGROUND
-    if lane != handoff.USER:
-        created = enqueue_named_task(builder_queue, url, task_id, payload, schedule_at=scheduled)
+    try:
+        base = task_base()
+        builder_queue = queue()
+        url = base + RECONCILE_PATH
+        created = None
+        # A user's End travels on its own queue for an account whose stages are split (handoff.py); the task
+        # then groups the account and writes that conversation's summary back to back. If that queue refuses
+        # the task, the wake goes out exactly as before.
+        lane = handoff.wake_lane(
+            uid, user_end=bool(manual_end_id) or native_manual_ready is not None or finish_wake is not None
+        )
+        if lane == handoff.USER:
+            try:
+                created = enqueue_named_task(
+                    queue(handoff.USER), url, task_id, {**payload, 'lane': lane}, schedule_at=scheduled
+                )
+            except Exception as error:
+                handoff.fell_back('user_wake', error)
+                lane = handoff.BACKGROUND
+        if lane != handoff.USER:
+            created = enqueue_named_task(builder_queue, url, task_id, payload, schedule_at=scheduled)
+    except Exception:
+        # One logical create: a user-lane refusal that fell back to the builder queue is counted once.
+        wake_attribution.wake(source, 'error')
+        raise
+    wake_attribution.wake(source, 'created' if created else 'deduped')
     if (
         created is False
         and at is None
@@ -194,13 +203,20 @@ def enqueue(
         # current slot starts after every write of that slot; further writes of the slot share its name.
         # Only write-driven wakes do this: the builder's own scheduled wakes (at=) never chain.
         slot_end = (scheduled // FOLLOW_UP_SLOT_SECONDS + 1) * FOLLOW_UP_SLOT_SECONDS
-        if enqueue_named_task(
-            builder_queue,
-            url,
-            f'{task_id}-late-{slot_end}',
-            {'uid': uid, **card_trace.wake_clock(uid, slot_end)},
-            schedule_at=slot_end,
-        ):
+        try:
+            late = enqueue_named_task(
+                builder_queue,
+                url,
+                f'{task_id}-late-{slot_end}',
+                {'uid': uid, **card_trace.wake_clock(uid, slot_end)},
+                schedule_at=slot_end,
+            )
+        except Exception:
+            wake_attribution.wake('late_follow_up', 'error')
+            raise
+        # Its own create attempt, attributed to the follow-up rather than to the wake that was refused.
+        wake_attribution.wake('late_follow_up', 'created' if late else 'deduped')
+        if late:
             logger.info('event=v3_wake action=late_follow_up outcome=enqueued')
 
     return created
@@ -213,7 +229,7 @@ def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECON
     return f'conversations-v3-{stage}-{owner}-{conversation}-{stamp}-{slot}'
 
 
-def enqueue_summary(uid, row, *, user_ended=False):
+def enqueue_summary(uid, row, *, source, user_ended=False):
     """One task that writes one conversation's owed summary. Raises when the task cannot be created.
 
     It reuses the reconcile route with extra payload fields. A revision that predates the split ignores
@@ -221,7 +237,8 @@ def enqueue_summary(uid, row, *, user_ended=False):
     hand-off's choice (``handoff.summary_queue``): the user queue for a conversation a user ended, so it
     does not wait behind automatic summaries when a background pass, not the End's own wake, found it
     owed; the lowest-priority queue for the rewrite of an automatic conversation's summary (``v3_rewrites``
-    counts them on the row); the summary queue for a first summary.
+    counts them on the row); the summary queue for a first summary. ``source`` attributes the create
+    attempt like ``enqueue``'s.
     """
     retry_at = row.get('v3_process_retry_after')
     stamp = '-'.join(
@@ -232,36 +249,46 @@ def enqueue_summary(uid, row, *, user_ended=False):
             int(retry_at.timestamp()) if isinstance(retry_at, datetime) else 0,
         )
     )
-    return enqueue_named_task(
-        queue(handoff.summary_queue(user_ended=user_ended, rewrite=int(row.get('v3_rewrites') or 0) > 0)),
-        task_base() + RECONCILE_PATH,
-        _stage_task_id(handoff.SUMMARY, uid, row['id'], stamp),
-        {'uid': uid, 'stage': handoff.SUMMARY, 'cid': row['id']},
-        schedule_at=(
-            math.ceil(retry_at.timestamp()) if row.get('end_tail_rewrite') and isinstance(retry_at, datetime) else None
-        ),
-    )
+    try:
+        created = enqueue_named_task(
+            queue(handoff.summary_queue(user_ended=user_ended, rewrite=int(row.get('v3_rewrites') or 0) > 0)),
+            task_base() + RECONCILE_PATH,
+            _stage_task_id(handoff.SUMMARY, uid, row['id'], stamp),
+            {'uid': uid, 'stage': handoff.SUMMARY, 'cid': row['id']},
+            schedule_at=(
+                math.ceil(retry_at.timestamp())
+                if row.get('end_tail_rewrite') and isinstance(retry_at, datetime)
+                else None
+            ),
+        )
+    except Exception:
+        wake_attribution.wake(source, 'error')
+        raise
+    wake_attribution.wake(source, 'created' if created else 'deduped')
+    return created
 
 
-def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=False):
-    """One task that extracts one conversation's memories. Raises when the task cannot be created.
+def enqueue_memory(uid, *, retry_at=None, redrive=False):
+    """Schedule one owner drain at the next owner-specific 15-second boundary.
 
-    Its own route: a revision that predates the split cannot do this stage, so it answers 404 and the
-    queue retries the task on a revision that can. ``retry_at`` schedules a later try for an extraction
-    that could not be started on the memory queue and did not finish in the caller's task; it goes to
-    the builder queue, which always exists. The sweep uses a separate name so an exhausted delivery's
-    retained task name cannot suppress redrive. If the memory queue is missing, the sweep sends the
-    same named task to the builder queue.
+    Every marker committed before a boundary is visible to that slot's task. A handoff after the
+    boundary gets a fresh name even while the prior task is running. Builder retries and sweeps use
+    distinct names so a retained task name from a normal dispatch cannot suppress recovery.
     """
-    stamp = f'{str(content_hash or "")[:16] or "none"}-{int(attempts or 0)}'
+    owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
+    window = 15
+    offset = int(owner[:8], 16) % window
+    earliest = max(datetime.now(timezone.utc), retry_at) if retry_at else datetime.now(timezone.utc)
+    schedule_at = (math.floor((earliest.timestamp() - offset) / window) + 1) * window + offset
+    mode = 'redrive' if redrive else 'retry' if retry_at else 'drain'
+    task_id = f'conversations-v3-memory-{owner}-{mode}-{schedule_at}'
     url = task_base() + MEMORY_PATH
-    payload = {'uid': uid, 'cid': cid}
+    payload = {'uid': uid}
     if redrive:
-        task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp + '-redrive', slot_seconds=600)
         try:
-            created = enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload)
+            created = enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload, schedule_at=schedule_at)
         except NotFound:
-            created = enqueue_named_task(queue(), url, task_id, payload)
+            created = enqueue_named_task(queue(), url, task_id, payload, schedule_at=schedule_at)
             if created:
                 record_fallback(
                     component='conversations_v3',
@@ -275,20 +302,24 @@ def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=F
         if created:
             metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
         return created
-    task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry')
     return enqueue_named_task(
         queue(handoff.MEMORY if retry_at is None else None),
         url,
         task_id,
         payload,
-        **({} if retry_at is None else {'schedule_at': math.ceil(retry_at.timestamp())}),
+        schedule_at=schedule_at,
     )
 
 
 def wake_native_manual_ready(uid: str, cid: str, upload_revision: int, *, rearm: bool = False) -> None:
     """Dispatch only after the existing v3 outbox marker commits."""
     try:
-        enqueue(uid, native_manual_ready=(cid, upload_revision), **({'native_rearm': True} if rearm else {}))
+        enqueue(
+            uid,
+            source='native_ready',
+            native_manual_ready=(cid, upload_revision),
+            **({'native_rearm': True} if rearm else {}),
+        )
     except Exception as error:
         metrics.RECONCILES.labels('dispatch_error').inc()
         logger.warning('v3 native manual dispatch deferred exception_type=%s', type(error).__name__)
@@ -304,7 +335,7 @@ def _wake_held_finish(uid, cid, landed_at):
     if cut_key is None or not finish_landing.enabled(uid):
         return False
     try:
-        created = enqueue(uid, finish_wake=(cut_key, landed_at))
+        created = enqueue(uid, source='finish_landed', finish_wake=(cut_key, landed_at))
     except Exception as error:
         finish_landing.record_error('dispatch_error', error)
         return False
@@ -314,18 +345,25 @@ def _wake_held_finish(uid, cid, landed_at):
     return created
 
 
-def changed(uid, cid, *, manual_end=False, batch_landed_at=None, wake_key=None):
-    """``wake_key`` names a wake that must not share this minute's task name with an earlier one."""
+def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None):
+    """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
+    ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
     if store.mark_pending(uid, cid, manual_end=manual_end):
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
             return
-        enqueue_pending(uid, manual_end_id=cid if manual_end else None, **({'wake_key': wake_key} if wake_key else {}))
+        enqueue_pending(
+            uid,
+            source=source,
+            manual_end_id=cid if manual_end else None,
+            **({'wake_key': wake_key} if wake_key else {}),
+        )
 
 
-def enqueue_pending(uid, *, manual_end_id=None, wake_key=None):
+def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None):
     try:
         enqueue(
             uid,
+            source=source,
             **({'manual_end_id': manual_end_id} if manual_end_id else {}),
             **({'wake_key': wake_key} if wake_key else {}),
         )

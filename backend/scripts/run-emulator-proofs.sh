@@ -183,9 +183,9 @@ run_proof "job-store conformance (fenced pulls, projection scan fallback, custod
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_store_conformance.py \
   tests/integration/test_recovery_custody_conformance.py
 
-run_proof "allowance parking migration (owner concurrency, retry pacing, privacy and replay)" \
+run_proof "allowance parking (migration, month rollover and closed-month idle drain)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k migration
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k 'migration or pl1003 or pl1004'
 run_proof "allowance-held recording release and transcript delivery" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_pipeline_live_firestore.py::test_allowance_held_recording_releases_and_publishes_one_transcript

@@ -102,6 +102,7 @@ def test_ops_train_values_match_the_live_right_sizing():
 def test_staging_shape_keeps_parity_with_prod():
     prod = dc.source_model('prod')
     staging = dc.source_model('staging')
+    assert staging['backend'].scale['concurrency'] == 20
     ops = yaml.safe_load((REPO_ROOT / OPS_FILES[1]).read_text())['cloud_run']
     for name in RIGHTSIZED_SERVICES:
         expected = dict(prod[name].scale)

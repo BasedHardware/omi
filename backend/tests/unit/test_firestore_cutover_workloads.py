@@ -3,8 +3,8 @@
 Each workload's env is read from the config that deploys it (runtime_env.yaml for Cloud Run, the GKE chart
 values, the batch-pipeline-worker chart render, the messaging job spec), the cutover setting from the PR's
 table is applied, and every client seam is built. A client on the production project must land on the listed
-database; any other client is a dev-local client and must stay on its own default database. Nothing may raise.
-Without the cutover setting every client stays on ``(default)``.
+database; any other client is a dev-local client and must stay on its own default database.
+Without the cutover setting, clients targeting the production project must refuse to start.
 """
 
 import json
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import google.auth
 import pytest
 import yaml
 
@@ -187,6 +188,8 @@ def _build_every_seam(monkeypatch, env: dict[str, str]) -> list[dict]:
     monkeypatch.setattr(_client.firestore, 'Client', _FakeClient)
     monkeypatch.setattr(_client, '_firestore_client', None)
     monkeypatch.setattr(google_credentials, '_write_credentials_file', lambda raw: None)
+    # Dev compute can derive its project from the attached identity rather than an env var.
+    monkeypatch.setattr(google.auth, 'default', lambda: (None, 'based-hardware-dev'))
     from google.oauth2 import service_account
 
     monkeypatch.setattr(service_account.Credentials, 'from_service_account_info', lambda info: object())
@@ -224,10 +227,10 @@ def test_every_workload_builds_its_prod_clients_on_the_listed_db_when_switched(m
 
 
 @pytest.mark.parametrize('environment', ['prod', 'dev'])
-def test_every_workload_stays_on_the_default_db_until_switched(monkeypatch, environment):
-    for name, env in _workloads(environment, switched=False).items():
-        for kwargs in _build_every_seam(monkeypatch, env):
-            assert 'database' not in kwargs, (name, kwargs)
+def test_every_workload_refuses_production_firestore_without_a_named_database(monkeypatch, environment):
+    for env in _workloads(environment, switched=False).values():
+        with pytest.raises(RuntimeError, match='requires FIRESTORE_DATABASE_ID'):
+            _build_every_seam(monkeypatch, env)
 
 
 def test_data_plane_switch_retargets_only_prod_project_clients(monkeypatch):

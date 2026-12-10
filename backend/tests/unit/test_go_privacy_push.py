@@ -188,3 +188,35 @@ def test_gpu_session_artifacts_use_the_lifecycle_prefix():
     uri = f'gs://{bucket}/batch-pipeline/{namespace}/session-staging/owners/{owner}/{key}/audio#42'
     item = SimpleNamespace(owner_id=uid, segment_id=key, engine_epoch=1, audio_uri=uri)
     assert session_objects.is_session_item(artifacts, item)
+
+
+def test_prod_privacy_uses_the_durable_custody_marker_with_the_writer_off(destination, monkeypatch):
+    from types import SimpleNamespace
+
+    from database import _client, batch_account_authority
+
+    monkeypatch.setattr(batch_account_authority, 'account_authority_writer_enabled', lambda: False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'cohort-owner')
+    client = MagicMock()
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    snapshot = client.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {}
+    assert batch_go_privacy.in_privacy_scope('cohort-owner')
+    assert not batch_go_privacy.in_privacy_scope('ordinary-python')
+    batch_go_privacy.push_owner_privacy(client, 'ordinary-python')
+    send.assert_not_called()
+
+    snapshot.to_dict.return_value = {
+        batch_go_privacy.GO_BATCH_CUSTODY: True,
+        'go_revision': SimpleNamespace(rfc3339=lambda: '2026-12-09T00:00:00Z'),
+        'go_user_refused': True,
+    }
+    assert batch_go_privacy.in_privacy_scope('prior-owner')
+    batch_go_privacy.push_owner_privacy(client, 'prior-owner')
+    assert send.call_args.args[1]['state'] == 'refused'
+    assert send.call_args.args[1]['purge_staging'] is True
+    assert batch_go_privacy.push_conversation_deletion('prior-owner', 'go-conversation')
+    assert send.call_args.args[1] == {'uid': 'prior-owner', 'conversation_id': 'go-conversation'}

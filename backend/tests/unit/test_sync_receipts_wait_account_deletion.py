@@ -2,8 +2,7 @@
 
 The auth fence runs once, before a wait of up to ~23 seconds. A deletion that becomes pending
 during the wait must not let a completed job's result (conversation IDs) leave the server: a
-completed legacy Redis job carries its raw result with no deletion check of its own, and a durable
-reconciliation's own marker read can predate the marker. Every answer that names a job therefore
+completed legacy Redis job carries its raw result with no deletion check of its own. Every answer that names a job therefore
 re-reads the marker once, uncached, after the wait; a pending or active deletion answers
 ``503 {'status': 'account_pending_deletion'}`` and an unreadable marker answers no job.
 """
@@ -22,7 +21,6 @@ from database import redis_db, sync_jobs
 from models.sync_job_status import SyncReceiptsWaitRequest
 from routers import sync
 from utils.stt import pod_drain
-from utils.sync import completed_status
 
 OWNER = 'owner'
 SECRET = 'conversation-must-not-leave'
@@ -34,7 +32,6 @@ class Harness:
     def __init__(self, monkeypatch, *, jobs, marker=None):
         monkeypatch.setenv('OMI_ENV_STAGE', 'local')
         monkeypatch.setenv(reliability_experiments.ENV, 'receipt_long_poll')
-        monkeypatch.setenv('SYNC_DURABLE_STATUS_RECONCILIATION', 'true')
         self.jobs = jobs
         self.pending_deletion = False
         self.marker_reads = []
@@ -93,14 +90,6 @@ class Harness:
         monkeypatch.setattr(sync, 'get_sync_job', lambda job_id: self.jobs.get(job_id))
         monkeypatch.setattr(sync, 'with_custody_hold_poll_hint', lambda status: status)
         monkeypatch.setattr(sync, 'acknowledge_retired_handle', lambda job_id, uid: None)
-        real_reconcile = completed_status.get_completed_legacy_status
-
-        def reconcile(job_id, uid, job):
-            # The real reconciliation for a completed Redis job (it returns before any Firestore
-            # read); an unfinished job has no durable completion in this harness.
-            return real_reconcile(job_id, uid, job) if job and job.get('status') == 'completed' else None
-
-        monkeypatch.setattr(completed_status, 'get_completed_legacy_status', reconcile)
 
     def start(self, *job_ids):
         class Request:
@@ -137,44 +126,10 @@ async def test_completed_legacy_redis_job_after_deletion_turns_pending_returns_n
     assert harness.marker_reads == []
     harness.pending_deletion = True
     harness.jobs['job-a'] = legacy_job('completed', result=COMPLETED_RESULT, completed_at='2026-11-26T00:00:00Z')
-    # The completed Redis job is answered from Redis: durable reconciliation declines it unread.
-    assert completed_status.get_completed_legacy_status('job-a', OWNER, harness.jobs['job-a']) is None
     harness.messages.put_nowait({'type': 'message', 'data': 'job-a'})
     answer = await asyncio.wait_for(waiter, 2)
     assert_pending_deletion_answer(answer)
     # One uncached marker read for the whole request.
-    assert harness.marker_reads == [True]
-
-
-@pytest.mark.asyncio
-async def test_durable_reconciliation_completion_after_deletion_turns_pending_returns_no_result(monkeypatch):
-    harness = Harness(monkeypatch, jobs={'job-a': legacy_job('processing')})
-    reconciled = {}
-
-    def reconcile(job_id, uid, job):
-        assert uid == OWNER
-        return reconciled.get(job_id)
-
-    monkeypatch.setattr(completed_status, 'get_completed_legacy_status', reconcile)
-    waiter = harness.start('job-a')
-    await asyncio.wait_for(harness.listening.wait(), 2)
-    harness.pending_deletion = True
-    # The Redis job expires; the content ledger proves the completion.
-    del harness.jobs['job-a']
-    reconciled['job-a'] = {
-        'job_id': 'job-a',
-        'status': 'completed',
-        'completed_at': '2026-11-26T00:00:00Z',
-        'lane': 'fresh',
-        'total_segments': 1,
-        'processed_segments': 1,
-        'successful_segments': 1,
-        'failed_segments': 0,
-        'result': COMPLETED_RESULT,
-    }
-    harness.messages.put_nowait({'type': 'message', 'data': 'job-a'})
-    answer = await asyncio.wait_for(waiter, 2)
-    assert_pending_deletion_answer(answer)
     assert harness.marker_reads == [True]
 
 
