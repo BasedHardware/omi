@@ -5,6 +5,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 // tokenAnswer is a provider token endpoint's 200 body.
@@ -15,7 +16,7 @@ type tokenAnswer struct {
 
 // Exchange trades a provider authorization code for that provider's tokens
 // (backend/routers/auth.py:895-1085).
-func (c *Client) Exchange(ctx context.Context, live authsession.Call, p rules.Provider, code string) (authsession.Credentials, error) {
+func (c *Client) Exchange(ctx context.Context, live apix.Call, p rules.Provider, code string) (authsession.Credentials, error) {
 	switch p {
 	case rules.ProviderGoogle:
 		return c.exchangeGoogle(ctx, live, code)
@@ -25,7 +26,7 @@ func (c *Client) Exchange(ctx context.Context, live authsession.Call, p rules.Pr
 	return authsession.Credentials{}, authsession.ErrNotConfigured
 }
 
-func (c *Client) exchangeGoogle(ctx context.Context, live authsession.Call, code string) (authsession.Credentials, error) {
+func (c *Client) exchangeGoogle(ctx context.Context, live apix.Call, code string) (authsession.Credentials, error) {
 	g := c.cfg.Google
 	if g.ClientID == "" || g.ClientSecret == "" || c.cfg.BaseURL == "" {
 		return authsession.Credentials{}, authsession.ErrNotConfigured
@@ -51,7 +52,7 @@ func (c *Client) exchangeGoogle(ctx context.Context, live authsession.Call, code
 	return authsession.Credentials{Provider: rules.ProviderGoogle, IDToken: answer.IDToken, AccessToken: answer.AccessToken}, nil
 }
 
-func (c *Client) exchangeApple(ctx context.Context, live authsession.Call, code string) (authsession.Credentials, error) {
+func (c *Client) exchangeApple(ctx context.Context, live apix.Call, code string) (authsession.Credentials, error) {
 	a := c.cfg.Apple
 	if a.ClientID == "" || a.TeamID == "" || a.KeyID == "" || a.PrivateKeyPEM == "" || c.cfg.BaseURL == "" {
 		return authsession.Credentials{}, authsession.ErrNotConfigured

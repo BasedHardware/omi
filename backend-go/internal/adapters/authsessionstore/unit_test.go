@@ -1,13 +1,13 @@
 package authsessionstore_test
 
 import (
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 func TestSignInRunsAuthorizeCallbackTokenAndEachValueWorksOnce(t *testing.T) {
@@ -20,7 +20,7 @@ func TestSignInRunsAuthorizeCallbackTokenAndEachValueWorksOnce(t *testing.T) {
 	if refusal != nil {
 		t.Fatalf("callback refused: %s", refusal.Reason)
 	}
-	html := string(callback.Raw)
+	html := callback.Raw
 	code := between(t, html, `const code = "`, `";`)
 	if got := between(t, html, `const state = "`, `";`); got != "flow-test|client-state" {
 		t.Errorf("the page echoes state %q, want the client's own", got)
@@ -34,17 +34,13 @@ func TestSignInRunsAuthorizeCallbackTokenAndEachValueWorksOnce(t *testing.T) {
 	if refusal != nil {
 		t.Fatalf("token refused: %s", refusal.Reason)
 	}
-	wire, err := json.Marshal(out.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := `{"provider":"google","id_token":"id-token-for-provider-code-1","access_token":"access-token-for-provider-code-1",` +
 		`"provider_id":"google.com","token_type":"Bearer","expires_in":3600,"custom_token":"custom-token-for-uid-test-1"}`
-	if string(wire) != want {
-		t.Errorf("token body %s, want %s", wire, want)
+	if out.Body != want {
+		t.Errorf("token body %s, want %s", out.Body, want)
 	}
-	if out.Reason != authsession.ReasonOK || out.Header["Cache-Control"] != "no-store" {
-		t.Errorf("token: reason %s, headers %v", out.Reason, out.Header)
+	if out.Header["Cache-Control"] != "no-store" {
+		t.Errorf("token headers %v", out.Header)
 	}
 
 	// Each single-use value is spent.
@@ -68,16 +64,16 @@ func TestOneCodeRedeemsOnceUnderConcurrency(t *testing.T) {
 		code := w.grantCode(t)
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		reasons := make([]authsession.Reason, racers)
+		reasons := make([]apix.Reason, racers)
 		for i := range racers {
 			wg.Go(func() {
 				<-start
-				out, refusal := w.serve(t, token(code, false))
+				_, refusal := w.serve(t, token(code, false))
 				if refusal != nil {
 					reasons[i] = refusal.Reason
 					return
 				}
-				reasons[i] = out.Reason
+				reasons[i] = apix.ReasonOK
 			})
 		}
 		close(start)
@@ -85,7 +81,7 @@ func TestOneCodeRedeemsOnceUnderConcurrency(t *testing.T) {
 		ok, unknown := 0, 0
 		for _, r := range reasons {
 			switch r {
-			case authsession.ReasonOK:
+			case apix.ReasonOK:
 				ok++
 			case authsession.ReasonCodeUnknown:
 				unknown++
@@ -154,7 +150,7 @@ func TestAuthorizeRefusals(t *testing.T) {
 		name   string
 		req    request
 		status int
-		reason authsession.Reason
+		reason apix.Reason
 		detail string
 	}{
 		{"an unknown provider is refused", with("provider", "github"), 400, authsession.ReasonProviderUnsupported, "Unsupported provider"},
@@ -181,7 +177,7 @@ func TestAuthorizeRefusals(t *testing.T) {
 	t.Run("a missing provider or redirect is a 422 naming both", func(t *testing.T) {
 		t.Parallel()
 		_, refusal := w.serve(t, request{method: "GET", pattern: "/v1/auth/authorize"})
-		if refusal == nil || refusal.Status != 422 || refusal.Reason != authsession.ReasonInvalidRequest {
+		if refusal == nil || refusal.Status != 422 || refusal.Reason != apix.ReasonInvalidRequest {
 			t.Fatalf("got %+v", refusal)
 		}
 	})
@@ -231,8 +227,7 @@ func TestAuthorizeAnswers(t *testing.T) {
 		r := request{method: "GET", pattern: "/v1/auth/authorize", headers: map[string]string{"accept": "text/html,application/xhtml+xml"},
 			query: [][2]string{{"provider", "google"}, {"redirect_uri", appURI}}}
 		out, refusal := w.serve(t, r)
-		if refusal != nil || out.Status != 400 || out.Reason != authsession.ReasonLegacyClientPage ||
-			string(out.Raw) != rules.LinkExpiredPage() || out.Header["Vary"] != "Accept" {
+		if refusal != nil || out.Status != 400 || out.Raw != rules.LinkExpiredPage() || out.Header["Vary"] != "Accept" {
 			t.Fatalf("got %+v %v", refusal, out.Header)
 		}
 	})
@@ -273,7 +268,7 @@ func TestCallbackRefusals(t *testing.T) {
 		err    error
 		run    func(w *world, t *testing.T) request
 		status int
-		reason authsession.Reason
+		reason apix.Reason
 		detail string
 		calls  int64
 	}{
@@ -364,7 +359,7 @@ func TestAppleCallbackCarriesTheFirstAuthorizationName(t *testing.T) {
 	if refusal != nil {
 		t.Fatal(refusal.Reason)
 	}
-	code := between(t, string(out.Raw), `const code = "`, `";`)
+	code := between(t, out.Raw, `const code = "`, `";`)
 	if _, refusal := w.serve(t, token(code, true)); refusal != nil {
 		t.Fatal(refusal.Reason)
 	}
@@ -391,7 +386,7 @@ func TestTokenRefusals(t *testing.T) {
 		custom bool
 		ports  func(w *world)
 		status int
-		reason authsession.Reason
+		reason apix.Reason
 		detail string
 	}{
 		{"a grant type other than authorization_code", edit("grant_type", "refresh_token"), false, nil, 400, authsession.ReasonGrantUnsupported, "Unsupported grant type"},
@@ -442,7 +437,7 @@ func TestTokenRefusals(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, store, nil)
 		_, refusal := w.serve(t, request{method: "POST", pattern: "/v1/auth/token", form: [][2]string{{"grant_type", "authorization_code"}}})
-		if refusal == nil || refusal.Status != 422 || refusal.Reason != authsession.ReasonInvalidRequest {
+		if refusal == nil || refusal.Status != 422 || refusal.Reason != apix.ReasonInvalidRequest {
 			t.Fatalf("got %+v", refusal)
 		}
 	})

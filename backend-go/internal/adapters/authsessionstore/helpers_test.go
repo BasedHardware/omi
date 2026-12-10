@@ -2,6 +2,7 @@ package authsessionstore_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
@@ -25,15 +28,9 @@ const (
 	appURI    = "omi://auth/callback"
 )
 
-// testCall is a request that is live until its context ends.
-type testCall struct{ ctx context.Context }
-
-func (c testCall) Err() error                 { return c.ctx.Err() }
-func (testCall) Tenant() string               { return "" }
-func (testCall) Operation(name string) string { return "op-test-" + name }
-func live(t *testing.T) (context.Context, authsession.Call) {
+func live(t *testing.T) (context.Context, apix.Call) {
 	t.Helper()
-	return t.Context(), testCall{ctx: t.Context()}
+	return t.Context(), apitest.CallForTest(t, "")
 }
 
 func openStore(t *testing.T) (*authsessionstore.Store, *redisx.Client) {
@@ -97,7 +94,7 @@ type providers struct {
 	err   error
 }
 
-func (p *providers) Exchange(_ context.Context, _ authsession.Call, provider rules.Provider, code string) (authsession.Credentials, error) {
+func (p *providers) Exchange(_ context.Context, _ apix.Call, provider rules.Provider, code string) (authsession.Credentials, error) {
 	p.calls.Add(1)
 	if p.err != nil {
 		return authsession.Credentials{}, p.err
@@ -115,11 +112,11 @@ type identity struct {
 	named   []string
 }
 
-func (i *identity) SignIn(context.Context, authsession.Call, authsession.Credentials) (authsession.Account, error) {
+func (i *identity) SignIn(context.Context, apix.Call, authsession.Credentials) (authsession.Account, error) {
 	return i.account, i.err
 }
 
-func (i *identity) SetDisplayName(_ context.Context, _ authsession.Call, uid, name string) error {
+func (i *identity) SetDisplayName(_ context.Context, _ apix.Call, uid, name string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.named = append(i.named, uid+"="+name)
@@ -128,13 +125,13 @@ func (i *identity) SetDisplayName(_ context.Context, _ authsession.Call, uid, na
 
 type minter struct{ err error }
 
-func (m minter) Mint(_ context.Context, _ authsession.Call, uid string) (string, error) {
+func (m minter) Mint(_ context.Context, _ apix.Call, uid string) (string, error) {
 	return "custom-token-for-" + uid, m.err
 }
 
 // world is a unit wired to a real Redis store and the test ports.
 type world struct {
-	unit      authsession.Unit
+	unit      apix.Unit
 	providers *providers
 	identity  *identity
 	store     *authsessionstore.Store
@@ -157,11 +154,10 @@ func newWorld(t *testing.T, store *authsessionstore.Store, change func(*authsess
 	if change != nil {
 		change(&ports)
 	}
-	unit, err := authsession.NewUnit(ports)
-	if err != nil {
-		t.Fatal(err)
+	w.unit = authsession.Unit(ports)
+	if len(w.unit.Routes) == 0 {
+		t.Fatal("the unit did not mount: a port is missing")
 	}
-	w.unit = unit
 	return w
 }
 
@@ -172,10 +168,10 @@ type request struct {
 	headers         map[string]string
 }
 
-func (w *world) serve(t *testing.T, r request) (authsession.Output, *authsession.Error) {
+func (w *world) serve(t *testing.T, r request) (response, *apix.Error) {
 	t.Helper()
 	ctx, call := live(t)
-	in := authsession.Input{
+	in := apix.Input{
 		Path: func(string) string { return "" },
 		Query: func(name string) []string {
 			var out []string
@@ -204,16 +200,53 @@ func (w *world) serve(t *testing.T, r request) (authsession.Output, *authsession
 		}
 		out, err := route.Handle(ctx, call, in)
 		if err == nil {
-			return out, nil
+			return render(t, out), nil
 		}
-		var refusal *authsession.Error
+		var refusal *apix.Error
 		if !errors.As(err, &refusal) {
 			t.Fatalf("%s %s: an error the unit did not classify: %v", r.method, r.pattern, err)
 		}
-		return authsession.Output{}, refusal
+		return response{}, refusal
 	}
 	t.Fatalf("no route %s %s", r.method, r.pattern)
-	return authsession.Output{}, nil
+	return response{}, nil
+}
+
+// response is an Output as a client would receive it.
+type response struct {
+	Status int
+	Header map[string]string
+	// Raw is a streamed body (the HTML pages); Body is a JSON body, marshalled.
+	Raw  string
+	Body string
+}
+
+// buffer collects a streamed body.
+type buffer struct{ strings.Builder }
+
+func (*buffer) Flush() error { return nil }
+
+func render(t *testing.T, out apix.Output) response {
+	t.Helper()
+	r := response{Status: out.Status, Header: out.Header}
+	if r.Status == 0 {
+		r.Status = 200
+	}
+	if out.Stream != nil {
+		var b buffer
+		if err := out.Stream(t.Context(), &b); err != nil {
+			t.Fatal(err)
+		}
+		r.Raw = b.String()
+	}
+	if out.Body != nil {
+		body, err := json.Marshal(out.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body = string(body)
+	}
+	return r
 }
 
 func authorize(provider string) request {
@@ -272,5 +305,5 @@ func (w *world) grantCode(t *testing.T) string {
 	if refusal != nil {
 		t.Fatalf("callback refused: %s", refusal.Reason)
 	}
-	return between(t, string(out.Raw), `const code = "`, `";`)
+	return between(t, out.Raw, `const code = "`, `";`)
 }

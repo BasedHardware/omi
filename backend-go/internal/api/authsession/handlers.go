@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 // unit holds the ports. It has no other state: every request starts from its input and
@@ -13,7 +14,7 @@ type unit struct{ p Ports }
 
 // authorize validates the request, stores the Pending session and sends the browser to the
 // provider (routers/auth.py:320-434).
-func (u unit) authorize(ctx context.Context, call Call, req authorizeRequest) (redirect, error) {
+func (u unit) authorize(ctx context.Context, call apix.Call, req authorizeRequest) (redirect, error) {
 	provider, ok := rules.ParseProvider(req.provider)
 	if !ok {
 		return redirect{}, refuse(400, ReasonProviderUnsupported, "Unsupported provider")
@@ -66,7 +67,7 @@ func (u unit) authorize(ctx context.Context, call Call, req authorizeRequest) (r
 // and renders the page that hands its one-time code to the client
 // (routers/auth.py:437-607). The session is taken before the exchange: whatever happens
 // next, that state value is spent.
-func (u unit) callback(ctx context.Context, call Call, req callbackRequest) (page, error) {
+func (u unit) callback(ctx context.Context, call apix.Call, req callbackRequest) (page, error) {
 	if req.denial != "" {
 		return page{}, denied(req.denial)
 	}
@@ -109,7 +110,7 @@ func (u unit) callback(ctx context.Context, call Call, req callbackRequest) (pag
 
 // token redeems a one-time code (routers/auth.py:610-825). The grant is taken before any
 // check, so a code is spent by its first use whether or not that use succeeds.
-func (u unit) token(ctx context.Context, call Call, req tokenRequest) (tokenWire, error) {
+func (u unit) token(ctx context.Context, call apix.Call, req tokenRequest) (tokenWire, error) {
 	if req.grantType != "authorization_code" {
 		return tokenWire{}, refuse(400, ReasonGrantUnsupported, "Unsupported grant type")
 	}
@@ -142,7 +143,7 @@ func (u unit) token(ctx context.Context, call Call, req tokenRequest) (tokenWire
 // customToken signs the provider credential in to Firebase and mints a custom token for the
 // account Firebase reports (routers/auth.py:1088-1191). The referral claim and the display
 // name are best effort, as in Python: their failure does not fail the sign-in.
-func (u unit) customToken(ctx context.Context, call Call, c Credentials, referral string) (string, error) {
+func (u unit) customToken(ctx context.Context, call apix.Call, c Credentials, referral string) (string, error) {
 	account, err := u.p.Identity.SignIn(ctx, call, c)
 	if err != nil {
 		return "", tokenFailure(err, false)
@@ -169,7 +170,7 @@ func (u unit) customToken(ctx context.Context, call Call, c Credentials, referra
 
 // localDev mints an emulator token for a named uid, in a local harness only
 // (routers/auth.py:1300-1344). Without the emulator port the route does not exist.
-func (u unit) localDev(ctx context.Context, call Call, req localDevRequest) (localDevWire, error) {
+func (u unit) localDev(ctx context.Context, call apix.Call, req localDevRequest) (localDevWire, error) {
 	if u.p.Dev == nil {
 		return localDevWire{}, refuse(404, ReasonLocalDevDisabled, "Not Found")
 	}

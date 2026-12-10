@@ -19,6 +19,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
@@ -147,7 +148,7 @@ type call struct {
 // authsession.ErrRefused; no answer, a cut answer or an answer that is not the expected JSON
 // is authsession.ErrUnreachable. The transport error is dropped on purpose: it quotes the
 // URL, and the sign-in URL holds the API key.
-func post(ctx context.Context, live authsession.Call, client *http.Client, in call, out any) error {
+func post(ctx context.Context, live apix.Call, client *http.Client, in call, out any) error {
 	if err := live.Err(); err != nil {
 		return err
 	}

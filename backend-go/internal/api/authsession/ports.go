@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -35,33 +36,33 @@ var (
 // lifetime and taken once, atomically, so single use and expiry are the port's shape.
 type Store interface {
 	// StartSession writes the Pending record under id with its lifetime in the same command.
-	StartSession(ctx context.Context, call Call, id string, s Session, ttl rules.TTL) error
+	StartSession(ctx context.Context, call apix.Call, id string, s Session, ttl rules.TTL) error
 	// TakeSession returns the Pending record and removes it in one atomic step. Exactly one
 	// of two concurrent callers gets it; the other gets ErrAbsent.
-	TakeSession(ctx context.Context, call Call, id string) (Session, error)
+	TakeSession(ctx context.Context, call apix.Call, id string) (Session, error)
 	// IssueGrant writes the Granted record under code with its lifetime in the same command.
-	IssueGrant(ctx context.Context, call Call, code string, g Grant, ttl rules.TTL) error
+	IssueGrant(ctx context.Context, call apix.Call, code string, g Grant, ttl rules.TTL) error
 	// RedeemGrant returns the Granted record and removes it in one atomic step.
-	RedeemGrant(ctx context.Context, call Call, code string) (Grant, error)
+	RedeemGrant(ctx context.Context, call apix.Call, code string) (Grant, error)
 }
 
 // Providers exchanges a provider authorization code for that provider's tokens.
 type Providers interface {
-	Exchange(ctx context.Context, call Call, p rules.Provider, code string) (Credentials, error)
+	Exchange(ctx context.Context, call apix.Call, p rules.Provider, code string) (Credentials, error)
 }
 
 // Identity is Firebase Authentication.
 type Identity interface {
 	// SignIn signs the provider credential in and reports the Firebase account. It returns
 	// ErrIncomplete unless Firebase reports a completed sign-in.
-	SignIn(ctx context.Context, call Call, c Credentials) (Account, error)
+	SignIn(ctx context.Context, call apix.Call, c Credentials) (Account, error)
 	// SetDisplayName names an account that has no name.
-	SetDisplayName(ctx context.Context, call Call, uid, name string) error
+	SetDisplayName(ctx context.Context, call apix.Call, uid, name string) error
 }
 
 // Minter signs a Firebase custom token for a uid.
 type Minter interface {
-	Mint(ctx context.Context, call Call, uid string) (string, error)
+	Mint(ctx context.Context, call apix.Call, uid string) (string, error)
 }
 
 // Referrals is the referral program's hook into sign-in. The default does nothing
@@ -70,7 +71,7 @@ type Referrals interface {
 	// Accept checks a referral cookie and returns the code to carry through the flow.
 	Accept(cookie string) (code string, ok bool)
 	// Claim grants the referral to a newly created account. A failure does not fail sign-in.
-	Claim(ctx context.Context, call Call, uid, code string) error
+	Claim(ctx context.Context, call apix.Call, uid, code string) error
 }
 
 // IDs makes the session ids and one-time codes: UUIDv4 text from a cryptographic source.
@@ -82,9 +83,9 @@ type IDs interface {
 // not configure an emulator host, and the route then answers 404.
 type DevIdentity interface {
 	// EnsureUser creates the emulator user when it does not exist.
-	EnsureUser(ctx context.Context, call Call, uid, email string) error
+	EnsureUser(ctx context.Context, call apix.Call, uid, email string) error
 	// Mint makes an emulator custom token, which only the emulator accepts.
-	Mint(ctx context.Context, call Call, uid string) (string, error)
+	Mint(ctx context.Context, call apix.Call, uid string) (string, error)
 }
 
 // Consent is what a provider's consent URL is built from. An empty ClientID or BaseURL means
@@ -126,4 +127,4 @@ type NoReferrals struct{}
 func (NoReferrals) Accept(string) (string, bool) { return "", false }
 
 // Claim does nothing.
-func (NoReferrals) Claim(context.Context, Call, string, string) error { return nil }
+func (NoReferrals) Claim(context.Context, apix.Call, string, string) error { return nil }

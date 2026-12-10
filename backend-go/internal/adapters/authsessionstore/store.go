@@ -17,6 +17,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -34,9 +35,12 @@ type Store struct {
 
 // New returns a store. schemes is the redirect allow-list a stored record is re-checked
 // against when it is taken: a record this deployment would not have written is not used.
+//
+// redis may be nil, as it is when the binary only prints its configuration: every call then
+// reports the store unavailable, so a unit wired without Redis refuses to sign anyone in.
 func New(redis *redisx.Client, schemes rules.Schemes) (*Store, error) {
-	if redis == nil || len(schemes.Names()) == 0 {
-		return nil, errors.New("authsessionstore: a Redis client and a redirect scheme allow-list are required")
+	if len(schemes.Names()) == 0 {
+		return nil, errors.New("authsessionstore: a redirect scheme allow-list is required")
 	}
 	return &Store{redis: redis, schemes: schemes}, nil
 }
@@ -78,7 +82,7 @@ type storedCredentials struct {
 }
 
 // StartSession writes the Pending record and its lifetime in one command.
-func (s *Store) StartSession(ctx context.Context, call authsession.Call, id string, session authsession.Session, ttl rules.TTL) error {
+func (s *Store) StartSession(ctx context.Context, call apix.Call, id string, session authsession.Session, ttl rules.TTL) error {
 	b := session.Binding()
 	record := storedSession{
 		Provider: b.Provider.String(), RedirectURI: b.Redirect.String(), FlowType: flowType,
@@ -92,7 +96,7 @@ func (s *Store) StartSession(ctx context.Context, call authsession.Call, id stri
 }
 
 // TakeSession returns the Pending record and removes it atomically.
-func (s *Store) TakeSession(ctx context.Context, call authsession.Call, id string) (authsession.Session, error) {
+func (s *Store) TakeSession(ctx context.Context, call apix.Call, id string) (authsession.Session, error) {
 	var record storedSession
 	if err := s.take(ctx, call, sessionPrefix, id, &record); err != nil {
 		return authsession.Session{}, err
@@ -110,7 +114,7 @@ func (s *Store) TakeSession(ctx context.Context, call authsession.Call, id strin
 }
 
 // IssueGrant writes the Granted record and its lifetime in one command.
-func (s *Store) IssueGrant(ctx context.Context, call authsession.Call, code string, grant authsession.Grant, ttl rules.TTL) error {
+func (s *Store) IssueGrant(ctx context.Context, call apix.Call, code string, grant authsession.Grant, ttl rules.TTL) error {
 	b, c := grant.Binding(), grant.Sealed()
 	inner, err := json.Marshal(storedCredentials{
 		Provider: c.Provider.String(), IDToken: c.IDToken, AccessToken: optional(c.AccessToken),
@@ -132,7 +136,7 @@ func (s *Store) IssueGrant(ctx context.Context, call authsession.Call, code stri
 }
 
 // RedeemGrant returns the Granted record and removes it atomically.
-func (s *Store) RedeemGrant(ctx context.Context, call authsession.Call, code string) (authsession.Grant, error) {
+func (s *Store) RedeemGrant(ctx context.Context, call apix.Call, code string) (authsession.Grant, error) {
 	var record storedGrant
 	if err := s.take(ctx, call, grantPrefix, code, &record); err != nil {
 		return authsession.Grant{}, err
@@ -192,7 +196,7 @@ func openCredentials(raw json.RawMessage) (authsession.Credentials, error) {
 }
 
 // put is SET key value EX seconds: the value and its expiry in one command.
-func (s *Store) put(ctx context.Context, call authsession.Call, prefix, id string, record any, ttl rules.TTL) error {
+func (s *Store) put(ctx context.Context, call apix.Call, prefix, id string, record any, ttl rules.TTL) error {
 	if ttl.Seconds() <= 0 || id == "" {
 		return errors.New("authsessionstore: a record needs an id and a lifetime")
 	}
@@ -203,7 +207,10 @@ func (s *Store) put(ctx context.Context, call authsession.Call, prefix, id strin
 	if err != nil {
 		return fmt.Errorf("encode record: %w", err)
 	}
-	if _, err := s.redis.Do(ctx, "SET", prefix+id, string(value), "EX", redisx.Itoa(int64(ttl.Seconds()))); err != nil {
+	if s.redis == nil {
+		return authsession.ErrUnavailable
+	}
+	if err := s.redis.SetEX(ctx, prefix+id, string(value), time.Duration(ttl.Seconds())*time.Second); err != nil {
 		return unavailable(err)
 	}
 	return nil
@@ -211,21 +218,24 @@ func (s *Store) put(ctx context.Context, call authsession.Call, prefix, id strin
 
 // take is GETDEL key: the value and its removal in one command, so of two callers exactly
 // one receives it. A reply that never arrives is ErrUnavailable and the record may be gone.
-func (s *Store) take(ctx context.Context, call authsession.Call, prefix, id string, into any) error {
+func (s *Store) take(ctx context.Context, call apix.Call, prefix, id string, into any) error {
 	if id == "" {
 		return authsession.ErrAbsent
 	}
 	if err := call.Err(); err != nil {
 		return err
 	}
-	reply, err := s.redis.Do(ctx, "GETDEL", prefix+id)
+	if s.redis == nil {
+		return authsession.ErrUnavailable
+	}
+	value, found, err := s.redis.GetDel(ctx, prefix+id)
 	if err != nil {
 		return unavailable(err)
 	}
-	if reply.Nil {
+	if !found {
 		return authsession.ErrAbsent
 	}
-	if err := json.Unmarshal([]byte(reply.Str), into); err != nil {
+	if err := json.Unmarshal([]byte(value), into); err != nil {
 		return authsession.ErrCorrupt
 	}
 	return nil

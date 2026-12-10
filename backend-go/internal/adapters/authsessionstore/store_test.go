@@ -295,19 +295,55 @@ func TestRedisDownIsUnavailableOnEveryCall(t *testing.T) {
 
 func TestEndedCallDoesNoRedisWork(t *testing.T) {
 	t.Parallel()
-	store, _ := openStore(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := store.TakeSession(ctx, testCall{ctx: ctx}, "sid"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("take on an ended call: %v", err)
+	store, client := openStore(t)
+	ctx, call := live(t)
+	id := redistest.Unique(t, "ended")
+	session, err := authsession.NewSession(binding(t, rules.ProviderGoogle), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartSession(ctx, call, id, session, ttl(t, 60)); err != nil {
+		t.Fatal(err)
+	}
+	// A test's Call ends when the test does, which is when its cleanups run. A take made
+	// then must refuse without touching the record.
+	t.Cleanup(func() {
+		if call.Err() == nil {
+			t.Error("the call is still live in cleanup")
+		}
+		if _, err := store.TakeSession(context.Background(), call, id); !errors.Is(err, context.Canceled) {
+			t.Errorf("take on an ended call: %v", err)
+		}
+		if _, ok, err := client.Get(context.Background(), "auth_session:"+id); err != nil || !ok {
+			t.Errorf("the record was taken by an ended call (found %v, err %v)", ok, err)
+		}
+	})
+}
+
+func TestStoreWithoutRedisIsUnavailable(t *testing.T) {
+	t.Parallel()
+	store, err := authsessionstore.New(nil, rules.DefaultSchemes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, call := live(t)
+	if _, err := store.TakeSession(ctx, call, "sid"); !errors.Is(err, authsession.ErrUnavailable) {
+		t.Errorf("take: %v", err)
+	}
+	if _, err := store.RedeemGrant(ctx, call, "code"); !errors.Is(err, authsession.ErrUnavailable) {
+		t.Errorf("redeem: %v", err)
+	}
+	session, err := authsession.NewSession(binding(t, rules.ProviderGoogle), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartSession(ctx, call, "sid", session, ttl(t, 60)); !errors.Is(err, authsession.ErrUnavailable) {
+		t.Errorf("start: %v", err)
 	}
 }
 
-func TestStoreNeedsARedisClientAndAnAllowList(t *testing.T) {
+func TestStoreNeedsAnAllowList(t *testing.T) {
 	t.Parallel()
-	if _, err := authsessionstore.New(nil, rules.DefaultSchemes()); err == nil {
-		t.Error("a store was built without Redis")
-	}
 	_, client := openStore(t)
 	if _, err := authsessionstore.New(client, rules.Schemes{}); err == nil {
 		t.Error("a store was built without an allow-list")

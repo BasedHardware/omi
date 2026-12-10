@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -156,7 +157,7 @@ func TestVerifierCheckMatchesPython(t *testing.T) {
 func TestReasonsAreAClosedListOfMetricSafeNames(t *testing.T) {
 	t.Parallel()
 	safe := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	seen := map[Reason]bool{}
+	seen := map[apix.Reason]bool{}
 	for _, r := range Reasons() {
 		if seen[r] || !safe.MatchString(string(r)) {
 			t.Errorf("reason %q is repeated or not a metric-safe token", r)
@@ -172,7 +173,7 @@ func TestReasonsAreAClosedListOfMetricSafeNames(t *testing.T) {
 		t.Fatalf("reasons.go declares %d reasons, Reasons() lists %d", len(declared), len(seen))
 	}
 	for _, m := range declared {
-		if !seen[Reason(m[1])] {
+		if !seen[apix.Reason(m[1])] {
 			t.Errorf("reason %q is declared but not listed", m[1])
 		}
 	}
@@ -180,10 +181,10 @@ func TestReasonsAreAClosedListOfMetricSafeNames(t *testing.T) {
 
 func TestEveryRuleCauseHasItsOwnReason(t *testing.T) {
 	t.Parallel()
-	seen := map[Reason]rules.Cause{}
+	seen := map[apix.Reason]rules.Cause{}
 	for cause := rules.CauseRedirectMissing; cause <= rules.CauseRedirectMismatch; cause++ {
 		reason := causeReason(cause)
-		if reason == ReasonInvalidRequest {
+		if reason == apix.ReasonInvalidRequest {
 			t.Errorf("cause %d has no reason", cause)
 		}
 		if other, dup := seen[reason]; dup {
@@ -193,51 +194,45 @@ func TestEveryRuleCauseHasItsOwnReason(t *testing.T) {
 	}
 }
 
-type fakeCall struct{}
-
-func (fakeCall) Err() error              { return nil }
-func (fakeCall) Tenant() string          { return "" }
-func (fakeCall) Operation(string) string { return "op" }
-
 // refusingStore fails the test if a handler reaches Redis.
 type refusingStore struct{ t *testing.T }
 
-func (s refusingStore) StartSession(context.Context, Call, string, Session, rules.TTL) error {
+func (s refusingStore) StartSession(context.Context, apix.Call, string, Session, rules.TTL) error {
 	s.t.Error("the store was reached")
 	return ErrUnavailable
 }
 
-func (s refusingStore) TakeSession(context.Context, Call, string) (Session, error) {
+func (s refusingStore) TakeSession(context.Context, apix.Call, string) (Session, error) {
 	s.t.Error("the store was reached")
 	return Session{}, ErrUnavailable
 }
 
-func (s refusingStore) IssueGrant(context.Context, Call, string, Grant, rules.TTL) error {
+func (s refusingStore) IssueGrant(context.Context, apix.Call, string, Grant, rules.TTL) error {
 	s.t.Error("the store was reached")
 	return ErrUnavailable
 }
 
-func (s refusingStore) RedeemGrant(context.Context, Call, string) (Grant, error) {
+func (s refusingStore) RedeemGrant(context.Context, apix.Call, string) (Grant, error) {
 	s.t.Error("the store was reached")
 	return Grant{}, ErrUnavailable
 }
 
 type noProviders struct{}
 
-func (noProviders) Exchange(context.Context, Call, rules.Provider, string) (Credentials, error) {
+func (noProviders) Exchange(context.Context, apix.Call, rules.Provider, string) (Credentials, error) {
 	return Credentials{}, ErrUnreachable
 }
 
 type noIdentity struct{}
 
-func (noIdentity) SignIn(context.Context, Call, Credentials) (Account, error) {
+func (noIdentity) SignIn(context.Context, apix.Call, Credentials) (Account, error) {
 	return Account{}, ErrUnreachable
 }
-func (noIdentity) SetDisplayName(context.Context, Call, string, string) error { return nil }
+func (noIdentity) SetDisplayName(context.Context, apix.Call, string, string) error { return nil }
 
 type noMinter struct{}
 
-func (noMinter) Mint(context.Context, Call, string) (string, error) { return "", ErrNotConfigured }
+func (noMinter) Mint(context.Context, apix.Call, string) (string, error) { return "", ErrNotConfigured }
 
 type noIDs struct{}
 
@@ -255,10 +250,7 @@ func testPorts(t *testing.T) Ports {
 
 func TestUnitMountsFiveRoutesEachWithAFullPolicy(t *testing.T) {
 	t.Parallel()
-	unit, err := NewUnit(testPorts(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	unit := Unit(testPorts(t))
 	want := []string{
 		"GET /v1/auth/authorize", "GET /v1/auth/callback/google", "POST /v1/auth/callback/apple",
 		"POST /v1/auth/token", "POST /v1/auth/local-dev/custom-token",
@@ -271,11 +263,11 @@ func TestUnitMountsFiveRoutesEachWithAFullPolicy(t *testing.T) {
 		if route.Method+" "+route.Pattern != want[i] || route.Handle == nil {
 			t.Errorf("route %d is %s %s", i, route.Method, route.Pattern)
 		}
-		if len(p.Auth) != 1 || p.Auth[0] != "none" || p.RateLimit == "" || p.Timeout == "" || p.MaxBodyBytes == 0 ||
-			p.Surface == "" || p.DataDomain != "auth" || p.Deletion != "none" {
+		if len(p.Auth) != 1 || p.Auth[0] != apix.AuthNone || p.RateLimit != apix.NoRateLimit() || p.Timeout == "" ||
+			p.MaxBodyBytes == 0 || p.Surface == "" || p.DataDomain != apix.DomainAuth || p.Deletion != apix.GateNone {
 			t.Errorf("%s has a partial policy: %+v", want[i], p)
 		}
-		if (route.Method == "GET") != (p.MaxBodyBytes == bodyNone) {
+		if (route.Method == "GET") != (p.MaxBodyBytes == apix.BodyNone) {
 			t.Errorf("%s: body bound %d does not fit its method", want[i], p.MaxBodyBytes)
 		}
 	}
@@ -296,14 +288,14 @@ func TestUnitDoesNotMountWithAMissingPort(t *testing.T) {
 	for name, breakIt := range breaks {
 		p := testPorts(t)
 		breakIt(&p)
-		if unit, err := NewUnit(p); err == nil || len(unit.Routes) != 0 {
+		if unit := Unit(p); p.Validate() == nil || len(unit.Routes) != 0 || unit.Name != UnitName {
 			t.Errorf("%s: the unit mounted", name)
 		}
 	}
 }
 
-func input(query map[string][]string, headers map[string]string, body string) Input {
-	return Input{
+func input(query map[string][]string, headers map[string]string, body string) apix.Input {
+	return apix.Input{
 		Path:   func(string) string { return "" },
 		Query:  func(name string) []string { return query[name] },
 		Header: func(name string) string { return headers[name] },
@@ -313,15 +305,12 @@ func input(query map[string][]string, headers map[string]string, body string) In
 
 func TestRequestsAreRefusedAtTheBoundaryBeforeAnyPort(t *testing.T) {
 	t.Parallel()
-	unit, err := NewUnit(testPorts(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	unit := Unit(testPorts(t))
 	form := map[string]string{"content-type": "application/x-www-form-urlencoded; charset=utf-8"}
 	cases := []struct {
 		name  string
 		route int
-		in    Input
+		in    apix.Input
 		locs  string
 	}{
 		{"authorize without provider or redirect", 0, input(nil, nil, ""), `["query","provider"] ["query","redirect_uri"]`},
@@ -339,9 +328,9 @@ func TestRequestsAreRefusedAtTheBoundaryBeforeAnyPort(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := unit.Routes[tc.route].Handle(t.Context(), fakeCall{}, tc.in)
-			var refusal *Error
-			if !errors.As(err, &refusal) || refusal.Status != 422 || refusal.Reason != ReasonInvalidRequest {
+			_, err := unit.Routes[tc.route].Handle(t.Context(), apix.CallForTest(t, apix.TestCall{Unit: UnitName}), tc.in)
+			var refusal *apix.Error
+			if !errors.As(err, &refusal) || refusal.Status != 422 || refusal.Reason != apix.ReasonInvalidRequest {
 				t.Fatalf("got %v, want a 422", err)
 			}
 			body, err := json.Marshal(refusal.Detail)
@@ -396,19 +385,22 @@ func TestRequestWithoutAFormDefaultsAreFastAPIs(t *testing.T) {
 
 func TestEncodedResponsesAreNeverCacheable(t *testing.T) {
 	t.Parallel()
-	outputs := map[string]Output{
+	outputs := map[string]apix.Output{
 		"the callback page":     encodePage(page{html: "<html>"}),
 		"the token response":    encodeToken(tokenWire{}),
 		"the expired-link page": encodeRedirect(redirect{page: "<html>"}),
 		"the local-dev token":   encodeLocalDev(localDevWire{}),
 	}
 	for name, out := range outputs {
-		if out.Header["Cache-Control"] != "no-store" || out.Reason == "" {
-			t.Errorf("%s: headers %v reason %q", name, out.Header, out.Reason)
+		if out.Header["Cache-Control"] != "no-store" {
+			t.Errorf("%s: headers %v", name, out.Header)
+		}
+		if strings.Contains(name, "page") != (out.Stream != nil && out.Header["Content-Type"] == "text/html; charset=utf-8") {
+			t.Errorf("%s: a page is HTML sent as it is, anything else is JSON", name)
 		}
 	}
 	to := encodeRedirect(redirect{location: "https://provider.example.test/consent"})
-	if to.Status != 307 || to.Header["Location"] == "" || to.Raw != nil || to.Body != nil {
+	if to.Status != 307 || to.Header["Location"] == "" || to.Stream != nil || to.Body != nil {
 		t.Errorf("redirect %+v", to)
 	}
 	if storeDown().Status != 503 || storeDown().Header["Retry-After"] == "" {

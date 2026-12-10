@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 const (
@@ -14,24 +15,24 @@ const (
 	detailInternal       = "Internal Server Error"
 )
 
-func refuse(status int, reason Reason, detail string) *Error {
-	return &Error{Status: status, Reason: reason, Detail: detail}
+func refuse(status int, reason apix.Reason, detail string) *apix.Error {
+	return &apix.Error{Status: status, Reason: reason, Detail: detail}
 }
 
 // storeDown is the answer when Redis did not answer: 503, and nothing further is done.
-func storeDown() *Error {
-	return &Error{
+func storeDown() *apix.Error {
+	return &apix.Error{
 		Status: 503, Reason: ReasonStoreUnavailable, Detail: detailStoreDown,
 		Header: map[string]string{"Retry-After": "5", "Cache-Control": "no-store"},
 	}
 }
 
 // fromRule maps a rule's refusal to the 400 Python sends, with its closed reason.
-func fromRule(r *rules.Refusal) *Error {
+func fromRule(r *rules.Refusal) *apix.Error {
 	return refuse(400, causeReason(r.Cause), r.Detail)
 }
 
-func causeReason(c rules.Cause) Reason {
+func causeReason(c rules.Cause) apix.Reason {
 	switch c {
 	case rules.CauseRedirectMissing:
 		return ReasonRedirectMissing
@@ -56,11 +57,11 @@ func causeReason(c rules.Cause) Reason {
 	case rules.CauseRedirectMismatch:
 		return ReasonRedirectMismatch
 	}
-	return ReasonInvalidRequest
+	return apix.ReasonInvalidRequest
 }
 
 // denied is the answer to a provider error on the callback (routers/auth.py:449-458).
-func denied(errorParam string) *Error {
+func denied(errorParam string) *apix.Error {
 	reason := ReasonProviderErrorOther
 	switch rules.ClassifyDenial(errorParam) {
 	case rules.DenialCancelled:
@@ -100,7 +101,7 @@ func grantRefusal(err error) error {
 
 // consentUnconfigured is Python's 500 for a provider whose consent URL cannot be built
 // (routers/auth.py:835-838, 863-866), or nil when it can.
-func consentUnconfigured(p rules.Provider, c Consent) *Error {
+func consentUnconfigured(p rules.Provider, c Consent) *apix.Error {
 	clientID, missingID := c.GoogleClientID, "Google client ID not configured"
 	if p == rules.ProviderApple {
 		clientID, missingID = c.AppleClientID, "Apple client ID not configured"

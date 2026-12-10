@@ -3,6 +3,7 @@ package oauthproviders
 import (
 	"context"
 	"errors"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"net/http"
 	"net/url"
 	"strings"
@@ -37,7 +38,7 @@ func NewEmulator(host, projectID string, dial DialFunc, c clock.Clock) (*Emulato
 
 // EnsureUser creates the emulator user when a lookup does not find it
 // (backend/routers/auth.py:1320-1338).
-func (e *Emulator) EnsureUser(ctx context.Context, live authsession.Call, uid, email string) error {
+func (e *Emulator) EnsureUser(ctx context.Context, live apix.Call, uid, email string) error {
 	lookup, err := jsonBody(map[string][]string{"localId": {uid}})
 	if err != nil {
 		return authsession.ErrIncomplete
@@ -68,7 +69,7 @@ func (e *Emulator) EnsureUser(ctx context.Context, live authsession.Call, uid, e
 
 // Mint returns the unsigned custom token firebase_admin makes in emulator mode: header and
 // claims, and an empty signature.
-func (e *Emulator) Mint(_ context.Context, live authsession.Call, uid string) (string, error) {
+func (e *Emulator) Mint(_ context.Context, live apix.Call, uid string) (string, error) {
 	if err := live.Err(); err != nil {
 		return "", err
 	}

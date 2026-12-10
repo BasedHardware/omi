@@ -1,9 +1,11 @@
 package authsession
 
 import (
+	"context"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 const (
@@ -12,31 +14,19 @@ const (
 	localDevDefaultUID = "local-dev-user"
 )
 
-// invalid is one entry of FastAPI's 422 body.
-type invalid struct {
-	Type  string  `json:"type"`
-	Loc   []any   `json:"loc"`
-	Msg   string  `json:"msg"`
-	Input *string `json:"input"`
+func missing(where, name string) apix.Issue {
+	return apix.Issue{Type: "missing", Loc: []any{where, name}, Msg: "Field required"}
 }
 
-func missing(where, name string) invalid {
-	return invalid{Type: "missing", Loc: []any{where, name}, Msg: "Field required"}
-}
-
-func notBool(where, name, input string) invalid {
-	return invalid{
+func notBool(where, name, input string) apix.Issue {
+	return apix.Issue{
 		Type: "bool_parsing", Loc: []any{where, name},
-		Msg: "Input should be a valid boolean, unable to interpret input", Input: &input,
+		Msg: "Input should be a valid boolean, unable to interpret input", Input: input,
 	}
 }
 
-func unprocessable(problems []invalid) *Error {
-	return &Error{Status: 422, Reason: ReasonInvalidRequest, Detail: problems}
-}
-
 // lastQuery is the last value of a query parameter, as Starlette's multidict returns it.
-func lastQuery(in Input, name string) (string, bool) {
+func lastQuery(in apix.Input, name string) (string, bool) {
 	values := in.Query(name)
 	if len(values) == 0 {
 		return "", false
@@ -46,7 +36,7 @@ func lastQuery(in Input, name string) (string, bool) {
 
 // form decodes a urlencoded body. Any other content type is a form with no fields, which is
 // what FastAPI sees, so every required field is then reported missing.
-func form(in Input) rules.Form {
+func form(in apix.Input) rules.Form {
 	media, _, _ := strings.Cut(in.Header("content-type"), ";")
 	if strings.ToLower(strings.TrimSpace(media)) != formContentType {
 		return rules.Form{}
@@ -66,9 +56,9 @@ type authorizeRequest struct {
 	cookie        string
 }
 
-func decodeAuthorize(in Input) (authorizeRequest, *Error) {
+func decodeAuthorize(in apix.Input) (authorizeRequest, *apix.Error) {
 	var req authorizeRequest
-	var problems []invalid
+	var problems []apix.Issue
 	var ok bool
 	if req.provider, ok = lastQuery(in, "provider"); !ok {
 		problems = append(problems, missing("query", "provider"))
@@ -82,7 +72,7 @@ func decodeAuthorize(in Input) (authorizeRequest, *Error) {
 		}
 	}
 	if len(problems) > 0 {
-		return authorizeRequest{}, unprocessable(problems)
+		return authorizeRequest{}, apix.Invalid(problems...)
 	}
 	req.state, req.stated = lastQuery(in, "state")
 	req.challenge, _ = lastQuery(in, "code_challenge")
@@ -100,7 +90,7 @@ type callbackRequest struct {
 	userJSON string
 }
 
-func decodeGoogleCallback(in Input) (callbackRequest, *Error) {
+func decodeGoogleCallback(in apix.Input) (callbackRequest, *apix.Error) {
 	req := callbackRequest{provider: rules.ProviderGoogle}
 	req.code, _ = lastQuery(in, "code")
 	req.state, _ = lastQuery(in, "state")
@@ -108,10 +98,10 @@ func decodeGoogleCallback(in Input) (callbackRequest, *Error) {
 	return req, nil
 }
 
-func decodeAppleCallback(in Input) (callbackRequest, *Error) {
+func decodeAppleCallback(in apix.Input) (callbackRequest, *apix.Error) {
 	req := callbackRequest{provider: rules.ProviderApple}
 	f := form(in)
-	var problems []invalid
+	var problems []apix.Issue
 	var ok bool
 	if req.code, ok = f.Last("code"); !ok {
 		problems = append(problems, missing("body", "code"))
@@ -120,7 +110,7 @@ func decodeAppleCallback(in Input) (callbackRequest, *Error) {
 		problems = append(problems, missing("body", "state"))
 	}
 	if len(problems) > 0 {
-		return callbackRequest{}, unprocessable(problems)
+		return callbackRequest{}, apix.Invalid(problems...)
 	}
 	req.denial, _ = f.Last("error")
 	req.userJSON, _ = f.Last("user")
@@ -135,10 +125,10 @@ type tokenRequest struct {
 	customToken bool
 }
 
-func decodeToken(in Input) (tokenRequest, *Error) {
+func decodeToken(in apix.Input) (tokenRequest, *apix.Error) {
 	var req tokenRequest
 	f := form(in)
-	var problems []invalid
+	var problems []apix.Issue
 	var ok bool
 	if req.grantType, ok = f.Last("grant_type"); !ok {
 		problems = append(problems, missing("body", "grant_type"))
@@ -155,7 +145,7 @@ func decodeToken(in Input) (tokenRequest, *Error) {
 		}
 	}
 	if len(problems) > 0 {
-		return tokenRequest{}, unprocessable(problems)
+		return tokenRequest{}, apix.Invalid(problems...)
 	}
 	req.verifier, _ = f.Last("code_verifier")
 	return req, nil
@@ -166,7 +156,7 @@ type localDevRequest struct {
 	email string
 }
 
-func decodeLocalDev(in Input) (localDevRequest, *Error) {
+func decodeLocalDev(in apix.Input) (localDevRequest, *apix.Error) {
 	f := form(in)
 	req := localDevRequest{uid: localDevDefaultUID}
 	if uid, ok := f.Last("uid"); ok {
@@ -200,9 +190,20 @@ type redirect struct {
 	page     string
 }
 
-func encodeRedirect(r redirect) Output {
+// htmlBody sends a page as it is. Output.Body is JSON, so the bytes go out as a stream
+// of one write (docs/ports/authsession/requests/apix-raw-body.md asks for a plain field).
+func htmlBody(html string) func(context.Context, apix.StreamWriter) error {
+	return func(_ context.Context, w apix.StreamWriter) error {
+		if _, err := w.Write([]byte(html)); err != nil {
+			return err
+		}
+		return w.Flush()
+	}
+}
+
+func encodeRedirect(r redirect) apix.Output {
 	if r.page != "" {
-		return Output{Status: 400, Raw: []byte(r.page), Reason: ReasonLegacyClientPage, Header: map[string]string{
+		return apix.Output{Status: 400, Stream: htmlBody(r.page), Header: map[string]string{
 			"Content-Type":            "text/html; charset=utf-8",
 			"Cache-Control":           "no-store",
 			"Referrer-Policy":         "no-referrer",
@@ -211,27 +212,27 @@ func encodeRedirect(r redirect) Output {
 			"Vary":                    "Accept",
 		}}
 	}
-	return Output{Status: 307, Reason: ReasonOK, Header: map[string]string{"Location": r.location}}
+	return apix.Output{Status: 307, Header: map[string]string{"Location": r.location}}
 }
 
 // page is a callback's answer: the HTML that hands the one-time code to the client.
 type page struct{ html string }
 
-func encodePage(p page) Output {
-	return Output{Status: 200, Raw: []byte(p.html), Reason: ReasonOK, Header: map[string]string{
+func encodePage(p page) apix.Output {
+	return apix.Output{Status: 200, Stream: htmlBody(p.html), Header: map[string]string{
 		"Content-Type":    "text/html; charset=utf-8",
 		"Cache-Control":   "no-store",
 		"Referrer-Policy": "no-referrer",
 	}}
 }
 
-func encodeToken(t tokenWire) Output {
-	return Output{Status: 200, Body: t, Reason: ReasonOK, Header: map[string]string{
+func encodeToken(t tokenWire) apix.Output {
+	return apix.Output{Status: 200, Body: t, Header: map[string]string{
 		"Cache-Control": "no-store",
 		"Pragma":        "no-cache",
 	}}
 }
 
-func encodeLocalDev(w localDevWire) Output {
-	return Output{Status: 200, Body: w, Reason: ReasonOK, Header: map[string]string{"Cache-Control": "no-store"}}
+func encodeLocalDev(w localDevWire) apix.Output {
+	return apix.Output{Status: 200, Body: w, Header: map[string]string{"Cache-Control": "no-store"}}
 }

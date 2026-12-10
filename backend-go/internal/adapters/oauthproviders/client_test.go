@@ -26,6 +26,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/oauthproviders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -35,15 +37,9 @@ func fixedClock() clock.Fixed {
 	return clock.Fixed{T: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 }
 
-type testCall struct{ ctx context.Context }
-
-func (c testCall) Err() error              { return c.ctx.Err() }
-func (testCall) Tenant() string            { return "" }
-func (testCall) Operation(n string) string { return "op-test-" + n }
-
-func live(t *testing.T) (context.Context, authsession.Call) {
+func live(t *testing.T) (context.Context, apix.Call) {
 	t.Helper()
-	return t.Context(), testCall{ctx: t.Context()}
+	return t.Context(), apitest.CallForTest(t, "")
 }
 
 // seen is one request the stub received.
@@ -433,12 +429,15 @@ func TestSetDisplayNameUpdatesTheAccountWithABearer(t *testing.T) {
 func TestEndedCallMakesNoRequest(t *testing.T) {
 	t.Parallel()
 	s := newStub(t, nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := newClient(t, s, nil).Exchange(ctx, testCall{ctx: ctx}, rules.ProviderGoogle, "c")
-	if !errors.Is(err, context.Canceled) || s.count() != 0 {
-		t.Fatalf("err %v, calls %d", err, s.count())
-	}
+	client := newClient(t, s, nil)
+	_, call := live(t)
+	// A test's Call ends when the test does, which is when its cleanups run.
+	t.Cleanup(func() {
+		_, err := client.Exchange(context.Background(), call, rules.ProviderGoogle, "c")
+		if !errors.Is(err, context.Canceled) || s.count() != 0 {
+			t.Errorf("err %v, calls %d", err, s.count())
+		}
+	})
 }
 
 func TestProductionDialRefusesAPrivateAddress(t *testing.T) {

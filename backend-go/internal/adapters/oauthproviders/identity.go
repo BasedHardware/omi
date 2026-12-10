@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -33,7 +34,7 @@ type signInAnswer struct {
 // SignIn signs a provider credential in to Firebase and reports the account. It is complete
 // only when Firebase issued its own ID token for the account and asks for no confirmation;
 // anything less is ErrIncomplete, and no custom token is minted for it.
-func (c *Client) SignIn(ctx context.Context, live authsession.Call, cred authsession.Credentials) (authsession.Account, error) {
+func (c *Client) SignIn(ctx context.Context, live apix.Call, cred authsession.Credentials) (authsession.Account, error) {
 	if c.cfg.FirebaseAPIKey == "" {
 		return authsession.Account{}, authsession.ErrNotConfigured
 	}
@@ -65,7 +66,7 @@ func (c *Client) SignIn(ctx context.Context, live authsession.Call, cred authses
 
 // SetDisplayName names a Firebase account (firebase_admin's update_user,
 // backend/routers/auth.py:1174-1182).
-func (c *Client) SetDisplayName(ctx context.Context, live authsession.Call, uid, name string) error {
+func (c *Client) SetDisplayName(ctx context.Context, live apix.Call, uid, name string) error {
 	if c.cfg.Bearer == nil || c.cfg.ProjectID == "" {
 		return authsession.ErrNotConfigured
 	}
@@ -113,7 +114,7 @@ func NewSigner(serviceAccountJSON string, c clock.Clock) (*Signer, error) {
 }
 
 // Mint signs a Firebase custom token for uid, valid for one hour from now.
-func (s *Signer) Mint(_ context.Context, live authsession.Call, uid string) (string, error) {
+func (s *Signer) Mint(_ context.Context, live apix.Call, uid string) (string, error) {
 	if err := live.Err(); err != nil {
 		return "", err
 	}
@@ -128,6 +129,6 @@ func (s *Signer) Mint(_ context.Context, live authsession.Call, uid string) (str
 type NoSigner struct{}
 
 // Mint refuses.
-func (NoSigner) Mint(context.Context, authsession.Call, string) (string, error) {
+func (NoSigner) Mint(context.Context, apix.Call, string) (string, error) {
 	return "", authsession.ErrNotConfigured
 }
