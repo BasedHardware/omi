@@ -14614,6 +14614,16 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'বার্ষিক: প্রথম বছর মাসে $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'বছরে একবার বিল: প্রথম বছর $price, তারপর বছরে $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'একই প্ল্যান, বছরে একবার বিল';
 
   @override
@@ -14625,10 +14635,23 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'প্রথম বছর';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'মাসে $monthly, বছরে $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'আজ দেয়';
 
   @override
   String get yearlySwitchRenews => 'নবায়ন';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'এই মাসের বাকি সময়ের ক্রেডিট অন্তর্ভুক্ত।';
@@ -15588,6 +15611,12 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'অর্ডার দেওয়া হয়েছে। নিশ্চিতকরণের জন্য আপনার ইমেল দেখুন।';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'প্রিপেইড কোড ব্যবহার করুন';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'এখানে শুধু সম্পূর্ণ অগ্রিম পরিশোধিত কোড ব্যবহার করা যায়।';
 
   @override
   String get prepaidCodeEntry => 'কোড আছে?';
@@ -17138,4 +17167,16 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API কী পরীক্ষা করুন';
+
+  @override
+  String get captureSttAudioRefused => 'কিছু অডিও প্রতিলিপি হয়নি';
+
+  @override
+  String get capturePhoneWarm => 'ফোন গরম, বিরতি';
 }

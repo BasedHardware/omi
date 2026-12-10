@@ -32,7 +32,7 @@ from database.conversation_effect_fence import (
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
-from utils.conversations import summary_delivery, terminal_settled
+from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
@@ -266,7 +266,10 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
-            patch['structured']['title'] = (current.get('structured') or {}).get('title', '')
+            # A stale or compound locked title may take the first settling notes title (retitle.polishes).
+            patch['structured']['title'] = quality_levers.synthesized_title(
+                current, (current.get('structured') or {}).get('title', ''), patch['structured'].get('title')
+            )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.

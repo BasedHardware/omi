@@ -72,6 +72,8 @@ STAGING_DIFF_ALLOWLIST: tuple[str, ...] = (
     'SYNC_DISPATCH_MODE',
     'ACCOUNT_DELETION_DISPATCH_MODE',
     'GO_QUEUE_ERASE_REQUIRED',
+    'GO_QUEUE_ERASE_RECOVERY_SCHEMA',
+    'GO_QUEUE_ERASE_RECOVERY_QUEUE_ID',
     # A2 job-store shadow: staging-only (prod stays on the Firestore store).
     'BATCH_JOBSTORE_MODE',
     'JOBSTORE_*',

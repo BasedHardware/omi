@@ -76,6 +76,8 @@ run_proof "record nojob seal (synthetic cleanup ownership)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_record_seal_nojob_emulator.py
 run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_enrichment_age_gate_unpark_emulator.py
+run_proof "late-sweep execution paging (snapshot cursor over execute_at ties, page cap)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_batch_privacy_late_sweep_paging_emulator.py
 run_proof "lifecycle properties (real Firestore, named producer exits)" \
   "$PYTHON" -m testing.lifecycle_sim.run \
   --extra-test-module testing/lifecycle_properties/test_properties.py
@@ -191,6 +193,9 @@ run_proof "allowance parking (migration, month rollover and closed-month idle dr
 run_proof "allowance-held recording release and transcript delivery" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_pipeline_live_firestore.py::test_allowance_held_recording_releases_and_publishes_one_transcript
+run_proof "sealed capture-end handoff (replay, concurrent edits and privacy)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_batch_pipeline_live_firestore.py::test_capture_end_hands_sealed_native_audio_to_batch_once
 
 # Daily parity: real claims/settlement on old Firestore and new Postgres.
 # CI requires sim + emulator; local/staging qualification must require all.
