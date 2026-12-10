@@ -86,6 +86,13 @@ or production flag mutation is part of this code change.
 
 ## Whole-conversation final pass
 
+**Production: off since 2026-12-10 (David).** On 97 owner-labelled clips the production first pass
+(unit diarization plus the resolver above) beat this pass: right speaker 65 vs 40, owner missed 9 vs 26,
+noise heard as speech 3 vs 10. This pass was better only on others called the owner, 1 vs 8. It completed
+about 63 corrections a day while the budget refused about 37,000. Record: omi-workspace
+`data/run-2026-12-10-speaker-firstpass-vs-final/README.md`. To re-enable it, set
+`BATCH_FINAL_PASS_ENABLED=true` on every serving runtime (below). The code default is unchanged.
+
 After the current resolver and speaker-evidence projection, before summary generation,
 `BATCH_FINAL_PASS_ENABLED` defaults on beneath `BATCH_CONVERSATION_SPEAKERS_ENABLED`.
 `BATCH_FINAL_PASS_PERCENT` defaults to 100 and uses the existing transcription-final-pass
