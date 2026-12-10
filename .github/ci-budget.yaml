@@ -5705,12 +5705,12 @@
         "workflow_dispatch": {
           "inputs": {
             "deployer_authorization": {
-              "description": "Signed production authorization supplied by omi-deployer",
-              "required": "false",
+              "description": "Signed authorization from omi-deployer for prod. Enter development for a manual development deploy.",
+              "required": "true",
               "type": "string"
             },
             "environment": {
-              "default": "prod",
+              "default": "development",
               "description": "Environment to deploy to",
               "options": [
                 "development",

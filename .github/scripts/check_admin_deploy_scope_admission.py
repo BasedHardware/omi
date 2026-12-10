@@ -12,19 +12,13 @@ WORKFLOW_PATH = Path(".github/workflows/gcp_admin.yml")
 CLASSIFIER_PATH = Path(".github/scripts/check_admin_deploy_scope.py")
 AUTHORIZATION_PATH = Path(".github/scripts/check_admin_deploy_authorization.py")
 AUTHORIZATION_STEP = "Authorize production admin deployment"
-LOCK_GROUP = (
-    "deploy-cloud-run-omi-admin-dashboard-${{ github.event_name == 'workflow_dispatch' && "
-    "github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || "
-    "github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
-)
+REQUESTED_ENVIRONMENT = "${{ inputs.environment || 'development' }}"
+LOCK_GROUP = f"deploy-cloud-run-omi-admin-dashboard-{REQUESTED_ENVIRONMENT}"
 SCOPE_CONDITION = (
     "needs.scope.outputs.applies == 'true' && "
     "(needs.scope.outputs.environment == 'development' || github.run_attempt == '1')"
 )
-DEPLOY_ENVIRONMENT_VALUE = (
-    "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || "
-    "(github.ref == 'refs/heads/development' && 'development') || 'prod' }}"
-)
+AUTHORIZED_ENVIRONMENT = "${{ needs.scope.outputs.environment }}"
 
 
 def mapping_block(text: str, key: str, indent: int) -> str | None:
@@ -160,12 +154,15 @@ def validate_workflow(text: str) -> list[str]:
             "admin deploy workflow_dispatch must expose the environment input",
             indent=6,
         )
-        require_fragment(
-            errors,
-            dispatch,
-            "options: [development, prod]",
-            "admin deploy workflow_dispatch environment input must keep development and prod",
-        )
+        environment = mapping_block(dispatch, "environment", 6) or ""
+        if "        default: 'development'" not in environment.splitlines():
+            errors.append("admin deploy workflow_dispatch must default to development")
+        if "        options: [development, prod]" not in environment.splitlines():
+            errors.append("admin deploy workflow_dispatch environment input must keep development and prod")
+        auth_input = mapping_block(dispatch, "deployer_authorization", 6) or ""
+        if ("        required: true" not in auth_input.splitlines()
+                or active_key_index(auth_input, "default", indent=8) >= 0):
+            errors.append("admin deploy workflow_dispatch must require authorization without a default")
 
     scope_job = mapping_block(text, "scope", 2)
     if scope_job is None:
@@ -210,7 +207,7 @@ def validate_workflow(text: str) -> list[str]:
     for line in (
         "        id: authorization",
         f"        run: python3 {AUTHORIZATION_PATH}",
-        f"          ADMIN_DEPLOY_ENVIRONMENT: {DEPLOY_ENVIRONMENT_VALUE}",
+        f"          ADMIN_DEPLOY_ENVIRONMENT: {REQUESTED_ENVIRONMENT}",
         "          ADMIN_DEPLOY_AUTHORIZATION: ${{ inputs.deployer_authorization }}",
         "          ADMIN_DEPLOY_PUBLIC_KEY: ${{ vars.OMI_ADMIN_DEPLOY_PUBLIC_KEY }}",
     ):
@@ -281,14 +278,19 @@ def validate_workflow(text: str) -> list[str]:
         errors,
         deploy_job,
         "environment",
-        DEPLOY_ENVIRONMENT_VALUE,
-        "admin deploy job must keep the existing environment: prod expression",
+        AUTHORIZED_ENVIRONMENT,
+        "admin deploy job must use the authorized environment",
         indent=4,
     )
     needs_at = active_key_index(deploy_job, "needs", "scope", indent=4)
-    environment_at = active_key_index(deploy_job, "environment", DEPLOY_ENVIRONMENT_VALUE, indent=4)
+    environment_at = active_key_index(deploy_job, "environment", AUTHORIZED_ENVIRONMENT, indent=4)
     if needs_at >= 0 and environment_at >= 0 and needs_at > environment_at:
         errors.append("admin deploy job must decide scope before receiving a deployment environment")
+    if f"      DEPLOY_ENVIRONMENT: {AUTHORIZED_ENVIRONMENT}" not in deploy_job.splitlines():
+        errors.append("admin deploy credentials must use the authorized environment")
+    deploy_step = named_step_block(deploy_job, "Deploy checked public-build candidate", 6) or ""
+    if "          environment: ${{ env.DEPLOY_ENVIRONMENT }}" not in deploy_step.splitlines():
+        errors.append("admin deploy action must use the authorized environment")
     return errors
 
 

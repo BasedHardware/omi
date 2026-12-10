@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from check_admin_deploy_scope_admission import WORKFLOW_PATH as ADMIN_WORKFLOW_PATH
+from check_admin_deploy_scope_admission import validate_workflow as validate_admin_workflow
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONTRACT = ROOT / "config" / "public-build-contract.json"
 DEFAULT_VALUES = ROOT / "config" / "public-build-values.json"
@@ -658,6 +661,9 @@ def resolved_deploy_environment(*, event_name: str, ref: str, requested_environm
 
 def validate_manual_environment_dispatch(workflow_path: str, workflow: str) -> list[str]:
     """Keep exact-head manual deployments bound to their selected environment."""
+    if workflow_path == ADMIN_WORKFLOW_PATH.as_posix():
+        return [f"{workflow_path}: {error}" for error in validate_admin_workflow(workflow)]
+
     errors: list[str] = []
     if MANUAL_ENVIRONMENT_INPUT not in workflow:
         errors.append(f"{workflow_path}: must expose the shared environment workflow_dispatch choice")

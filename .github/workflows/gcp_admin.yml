@@ -20,16 +20,16 @@ on:
       environment:
         description: 'Environment to deploy to'
         required: false
-        default: 'prod'
+        default: 'development'
         type: choice
         options: [development, prod]
       deployer_authorization:
-        description: 'Signed production authorization supplied by omi-deployer'
-        required: false
+        description: 'Signed authorization from omi-deployer for prod. Enter development for a manual development deploy.'
+        required: true
         type: string
 
 concurrency:
-  group: deploy-cloud-run-omi-admin-dashboard-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}
+  group: deploy-cloud-run-omi-admin-dashboard-${{ inputs.environment || 'development' }}
   cancel-in-progress: false
 
 env:
@@ -59,7 +59,7 @@ jobs:
       - name: Authorize production admin deployment
         id: authorization
         env:
-          ADMIN_DEPLOY_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
+          ADMIN_DEPLOY_ENVIRONMENT: ${{ inputs.environment || 'development' }}
           ADMIN_DEPLOY_AUTHORIZATION: ${{ inputs.deployer_authorization }}
           ADMIN_DEPLOY_PUBLIC_KEY: ${{ vars.OMI_ADMIN_DEPLOY_PUBLIC_KEY }}
         run: python3 .github/scripts/check_admin_deploy_authorization.py
@@ -81,13 +81,13 @@ jobs:
   deploy:
     needs: scope
     if: needs.scope.outputs.applies == 'true' && (needs.scope.outputs.environment == 'development' || github.run_attempt == '1')
-    environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
+    environment: ${{ needs.scope.outputs.environment }}
     permissions:
       actions: read
       contents: read
       id-token: write
     env:
-      DEPLOY_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
+      DEPLOY_ENVIRONMENT: ${{ needs.scope.outputs.environment }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -97,7 +97,7 @@ jobs:
         uses: ./.github/actions/deploy-public-build
         with:
           target: admin
-          environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
+          environment: ${{ env.DEPLOY_ENVIRONMENT }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
           # Prod: GitHub WIF (omi-gha-deploy-prod, pinned to this file on main +
           # the prod environment); development uses the dev deployer through
@@ -107,7 +107,7 @@ jobs:
           # Keyless runtime identity: Firestore via roles/datastore.user, Auth
           # reads via roles/firebaseauth.viewer, per-secret secretAccessor. The
           # Admin SDK uses it through ADC; no service-account key is mounted.
-          service_account: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod') == 'prod' && 'omi-admin-dashboard-runtime@based-hardware.iam.gserviceaccount.com' || '' }}
+          service_account: ${{ env.DEPLOY_ENVIRONMENT == 'prod' && 'omi-admin-dashboard-runtime@based-hardware.iam.gserviceaccount.com' || '' }}
           network: ${{ vars.CLOUD_RUN_VPC_NETWORK }}
           subnet: ${{ vars.CLOUD_RUN_VPC_SUBNET }}
           runtime_env_vars: |

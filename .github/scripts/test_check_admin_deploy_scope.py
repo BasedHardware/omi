@@ -328,9 +328,9 @@ class AdminDeployScopeAdmissionTests(unittest.TestCase):
             ),
             (
                 "commented environment",
-                "    environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}\n",
-                "    # environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}\n",
-                "admin deploy job must keep the existing environment: prod expression",
+                f"    environment: {ADMISSION.AUTHORIZED_ENVIRONMENT}\n",
+                f"    # environment: {ADMISSION.AUTHORIZED_ENVIRONMENT}\n",
+                "admin deploy job must use the authorized environment",
             ),
             (
                 "scope step id",
@@ -346,15 +346,33 @@ class AdminDeployScopeAdmissionTests(unittest.TestCase):
             ),
             (
                 "workflow_dispatch",
-                "  workflow_dispatch:\n    inputs:\n      environment:\n        description: 'Environment to deploy to'\n        required: false\n        default: 'prod'\n        type: choice\n        options: [development, prod]\n",
+                "  workflow_dispatch:\n",
                 "",
                 "admin deploy must keep workflow_dispatch so manual recovery stays available",
             ),
             (
                 "dispatch environment input",
-                "      environment:\n        description: 'Environment to deploy to'\n        required: false\n        default: 'prod'\n        type: choice\n        options: [development, prod]\n",
-                "      branch:\n        description: 'Branch to deploy'\n        required: false\n        default: 'main'\n        type: string\n",
+                "      environment:\n",
+                "      branch:\n",
                 "admin deploy workflow_dispatch must expose the environment input",
+            ),
+            (
+                "production dispatch default",
+                "        default: 'development'\n",
+                "        default: 'prod'\n",
+                "admin deploy workflow_dispatch must default to development",
+            ),
+            (
+                "optional authorization",
+                "        required: true\n",
+                "        required: false\n",
+                "admin deploy workflow_dispatch must require authorization without a default",
+            ),
+            (
+                "authorization with a default",
+                "        required: true\n",
+                "        required: true\n        default: development\n",
+                "admin deploy workflow_dispatch must require authorization without a default",
             ),
         )
         for name, old, new, expected in cases:
@@ -433,10 +451,16 @@ class AdminProductionWorkflowAuthorizationTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(output, "")
 
-    def test_development_admits_without_production_authorization(self):
-        result, output = self.run_step(ADMIN_DEPLOY_ENVIRONMENT="development", ADMIN_DEPLOY_PUBLIC_KEY="")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, "environment=development\n")
+    def test_development_admits_without_production_credentials(self):
+        for event, supplied_value in (("workflow_dispatch", "development"), ("push", "")):
+            with self.subTest(event=event):
+                result, output = self.run_step(
+                    supplied_value, GITHUB_EVENT_NAME=event,
+                    GITHUB_WORKFLOW_REF=self.WORKFLOW_REF.replace("/main", "/development"),
+                    ADMIN_DEPLOY_ENVIRONMENT="development", ADMIN_DEPLOY_PUBLIC_KEY="",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, "environment=development\n")
 
 
 if __name__ == "__main__":
