@@ -312,7 +312,7 @@ void main() {
       OnboardingTrialPaywallPlacement.recordExposure('u1', 'signup',
           at: entry.add(const Duration(minutes: 1)), identity: identity, record: record);
       identity.value = 'u1';
-      expect(sent, ['$key=signup@2026-12-02T09:31:00.000Z']);
+      expect(sent, ['$key=control@2026-12-02T09:31:00.000Z'], reason: 'the sign-up order is PostHog\'s control');
       identity.value = 'u3';
       expect(sent, hasLength(1));
     });

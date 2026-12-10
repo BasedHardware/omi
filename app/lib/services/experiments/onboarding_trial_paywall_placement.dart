@@ -98,7 +98,7 @@ abstract final class OnboardingTrialPaywallPlacement {
   static ValueListenable<String?>? _exposureIdentity;
   static VoidCallback? _exposureWatcher;
 
-  /// Records the arm of an enrolled run: `$feature_flag_called` with the arm as the response, once
+  /// Records the arm of an enrolled run: `$feature_flag_called` with [exposureVariant] as the response, once
   /// per account and arm, and `$feature/onboarding-trial-paywall-after-connect` on the session's
   /// later events. An exposure that happens before the analytics identity has settled on [uid]
   /// waits for it and keeps the time it happened ([at]); it is dropped when another identity
@@ -122,7 +122,7 @@ abstract final class OnboardingTrialPaywallPlacement {
       if (current == null) return;
       _dropPendingExposure();
       if (current != uid) return;
-      if (send(enabledFlag, placement, occurredAt)) _exposed.add('$uid:$placement');
+      if (send(enabledFlag, exposureVariant(placement), occurredAt)) _exposed.add('$uid:$placement');
     }
 
     _exposureIdentity = settled;
@@ -130,6 +130,9 @@ abstract final class OnboardingTrialPaywallPlacement {
     settled.addListener(deliver);
     deliver();
   }
+
+  /// The arm as PostHog's experiment sees it: the sign-up order is its `control`.
+  static String exposureVariant(String placement) => placement == atSignup ? 'control' : placement;
 
   static void _dropPendingExposure() {
     final watcher = _exposureWatcher;

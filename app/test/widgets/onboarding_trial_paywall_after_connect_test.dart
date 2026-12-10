@@ -895,7 +895,7 @@ void main() {
       await _settle(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       await _deliver(tester);
-      expect(world.exposures, ['signup']);
+      expect(world.exposures, ['control'], reason: 'the sign-up order is exposed as PostHog\'s control');
     });
 
     testWidgets('an inactive rule, or one that leaves the account out, is not an exposure', (tester) async {

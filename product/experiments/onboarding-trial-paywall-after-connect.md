@@ -51,7 +51,7 @@ each other). Not exclusive with `paywall-decline-offer`: that test changes what 
 offers, in every arm here.
 
 **Exposure.** `$feature_flag_called`, `$feature_flag = onboarding-trial-paywall-after-connect`,
-response `signup`, `after_connect` or `both`, when an enrolled run enters the steps, once per
+response `control` (the `signup` arm; PostHog compares every arm against `control`), `after_connect` or `both`, when an enrolled run enters the steps, once per
 account and arm per launch while onboarding lasts. When the analytics identity settles late, the
 event waits for it and carries the time of entry in `occurred_at`. Order by `occurred_at`.
 
