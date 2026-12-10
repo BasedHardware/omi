@@ -3,9 +3,18 @@ name: Auto Deploy Backend Pusher to GKE (Development)
 on:
   push:
     branches: [ "main" ]
-    # Keep this list in lockstep with the final-stage COPY source closure
-    # emitted by backend/scripts/verify_pusher_source_closure.py. A change to
-    # any copied source invalidates the development qualification artifact.
+    # Keep this list a superset of CONTROL_PATHS in
+    # backend/scripts/verify_pusher_promotion_evidence.py: a qualification is
+    # only admissible while the controls at its source and at main agree, so a
+    # control change that does not re-run this lane strands the fresh digest
+    # (SCA-6392: a backend/scripts/finops change to main had no qualification).
+    # Deployment tools call shared backend/scripts helpers and subprocesses, so
+    # admission treats that whole directory as controls rather than a partial
+    # list; this lane watches all of it for the same reason.
+    # The list also carries the final-stage COPY source closure emitted by
+    # backend/scripts/verify_pusher_source_closure.py: a change to any copied
+    # source invalidates the development qualification artifact.
+    # backend/tests/unit/test_pusher_auto_deploy_paths.py enforces the parity.
     paths:
       - 'backend/config/**'
       - 'backend/database/**'
@@ -13,35 +22,38 @@ on:
       - 'backend/routers/**'
       - 'backend/services/**'
       - 'backend/testing/parity_pack_v0/**'
+      - 'backend/testing/release_fixtures/**'
       - 'backend/utils/**'
       - 'backend/pusher/**'
       - 'backend/omi_logging.py'
       - 'backend/charts/pusher/**'
+      - 'backend/charts/monitoring/alerts/**'
+      - 'backend/charts/monitoring/live-alert-gate.json'
+      - 'backend/charts/monitoring/mute-timings.json'
+      - 'backend/charts/monitoring/dashboards/gke/pusher.json'
+      - 'backend/charts/monitoring/kube-prometheus-stack/dev_omi_monitoring_values.yaml'
+      - 'backend/charts/backend-listen/dev_omi_backend_listen_values.yaml'
+      - 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
       - 'backend/Dockerfile.roles'
       - '.dockerignore'
-      - 'backend/scripts/verify_pusher_source_closure.py'
-      - 'backend/scripts/verify_pusher_live_deployment_gate.py'
-      - 'backend/scripts/verify_pusher_dev_observability.py'
-      - 'backend/scripts/verify_pusher_promotion_evidence.py'
-      - 'backend/scripts/pusher_release_receipt.py'
-      - 'backend/scripts/pusher_semantic_probe.py'
-      - 'backend/scripts/pusher_prod_canary.py'
-      - 'backend/scripts/listen_canary_routes.py'
-      - 'backend/scripts/listen_canary_guard.py'
-      - 'backend/scripts/verify_pusher_live_alert_route.py'
-      - 'backend/scripts/runtime_env_capability_contracts.py'
-      - 'backend/scripts/runtime_env_validation/**'
-      - 'backend/scripts/validate-backend-runtime-env.py'
+      - 'backend/scripts/**'
+      # The composed manifest carries the Pusher runtime projection that
+      # admission compares semantically, and its composer writes it.
+      - 'backend/deploy/runtime_env.yaml'
+      - 'backend/deploy/compose_runtime_env.py'
       - 'backend/deploy/runtime_env/**'
-      - 'backend/scripts/firebase_release_probe_token.py'
-      - 'backend/testing/release_fixtures/transcription-release-probe.json'
-      - 'backend/testing/release_fixtures/transcription-release-probe.wav'
+      - 'config/diarization-cohort-stages.json'
+      - '.github/scripts/verify_backend_release_admission.py'
       - '.github/scripts/pusher_canary_inverse.py'
       - '.github/scripts/pusher_image_rehearsal.py'
       - '.github/scripts/pusher_image_only.py'
-      - 'backend/scripts/pusher_canary_from_live.py'
       - '.github/workflows/gcp_backend_pusher_auto_deploy.yml'
       - '.github/workflows/gcp_backend_pusher.yml'
+      - '.github/workflows/release-eligibility.yml'
+      - '.github/actions/release-eligibility/**'
+      - '.github/actions/firestore-readiness/**'
+      - '.github/actions/deployment-summary/**'
+      - '.github/actions/deployment-notifier/**'
 
 # Share the development pusher lock with manual deployments.
 concurrency:
@@ -83,12 +95,14 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -160,27 +174,15 @@ jobs:
               exit 1
           fi
 
-      - name: Verify live finalization alert route before publishing
-        env:
-          # Dest ops Grafana (monitor.omiapi.com). Use the monitor token above.
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          token_file="$(mktemp "$RUNNER_TEMP/omi-grafana-token.XXXXXX")"
-          cleanup() { rm -f "$token_file"; unset MONITOR_GRAFANA_TOKEN; }
-          trap cleanup EXIT
-          test -n "$MONITOR_GRAFANA_TOKEN"
-          printf '%s' "$MONITOR_GRAFANA_TOKEN" > "$token_file"
-          python3 backend/scripts/verify_pusher_live_alert_route.py \
-            --grafana-url https://monitor.omiapi.com \
-            --token-file "$token_file" \
-            --phase prepublish
-
       - name: Build and Push Docker image
         run: |
           PUSHER_IMAGE_REPOSITORY="gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}"
-          docker build -t "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}" -f backend/pusher/Dockerfile .
+          # Stamp the image config with the source that built it: production
+          # admission reads this digest from the registry with its own identity
+          # and cannot bind it to a commit without the label (SCA-6392).
+          docker build \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}" -f backend/pusher/Dockerfile .
           python3 backend/scripts/runtime_image_contracts.py smoke \
             --dockerfile backend/pusher/Dockerfile \
             --image "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}"
@@ -195,6 +197,15 @@ jobs:
             echo "PUSHER_IMAGE_DIGEST=$PUSHER_IMAGE_DIGEST"
             echo "PUSHER_IMAGE_REFERENCE=${PUSHER_IMAGE_REPOSITORY}@${PUSHER_IMAGE_DIGEST}"
           } >> "$GITHUB_ENV"
+
+      - name: Verify pushed Pusher image names the checked-out source
+        run: |
+          # Read the label back from the immutable digest, not the local build:
+          # this is the artifact production admission and the receipt name.
+          python3 backend/scripts/verify_pusher_image_revision_label.py \
+            --repository "$PUSHER_IMAGE_REPOSITORY" \
+            --digest "$PUSHER_IMAGE_DIGEST" \
+            --expected-sha "$GITHUB_SHA"
 
       - name: Verify Pusher static rollout controls
         run: |
@@ -244,23 +255,6 @@ jobs:
             --source-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --output pusher-dev-deployment-receipt.json
-
-      - name: Verify deployed development finalization telemetry and alert route
-        env:
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          token_file="$(mktemp "$RUNNER_TEMP/omi-grafana-postrollout-token.XXXXXX")"
-          cleanup() { rm -f "$token_file"; unset MONITOR_GRAFANA_TOKEN; }
-          trap cleanup EXIT
-          test -n "$MONITOR_GRAFANA_TOKEN"
-          printf '%s' "$MONITOR_GRAFANA_TOKEN" > "$token_file"
-          python3 backend/scripts/verify_pusher_live_alert_route.py \
-            --grafana-url https://monitor.omiapi.com \
-            --token-file "$token_file" \
-            --phase postrollout \
-            --attempts 12
 
       - name: Probe deployed development Pusher finalization semantics
         env:

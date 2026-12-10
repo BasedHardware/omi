@@ -282,11 +282,11 @@ class VoiceStatusLine extends StatelessWidget {
   }
 }
 
-/// The mark for a blocker: an amber clock when the user can fix it, a neutral info glyph when only
-/// a newer conversation can.
+/// The mark for a blocker: a clock when the user can fix it, an info glyph when only a newer
+/// conversation can. Both neutral: nothing is lost, and the line's button does the asking.
 Widget blockerMark(VoiceBlocker blocker) => stepFor(blocker) == null
     ? Icon(Icons.info_outline, size: 18, color: OmiColors.textSecondary)
-    : Icon(Icons.schedule, size: 18, color: OmiColors.warning);
+    : Icon(Icons.schedule, size: 18, color: OmiColors.textSecondary);
 
 /// What a blocker says, with the button that fixes it. After a fix the line shows the next blocker.
 class VoiceBlockerLine extends StatefulWidget {

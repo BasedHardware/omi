@@ -581,7 +581,7 @@ def _admit(monkeypatch, current, units, *, fast='written', promoted=True, member
         calls['promote'] += 1
         return promoted
 
-    def changed(uid, cid, *, manual_end=False):
+    def changed(uid, cid, *, manual_end=False, **_):
         assert manual_end is True
         calls['cut'] += 1
 

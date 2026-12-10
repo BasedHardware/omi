@@ -73,6 +73,14 @@ const LINE_GROUP: Record<string, LedgerGroup> = {
   stripe_fees_subscription: "feesPinecone",
   pinecone: "feesPinecone",
   infra_non_gcp: "saasInfra",
+  // Basis 2026-11-28.1 (the serving writer) flags these four SaaS lines fixed
+  // and in_all_in. They stack in SaaS & infra and count in the totals, exactly
+  // as the writer sums them; a basis that makes them memo (Option A writer)
+  // returns them through lineClass = memo and never reaches this table.
+  saas_product_runtime: "saasInfra",
+  saas_engineering_tooling: "saasInfra",
+  saas_unknown: "saasInfra",
+  saas_posthog: "saasInfra",
 };
 
 /** Per-vendor tooltip fields (never stacked). Memo lines are in no total. */
@@ -117,9 +125,10 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // SaaS & infra is a fixed group: a saas_* line flagged variable follows its
-  // flags (Other variable) so variable cost never stacks inside a fixed group.
-  const known = l.line.startsWith("saas_") ? "saasInfra" : LINE_GROUP[l.line];
+  // The serving basis flags four saas_* lines fixed and in_all_in: they are
+  // SaaS & infra and count in the totals, matching the writer. A basis that
+  // makes all SaaS memo returns them from lineClass as memo before this point.
+  const known = LINE_GROUP[l.line];
   if (known && VARIABLE.has(known) === (cls === "variable")) return known;
   return cls === "variable" ? "otherVariable" : "otherFixed";
 }
@@ -159,12 +168,16 @@ export function ledgerDayGap(
     ].map((v) => v.trim())
   );
   versions.delete(LEDGER_BASIS);
+  // margin_daily marks a current-version day not current only while it still
+  // holds pre-Option-A saas_* cost rows (not restated since 2026-12-06).
+  if (!margin.currentBasis && !versions.size)
+    return "old method (pre-Option A SaaS rows, not yet restated)";
   if (!margin.currentBasis || versions.size)
     return `old method (basis ${
       Array.from(versions).sort().join(", ") || margin.basisVersion || "none"
     })`;
   if (!margin.complete)
-    return "incomplete (billing_export, llm_openai or saas_product_runtime missing)";
+    return "incomplete (billing_export, llm_openai, mercury or stripe_fees_subscription missing)";
   // in_margin_basis implies in_all_in from this basis on; a row breaking that
   // would stack variable cost outside the all-in total.
   if (
@@ -258,11 +271,43 @@ export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
   return out;
 }
 
+/** Option A Prod Fixed Cloud USD/day per renderable day (gap days absent, never 0).
+ * Reads `margin_daily.fixed_cloud_usd`. When the explicit column is absent on an
+ * older view, sums only permitted fixed cloud lines (`gcp:*` and `infra_non_gcp`),
+ * and omits the day (unavailable, never $0) when none are present. */
+export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const out = new Map<string, number>();
+  for (const m of ledger?.margin ?? []) {
+    const dayLines = lines.get(m.day) ?? [];
+    if (ledgerDayGap(m, dayLines) != null) continue;
+    if (m.fixedCloudUsd != null) {
+      out.set(m.day, m.fixedCloudUsd);
+      continue;
+    }
+    const permitted = dayLines.filter(
+      (l) =>
+        lineClass(l) === "fixed" &&
+        (l.line.startsWith("gcp:") || l.line === "infra_non_gcp")
+    );
+    if (permitted.length === 0) continue;
+    out.set(
+      m.day,
+      permitted.reduce((sum, l) => sum + l.usd, 0)
+    );
+  }
+  return out;
+}
+
 /** The `cost` frame: one row per ledger day, last `days` days. Stacked fields
  * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
  * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),
  * `revenuePerDay`, and per-vendor detail (crosscheck lines here only). A gap day keeps its
- * date (and revenue, which no cost basis changes) with every cost field null. */
+ * date (and revenue, which no cost basis changes) with every cost field null. A
+ * group with no spend lines stays null on a complete day too — never a
+ * fabricated $0; `gap: null` is what tells a consumer the groups are final, and
+ * the recorded Grafana fixture consumes exactly that shape. */
 export function ledgerCostFrame(
   ledger: LedgerHistory | undefined,
   days: number
@@ -348,8 +393,14 @@ export function ledgerVariableMargin(
           return {
             date: ts(m.day),
             marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
+            trialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct7d, 1)
+              : null,
             allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
             dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
+            dayTrialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct, 1)
+              : null,
             live: 0,
             costPerMonth:
               ok && m.variableUsd7d != null

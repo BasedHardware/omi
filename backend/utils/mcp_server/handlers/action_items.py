@@ -8,6 +8,7 @@ import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
 import utils.mcp_action_items as mcp_action_items
 from utils.memory.product_authorization import ProductAuthorizationContext
+from utils.mcp_dates import localize_timestamps, resolve_timezone
 from utils.mcp_data import clean_action_item, end_of_day_utc
 from utils.mcp_memories import (
     parse_mcp_bool,
@@ -123,6 +124,8 @@ def get_action_items(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=100, minimum=1, maximum=500)
         offset = parse_mcp_int(arguments.get("offset"), "offset", default=0, minimum=0, maximum=100000)
@@ -155,7 +158,7 @@ def get_action_items(
         result: Dict[str, Any] = {"action_items": items}
         if next_cursor is not None:
             result["next_cursor"] = next_cursor
-        return result
+        return localize_timestamps(result, zone) if zone is not None else result
 
     items, next_cursor = action_items_list_page_core(
         uid,
@@ -170,7 +173,7 @@ def get_action_items(
     result = {"action_items": items}
     if next_cursor is not None:
         result["next_cursor"] = next_cursor
-    return result
+    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def search_action_items(
@@ -178,11 +181,14 @@ def search_action_items(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     try:
         items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
-    return {"action_items": items}
+    result = {"action_items": items}
+    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def create_action_item(

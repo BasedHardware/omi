@@ -45,7 +45,7 @@ from utils.other.endpoints import timeit
 from utils.stt.prerecorded_deadline import budget_timeout, verification_stt_deadline as verification_stt_deadline
 from utils.stt.prerecorded_deadline import verification_deadline as _verification_deadline
 from utils.stt.outcomes import TranscriptionFailure
-from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT
+from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
 from utils.stt.allowance_watch import observe_request
@@ -742,7 +742,7 @@ def modulate_prerecorded_from_bytes(
             _modulate_prior_failure.set(True)
         if posted and not post_2xx:
             record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
-        logger.error('Modulate prerecorded error exception_type=%s attempt=%s', type(e).__name__, attempts + 1)
+        _log_modulate_err(logger, e, attempts + 1)
         if fail_fast:
             if is_quota_error(e):
                 record_breaker_quota_error(ENDPOINT_STT)

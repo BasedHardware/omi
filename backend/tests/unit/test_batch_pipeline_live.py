@@ -1021,7 +1021,7 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     current['language'] = language
     monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
-    user = {'live_stt_language_sessions': [{'zh': 30}, {'en': 4, 'zh': 21}]} if profile_proof else {}
+    user = {'live_stt_language_sessions_v2': [{'zh': 30}, {'en': 4, 'zh': 21}]} if profile_proof else {}
     proof_language = profile_proof or 'en'
     evidence = 'unavailable' if proof_language == 'und' else 'audio_lid'
     proofs = []

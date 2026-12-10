@@ -540,6 +540,9 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # persisted separately from Conversation.external_data.calendar_meeting_context.
         DumpSite('utils/conversations/process_conversation.py', '_enrich_meeting_context', 'model_dump'),
         DumpSite('utils/conversations/process_conversation.py', 'derived_effects_steps', 'dict'),
+        # Authenticated app-only list response after list redaction. The
+        # negotiated serializer feeds the HTTP response, never an intelligence sink.
+        DumpSite('routers/conversations.py', 'get_conversations', 'model_dump'),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
@@ -580,7 +583,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('database/task_recommendations.py', 'create_outcome', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_context_snapshot', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_open_loop_snapshot', 'model_dump'),
-        DumpSite('utils/apps.py', 'upsert_app_payment_link', 'model_dump'),
         DumpSite('utils/apps.py', 'update_persona_prompt', 'dict'),
         # generate_persona_prompt / generate_persona_desc dump MemoryDB records
         # (not Conversation) after switching the legacy memories read to the
@@ -631,6 +633,8 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'uses_custom_stt',
         # Server-only route arbitration metadata; Conversation marks it excluded from dumps.
         'record_lane_owner',
+        # Server-owned billing and first-open receipt, excluded from wire schemas and model dumps.
+        'idle_backlog',
         # Server-only finalization ownership. Both fields are excluded from dumps and wire schemas.
         'finalization_engine',
         'finalization_owner_epoch',
@@ -2432,3 +2436,11 @@ def test_llm_checkpoints_are_server_only_and_survive_projection_invalidation(ren
 def test_note_quality_metadata_is_excluded_from_client_and_integration_dumps():
     assert Conversation.model_fields['title_content_units'].exclude is True
     assert Conversation.model_fields['notes_quality_filter_input_hash'].exclude is True
+
+
+def test_idle_billing_receipt_is_server_only(render_mod):
+    conv = _make_conversation(is_locked=False)
+    conv.idle_backlog = {'mode': 'full'}
+    assert 'idle_backlog' not in conv.model_dump()
+    assert 'idle_backlog' not in type(conv).model_json_schema()['properties']
+    assert 'idle_backlog' not in render_mod.redact_conversation_for_integration({'idle_backlog': conv.idle_backlog})

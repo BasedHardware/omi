@@ -83,8 +83,8 @@ class HomeTabSwitcher extends StatelessWidget {
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOut,
-              style: OmiType.title2.copyWith(
-                  fontWeight: FontWeight.w700, color: isSelected ? OmiColors.textPrimary : OmiColors.textTertiary),
+              style: DefaultTextStyle.of(context).style.merge(OmiType.title2.copyWith(
+                  fontWeight: FontWeight.w700, color: isSelected ? OmiColors.textPrimary : OmiColors.textTertiary)),
               child: Text(label),
             ),
           ),

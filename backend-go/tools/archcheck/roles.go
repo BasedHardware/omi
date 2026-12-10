@@ -31,10 +31,16 @@ const (
 	roleConformance
 	// roleFamily is a job kind or domain family: any other directory under internal/.
 	roleFamily
+	// roleStream is a long-lived socket session family: internal/stream/<family> and its
+	// subpackages. It is a family with no queue job, so its ports take its own session token
+	// instead of a queue capability (ports.go).
+	roleStream
 )
 
 func (r role) String() string {
-	return [...]string{"unclassified", "binary", "tool", "platform", "queue", "rules", "adapter", "conformance", "family"}[r]
+	return [...]string{
+		"unclassified", "binary", "tool", "platform", "queue", "rules", "adapter", "conformance", "family", "stream",
+	}[r]
 }
 
 // roleOf classifies a package directory relative to the module root.
@@ -66,9 +72,22 @@ func roleOf(dir string) role {
 			return roleConformance
 		}
 		return roleNone
+	case parts[1] == streamDir:
+		if len(parts) >= 3 {
+			return roleStream
+		}
+		return roleNone
 	default:
 		return roleFamily
 	}
+}
+
+// streamDir holds the stream families: internal/stream/<family>.
+const streamDir = "stream"
+
+// streamFamily returns a stream package's family root, internal/stream/<family>.
+func streamFamily(dir string) string {
+	return strings.Join(strings.Split(dir, "/")[:3], "/")
 }
 
 // familyPlatform lists the platform packages a family may use directly. Anything that
@@ -189,7 +208,7 @@ func forbiddenExternal(from role, test bool, imported string) string {
 		if !stdlib {
 			return "a tool uses the standard library only"
 		}
-	case roleFamily:
+	case roleFamily, roleStream:
 		if test {
 			return ""
 		}
@@ -241,6 +260,8 @@ func forbiddenInternal(from role, dir, target string) string {
 		if to == roleRoot || to == roleTool {
 			return "packages never import a binary or a tool"
 		}
+	case roleStream:
+		return streamImport(dir, target, to)
 	case roleNone:
 	}
 	return ""
@@ -257,9 +278,38 @@ func familyImport(dir, target string, to role) string {
 		return ""
 	case to == roleFamily:
 		return "families do not import each other; what two families share belongs in internal/platform"
+	case to == roleStream:
+		return jobStreamApart
 	case to == rolePlatform:
 		return "a family uses only clock and crypt from platform; anything that does I/O comes through a port"
 	default:
 		return "a family declares the ports it needs and the binary passes the adapter in"
+	}
+}
+
+// jobStreamApart is why job families and stream families never import each other.
+const jobStreamApart = "a job family and a stream family do not import each other: a job outlives any socket and " +
+	"a socket session holds no job, so neither may depend on the other's code; share through internal/platform"
+
+// streamImport is familyImport for a stream family, whose subtree is internal/stream/<family>.
+// It may not import the queue: a socket session holds no job, so it has no queue capability
+// to prove anything with, and work that must outlive the socket is admitted through a port.
+func streamImport(dir, target string, to role) string {
+	family := streamFamily(dir)
+	switch {
+	case target == family || strings.HasPrefix(target, family+"/"):
+		return ""
+	case slices.Contains(familyPlatform, target):
+		return ""
+	case to == roleQueue:
+		return "a stream session holds no queue job; work that must outlive the socket is admitted through a port"
+	case to == roleFamily:
+		return jobStreamApart
+	case to == roleStream:
+		return "stream families do not import each other; what two share belongs in internal/platform"
+	case to == rolePlatform:
+		return "a stream family uses only clock and crypt from platform; anything that does I/O comes through a port"
+	default:
+		return "a stream family declares the ports it needs and the binary passes the adapter in"
 	}
 }

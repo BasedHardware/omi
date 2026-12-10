@@ -32,6 +32,9 @@ import 'package:omi/utils/constants.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override

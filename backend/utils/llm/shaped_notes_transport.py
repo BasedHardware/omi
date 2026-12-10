@@ -111,10 +111,11 @@ async def isolated_notes_model(
         client = model.root_async_client.with_options(http_client=transport)
         if keyed:
             client = client.with_options(max_retries=0)
-        yield model.model_copy(
-            update={
-                'http_async_client': transport,
-                'root_async_client': client,
-                'async_client': client.chat.completions,
-            }
-        )
+        updates: dict[str, Any] = {
+            'http_async_client': transport,
+            'root_async_client': client,
+            'async_client': client.chat.completions,
+        }
+        if keyed:
+            updates['include_response_headers'] = True
+        yield model.model_copy(update=updates)

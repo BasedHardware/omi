@@ -356,14 +356,13 @@ def test_ordinary_soniox_lost_write_reconciles_only_its_own_artifact(setup, monk
         setup, monkeypatch, legacy_dependencies
     )
     soniox.return_value = (WORDS, 'vi')
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.persist_recovery_result.side_effect = RuntimeError('synthetic lost write')
     with pytest.raises(RuntimeError, match='synthetic lost write'):
         dispatch(store, artifacts, binding, original)
     payload = artifacts.persist_recovery_result.call_args.args[1]
     assert dispatch(store, artifacts, binding, original) == 'running_held'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
-    artifacts.load_result.return_value = payload
+    artifacts.recover_result.return_value = ('gs://synthetic/reconciled', payload)
     assert dispatch(store, artifacts, binding, original) == 'reconciled'
     assert row(client)['speech_redrive']['prior_speech_redrive'] == previous
     assert row(client)['result']['outcome'] == 'success'

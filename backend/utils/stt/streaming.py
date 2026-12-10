@@ -79,7 +79,13 @@ from utils.stt.live_reason import (
     LOCAL_DELIVERY_REPLAY_SEND_STALLED,
     LOCAL_DELIVERY_SEND_QUEUE_FULL,
 )
-from utils.stt.replay_delivery import AudioDeliveryExpired, RecoveryWriteStalled, RecoveryWriterPace, paced_send
+from utils.stt.replay_delivery import (
+    AudioDeliveryExpired,
+    RecoveryWriteStalled,
+    RecoveryWriterPace,
+    abort_replay_socket,
+    paced_send,
+)
 from utils.stt.send_queue import AudioSendQueue
 from utils.observability.demand_cohort import MeteredSyncTransport, create_wire_meter, telemetry_call
 from utils.stt.soniox import SafeSonioxSocket, process_audio_soniox  # fmt: skip  # pyright: ignore[reportUnusedImport]  # noqa: F401 — re-exported for backward compat
@@ -413,7 +419,7 @@ async def _primary_is_serving(primary_service: STTService, socket: STTSocket) ->
 
 
 async def _connect_serving_fallback(
-    connect: Callable[[], Awaitable[Optional[STTSocket]]], service: STTService
+    connect: Callable[[], Awaitable[Optional[STTSocket]]], service: STTService, *, close_on_cancel: bool = False
 ) -> STTSocket:
     """Connect a fallback provider and prove it is actually serving before adopting it."""
 
@@ -437,7 +443,13 @@ async def _connect_serving_fallback(
     if socket is None:
         _record_failure('config_incomplete')
         raise RuntimeError(f'{service.value} returned no socket')
-    if not await fallback_socket_is_serving(socket):
+    try:
+        serving = await fallback_socket_is_serving(socket)
+    except asyncio.CancelledError:
+        if close_on_cancel:
+            await abort_replay_socket(socket)
+        raise
+    if not serving:
         detail = getattr(socket, 'death_reason', None) or 'stream rejected'
         typed = getattr(socket, 'typed_death_reason', None)
         _record_failure(typed if isinstance(typed, str) else _fallback_failure_reason(RuntimeError(detail)))
@@ -468,6 +480,7 @@ async def connect_stt_socket_with_fallback(
     routing_languages: tuple[str, ...] = (),
     routing_models: dict[str, str | None] | None = None,
     failed_targets: set[str] | None = None,
+    close_on_cancel: bool = False,
 ) -> Tuple[STTSocket, STTService]:
     """Connect a serving provider; see ARCHITECTURE.md (incident history)."""
     if configured_chain_enabled() if use_config is None else use_config:
@@ -509,6 +522,7 @@ async def connect_stt_socket_with_fallback(
     else:
         primary_permitted = circuit.allow_request()
     if primary_permitted:
+        socket = None
         try:
             if recovery is not None:
                 recovery.reserve(primary_identity, primary_service.value)
@@ -568,6 +582,12 @@ async def connect_stt_socket_with_fallback(
                 else:
                     reason = _fallback_failure_reason(RuntimeError(detail))
                     circuit.record_failure(error_class=reason)
+        except asyncio.CancelledError:
+            if close_on_cancel:
+                circuit.release_probe()
+                if socket is not None:
+                    await abort_replay_socket(socket)
+            raise
         except DeepgramConnectionRejection:
             # A typed, non-retryable account refusal (HTTP 401/402/403) keeps
             # its class for the fallback legs and the circuit: mapping it to
@@ -651,9 +671,9 @@ async def connect_stt_socket_with_fallback(
             dial_budget = recovery.dial_budget() if recovery is not None else None
             if dial_budget is not None:
                 async with asyncio.timeout(dial_budget):
-                    fallback_socket = await _connect_serving_fallback(connect, service)
+                    fallback_socket = await _connect_serving_fallback(connect, service, close_on_cancel=close_on_cancel)
             else:
-                fallback_socket = await _connect_serving_fallback(connect, service)
+                fallback_socket = await _connect_serving_fallback(connect, service, close_on_cancel=close_on_cancel)
         except ProviderAccountRejection as error:
             service_circuit = _circuit_for_primary(service)
             service_circuit.record_account_rejection(error_class='quota')
@@ -1301,17 +1321,41 @@ async def connect_to_deepgram_with_backoff(
                         rejection.status,
                     )
                     raise rejection
-            result = await run_blocking(
-                sync_executor,
-                connect_to_deepgram,
-                on_message,
-                on_error,
-                language,
-                sample_rate,
-                channels,
-                model,
-                keywords,
+            dial_task = asyncio.ensure_future(
+                run_blocking(
+                    sync_executor,
+                    connect_to_deepgram,
+                    on_message,
+                    on_error,
+                    language,
+                    sample_rate,
+                    channels,
+                    model,
+                    keywords,
+                )
             )
+            try:
+                result = await asyncio.shield(dial_task)
+            except asyncio.CancelledError:
+
+                def _close_late_deepgram(done_task: asyncio.Future[Any]) -> None:
+                    if done_task.cancelled():
+                        return
+                    try:
+                        conn = done_task.result()
+                    except Exception:
+                        return
+                    if conn is not None:
+                        try:
+                            sync_executor.submit(conn.finish)
+                        except Exception:
+                            try:
+                                conn.finish()
+                            except Exception:
+                                pass
+
+                dial_task.add_done_callback(_close_late_deepgram)
+                raise
             if result is not None:
                 return result
             # start() returned False — retry unless this is the last attempt

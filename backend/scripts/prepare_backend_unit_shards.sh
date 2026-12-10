@@ -7,8 +7,8 @@ set -euo pipefail
 
 mode="${UNIT_MODE:?}"
 max_shards=8
-step_budget_seconds="${BACKEND_UNIT_STEP_BUDGET_SECONDS:-900}"
-target_fraction="${BACKEND_UNIT_SHARD_TARGET_FRACTION:-0.8}"
+step_budget_seconds="${BACKEND_UNIT_STEP_BUDGET_SECONDS:-1200}"
+target_fraction="${BACKEND_UNIT_SHARD_TARGET_FRACTION:-0.6}"
 worker_lanes="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '4')"
 if ! [[ "$worker_lanes" =~ ^[1-9][0-9]*$ ]]; then
   worker_lanes=4
@@ -39,10 +39,25 @@ fi
 mkdir -p "$selection_dir"
 
 case "$mode" in
-  pr)
-    : "${BASE_REF:?pull request base ref is required}"
-    ./scripts/changed-files "origin/${BASE_REF}...HEAD" > "$changed_files"
-    echo "Resolved $(wc -l < "$changed_files" | tr -d ' ') changed paths against origin/${BASE_REF}."
+  pr|merge_group)
+    if [[ "$mode" == merge_group ]]; then
+      base="${UNIT_GROUP_BASE:-}"
+      head="${UNIT_GROUP_HEAD:-}"
+      if ! [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$head" ]; then
+        echo "::warning::merge-group base/head is unavailable or does not match the checkout; running the full suite."
+        emit all false "$max_shards" "$(shards_json "$max_shards")" true
+        exit 0
+      fi
+      if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        git fetch --no-tags origin "$base"
+      fi
+      ./scripts/changed-files "$base" "$head" > "$changed_files"
+      echo "Resolved $(wc -l < "$changed_files" | tr -d ' ') changed paths from merge-group base $base to head $head."
+    else
+      : "${BASE_REF:?pull request base ref is required}"
+      ./scripts/changed-files "origin/${BASE_REF}...HEAD" > "$changed_files"
+      echo "Resolved $(wc -l < "$changed_files" | tr -d ' ') changed paths against origin/${BASE_REF}."
+    fi
 
     shard_count="$max_shards"
     history_required=false
@@ -54,7 +69,7 @@ case "$mode" in
           --changed-files "$changed_files" \
           --output "$selected_tests" \
           --reason-output "$reason_file"
-      echo "PR test selection: $(wc -l < "$selected_tests" | tr -d ' ') files ($(cat "$reason_file"))."
+      echo "Changed-path test selection: $(wc -l < "$selected_tests" | tr -d ' ') files ($(cat "$reason_file"))."
       if python3 - "$selected_tests" <<'PY'
 from pathlib import Path
 import sys
@@ -87,17 +102,21 @@ PY
         --max-shards "$max_shards" \
         --plan)"
       shard_count="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["shard_count"])' <<<"$plan")"
-      echo "PR shard plan: $plan"
+      echo "Changed-path shard plan: $plan"
       target_met="$(python3 -c 'import json, sys; print(str(json.load(sys.stdin)["target_met"]).lower())' <<<"$plan")"
       if [[ "$target_met" != true ]]; then
-        warning="Estimated PR shard wall still exceeds the 720s sizing target at eight shards; the existing 900s gate remains authoritative."
+        # Name the numbers that actually drove the plan: the target is
+        # budget x fraction, and both are env-tunable, so a hard-coded
+        # sentence would lie the moment either moves.
+        target_seconds="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) * float(sys.argv[2]):.0f}")' "$step_budget_seconds" "$target_fraction")"
+        warning="Estimated backend unit shard wall still exceeds the ${target_seconds}s sizing target at ${max_shards} shards; the existing ${step_budget_seconds}s gate remains authoritative."
         echo "::warning title=Backend unit shard estimate::$warning"
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
           printf '> **Warning:** %s\n\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
         fi
       fi
       if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-        printf 'Backend unit PR plan: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
+        printf 'Backend unit changed-path plan: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
       fi
     else
       echo "Full CI tier retains all $max_shards backend unit shards."

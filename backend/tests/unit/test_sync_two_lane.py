@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import os
+import subprocess
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -376,7 +378,10 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     # Runtime ops owns the cap; both deploy paths preserve it rather than reset it.
     stack = DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
     sync_step = stack.split('id: deploy-backend-sync\n', 1)[1].split('- name:', 1)[0]
-    assert '--max-instances=${{ steps.live-max-scale.outputs.max_scale }}' in sync_step
+    assert (
+        '--max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}'
+        in sync_step
+    )
     assert 'gcloud tasks queues create "$BACKFILL_QUEUE"' in action
     # The reconcile step manages the manifest-selected queue (prod: sync-backfill-fresh).
     reconcile = next(
@@ -417,6 +422,28 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     assert 'firestore_project_id:' in action
     assert 'FIRESTORE_PROJECT_ID' in action
     assert "inputs.provision_budget_alerts == 'true'" in action
+
+
+@pytest.mark.parametrize('project,database', [('based-hardware', 'omi-uc1'), ('based-hardware-dev', '(default)')])
+def test_sync_backfill_ttl_uses_database_for_the_runtime_project(project, database):
+    composite = yaml.safe_load(DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8'))
+    provision = next(step for step in composite['runs']['steps'] if step.get('name') == 'Provision sync-backfill lane')
+    assert provision['with']['firestore_project_id'] == '${{ inputs.runtime_gcp_project_id }}'
+    lifecycle = yaml.safe_load(
+        (REPOSITORY_ROOT / '.github/actions/sync-backfill-lifecycle/action.yml').read_text(encoding='utf-8')
+    )
+    step = next(step for step in lifecycle['runs']['steps'] if step['name'] == 'Provision and verify sync ledger TTL')
+    stub_gcloud = 'gcloud() { echo "$*" >&2; echo "stub/fields/expires_at"; }\n'
+    result = subprocess.run(
+        ['bash', '-c', stub_gcloud + step['run']],
+        env={**os.environ, 'FIRESTORE_PROJECT_ID': project},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    commands = result.stderr.splitlines()
+    assert len(commands) == 4
+    assert all(f'--database={database}' in line and f'--project={project}' in line for line in commands)
 
 
 def test_sync_backfill_dispatch_mode_reconciles_queue_without_platform_mutation():

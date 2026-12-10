@@ -269,6 +269,12 @@ class Wal implements CustodyIndexRow {
     if (_status == value) return;
     _changing();
     _status = value;
+    if (value != WalStatus.uploaded) _serverHeld = false;
+    if (value != WalStatus.miss) {
+      _recordWaitCopy = false;
+      _recordWaitLongAnswers = 0;
+      _recordWaitUntil = 0;
+    }
     _changed();
   }
 
@@ -808,6 +814,21 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  /// The server answered `processing` with reason `batch_unit_held` for this uploaded recording:
+  /// every unit it has not finished is held there for good (it heard audio, no recognizer produced
+  /// words). The phone keeps its copy and keeps asking, slowly; a later answer settles it or clears
+  /// the mark. Display only: a held recording is not shown as waiting and is listed with the synced
+  /// recordings ([syncDisplayState]). Custody, deletion and retries never read it. It belongs to an
+  /// uploaded handle and is cleared with it.
+  bool _serverHeld;
+  bool get serverHeld => _serverHeld;
+  set serverHeld(bool value) {
+    if (_serverHeld == value) return;
+    _changing();
+    _serverHeld = value;
+    _changed();
+  }
+
   /// Unix timestamp (seconds) when the server confirmed this recording synced
   /// (job resolved to [WalStatus.synced], or the live-stream ack completed it).
   /// 0 = unknown: records synced before this field existed, and WALs whose
@@ -843,6 +864,60 @@ class Wal implements CustodyIndexRow {
     _clockRun = value;
     _changed();
   }
+
+  /// The server's last answer to this recording's upload was `record_capture_pending`:
+  /// its own record of the conversation holds the audio and it will not take the
+  /// phone copy until it can prove nothing is missing. The recording is then shown
+  /// as a backup copy being checked, never as waiting its turn. Any other answer, an
+  /// acceptance or a status change clears it. Display only: custody, deletion and
+  /// retention never read it.
+  bool _recordWaitCopy;
+  bool get recordWaitCopy => _recordWaitCopy;
+
+  /// How many of those answers in a row carried the server's longest hint. An answer
+  /// with a shorter hint (a fresh check that can still pass) starts the count again.
+  int _recordWaitLongAnswers;
+  int get recordWaitLongAnswers => _recordWaitLongAnswers;
+
+  /// Unix seconds before which the automatic drain leaves this recording out
+  /// ([walRecordWaitLongSeconds] after the answer that set it); 0 when unset.
+  int _recordWaitUntil;
+  int get recordWaitUntil => _recordWaitUntil;
+
+  /// Records one `record_capture_pending` answer. The server asks for its longest
+  /// wait only for bytes it has already compared, so from the fourth answer in a
+  /// row that carries that hint the phone waits [walRecordWaitLongSeconds]
+  /// before posting the same file again. A shorter hint ends that wait and starts the count again.
+  void noteRecordWait({required int nowSeconds, required bool longestServerHint}) {
+    // The count only has to tell "past the third"; capping it keeps a recording refused for
+    // weeks from rewriting its row on every answer.
+    final longAnswers = !longestServerHint
+        ? 0
+        : (_recordWaitLongAnswers > walRecordWaitLongAfterAnswers
+            ? _recordWaitLongAnswers
+            : _recordWaitLongAnswers + 1);
+    final until = longAnswers > walRecordWaitLongAfterAnswers ? nowSeconds + walRecordWaitLongSeconds : 0;
+    if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
+    _changing();
+    _recordWaitCopy = true;
+    _recordWaitLongAnswers = longAnswers;
+    _recordWaitUntil = until;
+    _changed();
+  }
+
+  void clearRecordWait() {
+    if (!_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
+    _changing();
+    _recordWaitCopy = false;
+    _recordWaitLongAnswers = 0;
+    _recordWaitUntil = 0;
+    _changed();
+  }
+
+  /// Whether the long record wait still holds. A deadline further away than the
+  /// wait itself comes from a clock that moved back and is ignored.
+  bool recordWaitHolds(int nowSeconds) =>
+      _recordWaitUntil > nowSeconds && _recordWaitUntil - nowSeconds <= walRecordWaitLongSeconds;
 
   /// Why the server refused the last upload attempt, as a bounded
   /// [WalUploadRejection] token; null when the row was never refused.
@@ -962,7 +1037,8 @@ class Wal implements CustodyIndexRow {
     if (isSyncing) return WalSyncDisplayState.syncing;
     switch (status) {
       case WalStatus.uploaded:
-        return WalSyncDisplayState.uploaded;
+        // Server-held: nothing more is coming, so it is shown as a synced recording, not a pending one.
+        return _serverHeld ? WalSyncDisplayState.synced : WalSyncDisplayState.uploaded;
       case WalStatus.synced:
         return WalSyncDisplayState.synced;
       case WalStatus.corrupted:
@@ -1095,9 +1171,13 @@ class Wal implements CustodyIndexRow {
     int jobPendingConfirmedAt = 0,
     int allowanceHeldUntil = 0,
     bool keptForAllowance = false,
+    bool serverHeld = false,
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
+    bool recordWaitCopy = false,
+    int recordWaitLongAnswers = 0,
+    int recordWaitUntil = 0,
     String? uploadRejectionReason,
     int uploadRejectionStatusCode = 400,
     int uploadRejectedAt = 0,
@@ -1156,9 +1236,14 @@ class Wal implements CustodyIndexRow {
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
         _allowanceHeldUntil = allowanceHeldUntil,
         _keptForAllowance = keptForAllowance,
+        _serverHeld = serverHeld && status == WalStatus.uploaded,
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
+        _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
+        _recordWaitLongAnswers =
+            status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
+        _recordWaitUntil = status == WalStatus.miss && recordWaitCopy && recordWaitUntil > 0 ? recordWaitUntil : 0,
         _uploadRejectionReason = uploadRejectionReason,
         _uploadRejectionStatusCode = uploadRejectionStatusCode,
         _uploadRejectedAt = uploadRejectedAt,
@@ -1238,9 +1323,13 @@ class Wal implements CustodyIndexRow {
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
       keptForAllowance: json['kept_for_allowance'] == true,
+      serverHeld: json['server_held'] == true,
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
+      recordWaitCopy: json['record_wait_copy'] == true,
+      recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
+      recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
       uploadRejectionReason: json['upload_rejection_reason'] == null
           ? null
           : WalUploadRejection.bounded(json['upload_rejection_reason'] as String?),
@@ -1314,9 +1403,13 @@ class Wal implements CustodyIndexRow {
       'job_pending_confirmed_at': jobPendingConfirmedAt,
       if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
       if (keptForAllowance) 'kept_for_allowance': true,
+      if (serverHeld) 'server_held': true,
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
+      if (recordWaitCopy) 'record_wait_copy': true,
+      if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
+      if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
       if (uploadRejectionReason != null) 'upload_rejection_reason': uploadRejectionReason,
       'upload_rejection_status_code': uploadRejectionStatusCode,
       'upload_rejected_at': uploadRejectedAt,
@@ -1393,8 +1486,12 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, syncedAt);
     h = _mixFingerprint(h, allowanceHeldUntil);
     h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
+    h = _mixFingerprint(h, serverHeld ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
+    h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
+    h = _mixFingerprint(h, recordWaitLongAnswers);
+    h = _mixFingerprint(h, recordWaitUntil);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionStatusCode);
     h = _mixFingerprint(h, uploadRejectedAt);

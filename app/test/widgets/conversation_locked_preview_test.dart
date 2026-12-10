@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -206,13 +207,27 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('the locked row gives its title and subtitle two lines next to Unlock', (tester) async {
+    usage.dispose();
+    usage = _Usage(true);
+    await pumpRow(tester, textScale: 2, body: HomeLockedRowView(row: lockedDay(1)));
+    for (final text in ['1 recording waiting', 'Kept safe · unlock to read']) {
+      expect(tester.widget<Text>(find.text(text)).maxLines, 2, reason: text);
+      expect(tester.renderObject<RenderParagraph>(find.text(text)).size.height,
+          greaterThan(tester.renderObject<RenderParagraph>(find.text('Unlock')).size.height),
+          reason: '$text wraps to a second line instead of ending after one');
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a build that sells no plan says the recordings are kept, with no dead action', (tester) async {
     usage.dispose();
     usage = _Usage(false);
     final routes = _Routes();
     await pumpRow(tester, observer: routes, body: HomeLockedRowView(row: lockedDay(1)));
     expect(find.text('1 recording waiting'), findsOneWidget);
-    expect(find.text('Kept safe until your allowance resets'), findsOneWidget);
+    expect(find.text('Kept safe · upgrade to process'), findsOneWidget);
     expect(find.text('Unlock'), findsNothing);
     final before = routes.pushed.length;
     await tester.tap(find.text('1 recording waiting'));

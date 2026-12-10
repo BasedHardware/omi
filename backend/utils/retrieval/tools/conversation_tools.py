@@ -291,6 +291,7 @@ def get_conversations_tool(
 
     **IMPORTANT for summarization queries:**
     When user asks for weekly, monthly, or yearly summaries/overviews:
+    - If get_daily_recaps_tool is available, call it first; use this tool only for detail or days without a recap
     - Set a high limit (e.g. 200) and max_transcript_segments=0 to retrieve summaries without transcripts
     - For very wide ranges the result is automatically capped to the most recent conversations so it cannot
       overflow context; summarize what is returned and offer to narrow the range if the user needs more detail

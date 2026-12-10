@@ -332,9 +332,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--today', type=date.fromisoformat, help='UTC date for expiry checks; defaults to today')
     args = parser.parse_args()
     try:
-        rendered = json.dumps(build_manifest(), indent=2, sort_keys=True) + '\n'
+        rendered = json.dumps(build_manifest(today=args.today), indent=2, sort_keys=True) + '\n'
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1

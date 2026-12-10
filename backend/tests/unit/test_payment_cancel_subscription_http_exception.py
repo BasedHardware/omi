@@ -17,7 +17,7 @@ These tests verify that:
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -59,6 +59,7 @@ def test_cancel_subscription_endpoint_reraises_400_when_customer_id_missing():
     mock_sub.stripe_subscription_id = 'sub_123'
     with (
         patch('routers.payment.users_db.get_user_subscription', return_value=mock_sub),
+        patch('routers.payment.users_db.stripe_renewal_state', return_value={'revision': 'revision_fixture'}),
         patch('routers.payment.users_db.set_user_cancellation_feedback'),
         patch('routers.payment.stripe.Subscription.retrieve', return_value={'customer': None}),
     ):
@@ -77,18 +78,20 @@ def cancellation(monkeypatch):
         client=TestClient(app),
         read=Mock(return_value=payment.Subscription(stripe_subscription_id='sub_123')),
         retrieve=Mock(return_value={'status': 'active', 'customer': 'cus_123'}),
-        list_schedules=Mock(return_value=SimpleNamespace(data=[])),
         release=Mock(),
-        modify=Mock(return_value=SimpleNamespace(status='active', cancel_at_period_end=True)),
-        update=Mock(),
+        modify=Mock(return_value={'status': 'active', 'cancel_at_period_end': True}),
+        update=Mock(return_value=True),
+        clear=Mock(return_value=True),
+        renewal_state=Mock(return_value={'revision': 'revision_fixture'}),
         feedback=Mock(),
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', mocks.read)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', mocks.retrieve)
-    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'list', mocks.list_schedules)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.release)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
-    monkeypatch.setattr(payment.users_db, 'update_user_subscription', mocks.update)
+    monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', mocks.renewal_state)
+    monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', mocks.update)
+    monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', mocks.clear)
     monkeypatch.setattr(payment.users_db, 'set_user_cancellation_feedback', mocks.feedback)
     return mocks
 
@@ -103,12 +106,10 @@ def test_terminal_subscription_reconciles_without_a_stripe_write(cancellation, c
     assert response.json() == {'status': 'ok', 'message': 'Subscription already canceled.'}
     cancellation.read.assert_called_once_with('test_uid', read_only=True)
     cancellation.retrieve.assert_called_once_with('sub_123')
-    cancellation.list_schedules.assert_not_called()
     cancellation.release.assert_not_called()
     cancellation.modify.assert_not_called()
-    cancellation.update.assert_called_once_with(
-        'test_uid', {**cancellation.read.return_value.model_dump(), 'cancel_at_period_end': True}
-    )
+    cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
+    cancellation.update.assert_not_called()
     assert [record.getMessage() for record in caplog.records if record.name == payment.logger.name] == [
         f'Subscription cancellation recorded: stripe_status={status}'
     ]
@@ -118,9 +119,9 @@ def test_terminal_subscription_reconciles_without_a_stripe_write(cancellation, c
 @pytest.mark.parametrize('terminal_race', [False, True])
 def test_active_subscription_cancels_on_either_path(cancellation, scheduled, terminal_race):
     if scheduled:
-        cancellation.list_schedules.return_value.data = [
-            SimpleNamespace(status='active', subscription='sub_123', id='sub_sched_123')
-        ]
+        cancellation.retrieve.return_value['schedule'] = 'sub_sched_123'
+    if terminal_race:
+        cancellation.retrieve.side_effect = [cancellation.retrieve.return_value, {'status': 'canceled'}]
 
     def modify(*args, **kwargs):
         if scheduled:
@@ -143,15 +144,19 @@ def test_active_subscription_cancels_on_either_path(cancellation, scheduled, ter
     if not scheduled:
         cancellation.release.assert_not_called()
     cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True)
-    cancellation.update.assert_called_once()
-    assert cancellation.update.call_args.args[1]['cancel_at_period_end'] is True
+    if terminal_race:
+        cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
+        cancellation.update.assert_not_called()
+    else:
+        cancellation.update.assert_called_once_with(
+            'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+        )
 
 
 @pytest.mark.parametrize(
     ('operation', 'error', 'expected_status'),
     [
         ('retrieve', payment.stripe.APIConnectionError('Stripe offline'), 500),
-        ('list_schedules', payment.stripe.APIError('Stripe offline', http_status=500), 500),
         ('modify', payment.stripe.APIError('Stripe offline', http_status=500), 500),
         ('modify', payment.stripe.RateLimitError('Stripe rate limited', http_status=429), 500),
         ('modify', payment.stripe.InvalidRequestError('Unrelated rejection', param=None, http_status=400), 500),
@@ -172,6 +177,67 @@ def test_stripe_failure_leaves_local_subscription_and_feedback_untouched(
     assert response.status_code == expected_status
     cancellation.update.assert_not_called()
     cancellation.feedback.assert_not_called()
+
+
+def test_unconfirmed_stripe_result_cannot_be_reported_as_success(cancellation):
+    cancellation.modify.return_value['cancel_at_period_end'] = False
+
+    response = cancellation.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 503
+    cancellation.update.assert_not_called()
+
+
+def test_retry_repairs_local_state_for_an_already_scheduled_subscription(cancellation):
+    cancellation.retrieve.return_value['cancel_at_period_end'] = True
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_once_with(
+        'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+    )
+
+
+def test_replacement_during_stripe_confirmation_surfaces_conflict(cancellation):
+    cancellation.update.return_value = False
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('live_cancelled', [True, False])
+async def test_renewal_webhook_uses_live_stripe_state_and_local_revision(monkeypatch, live_cancelled):
+    monkeypatch.setattr(payment, 'record_subscription_event', Mock())
+    monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', AsyncMock(return_value=False))
+    monkeypatch.setattr(payment, '_cancel_grace_window_open', Mock(return_value=False))
+    monkeypatch.setattr(payment, '_build_subscription_from_stripe_object', Mock(return_value=None))
+    monkeypatch.setattr(
+        payment.users_db,
+        'stripe_renewal_state',
+        Mock(return_value={'subscription_id': 'sub_fixture', 'revision': 'revision_fixture'}),
+    )
+    retrieve = Mock(return_value={'status': 'active', 'cancel_at_period_end': live_cancelled})
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', retrieve)
+    write = Mock(return_value=True)
+    monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', write)
+    event = {
+        'type': 'customer.subscription.updated',
+        'data': {
+            'object': {
+                'id': 'sub_fixture',
+                'metadata': {'uid': 'fixture'},
+                'status': 'active',
+                'cancel_at_period_end': not live_cancelled,
+            },
+            'previous_attributes': {'cancel_at_period_end': live_cancelled},
+        },
+    }
+
+    assert (await payment._handle_stripe_event(event))['status'] == 'success'
+    retrieve.assert_called_once_with('sub_fixture')
+    write.assert_called_once_with(
+        'fixture', 'sub_fixture', cancel_at_period_end=live_cancelled, expected_revision='revision_fixture'
+    )
 
 
 def test_cancel_app_subscription_source_has_http_exception_reraise():

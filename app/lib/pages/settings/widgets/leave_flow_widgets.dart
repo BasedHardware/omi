@@ -227,14 +227,8 @@ class LeaveFlowReasonTile extends StatelessWidget {
                 children: [
                   _IconBadge(icon: icon, color: selected ? OmiColors.textPrimary : OmiColors.textSecondary),
                   const SizedBox(width: OmiSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: OmiType.subhead.copyWith(
-                        color: selected ? OmiColors.textPrimary : OmiColors.textSecondary,
-                      ),
-                    ),
-                  ),
+                  // Every option reads as available; the check mark and fill show the choice.
+                  Expanded(child: Text(label, style: OmiType.subhead.copyWith(color: OmiColors.textPrimary))),
                   ExcludeSemantics(
                     child: Icon(
                       selected ? Icons.check_circle_rounded : Icons.circle_outlined,
@@ -281,6 +275,29 @@ class LeaveFlowConsequenceRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One plain line of terms in a step's pinned actions: primary text, a secondary glyph, no fill.
+class LeaveFlowOfferLine extends StatelessWidget {
+  const LeaveFlowOfferLine({super.key, required this.icon, required this.text});
+
+  final FaIconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: OmiSpacing.xxs),
+          child: ExcludeSemantics(child: FaIcon(icon, size: 14, color: OmiColors.textSecondary)),
+        ),
+        const SizedBox(width: OmiSpacing.sm),
+        Expanded(child: Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textPrimary))),
+      ],
     );
   }
 }

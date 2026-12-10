@@ -43,6 +43,7 @@ class OmiBleForegroundService : Service() {
         private const val TAG = "OmiBle.FgService"
         private const val CHANNEL_ID = "omi_ble_channel"
         private const val NOTIFICATION_ID = 2001
+        private const val NOTIFICATION_TITLE = "Omi"
         private const val MTU_REQUEST_DELAY_MS = 100L
         private const val MTU_SIZE = 512
         private const val STABILITY_TIMER_MS = 60_000L
@@ -175,6 +176,8 @@ class OmiBleForegroundService : Service() {
 
     private val managedDevices = ConcurrentHashMap<String, ManagedDevice>()
     private val handler = Handler(Looper.getMainLooper())
+    private val notificationGate = ForegroundNotificationGate()
+    private val audioDayStart = LocalDayStart()
     private var isDestroying = false
     private var isBluetoothEnabled = true
     private val syncLock = Any()
@@ -911,6 +914,7 @@ class OmiBleForegroundService : Service() {
         // silently kills the whole process ("app just disappears"). Stop cleanly instead of crashing.
         try {
             startForeground(NOTIFICATION_ID, buildNotification("Connecting to Omi..."))
+            notificationGate.shouldPost(NOTIFICATION_TITLE, "Connecting to Omi...")
         } catch (e: Exception) {
             Log.e(TAG, "startForeground failed; stopping service instead of crashing", e)
             stopSelf()
@@ -1082,8 +1086,7 @@ class OmiBleForegroundService : Service() {
             val now = System.currentTimeMillis()
             val prefs = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
             val days = packetDays.getOrPut(addr) { try { JSONArray(prefs.getString("packet_days_$addr", "[]")) } catch (_: Exception) { JSONArray() } }
-            val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-            val day = calendar.timeInMillis
+            val day = audioDayStart.at(now)
             var row = (0 until days.length()).mapNotNull { days.optJSONObject(it) }.firstOrNull { it.optLong("ts") == day }
             if (row == null) { row = JSONObject().put("ts", day).put("received", 0L).put("expected", 0L)
                 .put("identity_epoch", DeviceHealthPersistence.epoch(this)).put("app_build", DeviceHealthPersistence.build(this))
@@ -1320,6 +1323,7 @@ class OmiBleForegroundService : Service() {
     // ── Notification ──
 
     private fun updateNotification(text: String) {
+        if (!notificationGate.shouldPost(NOTIFICATION_TITLE, text)) return
         try {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(NOTIFICATION_ID, buildNotification(text))
@@ -1347,7 +1351,7 @@ class OmiBleForegroundService : Service() {
         } else null
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Omi")
+            .setContentTitle(NOTIFICATION_TITLE)
             .setContentText(contentText)
             .setSmallIcon(applicationInfo.icon)
             .setPriority(NotificationCompat.PRIORITY_LOW)

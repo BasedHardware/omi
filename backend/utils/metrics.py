@@ -954,7 +954,7 @@ FINALIZATION_DEAD_LETTER_CAUSES = (  # closed set; mirror smart_merge._INCOMPLET
 OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL = Counter(
     'omi_conversation_finalization_dead_letter_total',
     'Terminal listen finalization jobs by bounded cause class',
-    ['cause'],
+    ['cause', 'engine', 'population'],
 )
 OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     'omi_conversation_finalization_budget_requeues_total',
@@ -962,10 +962,10 @@ OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL = Counter(
     ['cause'],
 )
 
-# Zero-initialize the closed cause set so an idle process exports every
-# series, distinguishing no dead-letters yet from a missing scrape target.
+# Pre-create the bounded label combinations so idle scrapes report zero.
 for _cause in FINALIZATION_DEAD_LETTER_CAUSES:
-    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause)
+    for _population in ('ordinary_sync', 'other'):
+        OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=_cause, engine='python', population=_population)
     OMI_CONVERSATION_FINALIZATION_BUDGET_REQUEUES_TOTAL.labels(cause=_cause)
 
 LISTEN_FINALIZATION_STALE_PROCESSING_RECONCILIATIONS_TOTAL = Counter(

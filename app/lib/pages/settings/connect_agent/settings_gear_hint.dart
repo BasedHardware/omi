@@ -1,6 +1,6 @@
 // A one-time callout that points at Home's Settings gear: the page around it dims, the gear stays
-// lit inside a ring, and a card under it says what lives there. Shown after someone closes the
-// Connect AI page with the X, so they learn where to find it again.
+// lit inside a ring, and a card under it says what lives there. Shown after someone dismisses
+// Home's Connect an Agent card, so they learn where to find it again.
 
 import 'dart:math' as math;
 
@@ -8,6 +8,11 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+
+/// Home's Settings gear, while Home is mounted. Home sets it; a card inside Home points at it.
+abstract final class SettingsGearAnchor {
+  static GlobalKey? current;
+}
 
 /// Points at the widget behind [anchorKey] with [message] until the reader taps anywhere or
 /// Got It. Returns false without showing anything when the anchor is not on screen, so the caller

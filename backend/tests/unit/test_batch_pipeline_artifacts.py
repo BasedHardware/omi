@@ -22,6 +22,7 @@ from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline import upload_policy
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.source_audio import MAGIC
+from utils.other import gcs_read_reuse
 
 
 class ObjectClient:
@@ -29,6 +30,7 @@ class ObjectClient:
         self.objects = {}
         self.uploads = 0
         self.downloads = 0
+        self.download_kwargs = []
         self.reloads = []
         self.metageneration = 1
         self.before_download = lambda: None
@@ -82,7 +84,10 @@ class ObjectClient:
 
             def download_as_bytes(self, **kw):
                 client.downloads += 1
+                client.download_kwargs.append(kw)
                 client.before_download()
+                if name not in client.objects:
+                    raise NotFound('synthetic erased object')
                 if kw.get('if_metageneration_match', client.metageneration) != client.metageneration:
                     raise PreconditionFailed('metadata changed')
                 stored_generation, body = client.objects[name]
@@ -292,7 +297,7 @@ def test_recovery_upload_lost_reply_reconciles_same_encrypted_generation():
     original = item()
     staged = replace(original, audio_uri=store.stage_audio(original, b'synthetic audio'))
     token = 'a' * 32
-    assert store.find_recovery_result(staged, token) is None
+    assert store.recover_result(staged, token) is None
     payload = {'words': [{'word': 'synthetic-private-text'}]}
 
     def lost_reply():
@@ -301,14 +306,14 @@ def test_recovery_upload_lost_reply_reconciles_same_encrypted_generation():
     client.after_upload = lost_reply
     with pytest.raises(TimeoutError):
         store.persist_recovery_result(staged, payload, token)
-    uri = store.find_recovery_result(staged, token)
+    uri, recovered = store.recover_result(staged, token)
     assert uri.endswith(f'/{token}.enc#2')
-    assert store.load_result(staged, uri) == payload
+    assert recovered == payload
     assert client.uploads == 2  # one audio, one result; no reupload or new STT
     assert all(b'synthetic-private-text' not in body for _, body in client.objects.values())
     state.context = ProtectionContext('enhanced', 1)
     with pytest.raises(PermissionError):
-        store.find_recovery_result(staged, token)
+        store.recover_result(staged, token)
 
 
 @pytest.mark.parametrize('limit', ['bytes', 'objects', 'time'])
@@ -403,9 +408,65 @@ def test_recovery_metadata_reuse_keeps_generation_and_authorization(monkeypatch,
         monkeypatch.setenv('BATCH_ARTIFACT_METADATA_REUSE_ENABLED', 'false')
     if mode == 'metadata_race':
         client.before_download = lambda: setattr(client, 'metageneration', 2)
-    assert store.find_recovery_result(original, token) == uri
-    assert len(client.reloads) == (1 if mode == 'on' else 2)
-    assert client.downloads == (2 if mode == 'metadata_race' else 1)
+    assert store.recover_result(original, token) == (uri, {'words': []})
+    assert len(client.reloads) == {'on': 1, 'off': 3, 'metadata_race': 2}[mode]
+    assert client.downloads == (3 if mode == 'metadata_race' else 2)
     client.after_download = lambda: setattr(state, 'context', ProtectionContext('enhanced', 1))
     with pytest.raises(PermissionError):
-        store.find_recovery_result(original, token)
+        store.recover_result(original, token)
+
+
+@pytest.mark.parametrize('mode', ['on', 'off', 'metadata_race', 'erase', 'revoke', 'oversize'])
+def test_staging_recovery_second_read_preserves_bounds_live_access_and_rollback(monkeypatch, mode):
+    store, client, state = setup()
+    original = item()
+    token = 'b' * 32
+    payload = {'words': []}
+    uri = store.persist_recovery_result(original, payload, token)
+    monkeypatch.delenv('BATCH_ARTIFACT_METADATA_REUSE_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED', 'false' if mode == 'off' else 'true')
+    checks = []
+
+    def authorize(item):
+        checks.append(item)
+        if mode == 'revoke' and len(checks) == 4:
+            raise PermissionError('synthetic live privacy revocation')
+        return state.context
+
+    def after_download():
+        if client.downloads == 1 and mode == 'metadata_race':
+            client.metageneration = 2
+            client.reported_size = len(next(iter(client.objects.values()))[1])
+        if client.downloads == 1 and mode == 'erase':
+            client.objects.clear()
+
+    store.authorize = authorize
+    client.after_download = after_download
+    if mode == 'oversize':
+        client.reported_size = RESULT_LIMIT * 2
+    change = 'staging_recovery_metadata'
+    counters = (
+        gcs_read_reuse.REPLACEMENT_CALLS.labels(change, 'metadata')._value,
+        gcs_read_reuse.REPLACEMENT_CALLS.labels(change, 'payload')._value,
+        gcs_read_reuse.WAVE1_EVENTS.labels(change, 'retry')._value,
+        gcs_read_reuse.WAVE1_EVENTS.labels(change, 'fallback')._value,
+    )
+    before = [counter.get() for counter in counters]
+    if mode in {'erase', 'revoke', 'oversize'}:
+        expected = {'erase': NotFound, 'revoke': PermissionError, 'oversize': ValueError}[mode]
+        with pytest.raises(expected):
+            store.recover_result(original, token)
+        assert client.downloads == {'erase': 2, 'revoke': 1, 'oversize': 0}[mode]
+    else:
+        assert store.recover_result(original, token) == (uri, payload)
+        assert len(client.reloads) == (1 if mode == 'on' else 2)
+        assert len(checks) == 5
+        assert [kw.get('if_metageneration_match') for kw in client.download_kwargs] == {
+            'on': [1, 1],
+            'off': [1, None],
+            'metadata_race': [1, 1, None],
+        }[mode]
+    assert all(kw['if_generation_match'] == 1 and kw['retry'] is None for kw in client.download_kwargs)
+    assert [counter.get() - start for counter, start in zip(counters, before)] == (
+        [1, 1, 1, 1] if mode == 'metadata_race' else [0, 0, 0, 0]
+    )

@@ -11,7 +11,7 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim, fanou
 	if err := run.SetStep(ctx, StepFanout); err != nil {
 		return TerminalPending, err
 	}
-	if fanout.State != FanoutAcquired {
+	if fanout.State != FanoutAcquired && fanout.State != FanoutSettled {
 		err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 			var err error
 			fanout, err = s.Lifecycle.ClaimFanout(ctx, g, claim)
@@ -22,6 +22,8 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim, fanou
 		}
 	}
 	switch fanout.State {
+	case FanoutSettled:
+		return TerminalComplete, nil
 	case FanoutCommitted:
 		return TerminalPending, nil
 	case FanoutStale:
@@ -40,7 +42,7 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim, fanou
 	var state TerminalState
 	if commitErr := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 		var err error
-		state, err = s.Lifecycle.CompleteFanout(ctx, g, claim, dropped)
+		state, err = s.Lifecycle.CompleteFanout(ctx, g, claim, dropped, fanout.SummaryLedgerObserved)
 		return err
 	}); commitErr != nil {
 		return TerminalPending, commitErr

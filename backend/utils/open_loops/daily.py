@@ -517,10 +517,11 @@ def _run_claimed_pass(
             if remaining <= 0:
                 raise
             if llm is None:
-                # This existing Nano route already handles whole-day renders.
-                # The usage context keeps gateway accounting on OPEN_LOOP_DAILY.
+                # Keep both attempts attributed to OPEN_LOOP_DAILY.
                 model = get_llm(
-                    'daily_summary_simple', request_timeout=min(_FALLBACK_TIMEOUT_CAP_SECONDS, remaining), max_retries=0
+                    'open_loop_daily_fallback',
+                    request_timeout=min(_FALLBACK_TIMEOUT_CAP_SECONDS, remaining),
+                    max_retries=0,
                 )
                 used_fallback = True
             response = model.invoke(messages)
@@ -592,7 +593,7 @@ def _run_claimed_pass(
         record_fallback(
             component='daily_summary',
             from_mode='open_loops_daily_pass',
-            to_mode='daily_summary_simple',
+            to_mode='open_loop_daily_fallback',
             reason='timeout',
             outcome='recovered',
         )

@@ -12,10 +12,10 @@ from google.cloud import firestore
 from config.sync_telemetry import SYNC_REPEAT_FAILURE_PERSISTENCE_FINGERPRINTS
 from database._client import get_firestore_client
 from database.sync_jobs import get_sync_job
+from database.sync_content_documents import LEDGER_RETENTION_DAYS as LEDGER_RETENTION_DAYS
+from database.sync_content_documents import sync_content_document
 from database.sync_ledger_ownership import ledger_owner_matches
-from utils.sync import stage as sync_stage
 
-LEDGER_RETENTION_DAYS = 45
 # Terminal batch_v1 ledger state: every failed unit is held with no recovery
 # path left; projected siblings are published, the held span is counted.
 BATCH_PARTIAL_STATUS = 'partial'
@@ -102,8 +102,7 @@ class SyncContentRunBinding:
 
 
 def _ledger_ref(client: Any, uid: str, content_id: str) -> Any:
-    collection = sync_stage.collection_name('sync_content_ledger')
-    return client.collection('users').document(uid).collection(collection).document(content_id)
+    return sync_content_document(client, uid, content_id)
 
 
 def sync_content_reference(client: Any, uid: str, content_id: str) -> Any:

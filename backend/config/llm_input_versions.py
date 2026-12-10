@@ -18,7 +18,16 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-12'
+NOTES_PROMPT_VERSION = 'notes-15'
+# notes-15 adds the voice-work task rule and the unattributed "Follow-ups mentioned" section to the volatile
+# quality_rules (utils/conversations/followups_section.py) and enforces that section after the model reply. Cards whose
+# quality_rules change get a distinct input fingerprint; a stored notes-14 reply has no such section, so enforcement
+# leaves it unchanged and notes-14 checkpoints for identical inputs stay reusable.
+# notes-14 adds optional volatile quality_rules to get_conversation_notes() (CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD).
+# Guarded calls pass quality_rules in arguments (producing a distinct input fingerprint), while unguarded calls
+# keep identical inputs and output, so existing notes-13 checkpoints stay reusable when quality_rules is absent.
+# notes-13 only adds the guarded L1 memory prompt to utils/prompts.py; no notes prompt reads it, so notes
+# output is unchanged and notes-12 checkpoints stay reusable.
 # notes-12 freezes the prompt clock for pinned finalization jobs. Existing
 # validated notes-11 checkpoints for identical inputs remain reusable.
 # notes-11 scopes background model attempts for Flex and lease handoff.
@@ -41,6 +50,9 @@ NOTES_PROMPT_VERSION = 'notes-12'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-14',
+    'notes-13',
+    'notes-12',
     'notes-11',
     'notes-10',
     'notes-9',

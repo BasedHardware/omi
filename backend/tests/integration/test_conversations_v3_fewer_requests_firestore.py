@@ -30,7 +30,7 @@ from database import _client
 from database import conversations_v3 as store, firestore_write_probe
 from testing.firestore_read_budget import delta_reads, snapshot_reads
 from utils.conversations.v3 import service
-from utils.encryption import decrypt
+from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
 
 NEW = 'lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows'
@@ -473,3 +473,57 @@ async def test_a_tombstoned_conversation_is_never_written(pair):
     assert pair.new.state()['lease']['v3_blocked_reason'] == 'target_deleted'
     for arm in pair.arms:
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
+
+
+@pytest.mark.parametrize(
+    'experiments', ['', 'lean_builder_pass', 'outline_context_on_demand', 'lean_builder_pass,outline_context_on_demand']
+)
+@pytest.mark.asyncio
+async def test_near_limit_outline_cache_allows_the_owner_to_make_progress(pair, experiments):
+    arm = pair.new
+    arm.experiments = experiments
+    pair.monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', experiments)
+    uid, client = arm.user.id, arm.client
+    ref = arm.user.collection('conversation_v3_leases').document('builder')
+    cache = [{'fingerprint': str(i), 'entries': [{'title': 'a' * 7600}]} for i in range(100)]
+    lease = {
+        'token': 'active',
+        'until': datetime.now(timezone.utc) + timedelta(minutes=2),
+        'outline_cache': encrypt(json.dumps(cache), uid),
+        'preserved_sibling': 'p' * 18_000,
+    }
+    ref.set(lease)
+    store.save_outline(uid, 'active', 'last', [{'title': 'b' * 10_000}], firestore_client=client)
+    cached = json.loads(decrypt(ref.get().get('outline_cache'), uid))
+    assert cached[-1]['fingerprint'] == 'last'
+    assert 1 < len(cached) < 101
+    # Final projection also writes the cache supplied by the pass, which can still be too large.
+    additional = {'fingerprint': 'commit', 'entries': [{'title': 'c' * 12_000}]}
+    store.commit_projection(uid, 'active', {}, {}, [], [*cache, additional], firestore_client=client)
+    assert json.loads(decrypt(ref.get().get('outline_cache'), uid))[-1] == additional
+    assert ref.get().get('preserved_sibling') == lease['preserved_sibling']
+    store.leases.release(uid, 'builder', 'active', firestore_client=client)
+    arm.coll.document('r').set(recording('r', DAY, 18))
+    result = await arm.run(pair.monkeypatch)
+    assert result['result'] == 'committed'
+    assert arm.conversation_of('r')
+    assert ref.get().get('preserved_sibling') == lease['preserved_sibling']
+
+
+def test_uncacheable_outline_does_not_overwrite_older_entries_or_authoritative_fields(pair):
+    arm = pair.new
+    uid, client = arm.user.id, arm.client
+    ref = arm.user.collection('conversation_v3_leases').document('builder')
+    token = 'valid'
+    ref.set({'token': token, 'until': datetime.now(timezone.utc) + timedelta(minutes=2)})
+    store.save_outline(uid, token, 'small', [{'title': 'fits'}], firestore_client=client)
+    store.save_outline(uid, token, 'huge', [{'title': 'a' * 800_000}], firestore_client=client)
+    assert [entry['fingerprint'] for entry in json.loads(decrypt(ref.get().get('outline_cache'), uid))] == ['small']
+    # A nearly full authoritative sibling leaves no cache budget. The tiny previously stored cache fits
+    # physically but must be evicted so that normal lease bookkeeping can proceed.
+    sibling = 's' * 1_043_000
+    ref.update({'sibling': sibling})
+    store.save_outline(uid, token, 'tiny', [], firestore_client=client)
+    row = ref.get().to_dict()
+    assert row['sibling'] == sibling and row['token'] == token
+    assert 'outline_cache' not in row

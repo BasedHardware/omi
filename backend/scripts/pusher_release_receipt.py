@@ -40,6 +40,7 @@ DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 RECEIPT_SCHEMA_VERSION = 1
 QUALIFICATION_SCHEMA_VERSION = 2
+PUSHER_HELD_ENV = {"BATCH_READY_COUNT_CAP_ENABLED", "DELETION_MARKER_FOUND_CACHE"}
 
 
 class ReceiptError(ValueError):
@@ -274,6 +275,21 @@ def pod_template_semantic_difference(expected: dict[str, Any], live: dict[str, A
     return "; ".join(parts) or "no named difference"
 
 
+def scope_live_helm_env(expected: dict[str, Any], live: dict[str, Any], config_map: dict[str, Any]) -> None:
+    """Keep Helm-managed bindings and reject overrides of the shared ConfigMap."""
+    expected_names = {item["name"] for item in expected["container"]["env"]}
+    live_env = live["container"]["env"]
+    config_names = set(config_map.get("data") or {})
+    bound_names = config_names | {item["name"] for item in live_env}
+    held_names = (PUSHER_HELD_ENV - expected_names) & bound_names
+    if held_names:
+        raise ReceiptError("live Pusher binds held env required to be absent: " + ", ".join(sorted(held_names)))
+    # A live explicit entry takes precedence over envFrom, so keep it in the
+    # comparison when it overrides a key provided by the chart's ConfigMap.
+    owned_names = expected_names | config_names
+    live["container"]["env"] = [item for item in live_env if item["name"] in owned_names]
+
+
 def _normalize_resource_quantity(resource_name: str, raw: Any) -> str:
     value = str(raw)
     try:
@@ -483,6 +499,11 @@ def record_live_receipt(
         raise ReceiptError("rendered Pusher chart must contain exactly one expected Deployment")
     expected_projection = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
     live_projection = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
+    # Only the shared production Helm release can retain live-only env via a
+    # three-way merge. Keep this decision in the receipt script: the current
+    # workflow can also invoke an older script from a pinned rollback source.
+    if environment == "prod" and not (isolated_canary or derived_from_live):
+        scope_live_helm_env(expected_projection, live_projection, config_map)
     expected_template_sha = _canonical_sha256(expected_projection)
     live_template_sha = _canonical_sha256(live_projection)
     if live_template_sha != expected_template_sha:

@@ -108,8 +108,10 @@ def test_lost_artifact_reply_reconciles_without_paid_retry_even_flag_off(setup, 
     assert recovery.recover('bad', binding.owner_id) == 'result_held'
     assert row(client)['recovery_state'] == 'running'
     assert recovery.recover('bad', binding.owner_id) == 'held'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
-    artifacts.load_result.return_value = terminal_empty_payload(5, [{'start': 1, 'end': 2}])
+    artifacts.recover_result.return_value = (
+        'gs://synthetic/reconciled',
+        terminal_empty_payload(5, [{'start': 1, 'end': 2}]),
+    )
     monkeypatch.delenv('BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED')
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'
     assert row(client)['result']['outcome'] == 'no_recoverable_speech'
@@ -398,8 +400,10 @@ def test_operator_storage_loss_reconciles_and_counts_terminal_once(setup, monkey
             server_flags=SERVING_ENV,
         )
     assert row(client)['terminal_disposition']['state'] == 'prepared'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
-    artifacts.load_result.return_value = terminal_empty_payload(5, [{'start': 1, 'end': 2}])
+    artifacts.recover_result.return_value = (
+        'gs://synthetic/reconciled',
+        terminal_empty_payload(5, [{'start': 1, 'end': 2}]),
+    )
     for _ in range(2):
         assert module.apply_one(
             store,

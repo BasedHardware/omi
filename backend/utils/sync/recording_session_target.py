@@ -10,8 +10,11 @@ No unique match keeps today's temporal assignment.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import math
+import os
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence, cast
 
@@ -25,6 +28,14 @@ _CANDIDATE_LIMIT = 5
 from config.recorded_time_tolerances import RECORDING_START_SKEW_SECONDS as START_SKEW_SECONDS
 
 TRAILING_AUDIO_SECONDS = 60
+
+
+def log_uid_hash(uid: str) -> str:
+    """Privacy-safe uid prefix for failure logs. Matches the retired backfill cutover hash."""
+    secret = os.getenv('SYNC_CONTENT_ID_SECRET') or os.getenv('ENCRYPTION_SECRET')
+    if not secret:
+        raise RuntimeError('sync identity secret is required')
+    return hmac.new(secret.encode(), f'sync-uid-log:{uid}'.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def clean_text(value: Any) -> str:
@@ -160,14 +171,12 @@ def resolve_recording_session_sync_target(
         rows = _candidate_rows(uid, session_id, firestore_client=firestore_client)
     except Exception as exc:
         try:
-            from utils.sync.backfill_cutover import uid_hash
-
-            log_uid_hash = uid_hash(uid)
+            hashed_uid = log_uid_hash(uid)
         except Exception:
-            log_uid_hash = 'unavailable'
+            hashed_uid = 'unavailable'
         logger.warning(
             'event=sync_recording_session_target outcome=lookup_failed uid_hash=%s exception_type=%s',
-            log_uid_hash,
+            hashed_uid,
             type(exc).__name__,
         )
         return None

@@ -9,11 +9,12 @@ here as not reachable for a live row, with the reason read from the code.
 The scan is structural and errs toward flagging: a function (nested functions
 fold into their enclosing top-level function or method) is a candidate when
 it, in a module that addresses conversation rows, both performs a Firestore
-write and names a watched field in a dict literal or subscript store, or calls
-``delete`` on something that names a conversation. Every candidate must be in
+write and names a watched field in a dict literal or subscript store, merges a
+module-local helper's watched dict fields into a transaction update payload,
+or calls ``delete`` on something that names a conversation. Every candidate must be in
 ``INVENTORY``; every ``bump`` entry's owner must call
-``bump_conversation_epoch``; stale entries fail too. Payloads built in another
-function are out of reach of this scan; production shadow
+``bump_conversation_epoch``; stale entries fail too. More indirect payloads can
+still escape this structural scan; production shadow
 (``omi_listen_epoch_shadow_total{outcome="missed"}``) is the backstop for those.
 """
 
@@ -90,7 +91,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
         NOT_LIVE,
-        'The transaction writes only the `apps` doc app_ref (apps.py:278, 290)',
+        'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
@@ -241,6 +242,11 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Hard-deletes the row with no status check (conversations.py:3689)',
     ),
+    'backend/database/go_conversation_purge.py::delete_document': _writer(
+        BUMP,
+        'Commits the hard delete alongside the Go purge notice under the caller’s user-delete epoch.',
+        'backend/database/conversations.py::delete_conversation',
+    ),
     'backend/database/conversations.py::delete_pipeline_ledger_row': _writer(
         NOT_LIVE,
         'Deletes users/{uid}/pipeline_ledger/{cid}, not the conversation (conversations.py:3667)',
@@ -308,10 +314,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/daily_summaries.py::set_daily_summary_generation_status': _writer(
         NOT_LIVE,
         '(1) writes users/{uid}/daily_summary_generation/{date} (daily_summaries.py:362)',
-    ),
-    'backend/database/frame_requests.py::acknowledge_conversation_frame_deletion': _writer(
-        NOT_LIVE,
-        '(1) deletes a frame deletion outbox doc (frame_requests.py:92-97,139), not the conversation',
     ),
     'backend/database/frame_requests.py::attach_frame_request_to_conversation': _writer(
         NOT_LIVE,
@@ -407,10 +409,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) proactivity item doc (proactivity.py:45,242). Status/deleted dict at :222 is a read guard on source',
     ),
-    'backend/database/quiet_check_retirement.py::_retire': _writer(
-        NOT_LIVE,
-        '(1) conversation_finalization_jobs quiet job doc (quiet_check_retirement.py:22,28; ref :87/:107)',
-    ),
     'backend/database/quiet_check_retirement.py::restore_quiet_check_in_transaction': _writer(
         NOT_LIVE,
         '(1) updates the conversation_finalization_jobs quiet doc (quiet_check_retirement.py:65,70). Conversation status written by its caller claim_conversation_status (conversations.py:4239)',
@@ -467,14 +465,6 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Status completed and discarded True (stuck_backfill.py:108-113) on a stuck row with no status fence beyond _fences (:47-83); likely in_progress. Txn fn; the only runner is close_noise',
         'backend/database/stuck_backfill.py::close_noise',
-    ),
-    'backend/database/sync_dead_letters.py::confirm_dead_letter': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,158)',
-    ),
-    'backend/database/sync_dead_letters.py::record_dead_letter_pending': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,123)',
     ),
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
@@ -556,10 +546,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/speaker_tag_prompts.py::restore_ignored_voice': _writer(
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
-    ),
-    'backend/routers/sync.py::run_sync_job': _writer(
-        NOT_LIVE,
-        "Writes sync_job docs (sync.py:2807 dispatch_mode) and sequencer leases. 'status' is only in job reads and JSONResponse bodies.",
     ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
@@ -693,9 +679,18 @@ INVENTORY: dict[str, Writer] = {
         'A transaction body that writes donor redirects with deleted and discarded True (assignment.py:1583-1588, applied :1764-1768). Targets can be in_progress live rows (:475,:1094).',
         'backend/database/conversations.py::assign_sync_conversation',
     ),
+    'backend/utils/sync/assignment_policy.py::apply_idle_contribution': _writer(
+        BUMP,
+        'Sets deferred in the assignment payload. The sync assignment transaction bumps the canonical conversation epoch.',
+        'backend/database/conversations.py::assign_sync_conversation',
+    ),
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(
         NOT_LIVE,
         "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",
+    ),
+    'backend/utils/sync/processing_hold.py::settlement_patch': _writer(
+        NOT_LIVE,
+        'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
     ),
     'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,
@@ -744,10 +739,12 @@ def _names_conversation(node: ast.AST) -> bool:
     return 'conversation' in ast.unparse(node).lower()
 
 
-def _candidate(unit: ast.AST) -> bool:
+def _candidate(unit: ast.AST, helpers: dict[str, ast.AST]) -> bool:
     fields: set[str] = set()
     writes = False
     deletes = False
+    transaction_payloads: set[str] = set()
+    payload_merges: list[tuple[str, str]] = []
     for node in ast.walk(unit):
         if isinstance(node, ast.Dict):
             fields.update(f for f in map(_field_of, node.keys) if f)
@@ -758,9 +755,28 @@ def _candidate(unit: ast.AST) -> bool:
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr in WRITE_METHODS:
                 writes = True
+                if node.func.attr == 'update' and len(node.args) == 2 and isinstance(node.args[1], ast.Name):
+                    transaction_payloads.add(node.args[1].id)
+                if (
+                    node.func.attr == 'update'
+                    and isinstance(node.func.value, ast.Name)
+                    and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Call)
+                    and isinstance(node.args[0].func, ast.Name)
+                ):
+                    payload_merges.append((node.func.value.id, node.args[0].func.id))
             elif node.func.attr in DELETE_METHODS and _names_conversation(node):
                 deletes = True
-    return deletes or (writes and bool(fields))
+    if deletes or (writes and fields):
+        return True
+    for payload, helper_name in payload_merges:
+        helper = helpers.get(helper_name)
+        if payload in transaction_payloads and helper is not None:
+            for node in ast.walk(helper):
+                if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
+                    if any(map(_field_of, node.value.keys)):
+                        return True
+    return False
 
 
 def _calls_bump(unit: ast.AST) -> bool:
@@ -776,7 +792,8 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
     if relative_path == EPOCH_MODULE or not any(marker in source for marker in CONVERSATION_MODULE_MARKERS):
         return {}
     tree = ast.parse(source, filename=relative_path)
-    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit)}
+    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    return {f'{relative_path}::{name}': unit for name, unit in _units(tree) if _candidate(unit, helpers)}
 
 
 def all_units(paths: list[Path]) -> dict[str, ast.AST]:
