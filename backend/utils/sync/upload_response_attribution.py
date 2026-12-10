@@ -56,17 +56,21 @@ _MAX_CODE_BODY = 4096
 # code is counted as ``unknown`` on branch ``body_code_unlisted`` so it can be added here.
 BODY_CODES = frozenset(
     {
+        'audio_decode_failed',
         'backfill_capacity',
         'backfill_lookback_exceeded',
         'capture_clock_identity_required',
         'capture_manifest_mismatch',
         'dispatch_hold',
         'end_checkpoint_owner_mismatch',
+        'fair_use_restricted',
+        'invalid_capture_time',
         'invalid_file',
         'malformed_multipart',
         'record_capture_byok_conflict',
         'record_capture_pending',
         'record_capture_privacy_blocked',
+        'sync_batch_privacy_blocked',
         'sync_batch_unavailable',
         'sync_content_in_progress',
         'sync_content_retry_later',

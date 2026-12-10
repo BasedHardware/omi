@@ -229,3 +229,12 @@ def test_reason_vocabulary_covers_every_live_wait_reason():
 
     assert {reason.value for reason in RecordUploadWait} <= attribution.REASONS
     assert attribution.bounded_reason('not_a_reason') == 'unknown'
+
+
+@pytest.mark.parametrize(
+    'code', ['audio_decode_failed', 'fair_use_restricted', 'invalid_capture_time', 'sync_batch_privacy_blocked']
+)
+def test_typed_refusals_from_the_upload_paths_keep_their_code(code):
+    """Delta review: these refusals were counted as body_code_unlisted."""
+    answer = JSONResponse(status_code=403, content={'code': code})
+    assert attribution.attribute(answer) == ('403', code, 'body_code', '-')
