@@ -252,21 +252,18 @@ def sweep(
             store = SweepReadStore(store, budget)
             storage_client, artifacts = create_storage_client(), artifacts_for(store)
 
-            def fetch(after, size):
+        def fetch(after, size):
+            if runtime_reads:
                 return _exact_page(
                     discover_pending(store.client, store.namespace, budget=budget, limit=size, after=after, keyed=True),
                     size,
                 )
-
-        else:
-
-            def fetch(after, size):
-                # An injected discovery has no cursor: it is the whole first page.
-                return (
-                    []
-                    if after is not None
-                    else [(job_id, None) for job_id in _exact_page(discover(store.client, store.namespace), size)]
-                )
+            # An injected discovery has no cursor: it is the whole first page.
+            return (
+                []
+                if after is not None
+                else [(job_id, None) for job_id in _exact_page(discover(store.client, store.namespace), size)]
+            )
 
         phase = 'classification'
         candidates = []
