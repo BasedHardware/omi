@@ -39,7 +39,7 @@ on:
       alert_scope:
         description: 'Select all alerts or a fixed production alert scope'
         type: choice
-        options: [all, soniox-alert, sca-2116-page-alarms, capture-retry-cap-shadow]
+        options: [all, soniox-alert, sca-2116-page-alarms, capture-retry-cap-shadow, batch-idle-backlog]
         default: all
         required: true
       alert_operation:
@@ -59,7 +59,7 @@ on:
         type: string
         required: false
       source_sha:
-        description: 'Full SHA of the original apply (restore), or the qualified main SHA (capture-retry-cap-shadow apply)'
+        description: 'Full source SHA of the original apply (restore), or the qualified main SHA (retry-cap and idle-backlog apply)'
         type: string
         required: false
 
@@ -83,6 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Validate dashboard JSON
+        if: github.event_name != 'workflow_dispatch' || inputs.alert_scope != 'batch-idle-backlog'
         run: |
           set -euo pipefail
           fail=0
@@ -168,6 +169,33 @@ jobs:
                   ;;
                 *)
                   echo 'unsupported retry-cap alert operation' >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
+            batch-idle-backlog)
+              [[ "$GITHUB_REF" == refs/heads/main && "$ENVIRONMENT" == prod ]] || { echo 'Idle-backlog scope requires main and prod' >&2; exit 1; }
+              [[ "$MONITORING_SCOPE" == full ]] || { echo 'Idle-backlog alerts cannot be combined with a dashboard scope' >&2; exit 1; }
+              [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Idle-backlog scope requires a full lowercase source_sha' >&2; exit 1; }
+              case "$ALERT_OPERATION" in
+                apply)
+                  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+                    git fetch --no-tags --unshallow --filter=blob:none origin "$GITHUB_SHA"
+                  fi
+                  git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA" || { echo 'source_sha must be reachable from the main dispatch commit' >&2; exit 1; }
+                  mkdir batch-idle-source
+                  git archive "$SOURCE_SHA" backend/charts/monitoring/alert-rules.json backend/charts/monitoring/alerts |
+                    tar -xf - -C batch-idle-source
+                  # Both pinned definitions must still match the dispatch commit.
+                  python3 backend/scripts/provision_batch_idle_backlog.py dry-run \
+                    --rules-file batch-idle-source/backend/charts/monitoring/alert-rules.json \
+                    --dispatch-rules-file backend/charts/monitoring/alert-rules.json
+                  ;;
+                restore)
+                  [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'restore requires a positive source_run_id' >&2; exit 1; }
+                  ;;
+                *)
+                  echo 'unsupported idle-backlog alert operation' >&2
                   exit 1
                   ;;
               esac
@@ -387,8 +415,49 @@ jobs:
             --rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \
             --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
             --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
+      - name: Check out the pinned idle-backlog alert definitions
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'apply'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: batch-idle-source
+          persist-credentials: false
+          sparse-checkout: |
+            /backend/charts/monitoring/alert-rules.json
+            /backend/charts/monitoring/alerts/
+          sparse-checkout-cone-mode: false
+      - name: Capture the idle-backlog alert preimages
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'apply'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_batch_idle_backlog.py prepare \
+            --rules-file batch-idle-source/backend/charts/monitoring/alert-rules.json \
+            --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/batch-idle-backlog.json"
+      - name: Preserve the idle-backlog preimages before any rule write
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'apply'
+        uses: actions/upload-artifact@v7
+        with:
+          name: batch-idle-backlog-${{ github.run_id }}
+          path: ${{ runner.temp }}/batch-idle-backlog.json
+          if-no-files-found: error
+          retention-days: 15
+      - name: Apply only the two idle-backlog alerts
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'apply'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_batch_idle_backlog.py apply \
+            --rules-file batch-idle-source/backend/charts/monitoring/alert-rules.json \
+            --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/batch-idle-backlog.json"
       - name: Verify the backup came from a completed main dispatch
-        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && (inputs.alert_scope == 'sca-2116-page-alarms' || inputs.alert_scope == 'capture-retry-cap-shadow') && inputs.alert_operation == 'restore'
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && (inputs.alert_scope == 'sca-2116-page-alarms' || inputs.alert_scope == 'capture-retry-cap-shadow' || inputs.alert_scope == 'batch-idle-backlog') && inputs.alert_operation == 'restore'
         env:
           GH_TOKEN: ${{ github.token }}
           ALERT_SCOPE: ${{ inputs.alert_scope }}
@@ -398,12 +467,12 @@ jobs:
           set -euo pipefail
           workflow="repos/$GITHUB_REPOSITORY/actions/workflows/grafana_dashboard_provisioning.yml"
           workflow_id="$(gh api "$workflow" --jq .id)"
-          # Retry-cap restore verifies the pinned SHA in the downloaded preimage.
+          # Retry-cap and idle-backlog restore verify the pinned SHA in the downloaded preimage.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
             jq -e --arg workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" --arg scope "$ALERT_SCOPE" '
               (.workflow_id | tostring) == $workflow_id and .head_repository.full_name == $repo
               and .head_branch == "main" and .event == "workflow_dispatch"
-              and ($scope == "capture-retry-cap-shadow" or .head_sha == $sha)
+              and ($scope == "capture-retry-cap-shadow" or $scope == "batch-idle-backlog" or .head_sha == $sha)
               and .status == "completed"
             ' >/dev/null
       - name: Download the selected SCA-2116 apply backup
@@ -446,6 +515,26 @@ jobs:
           python3 backend/scripts/provision_retry_cap_alert.py restore \
             --source-sha "$SOURCE_SHA" --source-run-id "$SOURCE_RUN_ID" \
             --backup-file "$RUNNER_TEMP/capture-retry-cap-restore/capture-retry-cap-shadow.json"
+      - name: Download the selected idle-backlog apply backup
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'restore'
+        uses: actions/download-artifact@v7
+        with:
+          name: batch-idle-backlog-${{ inputs.source_run_id }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/batch-idle-restore
+      - name: Restore only the two idle-backlog alerts
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'restore'
+        env:
+          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/provision_batch_idle_backlog.py restore \
+            --source-sha "$SOURCE_SHA" --source-run-id "$SOURCE_RUN_ID" \
+            --backup-file "$RUNNER_TEMP/batch-idle-restore/batch-idle-backlog.json"
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
         if: always()
         uses: actions/upload-artifact@v7

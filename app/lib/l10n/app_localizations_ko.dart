@@ -15399,6 +15399,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '주문이 완료되었습니다. 확인 메일을 확인하세요.';
 
   @override
+  String get prepaidCodeOnlyEntry => '선불 코드 사용하기';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '여기에서는 전액 선불 결제된 코드만 사용할 수 있습니다.';
+
+  @override
   String get prepaidCodeEntry => '코드가 있나요?';
 
   @override

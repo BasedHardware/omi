@@ -15656,6 +15656,13 @@ class AppLocalizationsMs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Semak e-mel anda untuk pengesahan.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Tebus kod prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kod yang telah dibayar penuh terlebih dahulu boleh ditebus di sini.';
+
+  @override
   String get prepaidCodeEntry => 'Ada kod?';
 
   @override

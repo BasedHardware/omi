@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Androidis pole saadaval",
     "pageNotAvailableInApp": "See leht pole rakenduses saadaval.",
     "shopOrderPlacedCheckEmail": "Tellimus on esitatud. Kinnituse leiad oma e-postist.",
+    "prepaidCodeOnlyEntry": "Lunasta ettemakstud kood",
+    "prepaidCodeOnlyDiscountError": "Siin saab lunastada ainult täielikult ettemakstud koode.",
     "prepaidCodeEntry": "Kas sul on kood?",
     "prepaidCodeTitle": "Lunasta kood",
     "prepaidCodeFieldHint": "Sisesta oma kood",

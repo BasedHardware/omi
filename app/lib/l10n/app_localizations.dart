@@ -27537,6 +27537,18 @@ abstract class AppLocalizations {
   /// **'Order placed. Check your email for the confirmation.'**
   String get shopOrderPlacedCheckEmail;
 
+  /// Entry and title for the storefront, which accepts fully prepaid codes only, not discount coupons.
+  ///
+  /// In en, this message translates to:
+  /// **'Redeem a prepaid code'**
+  String get prepaidCodeOnlyEntry;
+
+  /// Storefront rejection of a valid discount coupon; there is no discount-code handoff in this screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Only fully prepaid codes can be redeemed here.'**
+  String get prepaidCodeOnlyDiscountError;
+
   /// Link on the paywall and plans sheet that opens the sheet to redeem a prepaid Omi Pro code
   ///
   /// In en, this message translates to:

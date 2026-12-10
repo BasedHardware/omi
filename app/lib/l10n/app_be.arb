@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "Недаступна на Android",
     "pageNotAvailableInApp": "Гэтая старонка недаступная ў праграме.",
     "shopOrderPlacedCheckEmail": "Заказ аформлены. Пацвярджэнне прыйдзе на вашу пошту.",
+    "prepaidCodeOnlyEntry": "Актываваць перадаплачаны код",
+    "prepaidCodeOnlyDiscountError": "Тут можна актываваць толькі цалкам перадаплачаныя коды.",
     "prepaidCodeEntry": "Ёсць код?",
     "prepaidCodeTitle": "Актываваць код",
     "prepaidCodeFieldHint": "Увядзіце ваш код",

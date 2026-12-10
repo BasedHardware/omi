@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Android 上不可用",
     "pageNotAvailableInApp": "此页面无法在应用中打开。",
     "shopOrderPlacedCheckEmail": "订单已提交。请查收确认邮件。",
+    "prepaidCodeOnlyEntry": "兑换预付费代码",
+    "prepaidCodeOnlyDiscountError": "此处仅可兑换已全额预付的代码。",
     "prepaidCodeEntry": "有兑换码？",
     "prepaidCodeTitle": "兑换码",
     "prepaidCodeFieldHint": "输入你的兑换码",

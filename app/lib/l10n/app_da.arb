@@ -4757,6 +4757,8 @@
     "playPaidAppUnavailable": "Ikke tilgængelig på Android",
     "pageNotAvailableInApp": "Denne side er ikke tilgængelig i appen.",
     "shopOrderPlacedCheckEmail": "Ordren er afgivet. Tjek din e-mail for bekræftelsen.",
+    "prepaidCodeOnlyEntry": "Indløs en forudbetalt kode",
+    "prepaidCodeOnlyDiscountError": "Kun fuldt forudbetalte koder kan indløses her.",
     "prepaidCodeEntry": "Har du en kode?",
     "prepaidCodeTitle": "Indløs en kode",
     "prepaidCodeFieldHint": "Indtast din kode",

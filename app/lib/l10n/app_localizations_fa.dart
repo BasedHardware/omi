@@ -15616,6 +15616,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'سفارش ثبت شد. ایمیل خود را برای تأییدیه بررسی کنید.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'استفاده از کد پیش‌پرداخت';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'اینجا فقط کدهایی قابل استفاده هستند که هزینهٔ آن‌ها کامل از قبل پرداخت شده است.';
+
+  @override
   String get prepaidCodeEntry => 'کد دارید؟';
 
   @override

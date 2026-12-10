@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "Android-এ উপলভ্য নয়",
     "pageNotAvailableInApp": "এই পৃষ্ঠাটি অ্যাপে উপলব্ধ নয়।",
     "shopOrderPlacedCheckEmail": "অর্ডার দেওয়া হয়েছে। নিশ্চিতকরণের জন্য আপনার ইমেল দেখুন।",
+    "prepaidCodeOnlyEntry": "প্রিপেইড কোড ব্যবহার করুন",
+    "prepaidCodeOnlyDiscountError": "এখানে শুধু সম্পূর্ণ অগ্রিম পরিশোধিত কোড ব্যবহার করা যায়।",
     "prepaidCodeEntry": "কোড আছে?",
     "prepaidCodeTitle": "কোড রিডিম করুন",
     "prepaidCodeFieldHint": "আপনার কোড লিখুন",

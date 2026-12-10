@@ -4811,6 +4811,8 @@
     "playPaidAppUnavailable": "Androidon nem érhető el",
     "pageNotAvailableInApp": "Ez az oldal nem érhető el az alkalmazásban.",
     "shopOrderPlacedCheckEmail": "A rendelés leadva. A visszaigazolást az e-mailjeidben találod.",
+    "prepaidCodeOnlyEntry": "Előre fizetett kód beváltása",
+    "prepaidCodeOnlyDiscountError": "Itt csak teljes egészében előre fizetett kódok válthatók be.",
     "prepaidCodeEntry": "Van kódod?",
     "prepaidCodeTitle": "Kód beváltása",
     "prepaidCodeFieldHint": "Add meg a kódodat",

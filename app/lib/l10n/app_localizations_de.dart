@@ -15736,6 +15736,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestellung aufgegeben. Die Bestätigung findest du in deinen E-Mails.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Einen vorausbezahlten Code einlösen';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Hier können nur vollständig vorausbezahlte Codes eingelöst werden.';
+
+  @override
   String get prepaidCodeEntry => 'Hast du einen Code?';
 
   @override

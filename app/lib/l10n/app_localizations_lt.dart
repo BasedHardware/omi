@@ -15640,6 +15640,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Užsakymas pateiktas. Patvirtinimą rasite el. pašte.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Panaudoti iš anksto apmokėtą kodą';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Čia galima panaudoti tik visiškai iš anksto apmokėtus kodus.';
+
+  @override
   String get prepaidCodeEntry => 'Turite kodą?';
 
   @override

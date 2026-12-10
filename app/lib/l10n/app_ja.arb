@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Android では利用できません",
     "pageNotAvailableInApp": "このページはアプリでは表示できません。",
     "shopOrderPlacedCheckEmail": "ご注文を受け付けました。確認メールをご確認ください。",
+    "prepaidCodeOnlyEntry": "プリペイドコードを利用する",
+    "prepaidCodeOnlyDiscountError": "ここでは全額支払い済みのプリペイドコードのみ利用できます。",
     "prepaidCodeEntry": "コードをお持ちですか？",
     "prepaidCodeTitle": "コードを使う",
     "prepaidCodeFieldHint": "コードを入力",

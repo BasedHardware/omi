@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "Hindi available sa Android",
     "pageNotAvailableInApp": "Hindi available ang page na ito sa app.",
     "shopOrderPlacedCheckEmail": "Naipadala na ang order. Tingnan ang email mo para sa kumpirmasyon.",
+    "prepaidCodeOnlyEntry": "Gumamit ng prepaid code",
+    "prepaidCodeOnlyDiscountError": "Mga code na bayad na nang buo lang ang maaaring gamitin dito.",
     "prepaidCodeEntry": "May code ka?",
     "prepaidCodeTitle": "I-redeem ang code",
     "prepaidCodeFieldHint": "Ilagay ang iyong code",

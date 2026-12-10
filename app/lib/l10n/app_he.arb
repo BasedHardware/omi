@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "לא זמין ב-Android",
     "pageNotAvailableInApp": "הדף הזה לא זמין באפליקציה.",
     "shopOrderPlacedCheckEmail": "ההזמנה בוצעה. האישור נשלח לאימייל שלך.",
+    "prepaidCodeOnlyEntry": "מימוש קוד ששולם מראש",
+    "prepaidCodeOnlyDiscountError": "אפשר לממש כאן רק קודים ששולמו במלואם מראש.",
     "prepaidCodeEntry": "יש לך קוד?",
     "prepaidCodeTitle": "מימוש קוד",
     "prepaidCodeFieldHint": "הזינו את הקוד שלכם",

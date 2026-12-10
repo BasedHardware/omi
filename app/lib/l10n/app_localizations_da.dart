@@ -15611,6 +15611,12 @@ class AppLocalizationsDa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Ordren er afgivet. Tjek din e-mail for bekræftelsen.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Indløs en forudbetalt kode';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Kun fuldt forudbetalte koder kan indløses her.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kode?';
 
   @override

@@ -15750,6 +15750,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Commande passée. Consultez vos e-mails pour la confirmation.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Utiliser un code prépayé';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Seuls les codes entièrement prépayés peuvent être utilisés ici.';
+
+  @override
   String get prepaidCodeEntry => 'Vous avez un code ?';
 
   @override

@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Niet beschikbaar op Android",
     "pageNotAvailableInApp": "Deze pagina is niet beschikbaar in de app.",
     "shopOrderPlacedCheckEmail": "Bestelling geplaatst. Je bevestiging staat in je e-mail.",
+    "prepaidCodeOnlyEntry": "Een vooruitbetaalde code inwisselen",
+    "prepaidCodeOnlyDiscountError": "Hier kunnen alleen volledig vooruitbetaalde codes worden ingewisseld.",
     "prepaidCodeEntry": "Heb je een code?",
     "prepaidCodeTitle": "Code inwisselen",
     "prepaidCodeFieldHint": "Voer je code in",

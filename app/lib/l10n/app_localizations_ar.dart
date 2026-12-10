@@ -15533,6 +15533,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'تم تقديم الطلب. تحقق من بريدك الإلكتروني للاطلاع على التأكيد.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'استرداد رمز مدفوع مسبقًا';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'يمكن هنا استرداد الرموز المدفوعة بالكامل مسبقًا فقط.';
+
+  @override
   String get prepaidCodeEntry => 'لديك رمز؟';
 
   @override

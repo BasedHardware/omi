@@ -15625,6 +15625,12 @@ class AppLocalizationsSr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Поруџбина је послата. Потврду потражите у е-пошти.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Искористи унапред плаћени код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Овде се могу искористити само у потпуности унапред плаћени кодови.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override

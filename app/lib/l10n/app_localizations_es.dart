@@ -15665,6 +15665,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pedido realizado. Revisa tu correo para ver la confirmación.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Canjear un código de prepago';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí solo se pueden canjear códigos pagados por completo por adelantado.';
+
+  @override
   String get prepaidCodeEntry => '¿Tienes un código?';
 
   @override

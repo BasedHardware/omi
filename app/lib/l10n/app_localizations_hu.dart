@@ -15674,6 +15674,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'A rendelés leadva. A visszaigazolást az e-mailjeidben találod.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Előre fizetett kód beváltása';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Itt csak teljes egészében előre fizetett kódok válthatók be.';
+
+  @override
   String get prepaidCodeEntry => 'Van kódod?';
 
   @override

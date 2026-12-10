@@ -15632,6 +15632,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Periksa email Anda untuk konfirmasinya.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Tukarkan kode prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kode yang sudah dibayar penuh di muka yang dapat ditukarkan di sini.';
+
+  @override
   String get prepaidCodeEntry => 'Punya kode?';
 
   @override

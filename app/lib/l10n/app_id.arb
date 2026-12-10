@@ -4750,6 +4750,8 @@
     "playPaidAppUnavailable": "Tidak tersedia di Android",
     "pageNotAvailableInApp": "Halaman ini tidak tersedia di aplikasi.",
     "shopOrderPlacedCheckEmail": "Pesanan dibuat. Periksa email Anda untuk konfirmasinya.",
+    "prepaidCodeOnlyEntry": "Tukarkan kode prabayar",
+    "prepaidCodeOnlyDiscountError": "Hanya kode yang sudah dibayar penuh di muka yang dapat ditukarkan di sini.",
     "prepaidCodeEntry": "Punya kode?",
     "prepaidCodeTitle": "Tukarkan kode",
     "prepaidCodeFieldHint": "Masukkan kode Anda",

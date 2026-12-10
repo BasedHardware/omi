@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Không có trên Android",
     "pageNotAvailableInApp": "Trang này không khả dụng trong ứng dụng.",
     "shopOrderPlacedCheckEmail": "Đã đặt hàng. Kiểm tra email để xem xác nhận.",
+    "prepaidCodeOnlyEntry": "Đổi mã trả trước",
+    "prepaidCodeOnlyDiscountError": "Chỉ có thể đổi mã đã được thanh toán đầy đủ trước tại đây.",
     "prepaidCodeEntry": "Bạn có mã?",
     "prepaidCodeTitle": "Đổi mã",
     "prepaidCodeFieldHint": "Nhập mã của bạn",
