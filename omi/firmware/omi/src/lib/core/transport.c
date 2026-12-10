@@ -1086,9 +1086,8 @@ void broadcast_battery_level(struct k_work *work_item)
     (void) work_item;
     struct battery_reading reading;
     struct bt_conn *conn = get_current_connection_ref();
-    uint32_t next_refresh_interval = (is_connected && conn != NULL)
-                                         ? BATTERY_REFRESH_INTERVAL_CONNECTED
-                                         : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
+    uint32_t next_refresh_interval =
+        (is_connected && conn != NULL) ? BATTERY_REFRESH_INTERVAL_CONNECTED : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
 
     if (battery_sample_read(&reading) == 0) {
         battery_percentage = reading.percent;
