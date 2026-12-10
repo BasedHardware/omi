@@ -20,9 +20,11 @@ def stage_name():
 
 
 # Code-level enrollment lock. It stayed closed until stuck journal erasures could settle
-# (pendant_journal_erasure.settle_stuck_erasure) and every settling fence honoured
-# journal_generation (pendant_journal_intake.check_journal_generation). Set False to close
-# enrollment regardless of PENDANT_JOURNAL_ENROLL_PERCENT; the shadow is unaffected.
+# (pendant_journal_erasure.settle_stuck_erasure), every settling fence and scheduler probe honoured
+# journal_generation (pendant_journal_intake.check_journal_generation), and the serving path refused
+# new ranges from an owner who entered the Go Batch cohort after enrolling
+# (pendant_journal_service.repository, serving=True). Set False to close enrollment regardless of
+# PENDANT_JOURNAL_ENROLL_PERCENT; the shadow is unaffected.
 ENROLLMENT_UNLOCKED = True
 
 

@@ -22,3 +22,61 @@ def test_enrollment_follows_the_percent_and_the_code_lock_closes_it(monkeypatch)
     assert journal_config.elected('synthetic-owner') is True
     monkeypatch.setattr(journal_config, 'ENROLLMENT_UNLOCKED', False)
     assert journal_config.elected('synthetic-owner') is False
+
+
+def _repository(monkeypatch, in_cohort, *, serving):
+    from database.pendant_journal_page import Key
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    cohort = {'in': in_cohort}
+    monkeypatch.setattr(service, 'stage_name', lambda: 'dev')
+    monkeypatch.setattr(service, 'session_cohort_contains', lambda uid: cohort['in'])
+    monkeypatch.setattr(service, 'authority', lambda client, tx, uid, generation: generation)
+    repo = service.repository('synthetic-owner', object(), serving=serving)
+    key = Key(privacy_owner_key('synthetic-owner'), Source('d' * 64, 'e' * 32), 1 << 24, 0)
+    return repo, key, cohort
+
+
+def test_serving_rechecks_the_go_cohort_for_an_enrolled_owner(monkeypatch):
+    repo, key, cohort = _repository(monkeypatch, False, serving=True)
+    repo.authorize(None, key)  # enrolled outside the Go cohort: accepted
+    cohort['in'] = True  # the owner later enters the Go cohort
+    with pytest.raises(IntakeDenied, match='go batch owner'):
+        repo.authorize(None, key)
+
+
+def test_the_worker_keeps_processing_ranges_stored_before_the_cohort_change(monkeypatch):
+    repo, key, _ = _repository(monkeypatch, True, serving=False)
+    repo.authorize(None, key)
+
+
+def test_a_go_cohort_refusal_is_held_over_http_and_websocket(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from utils.batch_pipeline.pendant_journal_routes import routes
+
+    repo, key, cohort = _repository(monkeypatch, False, serving=True)
+
+    async def dispatch(uid, body):
+        repo.authorize(None, key)
+        return {'version': 1, 'status': 'stored'}
+
+    http, socket = routes(
+        dispatch, authenticate_http=lambda: 'synthetic-owner', authenticate_socket=lambda: 'synthetic-owner'
+    )
+    app = FastAPI()
+    app.include_router(http)
+    app.include_router(socket)
+    client = TestClient(app)
+
+    def both():
+        reply = client.post('/v1/pendant-journal', content=b'range')
+        with client.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as ws:
+            ws.send_bytes(b'range')
+            frame = ws.receive_json()
+        return (reply.status_code, reply.json()['status']), frame['status']
+
+    assert both() == ((200, 'stored'), 'stored')
+    cohort['in'] = True
+    assert both() == ((409, 'held'), 'held')

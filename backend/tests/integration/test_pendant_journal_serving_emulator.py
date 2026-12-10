@@ -256,3 +256,30 @@ def test_transports_distinguish_rate_limits_and_privacy_refusals():
         with client.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as sock:
             sock.send_bytes(b'privacy')
             assert sock.receive_json()['status'] == 'held'
+
+
+def test_owner_who_enters_the_go_cohort_after_enrolling_is_held_over_http_and_websocket(serving, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from utils.batch_pipeline.pendant_journal_routes import routes
+
+    uid, source, client, bucket = serving
+    gen = service.capability(uid, source)['generation']  # enrolled outside the Go cohort
+    data = json.dumps(message(source, gen)).encode()
+    assert service.dispatch(uid, data, 'upload')['leaves'][0]['state'] == 'stored'
+
+    async def dispatch(owner, body):
+        return service.dispatch(owner, body, 'upload')
+
+    http, socket = routes(dispatch, authenticate_http=lambda: uid, authenticate_socket=lambda: uid)
+    app = FastAPI()
+    app.include_router(http)
+    app.include_router(socket)
+    web = TestClient(app)
+    monkeypatch.setattr(service, 'session_cohort_contains', lambda owner: owner == uid)  # enters Go later
+    reply = web.post('/v1/pendant-journal', content=data)
+    assert (reply.status_code, reply.json()) == (409, {'version': 1, 'status': 'held'})
+    with web.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as ws:
+        ws.send_bytes(data)
+        assert ws.receive_json() == {'version': 1, 'status': 'held'}
