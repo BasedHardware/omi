@@ -115,4 +115,19 @@ void main() {
     expect(sent, {'memory_created': 'https://example.com/conversation'});
     expect(SharedPreferencesUtil().webhookOnConversationCreated, 'https://example.com/conversation');
   });
+  test('an untouched invalid cached URL does not block saving another webhook', () async {
+    final sent = <String, String>{};
+    final provider = _NoStatusReadProvider(
+      fetchWebhookUrl: ({required String type}) async => type == 'memory_created' ? 'old invalid URL' : '',
+      saveWebhookUrl: ({required String type, required String url}) async {
+        sent[type] = url;
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    await provider.initialize();
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/new';
+    expect(await provider.saveSettings(), isTrue);
+    expect(sent, {'realtime_transcript': 'https://example.com/new'});
+  });
 }

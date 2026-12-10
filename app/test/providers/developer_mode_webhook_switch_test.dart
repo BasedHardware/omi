@@ -22,21 +22,28 @@ class _TestEnv implements EnvFields {
 void main() {
   final loopbackHttp = LoopbackHttpOverridesScope();
   late HttpServer server;
+  HttpOverrides? previousOverrides;
   late List<String> requests;
   late Future<void> answer;
+  var responseStatus = 200;
 
   setUpAll(() {
     loopbackHttp.enable();
     Env.init(_TestEnv());
     PlatformManager.initializeForLocalHarness();
+    previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
   });
 
   tearDownAll(loopbackHttp.restore);
+
+  tearDownAll(() => HttpOverrides.global = previousOverrides);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     requests = [];
+    responseStatus = 200;
     answer = Future<void>.value();
     // Answers like the backend's webhook enable/disable routes: 200 {"status": "ok"}.
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -45,7 +52,7 @@ void main() {
       await request.drain<void>();
       await answer;
       request.response
-        ..statusCode = 200
+        ..statusCode = responseStatus
         ..headers.contentType = ContentType.json
         ..write(jsonEncode({'status': 'ok'}));
       await request.response.close();
@@ -96,11 +103,10 @@ void main() {
     provider.customBackendUrl.text = 'http://127.0.0.1:${server.port}/';
     expect(await provider.saveSettings(), isTrue);
 
-    // Saving a URL turns the webhook on at the server, so it is turned off again.
+    // The URL-only save never enables delivery, so no compensating request is needed.
     expect(requests, [
       'POST /v1/users/developer/webhook/realtime_transcript/disable',
       'save realtime_transcript',
-      'POST /v1/users/developer/webhook/realtime_transcript/disable',
     ]);
   });
 
@@ -118,5 +124,24 @@ void main() {
 
     expect(provider.conversationEventsToggled, isTrue);
     expect(requests, ['POST /v1/users/developer/webhook/memory_created/enable']);
+  });
+  test('real URL save uses only PUT and cannot re-enable a disabled webhook', () async {
+    final provider = DeveloperModeProvider();
+    addTearDown(provider.dispose);
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/transcript';
+    provider.customBackendUrl.text = 'http://127.0.0.1:${server.port}/';
+    expect(await provider.saveSettings(), isTrue);
+    expect(requests, ['PUT /v1/users/developer/webhook/realtime_transcript']);
+  });
+
+  test('an older backend rejecting PUT is a visible save failure, never a POST fallback', () async {
+    responseStatus = 405;
+    final provider = DeveloperModeProvider();
+    addTearDown(provider.dispose);
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/transcript';
+    provider.customBackendUrl.text = 'http://127.0.0.1:${server.port}/';
+    expect(await provider.saveSettings(), isFalse);
+    expect(provider.hasUnsavedWebhookChanges, isTrue);
+    expect(requests, ['PUT /v1/users/developer/webhook/realtime_transcript']);
   });
 }

@@ -210,11 +210,13 @@ Future<bool> updateUserGeolocation({required Geolocation geolocation}) async {
   return data.status == 'ok';
 }
 
+/// Saves the URL without enabling delivery. Older backends refuse PUT without changing anything;
+/// do not fall back to POST, which implicitly enables webhooks.
 Future<bool> setUserWebhookUrl({required String type, required String url}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/developer/webhook/$type',
     headers: {},
-    method: 'POST',
+    method: 'PUT',
     body: jsonEncode({'url': url}),
   );
   if (response == null) return false;

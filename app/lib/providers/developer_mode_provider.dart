@@ -48,9 +48,6 @@ class DeveloperModeProvider extends BaseProvider {
     'day_summary': ['daySummary'],
   };
 
-  /// Webhook types switched off while this page is open.
-  final Set<String> _switchedOffWebhooks = {};
-
   /// Reads a webhook URL, null when the read failed. Injectable for tests.
   final Future<String?> Function({required String type}) _fetchWebhookUrl;
 
@@ -129,10 +126,7 @@ class DeveloperModeProvider extends BaseProvider {
     notifyListeners();
     try {
       final saved = enabled ? await enableWebhook(type: type) : await disableWebhook(type: type);
-      if (saved) {
-        enabled ? _switchedOffWebhooks.remove(type) : _switchedOffWebhooks.add(type);
-        return;
-      }
+      if (saved) return;
     } finally {
       _switchingWebhooks.remove(type);
     }
@@ -217,9 +211,8 @@ class DeveloperModeProvider extends BaseProvider {
     if (url != null) apply(url);
   }
 
-  /// Whether Save writes the [type] webhook: only once one of its fields is edited. The server turns a
-  /// webhook on whenever it receives a URL and off when it receives an empty one, so sending an untouched
-  /// field would undo its switch (or act on stale cached text), and a dead old URL would fail every Save.
+  /// Only edited fields are written: stale or invalid hidden URLs must not block unrelated saves.
+  /// The URL-only PUT preserves the server's enabled state; only the switch enables delivery.
   bool _savesWebhook(String type) {
     final current = _webhookText();
     return _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
@@ -249,7 +242,9 @@ class DeveloperModeProvider extends BaseProvider {
       }
     }
 
-    if (webhookAudioBytes.text.isNotEmpty && !isValidUrl(webhookAudioBytes.text)) {
+    if (webhooksToSave.contains('audio_bytes') &&
+        webhookAudioBytes.text.isNotEmpty &&
+        !isValidUrl(webhookAudioBytes.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidAudioBytesWebhookUrl ?? 'Invalid audio bytes webhook URL',
       );
@@ -259,7 +254,9 @@ class DeveloperModeProvider extends BaseProvider {
     if (webhookAudioBytes.text.isNotEmpty && webhookAudioBytesDelay.text.isEmpty) {
       webhookAudioBytesDelay.text = '5';
     }
-    if (webhookOnTranscriptReceived.text.isNotEmpty && !isValidUrl(webhookOnTranscriptReceived.text)) {
+    if (webhooksToSave.contains('realtime_transcript') &&
+        webhookOnTranscriptReceived.text.isNotEmpty &&
+        !isValidUrl(webhookOnTranscriptReceived.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidRealtimeTranscriptWebhookUrl ??
             'Invalid realtime transcript webhook URL',
@@ -267,7 +264,9 @@ class DeveloperModeProvider extends BaseProvider {
       setIsLoading(false);
       return false;
     }
-    if (webhookOnConversationCreated.text.isNotEmpty && !isValidUrl(webhookOnConversationCreated.text)) {
+    if (webhooksToSave.contains('memory_created') &&
+        webhookOnConversationCreated.text.isNotEmpty &&
+        !isValidUrl(webhookOnConversationCreated.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidConversationCreatedWebhookUrl ??
             'Invalid conversation created webhook URL',
@@ -275,7 +274,9 @@ class DeveloperModeProvider extends BaseProvider {
       setIsLoading(false);
       return false;
     }
-    if (webhookDaySummary.text.isNotEmpty && !isValidUrl(webhookDaySummary.text)) {
+    if (webhooksToSave.contains('day_summary') &&
+        webhookDaySummary.text.isNotEmpty &&
+        !isValidUrl(webhookDaySummary.text)) {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.devModeInvalidDaySummaryWebhookUrl ?? 'Invalid day summary webhook URL',
       );
@@ -291,9 +292,7 @@ class DeveloperModeProvider extends BaseProvider {
     // }
     Future<bool> saveWebhook(String type, String url) async {
       if (!webhooksToSave.contains(type)) return true;
-      if (!await _saveWebhookUrl(type: type, url: url)) return false;
-      // Saving the URL turned it on; one switched off after the edit goes off again.
-      return !_switchedOffWebhooks.contains(type) || await disableWebhook(type: type);
+      return _saveWebhookUrl(type: type, url: url);
     }
 
     var w1 = saveWebhook('audio_bytes', '${webhookAudioBytes.text.trim()},${webhookAudioBytesDelay.text.trim()}');

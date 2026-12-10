@@ -566,6 +566,18 @@ class SetUserWebhookUrlRequest(BaseModel):
 def set_user_webhook_endpoint(
     wtype: WebhookType, data: SetUserWebhookUrlRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
+    return _write_user_webhook(wtype, data, uid, enable_on_save=True)
+
+
+@router.put('/v1/users/developer/webhook/{wtype}', tags=['v1'], response_model=UserStatusResponse)
+def update_user_webhook_endpoint(
+    wtype: WebhookType, data: SetUserWebhookUrlRequest, uid: str = Depends(auth.get_current_user_uid)
+):
+    """Update the URL without implicitly enabling delivery; the explicit switch owns that state."""
+    return _write_user_webhook(wtype, data, uid, enable_on_save=False)
+
+
+def _write_user_webhook(wtype, data, uid, *, enable_on_save):
     url = data.url
     # Reject a non-public target at configuration time, so an internal/loopback/metadata address
     # is a 400 here rather than an SSRF from the backend's network position at delivery time.
@@ -581,7 +593,7 @@ def set_user_webhook_endpoint(
     set_user_webhook_db(uid, wtype, url)
     if not webhook_url_from_setting(wtype, url):
         disable_user_webhook_db(uid, wtype)
-    else:
+    elif enable_on_save:
         enable_user_webhook_db(uid, wtype)
         record_dev_webhook_success(uid, wtype)
     return {'status': 'ok'}
