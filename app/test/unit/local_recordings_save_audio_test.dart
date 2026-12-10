@@ -10,6 +10,7 @@ import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
+import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/batch_recording.dart';
 import '../support/custody_test_helpers.dart';
@@ -115,6 +116,29 @@ void main() {
     files = [];
     await expectLater(view.saveAllAudio(const []), throwsStateError);
     expect(shares, hasLength(1));
+  });
+
+  test('the real census lists a finished batch recording nothing adopted, never one still being written', () async {
+    await audio(1710000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan(); // adopted: a recording row, never listed again here
+    final finished = File('${dir.path}/${name(1720000000)}')..writeAsBytesSync([4, 0, 0, 0, 1, 1, 2, 2]);
+    File('${dir.path}/${name(1720003600)}.part').writeAsBytesSync([4, 0, 0, 0, 1, 1, 2, 2]);
+
+    final files = await ownerUnknownAudioForExport(
+      ledger,
+      censusOverride: () => captureRecordingCensus(
+        documents: dir.path,
+        memoryBuckets: ledger.recordingInventorySnapshot,
+        phoneSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        currentOwner: 'owner',
+        bounded: false,
+      ),
+    );
+
+    expect([for (final f in files) f.path], [finished.path]);
+    expect(files.single.info.timerStart, 1720000000);
+    expect(finished.readAsBytesSync(), [4, 0, 0, 0, 1, 1, 2, 2]);
   });
 
   test('a recording with no audio on this phone refuses to save instead of sharing nothing', () async {

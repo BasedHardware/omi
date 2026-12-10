@@ -6,6 +6,7 @@
 // the dry-run report or reclaim journal, or touches LocalWalSyncImpl's frame cache. Files stay where
 // they are with their custody unchanged (CUSTODY.md, "Files classified owner_unknown are retained").
 
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,7 +24,8 @@ class OrphanAudioExportFile {
   final BatchRecordingInfo info;
 }
 
-/// The owner_unknown files on this phone, oldest first. Empty when no one is signed in, when the
+/// The owner_unknown files on this phone, and finished native batch recordings nothing adopted,
+/// oldest first. Empty when no one is signed in, when the
 /// census is incomplete (an incomplete census cannot tell owner_unknown from audio still being
 /// written), or when it fails: the export then saves the attributed recordings alone.
 Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
@@ -55,11 +57,22 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
       );
     }
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
-    return [
-      for (final file in census.orphans)
-        if (file.classification == 'owner_unknown' && file.info != null)
-          OrphanAudioExportFile(path: file.filePath, info: file.info!),
-    ]..sort((a, b) => a.info.timerStart.compareTo(b.info.timerStart));
+    final files = <OrphanAudioExportFile>[];
+    for (final file in census.orphans) {
+      if (file.classification == 'owner_unknown' && file.info != null) {
+        files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!));
+        continue;
+      }
+      // The classifier calls every native batch file (`audio_omibatch*`, `audio_omimobilebatch*`)
+      // `working` by name, before parsing it, so a finished batch recording intake never adopted
+      // lands there too. Take the finished ones (`.bin`, not `.part`/`.torn`) whose name parses;
+      // one still being written exports what it holds so far.
+      if (file.classification == 'working' && file.filePath.endsWith('.bin')) {
+        final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
+        if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info));
+      }
+    }
+    return files..sort((a, b) => a.info.timerStart.compareTo(b.info.timerStart));
   } catch (e) {
     Logger.error('Audio export: owner_unknown census failed: $e');
     return const [];
