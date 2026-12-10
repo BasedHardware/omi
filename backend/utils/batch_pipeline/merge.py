@@ -925,9 +925,10 @@ class OrderedMerge:
             if not candidate or candidate['state'] != 'result_ready':
                 return None
             head['visited_ready'] = result_queue(candidate)
-            # The new bypass cannot pass a sibling even on writers with the
-            # independent multi-unit freshness rollout still off.
-            sibling_pending = _native_sibling_pending if require_queued_gpu_head else _record_sibling_pending
+            # These two bypasses preserve native sibling order even with the fresh-merge rollout off.
+            sibling_pending = (
+                _native_sibling_pending if require_queued_gpu_head or past_held_head else _record_sibling_pending
+            )
             if sibling_pending(tx, candidate):
                 blocked.update(
                     head_state='record_sibling',

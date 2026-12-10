@@ -1,5 +1,7 @@
 """Rule gpu_past_held_head: a ready GPU result behind a held vendor-route head."""
 
+from dataclasses import asdict
+
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
@@ -8,6 +10,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_batch_pipeline_merge_head_wait import admitted, complete
 from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction, item
 from tests.unit.test_batch_pipeline_stalled_fresh_regression import dead_owner
+from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
@@ -68,6 +71,41 @@ def test_rule_on_gpu_passes_held_predecessors(rule_on):
     entry = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1).commit_next('heavy', 100)
     assert entry['segment_id'] == 'gpu'
     assert store.rows['jobs', 'held2']['merge_pending'] is True
+
+
+@pytest.fixture
+def held_native_recording():
+    store = held_owner(held_predecessor=True)
+    binding = ProjectionBinding('heavy', 'record-job', 'record-content', ('held', 'gpu'), native_record=True)
+    for segment in binding.segment_ids:
+        store.rows['jobs', segment]['projection_binding'] = asdict(binding)
+    return store
+
+
+@pytest.mark.parametrize('fresh_merge', ['false', 'true'], ids=['fresh_merge_off', 'fresh_merge_on'])
+def test_rule_on_gpu_waits_for_native_sibling(rule_on, held_native_recording, monkeypatch, fresh_merge):
+    monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', fresh_merge)
+    store = held_native_recording
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=2)
+
+    assert merge.commit_next('heavy', 100) is None
+    assert store.rows['jobs', 'gpu']['merge_pending'] is True
+    assert not any(table == 'results' for table, _ in store.rows)
+
+
+def test_rule_on_gpu_passes_held_head_after_native_sibling_commits(rule_on, held_native_recording, monkeypatch):
+    monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', 'false')
+    store = held_native_recording
+    store.rows['jobs', 'held']['fresh_capture'] = True
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=2)
+    assert merge.commit_next('heavy', 100)['segment_id'] == 'held'
+
+    entry = merge.commit_next('heavy', 101)
+    assert entry['segment_id'] == 'gpu'
+    assert entry['head_wait_bypass'] is True
+    assert entry['previous_segment_id'] == 'held'
+    assert store.rows['jobs', 'held2']['merge_pending'] is True
+    assert store.rows['jobs', 'gpu']['merge_pending'] is False
 
 
 def test_rule_on_unready_predecessor_still_blocks(rule_on):
