@@ -26,7 +26,10 @@ func TestNoWriteCommitsAfterTheDeletionMarkerDoes(t *testing.T) {
 		if !found {
 			return rules.Write{}, errMissing
 		}
-		order, _ := current["sort_order"].(int64)
+		order, counted := current["sort_order"].(int64)
+		if !counted {
+			return rules.Write{}, errMissing
+		}
 		return rules.Update(current, rules.Fields{"sort_order": order + 1}, b.now), nil
 	}
 	started := make(chan struct{}, writers)

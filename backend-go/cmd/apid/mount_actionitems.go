@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -97,13 +98,7 @@ func named(key string, err error) error {
 }
 
 func oneOf(raw string, words ...string) bool {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	for _, word := range words {
-		if raw == word {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(words, strings.ToLower(strings.TrimSpace(raw)))
 }
 
 // secondsOr parses a whole number of seconds; blank means fallback and zero or less means zero.

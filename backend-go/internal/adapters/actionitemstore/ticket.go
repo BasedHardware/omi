@@ -84,8 +84,9 @@ func (s *Store) beginTicket(ctx context.Context, uid string) ticket {
 
 // finishTicket releases a ticket and, when it was the last one, publishes a new version.
 // It runs after the commit whatever its outcome, on its own deadline, so a cancelled
-// request cannot leave its ticket behind. It reports whether Redis confirmed the release.
-func (s *Store) finishTicket(ctx context.Context, uid string, t ticket) bool {
+// request cannot leave its ticket behind. A Redis failure is tolerated: the ticket then
+// stays in the hash and the version stays busy, which fails closed.
+func (s *Store) finishTicket(ctx context.Context, uid string, t ticket) {
 	cleanup, cancel := pg.Cleanup(ctx, releaseLimit)
 	defer cancel()
 	key := TicketKey(uid)
@@ -93,22 +94,25 @@ func (s *Store) finishTicket(ctx context.Context, uid string, t ticket) bool {
 	if t.admitted {
 		admitted = "1"
 	}
-	_, err := s.redis.Do(cleanup, "EVAL", ticketEnd, "2", key, key+":writers", t.token, admitted,
-		randomHex(), redisx.Itoa(int64(versionTTL/time.Second)))
-	return err == nil
+	// The reply carries nothing: a lost release is the fail-closed case described above.
+	if _, err := s.redis.Do(cleanup, "EVAL", ticketEnd, "2", key, key+":writers", t.token, admitted,
+		randomHex(), redisx.Itoa(int64(versionTTL/time.Second))); err != nil {
+		return
+	}
 }
 
 // bumpListVersion invalidates every cached list page of the owner: one INCR, then the
 // counter's expiry. A failure is tolerated: pages then live until their short TTL.
-func (s *Store) bumpListVersion(ctx context.Context, uid string) bool {
+func (s *Store) bumpListVersion(ctx context.Context, uid string) {
 	cleanup, cancel := pg.Cleanup(ctx, releaseLimit)
 	defer cancel()
 	key := ListVersionKey(uid)
 	if _, err := s.redis.Do(cleanup, "INCR", key); err != nil {
-		return false
+		return
 	}
-	_, err := s.redis.Do(cleanup, "EXPIRE", key, redisx.Itoa(int64(versionTTL/time.Second)))
-	return err == nil
+	if _, err := s.redis.Do(cleanup, "EXPIRE", key, redisx.Itoa(int64(versionTTL/time.Second))); err != nil {
+		return
+	}
 }
 
 // Invalidator lets another Go writer of the action-items collection keep the two caches

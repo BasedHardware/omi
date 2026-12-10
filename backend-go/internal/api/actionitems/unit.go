@@ -163,7 +163,7 @@ func known(err error) error {
 	case errors.Is(err, ErrLinksUnavailable):
 		return errLinksUnavailable()
 	}
-	if conflict, ok := errors.AsType[*LinkConflict](err); ok {
+	if conflict, ok := errors.AsType[*LinkConflictError](err); ok {
 		return errLinkConflict(conflict.Message)
 	}
 	return err

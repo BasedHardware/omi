@@ -141,15 +141,24 @@ func (a api) refused(t *testing.T, call apix.Call, route string, r request) *api
 	return response
 }
 
+// cast reads a decoded JSON value as T; a value of another type reads as T's zero value,
+// which the assertion that follows then reports.
+func cast[T any](value any) T {
+	typed, ok := value.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return typed
+}
+
 func item(id string) request { return request{path: map[string]string{"action_item_id": id}} }
 
 func listed(body map[string]any) []string {
-	rows, _ := body["action_items"].([]any)
+	rows := cast[[]any](body["action_items"])
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		fields, _ := row.(map[string]any)
-		id, _ := fields["id"].(string)
-		out = append(out, id)
+		out = append(out, cast[string](cast[map[string]any](row)["id"]))
 	}
 	return out
 }
@@ -158,7 +167,7 @@ func TestAnItemLivesThroughCreateReadUpdateCompleteAndDelete(t *testing.T) {
 	t.Parallel()
 	a := serve(t, options{})
 	created := a.ok(t, "POST /v1/action-items", request{body: `{"description":"Buy milk","due_at":"2026-12-24T09:00:00+01:00"}`})
-	id, _ := created["id"].(string)
+	id := cast[string](created["id"])
 	if id == "" || created["task_id"] != id || created["status"] != "active" || created["completed"] != false ||
 		created["owner"] != "user" || created["source"] != "manual" || created["due_at"] != "2026-12-24T08:00:00Z" ||
 		created["created_at"] != "2026-12-10T22:00:00Z" || len(created) != 30 {
@@ -291,7 +300,7 @@ func TestOnlyTheStaleWindowsBuildIsThrottledOrRefused(t *testing.T) {
 	}
 	refusing := serve(t, options{refuseStale: true})
 	upgrade := refusing.refused(t, refusing.call, "GET /v1/action-items", stale)
-	detail, _ := upgrade.Detail.(map[string]string)
+	detail := cast[map[string]string](upgrade.Detail)
 	if upgrade.Status != 426 || detail["error"] != "upgrade_required" || detail["minimum_supported_build"] != "omi-windows/1.0.35" {
 		t.Errorf("refused = %v %v", upgrade, upgrade.Detail)
 	}
@@ -302,7 +311,7 @@ func TestOnlyTheStaleWindowsBuildIsThrottledOrRefused(t *testing.T) {
 
 func TestLinksAreValidatedBeforeAWriteAndOnlyWhenATaskHasOne(t *testing.T) {
 	t.Parallel()
-	a := serve(t, options{links: &actionitems.LinkConflict{Message: "goal does not exist"}})
+	a := serve(t, options{links: &actionitems.LinkConflictError{Message: "goal does not exist"}})
 	a.seed(t, "linked", map[string]any{"description": "x", "goal_id": "g1"})
 	a.seed(t, "plain", map[string]any{"description": "x"})
 	create := request{body: `{"description":"x","goal_id":"g1"}`}
@@ -360,7 +369,7 @@ func TestSharingStoresALinkAndAnAcceptNeedsTheGrantRead(t *testing.T) {
 		t.Errorf("sharing a missing item = %v", missing)
 	}
 	shared := a.ok(t, "POST /v1/action-items/share", request{body: `{"task_ids":["t1"]}`})
-	token, _ := shared["token"].(string)
+	token := cast[string](shared["token"])
 	if len(token) != 32 || shared["url"] != "https://h.omi.me/tasks/"+token {
 		t.Fatalf("share = %v", shared)
 	}

@@ -166,8 +166,7 @@ func decodeValue(t *testing.T, raw json.RawMessage) any {
 		case "integerValue":
 			var text string
 			if err = json.Unmarshal(inner, &text); err == nil {
-				var n json.Number = json.Number(text)
-				out, err = n.Int64()
+				out, err = json.Number(text).Int64()
 			}
 		case "timestampValue":
 			var text string

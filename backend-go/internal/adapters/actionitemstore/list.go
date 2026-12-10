@@ -12,12 +12,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Budget, ListQuery and ListResult are the unit's own types.
-type (
-	Budget     = actionitems.Budget
-	ListQuery  = actionitems.ListQuery
-	ListResult = actionitems.ListResult
-)
+// Budget is the unit's list read budget.
+type Budget = actionitems.Budget
+
+// ListQuery is the unit's list request.
+type ListQuery = actionitems.ListQuery
+
+// ListResult is the unit's list outcome.
+type ListResult = actionitems.ListResult
 
 // meter spends a Budget. Once spent it stays spent: the read reports truncation.
 type meter struct {

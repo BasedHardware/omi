@@ -27,12 +27,12 @@ var (
 	ErrLinksUnavailable = errors.New("action items: task links cannot be validated")
 )
 
-// LinkConflict is a goal or workstream link the task may not have. Message is the reason a
+// LinkConflictError is a goal or workstream link the task may not have. Message is the reason a
 // client is shown: "goal does not exist", "workstream does not exist" or "task goal_id must
 // match workstream goal_id".
-type LinkConflict struct{ Message string }
+type LinkConflictError struct{ Message string }
 
-func (c *LinkConflict) Error() string { return "action items: task link conflict" }
+func (c *LinkConflictError) Error() string { return "action items: task link conflict" }
 
 // Budget bounds one list request's reads: an instant after which no further page is
 // started, and a document allowance charged with every document a scan returns. A zero
@@ -195,7 +195,7 @@ type Throttle interface {
 	HotClient(ctx context.Context, call apix.Call) (allowed bool, retryAfter, limit int)
 }
 
-// Links validates a task's goal and workstream. It returns a *LinkConflict when the task
+// Links validates a task's goal and workstream. It returns a *LinkConflictError when the task
 // may not carry them and ErrLinksUnavailable when it cannot decide.
 type Links interface {
 	Check(ctx context.Context, call apix.Call, goalID, workstreamID *string) error

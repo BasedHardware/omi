@@ -44,13 +44,17 @@ func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, ap
 	return s.settleEffects(ctx, owner, admitted, changed)
 }
 
-// CreateOrder, Created, Decide and Screen are the unit's own types.
-type (
-	CreateOrder = actionitems.CreateOrder
-	Created     = actionitems.Created
-	Decide      = actionitems.Decide
-	Screen      = actionitems.Screen
-)
+// CreateOrder is the unit's create request.
+type CreateOrder = actionitems.CreateOrder
+
+// Created is the unit's create outcome.
+type Created = actionitems.Created
+
+// Decide is the unit's in-transaction decision about one row.
+type Decide = actionitems.Decide
+
+// Screen is the unit's in-transaction decision about rows to delete.
+type Screen = actionitems.Screen
 
 // Create writes new rows in one transaction: all of them or none. The transaction reads
 // the account generation it stamps, so a row can never carry a stale one.
@@ -85,21 +89,27 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 			return false, err
 		}
 		documents := order.Build(rules.Stamp{Now: order.Now, IdempotencyKey: order.IdempotencyKey, AccountGeneration: generation})
-		rows := make([]rules.Row, 0, len(documents))
-		for i, fields := range documents {
-			ref, refErr := itemRef(owner, ids[i])
-			if refErr != nil {
-				return false, refErr
-			}
-			if setErr := tx.Set(ref, map[string]any(fields)); setErr != nil {
-				return false, setErr
-			}
-			rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
-		}
+		rows, err := stage(tx, owner, ids, documents)
 		created = Created{Rows: rows}
-		return len(rows) > 0, nil
+		return len(rows) > 0, err
 	})
 	return created, err
+}
+
+// stage sets one new document per id and returns the rows as written.
+func stage(tx *docstore.Tx, owner string, ids []string, documents []rules.Fields) ([]rules.Row, error) {
+	rows := make([]rules.Row, 0, len(documents))
+	for i, fields := range documents {
+		ref, err := itemRef(owner, ids[i])
+		if err != nil {
+			return nil, err
+		}
+		if setErr := tx.Set(ref, map[string]any(fields)); setErr != nil {
+			return nil, setErr
+		}
+		rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
+	}
+	return rows, nil
 }
 
 // accountGeneration reads the owner's current account generation; a missing control
@@ -135,8 +145,8 @@ func findByIdempotencyKey(tx *docstore.Tx, owner, key string, generation int64) 
 		return rules.Row{}, false, err
 	}
 	for _, row := range rows {
-		stored, _ := row.Fields[rules.FieldAccountGeneration].(int64)
-		if generation == 0 && stored != 0 {
+		stored, stamped := row.Fields[rules.FieldAccountGeneration].(int64)
+		if generation == 0 && stamped && stored != 0 {
 			continue
 		}
 		if !row.Fields.Deleted() {

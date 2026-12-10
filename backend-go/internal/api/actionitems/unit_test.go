@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestTheUnitMountsThePythonRoutesEachWithAFullPolicy(t *testing.T) {
 			p.MaxBodyBytes == 0 || p.Surface == "" || p.DataDomain == "" {
 			t.Errorf("%s: partial policy or no handler: %+v", name, p)
 		}
-		hasBody := route.Method == "POST" || name == "PATCH /v1/action-items/batch" ||
+		hasBody := route.Method == http.MethodPost || name == "PATCH /v1/action-items/batch" ||
 			name == "PATCH /v1/action-items/sync-batch" || name == "PATCH /v1/action-items/{action_item_id}"
 		if hasBody == (p.MaxBodyBytes == apix.BodyNone) {
 			t.Errorf("%s: body bound %d does not fit a route that reads a body = %v", name, p.MaxBodyBytes, hasBody)
@@ -95,7 +96,7 @@ func TestOnlyTheListIsRateLimitedAndOnlyTheSharePreviewIsPublic(t *testing.T) {
 
 func TestEveryReasonIsListedOnceAndNoneIsTheShells(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]bool{}
+	seen := make(map[apix.Reason]bool)
 	for _, reason := range Reasons() {
 		if seen[reason] || slices.Contains(apix.ShellReasons(), reason) {
 			t.Errorf("reason %q is listed twice or belongs to the shell", reason)
@@ -119,7 +120,7 @@ func TestKnownMapsEachPortRefusalToItsResponse(t *testing.T) {
 	cases := map[int]error{
 		503: fmt.Errorf("commit: %w", ErrContention),
 		404: ErrSourceUnavailable,
-		409: &LinkConflict{Message: "goal does not exist"},
+		409: &LinkConflictError{Message: "goal does not exist"},
 	}
 	for status, err := range cases {
 		response, ok := errors.AsType[*apix.Error](known(err))
@@ -127,15 +128,15 @@ func TestKnownMapsEachPortRefusalToItsResponse(t *testing.T) {
 			t.Errorf("known(%v) = %v, want status %d", err, known(err), status)
 		}
 	}
-	if conflict, _ := errors.AsType[*apix.Error](known(&LinkConflict{Message: "goal does not exist"})); conflict.Detail != "goal does not exist" {
+	if conflict, _ := errors.AsType[*apix.Error](known(&LinkConflictError{Message: "goal does not exist"})); conflict.Detail != "goal does not exist" {
 		t.Errorf("a link conflict must show its reason: %v", conflict.Detail)
 	}
 	other := errors.New("firestore: unavailable")
-	if known(other) != other || known(nil) != nil || known(apix.ErrAccountErased) != apix.ErrAccountErased {
+	if !errors.Is(known(other), other) || known(nil) != nil || !errors.Is(known(apix.ErrAccountErased), apix.ErrAccountErased) {
 		t.Error("an error the unit does not know must pass through unchanged, for the shell to answer")
 	}
 	already := errItemLocked()
-	if known(already) != error(already) {
+	if same, ok := errors.AsType[*apix.Error](known(already)); !ok || same != already {
 		t.Error("a response a decision already chose must pass through unchanged")
 	}
 }
@@ -153,7 +154,7 @@ func TestEntityTagsMatchThePythonRuntime(t *testing.T) {
 	}
 	reordered := `{"action_items":[{"id":"a1","description":"Café ☕ 😀 \"q\" <b>","completed":false,` +
 		`"due_confidence":0.5,"sort_order":0}], "has_more":false, "truncated":false}`
-	if again, _ := ETag([]byte(reordered)); again != etag {
+	if again, err := ETag([]byte(reordered)); err != nil || again != etag {
 		t.Errorf("key order and spacing changed the tag: %s", again)
 	}
 	if _, err := ETag([]byte(`{"a":`)); err == nil {
@@ -288,8 +289,8 @@ func TestQueryDecodingReportsFastAPIsValidationTypes(t *testing.T) {
 		req.userAgent != "omi-windows/1.0.0" || req.ifNoneMatch != `W/"x"` {
 		t.Errorf("decodeList = %+v refused %v: the last value wins, a bare instant is UTC", req, refused)
 	}
-	if defaults, refused := decodeList(input(nil, nil, "")); refused != nil || defaults.limit != 50 || defaults.completed != nil {
-		t.Errorf("defaults = %+v refused %v", defaults, refused)
+	if defaults, unset := decodeList(input(nil, nil, "")); unset != nil || defaults.limit != 50 || defaults.completed != nil {
+		t.Errorf("defaults = %+v refused %v", defaults, unset)
 	}
 	_, refused = decodeList(input(map[string][]string{
 		"limit": {"501"}, "offset": {"-1"}, "completed": {"maybe"}, "end_date": {"yesterday"},

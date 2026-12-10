@@ -31,11 +31,10 @@ func TestBatchReorderIsAllOrNothingAndReportsWhatItDidNotChange(t *testing.T) {
 }
 
 func texts(value any) []string {
-	list, _ := value.([]any)
+	list := cast[[]any](value)
 	out := make([]string, 0, len(list))
 	for _, entry := range list {
-		text, _ := entry.(string)
-		out = append(out, text)
+		out = append(out, cast[string](entry))
 	}
 	return out
 }

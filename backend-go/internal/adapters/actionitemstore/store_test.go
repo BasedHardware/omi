@@ -174,8 +174,8 @@ func TestGetAndGetManyReturnRowsAsStoredAndTreatAnUnnameableIDAsAbsent(t *testin
 		t.Error("Get must return the row as stored, null fields included: normalizing is the rule's job")
 	}
 	for _, id := range []string{"missing", "", "has/slash"} {
-		if _, found, err := b.store.Get(t.Context(), b.call, id); err != nil || found {
-			t.Errorf("Get(%q) = found %v err %v, want absent", id, found, err)
+		if _, present, getErr := b.store.Get(t.Context(), b.call, id); getErr != nil || present {
+			t.Errorf("Get(%q) = found %v err %v, want absent", id, present, getErr)
 		}
 	}
 	many, err := b.store.GetMany(t.Context(), b.call, []string{"missing", "a"})
@@ -257,9 +257,6 @@ func TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing(t *testing.T
 	b.seed(t, "a", map[string]any{"description": "old", "sort_order": int64(0)})
 	b.seed(t, "b", map[string]any{"description": "old", "sort_order": int64(0)})
 	b.docs.Mark(t, b.uid, map[string]any{"wipe_status": "wipe_in_progress"})
-	change := func(_ string, _ bool, current rules.Fields) (rules.Write, error) {
-		return rules.Update(current, rules.Fields{"sort_order": int64(5)}, b.now), nil
-	}
 	attempts := map[string]func() error{
 		"create": func() error {
 			_, err := b.store.Create(t.Context(), b.call, actionitemstore.CreateOrder{
@@ -271,7 +268,7 @@ func TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing(t *testing.T
 			return err
 		},
 		"batch update": func() error {
-			_, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "b"}, nil, change)
+			_, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "b"}, nil, setOrder(b, 5))
 			return err
 		},
 		"delete": func() error {
