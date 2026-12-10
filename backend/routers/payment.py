@@ -1270,6 +1270,9 @@ def upgrade_subscription_endpoint(
             first_year_coupon = yearly_switch.first_year_coupon(target_price.unit_amount)
             if first_year_coupon is None:
                 raise HTTPException(status_code=409, detail="This offer has ended.")
+        elif switch_arm == yearly_switch_price_test.FIRST_YEAR:
+            # This switch used the full-price offer, including on older clients.
+            switch_arm = None
         if switch_arm == yearly_switch_price_test.HOLDOUT:
             logger.info(f"Yearly switch refused for user {uid}: holdout")
             raise HTTPException(status_code=409, detail="Switching to yearly is not available for this subscription.")

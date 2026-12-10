@@ -131,11 +131,15 @@ def test_the_first_year_offer_without_preview_reads_no_invoice():
     create_preview.assert_not_called()
 
 
-def test_a_broken_coupon_leaves_the_full_price_offer():
+def test_a_broken_coupon_leaves_the_full_price_offer(monkeypatch, stored):
     bad = SimpleNamespace(**{**COUPON.__dict__, 'valid': False})
     offer, create_preview = _offer(first_year=True, invoice=_invoice(), coupon=bad)
     assert offer.eligible and offer.first_year_amount is None and offer.amount_due_today == 24492
     assert 'discounts' not in create_preview.call_args.kwargs
+    monkeypatch.setattr(router.yearly_switch, 'get_offer', lambda *args, **kwargs: offer)
+    monkeypatch.setattr(router.price_test, 'arm', lambda uid: pt.FIRST_YEAR)
+    body = router.get_yearly_switch_endpoint(preview=True, first_year_offer=True, uid='u1')
+    assert body.eligible and body.experiment_arm is None
 
 
 @pytest.mark.parametrize(
@@ -198,7 +202,7 @@ def test_first_year_arm_gets_199_only_from_an_app_that_can_show_it(monkeypatch, 
     assert body.experiment_arm == 'first_year_199' and body.yearly_amount == 26991
     # An older app would show "$199.00/yr" with no word about the renewal: it gets today's offer.
     body, first_year = _endpoint(monkeypatch, 'first_year_199', False)
-    assert body.eligible and not first_year and body.first_year_amount is None
+    assert body.eligible and not first_year and body.first_year_amount is None and body.experiment_arm is None
 
 
 @pytest.mark.parametrize('first_year_offer', [True, False])

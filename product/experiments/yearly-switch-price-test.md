@@ -60,7 +60,7 @@ discount cannot be turned into credit. Refunds stay with Support; refund the amo
 `$feature_flag = yearly-switch-price-test` and `$feature_flag_response` = the arm, recorded by the app
 (this build on) on every offer read that names an arm: Home and Settings read it while
 `mobile-yearly-switch-prompt` is on, Plans & Billing whenever it opens, in all three arms alike (the
-holdout's read answers `eligible=false, reason=holdout` with its arm). Older builds record nothing.
+holdout's read answers `eligible=false, reason=holdout` with its arm). A full-price fallback for a first-year assignment carries no experiment arm on the offer or switch. Older builds record no app exposure.
 
 **Events.** No new events. `Subscription Yearly Switch Shown/Opened/Confirmed/Succeeded/Failed/Dismissed`
 carry `$feature/yearly-switch-price-test` after the exposure. Stripe subscription metadata on a switch:

@@ -64,4 +64,6 @@ def get_yearly_switch_endpoint(
     if arm == price_test.HOLDOUT:
         # Holdout: no switch offer on any build; the arm is reported so the app records the exposure.
         return YearlySwitchResponse(eligible=False, reason=price_test.HOLDOUT, experiment_arm=arm)
+    if arm == price_test.FIRST_YEAR and offer.first_year_amount is None:
+        arm = None
     return YearlySwitchResponse(**offer.__dict__, experiment_arm=arm)
