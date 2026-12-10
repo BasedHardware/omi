@@ -198,6 +198,7 @@ def consume(module, service, rows, caller):
 
 @pytest.mark.parametrize('caller', ['list', 'search', 'export', 'cursor'])
 def test_every_caller_preserves_visible_decisions(service_mod, monkeypatch, caller):
+    monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
     monkeypatch.setattr(service_mod, 'iter_authoritative_product_memory_items', lambda **kwargs: iter(()))
     rows = records(service_mod)
     observed = []

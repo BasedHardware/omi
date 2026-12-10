@@ -96,7 +96,7 @@ def locked_transports(monkeypatch):
     controller.db._index_api.api_client.close()
 
 
-def test_owner_retrieval_with_locked_sdks_and_production_settings(locked_transports):
+def test_owner_retrieval_with_locked_sdks_and_production_settings(locked_transports, monkeypatch):
     members = [
         {
             'structured': {'title': 'Atlas launch', 'overview': 'Release commitments'},
@@ -104,9 +104,14 @@ def test_owner_retrieval_with_locked_sdks_and_production_settings(locked_transpo
         }
     ]
     assert generated_compute.generated_compute_configured()
-    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 8, max_documents=640)
-    assert composer_context._search_memories('synthetic', members, budget=budget) == []
-    assert locked_transports == {'discovery': 1, 'embedding': 6, 'vector': 6}
+    for setting, total_calls in [(None, 3), ('on', 9)]:
+        if setting is None:
+            monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+        else:
+            monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', setting)
+        budget = ListReadBudget(deadline_monotonic=time.monotonic() + 8, max_documents=640)
+        assert composer_context._search_memories('synthetic', members, budget=budget) == []
+        assert locked_transports == {'discovery': 1, 'embedding': total_calls, 'vector': total_calls}
 
 
 def test_three_owner_searches_keep_the_overall_budget(monkeypatch):

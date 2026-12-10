@@ -5,6 +5,7 @@ from contextvars import ContextVar
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -3584,15 +3585,12 @@ class MemoryService:
             raise
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory search unavailable") from exc
-        if ledger_kinds is not None or (vector_only and not owner_summary):
-            # The default vector-only ledger surface is canonical-only. Legacy
-            # vector/storage search is a separate historical tool and must not
-            # be merged here: aside from leaking stamped compatibility rows,
-            # its provider outage would make current ledger search unavailable.
-            # Owner-summary search explicitly includes both stores after successful
-            # canonical checks (owner ruling 2026-11-15), never as an error fallback.
-            historical: List[MemorySearchMatch] = []
-        else:
+        historical: List[MemorySearchMatch] = []
+        if (
+            ledger_kinds is None
+            and (not vector_only or owner_summary)
+            and os.getenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "").strip().lower() == "on"
+        ):
             historical_options: Dict[str, Any] = {}
             if owner_summary and budget is not None:
                 historical_options.update(budget=budget, owner_summary=True)
