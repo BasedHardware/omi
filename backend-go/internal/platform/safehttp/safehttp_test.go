@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
@@ -66,5 +67,48 @@ func TestAppendQueryParamsMatchesPythonAppendQueryParams(t *testing.T) {
 		if got := safehttp.AppendQueryParams(tc.query, tc.params...); got != tc.want {
 			t.Errorf("%q: got %q, want %q", tc.query, got, tc.want)
 		}
+	}
+}
+
+// manual is a test clock moved by hand.
+type manual struct{ now time.Time }
+
+func (m *manual) Now() time.Time                       { return m.now }
+func (m *manual) After(time.Duration) <-chan time.Time { return nil }
+
+func TestBreakerOpensAfterFiveFailuresAndLetsOneProbeThroughAfterThirtySeconds(t *testing.T) {
+	t.Parallel()
+	c := &manual{now: time.Unix(1000, 0)}
+	r := safehttp.NewBreakers(c)
+	target := "https://h.test/hook?uid=a#x"
+	for range 4 {
+		r.Failure(target)
+	}
+	if !r.Allow("https://h.test/hook?uid=b") {
+		t.Fatal("four failures opened the breaker")
+	}
+	r.Failure(target)
+	if r.Allow(target) || !r.Allow("https://h.test/other") {
+		t.Fatal("the fifth failure must open this path only")
+	}
+	c.now = c.now.Add(29 * time.Second)
+	if r.Allow(target) {
+		t.Fatal("open before the recovery window")
+	}
+	c.now = c.now.Add(time.Second)
+	if !r.Allow(target) || r.Allow(target) {
+		t.Fatal("half open must admit exactly one probe")
+	}
+	r.Failure(target)
+	if r.Allow(target) {
+		t.Fatal("a failed probe must reopen the breaker")
+	}
+	r.Success(target)
+	first, second := r.Allow(target), r.Allow(target)
+	if !first || !second {
+		t.Fatal("success must close the breaker")
+	}
+	if safehttp.BreakerKey("https://h.test/p#f?q") != "https://h.test/p" {
+		t.Fatal("key must stop at the first ? then #")
 	}
 }

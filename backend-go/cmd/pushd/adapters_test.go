@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 func liveEnv(extra map[string]string) lookupEnv {
@@ -20,11 +21,13 @@ func liveEnv(extra map[string]string) lookupEnv {
 
 func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	t.Parallel()
-	if _, err := readConfig(env(map[string]string{"PUSHD_MODE": "serve"})); err == nil ||
-		!strings.Contains(err.Error(), "PUSHD_SETTINGS=live") {
-		t.Fatalf("serve with fixed settings: %v", err)
+	for _, extra := range []map[string]string{{"PUSHD_SETTINGS": "fixed"}, {}} {
+		extra["PUSHD_MODE"] = "serve"
+		if _, err := readConfig(liveEnv(extra)); err == nil || !strings.Contains(err.Error(), "PUSHD_DEV_WEBHOOKS=live") {
+			t.Fatalf("serve without every live adapter: %v", err)
+		}
 	}
-	_, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve"}))
+	_, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"}))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}
@@ -54,6 +57,8 @@ func TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase(t *testing
 		"prod default database":    {"FIRESTORE_PROJECT": "based-hardware"},
 		"named database elsewhere": {"FIRESTORE_DATABASE_ID": "omi-uc1"},
 		"unknown selection":        {"PUSHD_SETTINGS": "cached"},
+		"webhooks in shadow mode":  {"PUSHD_DEV_WEBHOOKS": "live"},
+		"unknown webhook mode":     {"PUSHD_DEV_WEBHOOKS": "on"},
 	} {
 		if _, err := readConfig(liveEnv(extra)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -62,8 +67,8 @@ func TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase(t *testing
 }
 
 // The binary wires the live settings source to Python's Redis keys and Firestore document,
-// and measures each read.
-func TestLiveSettingsAreWiredAndMeasured(t *testing.T) {
+// and the developer webhooks to both of their ports, and measures each call.
+func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	t.Parallel()
 	redisCfg := redistest.Config(t, os.Getenv)
 	redis := redistest.Open(t, os.Getenv)
@@ -72,7 +77,7 @@ func TestLiveSettingsAreWiredAndMeasured(t *testing.T) {
 	uid := redistest.Unique(t, "u")
 	for key, value := range map[string]string{
 		"users:" + uid + ":developer:webhook_status:audio_bytes": "true",
-		"users:" + uid + ":developer:webhook:audio_bytes":        "https://example.test/hook,2",
+		"users:" + uid + ":developer:webhook:audio_bytes":        "http://127.0.0.1:9/hook,2",
 	} {
 		if _, err := redis.Do(t.Context(), "SET", key, value, "EX", "300"); err != nil {
 			t.Fatal(err)
@@ -89,6 +94,8 @@ func TestLiveSettingsAreWiredAndMeasured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Config refuses live webhooks outside serve, and serve is refused; select them directly.
+	cfg.adapters.devWebhooks = adapterLive
 	m := newMetrics()
 	s, closeSinks, err := openSinks(t.Context(), cfg, m)
 	if err != nil {
@@ -106,5 +113,16 @@ func TestLiveSettingsAreWiredAndMeasured(t *testing.T) {
 	if value(m.settingsReads.WithLabelValues("ok")) != 1 || value(m.firestoreReads.WithLabelValues("lookup")) != 1 ||
 		value(m.firestoreReads.WithLabelValues("count")) != 0 {
 		t.Fatal("settings read was not measured")
+	}
+	if err := s.transcripts[sinkTranscriptWebhook].Transcript(t.Context(), uid, "ios", pushd.TranscriptItem{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.audio[pushd.AudioWebhook].Audio(t.Context(), uid, pushd.AudioItem{SampleRate: 8000, Data: []byte{1, 2}}); err != nil {
+		t.Fatal(err)
+	}
+	if value(m.webhookDeliveries.WithLabelValues("realtime_transcript", "not_configured")) != 1 ||
+		value(m.webhookAttempts.WithLabelValues("audio_bytes", "unsafe")) != 1 ||
+		value(m.webhookDeliveries.WithLabelValues("audio_bytes", "rejected")) != 1 {
+		t.Fatal("developer webhooks were not wired to their ports")
 	}
 }

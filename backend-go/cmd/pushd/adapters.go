@@ -1,20 +1,16 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdsettings"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 // Adapter selections. "fixed"/"shadow" adapters make no external call; "live" ones read or
@@ -35,14 +31,16 @@ func unported() []string {
 		"finalization (process_conversation_task)",
 		"speaker learning (run_authorized_person_learning)",
 		"private-cloud custody (opcodes 203/204)",
+		"developer webhook notifications (send_notification)",
 	}
 }
 
 // adapterConfig selects the production adapters and says how to reach their stores.
 type adapterConfig struct {
-	settings  string
-	redis     redisx.Config
-	firestore docstore.Config
+	settings    string
+	devWebhooks string
+	redis       redisx.Config
+	firestore   docstore.Config
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -53,9 +51,12 @@ var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 const prodFirestoreProject = "based-hardware"
 
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
-	a := adapterConfig{settings: adapterFixed}
+	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow}
 	if v, ok := lookup("PUSHD_SETTINGS"); ok && v != "" {
 		a.settings = v
+	}
+	if v, ok := lookup("PUSHD_DEV_WEBHOOKS"); ok && v != "" {
+		a.devWebhooks = v
 	}
 	switch a.settings {
 	case adapterFixed:
@@ -66,11 +67,23 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	default:
 		return adapterConfig{}, fmt.Errorf("PUSHD_SETTINGS must be %q or %q", adapterFixed, adapterLive)
 	}
+	switch a.devWebhooks {
+	case adapterShadow:
+	case adapterLive:
+		// Shadow mode runs beside Python's pusher: a live delivery here would reach the
+		// user's endpoint twice.
+		if mode != modeServe || a.settings != adapterLive {
+			return adapterConfig{}, errors.New("PUSHD_DEV_WEBHOOKS=live delivers to users' endpoints; " +
+				"it needs PUSHD_MODE=serve and PUSHD_SETTINGS=live")
+		}
+	default:
+		return adapterConfig{}, fmt.Errorf("PUSHD_DEV_WEBHOOKS must be %q or %q", adapterShadow, adapterLive)
+	}
 	if mode != modeServe {
 		return a, nil
 	}
-	if a.settings != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live")
+	if a.settings != adapterLive || a.devWebhooks != adapterLive {
+		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live and PUSHD_DEV_WEBHOOKS=live")
 	}
 	if missing := unported(); len(missing) > 0 {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +
@@ -117,57 +130,4 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 	}
 	a.firestore = docstore.Config{Project: project, Database: database, Emulator: emulator}
 	return nil
-}
-
-// openSinks fills each port from the configuration. Ports without a selected production
-// adapter keep the shadow adapter. close releases every connection opened here.
-func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error, error) {
-	s := shadowSinks(cfg.shadowSettings)
-	var closers []func() error
-	closeAll := func() error {
-		var errs []error
-		for _, closeOne := range slices.Backward(closers) {
-			errs = append(errs, closeOne())
-		}
-		return errors.Join(errs...)
-	}
-	if cfg.adapters.settings != adapterLive {
-		return s, closeAll, nil
-	}
-	redis, err := redisx.New(cfg.adapters.redis)
-	if err != nil {
-		return sinks{}, closeAll, err
-	}
-	closers = append(closers, redis.Close)
-	reader, err := docstore.OpenReader(ctx, cfg.adapters.firestore, docstore.WithReadCounter(m.firestoreRead))
-	if err != nil {
-		return sinks{}, closeAll, errors.Join(err, closeAll())
-	}
-	closers = append(closers, reader.Close)
-	live, err := pushdsettings.New(redis, reader)
-	if err != nil {
-		return sinks{}, closeAll, errors.Join(err, closeAll())
-	}
-	s.settings = timedSettings{inner: live, m: m}
-	return s, closeAll, nil
-}
-
-// timedSettings records the outcome and latency of each settings read.
-type timedSettings struct {
-	inner settingsSource
-	m     *metrics
-}
-
-func (t timedSettings) Settings(ctx context.Context, uid string) (pushd.Settings, error) {
-	start := time.Now()
-	settings, err := t.inner.Settings(ctx, uid)
-	result := "ok"
-	if readErr, ok := errors.AsType[*pushdsettings.ReadError](err); ok {
-		result = string(readErr.Source) + "_error"
-	} else if err != nil {
-		result = "error"
-	}
-	t.m.settingsReads.WithLabelValues(result).Inc()
-	t.m.portSeconds.WithLabelValues("settings", result).Observe(time.Since(start).Seconds())
-	return settings, err
 }
