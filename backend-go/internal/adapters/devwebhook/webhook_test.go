@@ -312,3 +312,91 @@ func TestACancelledDeliveryRecordsNoHealthOrDeadLetter(t *testing.T) {
 		t.Fatalf("outcomes %v", outcomes)
 	}
 }
+
+// A cancelled half-open probe gives its slot back: otherwise the breaker stays half open with
+// the probe spent and refuses the target until the process restarts.
+func TestACancelledProbeLeavesTheNextDeliveryFreeToProbe(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	calls := 0
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		switch {
+		case n <= 5:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case n == 6:
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	b := open(t, server.Client().Transport, Config{RetryDelays: []time.Duration{}})
+	b.configure(t, RealtimeTranscript, "true", server.URL)
+	for range 5 {
+		if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.clock.mu.Lock()
+	b.clock.now = b.clock.now.Add(30 * time.Second)
+	b.clock.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := b.hooks.Transcript(ctx, b.uid, "ios", segments(`{}`)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("probe: %v", err)
+	}
+	if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, outcomes, _ := b.rec.snapshot(); len(outcomes) != 7 || outcomes[5] != Cancelled || outcomes[6] != Delivered {
+		t.Fatalf("outcomes %v", outcomes)
+	}
+}
+
+// A 200 whose body is cut off is a transport failure, as when httpx's read raises: it is
+// retried, and the last failure is recorded instead of a delivery.
+func TestATruncatedResponseBodyIsRetriedAsAFailure(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write([]byte(`{"message":`)); err != nil {
+			t.Error(err)
+			return
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	b := open(t, server.Client().Transport, Config{})
+	b.configure(t, RealtimeTranscript, "true", server.URL)
+	if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	n := calls
+	mu.Unlock()
+	if _, outcomes, _ := b.rec.snapshot(); n != 4 || !slices.Equal(outcomes, []Outcome{Failed}) || len(b.deadLetters(t)) != 1 {
+		t.Fatalf("%d calls, outcomes %v", n, outcomes)
+	}
+}

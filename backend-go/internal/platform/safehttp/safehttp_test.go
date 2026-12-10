@@ -112,3 +112,30 @@ func TestBreakerOpensAfterFiveFailuresAndLetsOneProbeThroughAfterThirtySeconds(t
 		t.Fatal("key must stop at the first ? then #")
 	}
 }
+
+func TestAReleasedProbeLetsTheNextDeliveryProbe(t *testing.T) {
+	t.Parallel()
+	c := &manual{now: time.Unix(1000, 0)}
+	r := safehttp.NewBreakers(c)
+	target := "https://h.test/hook"
+	r.Release(target)
+	first, second := r.Allow(target), r.Allow(target)
+	if !first || !second {
+		t.Fatal("release on a closed breaker must change nothing")
+	}
+	for range 5 {
+		r.Failure(target)
+	}
+	r.Release(target)
+	if r.Allow(target) {
+		t.Fatal("release must not open an open breaker")
+	}
+	c.now = c.now.Add(30 * time.Second)
+	if !r.Allow(target) || r.Allow(target) {
+		t.Fatal("half open must admit exactly one probe")
+	}
+	r.Release(target)
+	if !r.Allow(target) || r.Allow(target) {
+		t.Fatal("a released probe must let exactly one more probe through")
+	}
+}

@@ -116,10 +116,16 @@ func (w *Webhooks) attempt(ctx context.Context, d delivery, key string) (respons
 	if err != nil {
 		return response{}, err
 	}
+	// httpx reads a non-streamed body before returning and raises when that read fails, so a
+	// truncated or timed-out body is a transport failure that the retry loop sees. A body over
+	// the limit is not a failure: it is only not read past the limit.
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	closeErr := resp.Body.Close()
+	if readErr != nil {
+		return response{}, readErr
+	}
 	out := response{status: resp.StatusCode}
-	if d.readMessage && resp.StatusCode == http.StatusOK && readErr == nil && closeErr == nil && len(data) <= responseLimit {
+	if d.readMessage && resp.StatusCode == http.StatusOK && closeErr == nil && len(data) <= responseLimit {
 		out.message = parseMessage(data)
 	}
 	return out, nil

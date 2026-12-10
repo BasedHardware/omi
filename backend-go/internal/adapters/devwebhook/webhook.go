@@ -198,6 +198,7 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 	}
 	unlock, err := w.locks.lock(ctx, uid)
 	if err != nil {
+		w.breakers.Release(target)
 		w.obs.Delivery(AudioBytes, Cancelled)
 		return err
 	}
@@ -243,6 +244,7 @@ func (w *Webhooks) target(ctx context.Context, uid string, hook Webhook) (string
 // the `message` notification. A cancelled delivery records nothing.
 func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string, resp response, err error) error {
 	if ctx.Err() != nil {
+		w.breakers.Release(target)
 		w.obs.Delivery(hook, Cancelled)
 		return ctx.Err()
 	}

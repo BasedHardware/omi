@@ -97,6 +97,19 @@ func (r *Breakers) Allow(target string) bool {
 	return false
 }
 
+// Release returns an admitted half-open probe that ended without an outcome (its caller was
+// cancelled), so the next delivery after it may probe. Without it the breaker would stay half
+// open with its one probe spent and refuse the target for the life of the process. It does
+// nothing while the breaker is closed or open.
+func (r *Breakers) Release(target string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.get(BreakerKey(target))
+	if b.state == breakerProbing && b.probes > 0 {
+		b.probes--
+	}
+}
+
 // Success closes the target's breaker.
 func (r *Breakers) Success(target string) {
 	r.mu.Lock()
