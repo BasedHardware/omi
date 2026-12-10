@@ -144,22 +144,11 @@ jobs:
         name: Read merge-group changed paths
         timeout-minutes: 3
         env:
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::merge-group base/head must be full commit SHAs"
-            exit 1
-          fi
-          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
-            echo "::error::checkout does not match the merge-group head SHA"
-            exit 1
-          fi
-          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
-          changed_files="$RUNNER_TEMP/backend-unit-merge-group-files.nul"
-          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
-          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
+        # Every path the group adds to the base branch, not only the last
+        # entry's own diff: this commit's checks merge the entries ahead of it.
+        run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-unit-merge-group-files.nul"
       - id: resolve
         uses: ./.github/actions/ci-tier
       # Missing or failed scope output means the suite applies (see the job output above).

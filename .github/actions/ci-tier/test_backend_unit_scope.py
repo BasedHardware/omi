@@ -203,7 +203,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci", TEXT)
         self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", TEXT)
         self.assertIn("MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}", TEXT)
-        self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
+        self.assertIn('merge_group_changed_files.sh "$RUNNER_TEMP/backend-unit-merge-group-files.nul"', TEXT)
         self.assertIn("UNIT_GROUP_BASE:", TEXT)
         self.assertIn("UNIT_GROUP_HEAD:", TEXT)
         planner = SHARD_PLANNER.read_text(encoding="utf-8")
@@ -238,6 +238,81 @@ class Workflow(unittest.TestCase):
         # The in-scope path is unchanged: shards must succeed.
         self.assertIn('if [ "$SHARD_RESULT" != "success" ]; then', gate)
 
+
+
+class MergeGroupDiff(unittest.TestCase):
+    """A queue commit is scoped by everything it adds to the base branch."""
+
+    SCRIPT = HERE / "merge_group_changed_files.sh"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
+        self.origin, self.repo = root / "origin.git", root / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True, env=self.env)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True, env=self.env)
+        self.git("config", "user.name", "Workflow test")
+        self.git("config", "user.email", "workflow-test@example.invalid")
+        self.git("remote", "add", "origin", str(self.origin))
+        (self.repo / "scripts").mkdir()
+        changed_files = self.repo / "scripts" / "changed-files"
+        changed_files.write_bytes((HERE.parents[2] / "scripts" / "changed-files").read_bytes())
+        changed_files.chmod(0o755)
+        self.main = self.commit("scripts/changed-files")
+        self.git("push", "-q", "origin", "main")
+        # The queue builds each entry on the one ahead of it.
+        (self.repo / "backend").mkdir()
+        self.backend_entry = self.commit("backend/main.py")
+        self.docs_entry = self.commit("README.md")
+
+    def git(self, *argv):
+        done = subprocess.run(["git", "-C", str(self.repo), *argv], check=True, env=self.env,
+                              capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(self, path):
+        if not (self.repo / path).exists():
+            (self.repo / path).write_text("x\n", encoding="utf-8")
+        self.git("add", "--", path)
+        self.git("commit", "-qm", path)
+        return self.git("rev-parse", "HEAD")
+
+    def group_paths(self, head, base_ref="refs/heads/main"):
+        out = Path(self.tmp.name) / "paths.nul"
+        done = subprocess.run(["bash", str(self.SCRIPT), str(out)], cwd=self.repo, capture_output=True, text=True,
+                              env=dict(self.env, MERGE_GROUP_BASE_REF=base_ref, MERGE_GROUP_HEAD_SHA=head))
+        if done.returncode:
+            return None
+        return [os.fsdecode(path) for path in out.read_bytes().split(b"\0") if path]
+
+    def test_a_docs_entry_behind_an_unmerged_backend_entry_is_scoped_by_both(self):
+        # merge_group.base_sha is backend_entry here, so base_sha..head_sha lists README.md only.
+        self.assertEqual(self.git("diff", "--name-only", self.backend_entry, self.docs_entry), "README.md")
+        paths = self.group_paths(self.docs_entry)
+        self.assertEqual(sorted(paths), ["README.md", "backend/main.py"])
+        self.assertTrue(scope.decide("merge_group", TEXT, "", "", merge_group_files=paths)[0])
+
+    def test_entries_already_on_the_base_branch_are_not_counted_again(self):
+        self.git("push", "-q", "origin", f"{self.backend_entry}:refs/heads/main")
+        paths = self.group_paths(self.docs_entry)
+        self.assertEqual(paths, ["README.md"])
+        self.assertFalse(scope.decide("merge_group", TEXT, "", "", merge_group_files=paths)[0])
+
+    def test_an_unreadable_group_fails_instead_of_skipping(self):
+        self.assertIsNone(self.group_paths("not-a-sha"))
+        self.assertIsNone(self.group_paths(self.backend_entry))               # checkout is not the group head
+        self.assertIsNone(self.group_paths(self.docs_entry, base_ref=""))
+        self.assertIsNone(self.group_paths(self.docs_entry, base_ref="refs/heads/missing"))
+
+    def test_both_required_checks_and_go_checks_read_the_group_diff(self):
+        go = WORKFLOW.with_name("backend-go-checks.yml").read_text(encoding="utf-8")
+        for text in (TEXT, EMULATOR, go):
+            self.assertIn("merge_group_changed_files.sh", text)
+            self.assertNotIn('changed-files --null "$MERGE_GROUP_BASE_SHA"', text)
+        self.assertIn("\n  merge_group:\n    types: [checks_requested]\n", go)
+        self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1'", EMULATOR)
 
 
 class EmulatorWorkflow(unittest.TestCase):

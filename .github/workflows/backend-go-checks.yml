@@ -28,6 +28,9 @@ on:
       - ".github/scripts/go_port_tasks.py"
       - ".github/scripts/test_go_port_tasks.py"
       - ".github/workflows/backend-go-checks.yml"
+  # merge_group takes no path filter, so port-task-tests scopes the group by
+  # everything it adds to the base branch. Not a required check: a failure
+  # here is a signal on the queue commit and does not eject the entry.
   merge_group:
     types: [checks_requested]
 permissions:
@@ -153,11 +156,15 @@ jobs:
       pull-requests: read
     outputs:
       go_changed: ${{ steps.scope.outputs.go_changed || steps.merge-group-scope.outputs.go_changed }}
+      group_base: ${{ steps.merge-group-scope.outputs.group_base }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          # The merge-group scope needs the merge base with the base branch.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
+          filter: ${{ github.event_name == 'merge_group' && 'blob:none' || '' }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -193,22 +200,15 @@ jobs:
         id: merge-group-scope
         if: github.event_name == 'merge_group'
         env:
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::merge-group base/head must be full commit SHAs"
-            exit 1
-          fi
-          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
-            echo "::error::checkout does not match the merge-group head SHA"
-            exit 1
-          fi
-          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          # Every path the group adds to the base branch: merge_group.base_sha
+          # is the previous queue entry and would list the last entry only.
+          bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/group-paths.nul"
           go_changed=$(
-            scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" |
-              jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' |
+            jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' < "$RUNNER_TEMP/group-paths.nul" |
               python .github/scripts/go_port_tasks.py --scope-only
           )
           echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
@@ -270,7 +270,7 @@ jobs:
       - name: Applied migrations are not edited
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.port-task-tests.outputs.group_base || github.event.pull_request.base.sha }}
         run: ./scripts/migrations-frozen.sh "$BASE_SHA"
       - name: make check
         env:
