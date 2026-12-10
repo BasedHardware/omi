@@ -558,7 +558,9 @@ async def route(
                 )
         except Exception as error:
             return await decline('audio_unavailable', type(error).__name__)
-        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish_evidence(current, revision)}
+        # finish_evidence is pure, but it lives beside Firestore code: keep it off the event loop.
+        finish = await run_blocking(sync_executor, finish_evidence, current, revision)
+        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish}
         handle = upload.handle()
         token = uuid.uuid4().hex
         # Minted from the clock now, after audio preparation; never earlier than ``now``.
