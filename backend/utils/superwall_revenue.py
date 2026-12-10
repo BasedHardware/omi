@@ -42,6 +42,7 @@ from typing import Any, Literal
 import httpx
 import stripe
 from fastapi import Request
+from google.api_core import exceptions as gcp_errors
 from prometheus_client import Counter
 
 from config.plan_catalog import PRIMARY_BILLING_ENV_VARS, RECOGNIZED_STRIPE_PRICE_INTERVALS, resolve_stripe_price_plan
@@ -823,31 +824,50 @@ def _schedule_held_report(stripe_event_id: str, subscription_id: str, seconds: i
 async def _held(event: Mapping, events: list[dict[str, Any]]) -> bool:
     """Leave an ``initial_purchase`` that has no transaction id yet to its Cloud Task.
 
-    False when the report should go out now: nothing waits, the id is already there, or the task
-    could not be scheduled (then the report is sent at once rather than risked)."""
+    An ambiguous create is retried under the same task name. If it remains ambiguous,
+    leave delivery to the task or a later replay; the webhook must not send a competing body."""
     seconds = hold_seconds()
     first = events[0]
     if not seconds or len(events) != 1 or first.get('type') != 'initial_purchase' or 'custom_transaction_id' in first:
         return False
-    try:
-        await asyncio.wait_for(
-            run_blocking(
-                postprocess_executor, _schedule_held_report, str(event.get('id')), first['subscription_id'], seconds
-            ),
-            timeout=HOLD_ENQUEUE_SECONDS,
-        )
-    except Exception as error:
-        logger.warning('superwall first report not held error_type=%s', type(error).__name__)
-        _count('hold_unavailable')
-        record_fallback(
-            component='other',
-            from_mode='superwall_first_report_wait',
-            to_mode='sent_without_wait',
-            reason='timeout' if isinstance(error, asyncio.TimeoutError) else 'unavailable',
-            outcome='degraded',
-            log=logger,
-        )
-        return False
+    for attempt in range(2):
+        try:
+            await asyncio.wait_for(
+                run_blocking(
+                    postprocess_executor, _schedule_held_report, str(event.get('id')), first['subscription_id'], seconds
+                ),
+                timeout=HOLD_ENQUEUE_SECONDS,
+            )
+            break
+        except Exception as error:
+            logger.warning(
+                'superwall first report enqueue failed attempt=%d error_type=%s', attempt + 1, type(error).__name__
+            )
+            if attempt:
+                # Even a definite refusal of the retry cannot rule out a late first create.
+                reason = 'timeout' if isinstance(error, (TimeoutError, gcp_errors.DeadlineExceeded)) else 'unavailable'
+                raise _Undelivered('report_error', reason, retryable=True) from error
+            if isinstance(
+                error,
+                (
+                    cloud_tasks.TaskBindingError,
+                    gcp_errors.InvalidArgument,
+                    gcp_errors.NotFound,
+                    gcp_errors.FailedPrecondition,
+                    gcp_errors.PermissionDenied,
+                    gcp_errors.Unauthenticated,
+                ),
+            ):
+                _count('hold_unavailable')
+                record_fallback(
+                    component='other',
+                    from_mode='superwall_first_report_wait',
+                    to_mode='sent_without_wait',
+                    reason='unavailable',
+                    outcome='degraded',
+                    log=logger,
+                )
+                return False
     _count('held')
     return True
 

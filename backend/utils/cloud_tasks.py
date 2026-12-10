@@ -427,6 +427,10 @@ def get_listen_finalization_tasks_max_attempts() -> int:
     return int(os.getenv('LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS', get_sync_tasks_max_attempts()))
 
 
+class TaskBindingError(RuntimeError):
+    """A missing binding prevented the task creation request from being sent."""
+
+
 def enqueue_named_task(
     queue: str,
     url: str,
@@ -445,7 +449,7 @@ def enqueue_named_task(
     location = os.getenv('SYNC_TASKS_LOCATION', '')
     selected_invoker_sa = invoker_sa or _invoker_sa()
     if not all([project, location, queue, url, selected_invoker_sa]):
-        raise RuntimeError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+        raise TaskBindingError('Cloud Tasks dispatch enabled but task env vars are incomplete')
 
     client = _get_tasks_client()
     parent = client.queue_path(project, location, queue)

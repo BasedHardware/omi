@@ -7,11 +7,13 @@ Superwall-sold subscription while that report is still waiting, and runs the tas
 """
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
+from google.api_core.exceptions import DeadlineExceeded, PermissionDenied
 from pydantic import ValidationError
 
 import routers.superwall as routes
@@ -195,13 +197,80 @@ def test_nothing_waits_without_the_queue_binding(world, monkeypatch):
 
 
 def test_a_task_that_cannot_be_scheduled_sends_the_report_at_once(world):
-    world.enqueue = RuntimeError('cloud tasks down')
+    world.enqueue = PermissionDenied('queue rejected the call')
     asyncio.run(sw.report_stripe_event(world.stripe.event))
     assert len(world.sent) == 1
     assert world.counts == ['hold_unavailable', 'accepted', 'rejected']
     assert [(f['from_mode'], f['to_mode']) for f in world.fallbacks] == [
         ('superwall_first_report_wait', 'sent_without_wait')
     ]
+
+
+def test_enqueue_timeout_after_creation_retries_same_task_and_only_task_sends(world, monkeypatch):
+    names = []
+
+    def enqueue(queue, url, task_id, payload, **options):
+        names.append(task_id)
+        if len(names) == 1:
+            # The task exists, but its acknowledgement did not arrive.
+            world.scheduled.append(payload)
+            raise DeadlineExceeded('create response lost')
+        return False  # enqueue_named_task found the existing name
+
+    monkeypatch.setattr(sw.cloud_tasks, 'enqueue_named_task', enqueue)
+    asyncio.run(sw.report_stripe_event(world.stripe.event))
+    assert names == [TASK, TASK]
+    assert world.sent == []
+    assert _attach() == 'attached'
+    (payload,) = world.scheduled
+    assert asyncio.run(sw.send_held_first_report(payload['stripe_event_id'], 0)) == 'sent'
+    ((event,),) = world.sent
+    assert event['custom_transaction_id'] == CTID
+
+
+def test_slow_create_acknowledgement_can_arrive_after_the_retry(world, monkeypatch):
+    retry_seen = threading.Event()
+    first_finished = threading.Event()
+    names = []
+
+    def enqueue(queue, url, task_id, payload, **options):
+        names.append(task_id)
+        if len(names) == 1:
+            world.scheduled.append(payload)
+            try:
+                assert retry_seen.wait(3)
+            finally:
+                first_finished.set()
+            return True
+        retry_seen.set()
+        return False  # the first call created it before timing out locally
+
+    monkeypatch.setattr(sw, 'HOLD_ENQUEUE_SECONDS', 0.2)
+    monkeypatch.setattr(sw.cloud_tasks, 'enqueue_named_task', enqueue)
+    try:
+        asyncio.run(sw.report_stripe_event(world.stripe.event))
+        assert names == [TASK, TASK]
+        assert first_finished.wait(1)
+        assert world.sent == []
+        assert world.counts == ['held']
+    finally:
+        retry_seen.set()
+
+
+@pytest.mark.parametrize('retry_error', [TimeoutError(), PermissionDenied('retry refused')])
+def test_uncertain_enqueue_never_falls_back_to_an_immediate_send(world, monkeypatch, retry_error):
+    names = []
+
+    def enqueue(queue, url, task_id, payload, **options):
+        names.append(task_id)
+        raise TimeoutError() if len(names) == 1 else retry_error
+
+    monkeypatch.setattr(sw.cloud_tasks, 'enqueue_named_task', enqueue)
+    asyncio.run(sw.report_stripe_event(world.stripe.event))
+    assert names == [TASK, TASK]
+    assert world.sent == []
+    assert world.counts == ['report_error']
+    assert world.fallbacks[0]['to_mode'] == 'not_reported'
 
 
 def test_only_the_first_report_waits(world):

@@ -127,6 +127,23 @@ def test_adopting_the_layer_reports_and_marks_pre_marker_subscriptions(stripe_ac
     assert state['marked'] == [('sub_gap', {'superwall': '1'})]
 
 
+def test_partial_rejection_leaves_adoption_replayable(stripe_account, monkeypatch):
+    state, sent = stripe_account
+    args = SINCE + ['--adopt-layer', '--write-marker', '--apply']
+
+    async def reject_one(events):
+        sent.append(events)
+        return {'accepted': len(events) - 1, 'rejected': 1}
+
+    with monkeypatch.context() as partial:
+        partial.setattr(sw, 'post_events', reject_one)
+        assert backfill.main(args) == 1
+    assert state['marked'] == []
+    assert backfill.main(args) == 0
+    assert sent[0] == sent[1]
+    assert state['marked'] == [('sub_gap', {'superwall': '1'})]
+
+
 def test_adoption_without_apply_writes_nothing(stripe_account, capsys):
     state, sent = stripe_account
     assert backfill.main(SINCE + ['--adopt-layer']) == 0

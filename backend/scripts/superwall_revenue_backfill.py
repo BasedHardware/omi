@@ -198,6 +198,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     totals = asyncio.run(send(events)) if events else Counter()
     print(f"sent to {superwall_revenue.events_url()}: accepted={totals['accepted']} rejected={totals['rejected']}")
+    if totals['rejected']:
+        return 1
     if args.write_marker:
         for subscription_id in adopted:
             stripe.Subscription.modify(
@@ -207,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     if live:
         since = datetime.fromtimestamp(args.since, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         print(f'production events sent: check reporting_since is not later than {since}')
-    return 1 if totals['rejected'] else 0
+    return 0
 
 
 if __name__ == '__main__':
