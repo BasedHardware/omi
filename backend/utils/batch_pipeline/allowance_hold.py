@@ -15,14 +15,12 @@ import uuid
 from prometheus_client import Counter
 
 from config import batch_idle_backlog
-from config.referral_campaign import GRANT_FIELD, campaign_enabled
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
 from database._client import get_data_plane_firestore_client
 from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_allowance_hold import STATE, OWNERS, enabled, restore_retry
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline.scheduler import Scheduler
-from utils.referral_campaign import effective_subscription_payload
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.firestore_read_origin import read_origin
 
@@ -49,26 +47,16 @@ def _authority_inputs(snapshot: dict, now: float) -> tuple[list, object]:
     subscription = snapshot.get('subscription') or {}
     end = subscription.get('current_period_end')
     valid = isinstance(end, (int, float)) and end >= now
-    clock = datetime.fromtimestamp(now, timezone.utc)
-    promotions = campaign_enabled()
-    grant = snapshot.get(GRANT_FIELD) if promotions else None
-    # These are the grant fields admission composes. Keep its raw authority so
-    # extensions are detected even while paid access masks a grant; the shared
-    # effective projection also detects starts/ends and paid-coverage edges
-    # without requiring a writer at the time boundary.
-    grant_authority = (
-        {field: grant.get(field) for field in ('campaign_id', 'status', 'starts_at', 'ends_at', 'paid_coverage')}
-        if grant
-        else None
-    )
-    effective = effective_subscription_payload(subscription, grant, now=clock)
     # A support grant or revoke changes the generation, so held work is
     # re-offered to admission at the owner's next check, not the next month.
-    # Like promotions, the kill switch gates it: re-enabling re-offers once.
+    # The kill switch gates it: re-enabling re-offers once.
     # Appended only when present, so an owner with no credit keeps the exact
     # generation it had before the credit existed (no deploy-time re-offer wave).
     support_credit = (snapshot.get(SUPPORT_CREDIT_FIELD) or None) if support_credit_enabled() else None
-    return [subscription, valid, promotions, grant_authority, effective], support_credit
+    # The `False, None, subscription` slots are the retired referral campaign's
+    # disabled shape (promotions off, no grant, effective plan == stored plan).
+    # They stay so every stored generation and authority hash is unchanged.
+    return [subscription, valid, False, None, dict(subscription)], support_credit
 
 
 def _digest(value: list) -> str:
@@ -114,16 +102,15 @@ def prior_generations(snapshot: dict, now: float) -> frozenset[str]:
 
 
 def plain_free(snapshot: dict) -> bool:
-    """Stored plan is free and no grant or support credit is on record.
+    """Stored plan is free and no support credit is on record.
 
     For such an owner a changed generation can only fund the monthly free
     allowance, which David's 2026-12-01 policy does not spend on held audio,
-    so no legitimate paid, grant or credit release is withheld by holding it.
-    Any grant or credit field, even an expired or disabled one, is not plain.
+    so no legitimate paid or credit release is withheld by holding it.
+    Any credit field, even an expired or disabled one, is not plain.
     """
-    if snapshot.get(GRANT_FIELD) or snapshot.get(SUPPORT_CREDIT_FIELD):
+    if snapshot.get(SUPPORT_CREDIT_FIELD):
         return False
-    # Without a grant the effective plan is the stored plan.
     return (snapshot.get('subscription') or {}).get('plan', 'basic') in FREE_PLANS
 
 
@@ -431,7 +418,7 @@ def entitlement(uid: str, now: float, previous: str | None) -> Entitlement:
         get_data_plane_firestore_client()
         .collection('users')
         .document(uid)
-        .get(field_paths=['subscription', GRANT_FIELD, SUPPORT_CREDIT_FIELD])
+        .get(field_paths=['subscription', SUPPORT_CREDIT_FIELD])
     )
     if not snapshot.exists:
         raise RuntimeError('allowance owner unavailable')

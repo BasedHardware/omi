@@ -43,6 +43,12 @@ DELIBERATELY_REMOVED_ENDPOINTS: frozenset[str] = frozenset(
         # Desktop Crisp client removed in macOS 0.12.162+; endpoint had no other
         # callers. Screen-activity sync stays on the same router (#11429).
         '/v1/crisp/unread',
+        # Pocket-match hardware referral campaign retired before launch: the
+        # campaign flag was never on in prod, no referral_* documents exist, and
+        # the mobile referral page now opens the GoAffPro affiliate site.
+        '/v2/users/me/referral/campaign',
+        '/v2/users/me/referral/campaign/attribution',
+        '/v2/users/me/referral/campaign/claim',
     }
 )
 

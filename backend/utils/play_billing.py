@@ -276,7 +276,7 @@ def _revoke(uid: str, token_hash: str) -> bool:
 
 
 def _holds_live_paid_row(uid: str, *, exclude_play: bool = False, require_billable_stripe: bool = False) -> bool:
-    stored = users_db.get_user_valid_subscription(uid, include_promotions=False)
+    stored = users_db.get_user_valid_subscription(uid)
     return bool(
         stored is not None
         and is_paid_plan(stored.plan)
