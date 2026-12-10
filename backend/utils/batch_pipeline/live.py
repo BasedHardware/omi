@@ -57,7 +57,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
-from utils.batch_pipeline import live_receipt_overlap
+from utils.batch_pipeline import go_native_record, live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -633,6 +633,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         phase_shadow.observe('batch_admission', current, False, now=now)
         raise
     phase_shadow.observe('batch_admission', current, True, now=now)
+    # Go Batch Phase 2a: a recording the Go session log owns settles there,
+    # before any listing or download. No I/O unless the row or owner is marked.
+    go_outcome = await go_native_record.resume(store, pending, current, now=now)
+    if go_outcome is not None:
+        return go_outcome
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
@@ -694,6 +699,21 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # from the durable upload. The pending obligation has no TTL.
     validate_record_tail(units, row.get('finished_at'))
     validate_record_tail(units, current.get('finished_at'))
+    if go_native_record.native_record_cohort_contains(uid):
+        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
+        owner_key_bytes = artifacts.key_for_owner(uid)
+        go_outcome = await go_native_record.route(
+            store,
+            pending,
+            current,
+            units,
+            lambda ref: read_reference(
+                client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
+            ),
+            now=now,
+        )
+        if go_outcome is not None:
+            return go_outcome
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
     receipt_enabled = untrusted_pin or auto_language_cohort(

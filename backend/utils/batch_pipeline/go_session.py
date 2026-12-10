@@ -68,18 +68,38 @@ class Upload:
     def close(self):
         self._file.close()
 
-    def submit(self, total_files, lane, *, content_id=None):
-        keys = sorted({key for key, _ in self._chunks})
+    def _keys(self):
+        return sorted({key for key, _ in self._chunks})
+
+    def handle(self):
+        keys = self._keys()
         digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
-        handle = 'bp_go_' + digest
+        return 'bp_go_' + digest
+
+    def submit(self, total_files, lane, *, content_id=None, record=None):
+        """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
+
+        A record admission is one request or none. Splitting it would stage early
+        parts that workerd could publish, or promote on a Finish, before the
+        rest arrived; the caller keeps Python custody instead.
+        """
+        keys = self._keys()
+        handle = self.handle()
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
+        if record is not None:
+            wire['kind'] = 'native_record'
+            wire['record_ranges'] = record['ranges']
+            if record.get('finish') is not None:
+                wire['finish'] = record['finish']
         envelope = _json_bytes(wire)
         head, tail = envelope[:-1] + b',"chunks":[', b']}'
         budget = MAX_ADMISSION_BYTES - len(head) - len(tail)
         if any(length > budget for _, length in self._chunks):
             raise GoAdmissionUnavailable('session chunk exceeds the admission body limit')
+        if record is not None and sum(length for _, length in self._chunks) + len(self._chunks) - 1 > budget:
+            raise GoAdmissionUnavailable('native record exceeds one admission request')
         self._file.seek(0)
         part = []
         remaining = budget
