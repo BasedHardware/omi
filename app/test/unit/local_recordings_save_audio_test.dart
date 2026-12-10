@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
+import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/batch_recording.dart';
 import '../support/custody_test_helpers.dart';
 
 void main() {
@@ -73,6 +75,46 @@ void main() {
     expect([for (final r in view.recordings) '${r.id}|${r.state.name}'], listedBefore);
     expect(failed.status, WalStatus.miss);
     expect(failed.holdForUser, isTrue);
+  });
+
+  test('Save All also saves owner_unknown files in the same sheet and changes nothing', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final other = Directory('${dir.path}/elsewhere')..createSync();
+    final orphan = File('${other.path}/${name(1710000000)}')..writeAsBytesSync([4, 0, 0, 0, 3, 3, 4, 4]);
+    final orphanFiles = [
+      OrphanAudioExportFile(path: orphan.path, info: BatchRecordingInfo.fromFileName(name(1710000000))!),
+      // Gone by the time the export runs: skipped, and the rest still save.
+      OrphanAudioExportFile(
+          path: '${other.path}/${name(1700000000)}', info: BatchRecordingInfo.fromFileName(name(1700000000))!),
+    ];
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => orphanFiles);
+    addTearDown(view.dispose);
+    await view.refresh();
+    final walsBefore = [for (final wal in await ledger.getAllWals()) jsonEncode(wal.toJson())];
+
+    final result = await view.saveAllAudio(view.recordings);
+
+    expect(shares.map((paths) => paths.length), [2], reason: 'one recording and one owner_unknown file, one sheet');
+    expect(result.saved, 2);
+    expect(result.skipped, 1);
+    expect(orphan.readAsBytesSync(), [4, 0, 0, 0, 3, 3, 4, 4], reason: 'the owner_unknown file is only read');
+    expect([for (final wal in await ledger.getAllWals()) jsonEncode(wal.toJson())], walsBefore,
+        reason: 'nothing is adopted into the WAL index');
+  });
+
+  test('Save All with only owner_unknown files saves them; with nothing at all it refuses', () async {
+    final ledger = await custodyLedger();
+    final orphan = File('${dir.path}/${name(1710000000)}.copy')..writeAsBytesSync([4, 0, 0, 0, 3, 3, 4, 4]);
+    var files = [OrphanAudioExportFile(path: orphan.path, info: BatchRecordingInfo.fromFileName(name(1710000000))!)];
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => files);
+    addTearDown(view.dispose);
+
+    expect((await view.saveAllAudio(const [])).saved, 1);
+    files = [];
+    await expectLater(view.saveAllAudio(const []), throwsStateError);
+    expect(shares, hasLength(1));
   });
 
   test('a recording with no audio on this phone refuses to save instead of sharing nothing', () async {
