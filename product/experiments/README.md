@@ -32,6 +32,12 @@ onboarding population from day one, because #27899 and #27897 have no start date
 Dates assume the store builds carrying #27917 and #27909 are live on Dec 17. Christmas brings more new
 owners, so reads may come earlier.
 
+## Ended tests
+
+| Test | Key | Surface | Ended | Decided by | Outcome | Record |
+|---|---|---|---|---|---|---|
+| EXP-001 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` (experiment id `EXP-001-day3-reengagement`) | macOS day-3 re-engagement email, backend job `day3-reengagement-email-job` | 2026-12-10 | David | Killed without a confirmatory readout: interim negative, endpoint ambiguous, readout 43 days overdue. Inconclusive-negative. Prod kill switch `DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH` is on, so the job enrolls and sends nobody | `backend/docs/experiments/EXP-001-day3-reengagement.md` |
+
 ## Where the numbers come from
 
 - Onboarding population: new accounts whose first `Paywall Opened` with `source = onboarding` fell

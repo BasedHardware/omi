@@ -14634,6 +14634,16 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yıllık: ilk yıl aylık $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Yıllık faturalanır: ilk yıl $price, sonra yılda $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Aynı plan, yılda bir kez ödenir';
 
   @override
@@ -14645,10 +14655,23 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'İlk yıl';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'aylık $monthly, yıllık $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Bugün ödenecek';
 
   @override
   String get yearlySwitchRenews => 'Yenilenme';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Bu ayın kalan kısmı için kredi içerir.';
@@ -15608,6 +15631,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Sipariş verildi. Onay için e-postanızı kontrol edin.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Ön ödemeli kod kullan';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Burada yalnızca tamamı önceden ödenmiş kodlar kullanılabilir.';
 
   @override
   String get prepaidCodeEntry => 'Kodunuz var mı?';
@@ -17228,4 +17257,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Planımı koru';
+
+  @override
+  String get captureCheckSttKey => 'API anahtarını kontrol edin';
+
+  @override
+  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
+
+  @override
+  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
 }

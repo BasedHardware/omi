@@ -14618,6 +14618,16 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Theo năm: $monthly/tháng năm đầu';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Thanh toán theo năm: năm đầu $price, sau đó $yearly mỗi năm';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Cùng gói, thanh toán mỗi năm một lần';
 
   @override
@@ -14629,10 +14639,23 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Năm đầu';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/tháng, $price mỗi năm';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Thanh toán hôm nay';
 
   @override
   String get yearlySwitchRenews => 'Gia hạn';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date với giá $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Đã gồm khoản tín dụng cho phần còn lại của tháng này.';
@@ -15594,6 +15617,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Đã đặt hàng. Kiểm tra email để xem xác nhận.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Đổi mã trả trước';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Chỉ có thể đổi mã đã được thanh toán đầy đủ trước tại đây.';
 
   @override
   String get prepaidCodeEntry => 'Bạn có mã?';
@@ -17214,4 +17243,13 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Giữ gói của tôi';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }

@@ -442,7 +442,9 @@ class GeneratedYearlySwitchResponse {
   final int? amountDueToday;
   final String? currency;
   final bool eligible;
+  final String? experimentArm;
   final bool? firstBillingPeriod;
+  final int? firstYearAmount;
   final int? monthlyAmount;
   final String? planId;
   final String? priceId;
@@ -456,7 +458,9 @@ class GeneratedYearlySwitchResponse {
     this.amountDueToday,
     this.currency,
     required this.eligible,
+    this.experimentArm,
     this.firstBillingPeriod,
+    this.firstYearAmount,
     this.monthlyAmount,
     this.planId,
     this.priceId,
@@ -472,7 +476,9 @@ class GeneratedYearlySwitchResponse {
       amountDueToday: _readFieldValue<int>(_readField(json, const ["amount_due_today"]), "amount_due_today", _readInt, requiredField: false, nullable: true),
       currency: _readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: false, nullable: true),
       eligible: _required(_readFieldValue<bool>(_readField(json, const ["eligible"]), "eligible", _readBool, requiredField: true, nullable: false), "eligible"),
+      experimentArm: _readFieldValue<String>(_readField(json, const ["experiment_arm"]), "experiment_arm", _readString, requiredField: false, nullable: true),
       firstBillingPeriod: _readFieldValue<bool>(_readField(json, const ["first_billing_period"]), "first_billing_period", _readBool, requiredField: false, nullable: true),
+      firstYearAmount: _readFieldValue<int>(_readField(json, const ["first_year_amount"]), "first_year_amount", _readInt, requiredField: false, nullable: true),
       monthlyAmount: _readFieldValue<int>(_readField(json, const ["monthly_amount"]), "monthly_amount", _readInt, requiredField: false, nullable: true),
       planId: _readFieldValue<String>(_readField(json, const ["plan_id"]), "plan_id", _readString, requiredField: false, nullable: true),
       priceId: _readFieldValue<String>(_readField(json, const ["price_id"]), "price_id", _readString, requiredField: false, nullable: true),
@@ -489,7 +495,9 @@ class GeneratedYearlySwitchResponse {
       'amount_due_today': amountDueToday,
       'currency': currency,
       'eligible': eligible,
+      'experiment_arm': experimentArm,
       'first_billing_period': firstBillingPeriod,
+      'first_year_amount': firstYearAmount,
       'monthly_amount': monthlyAmount,
       'plan_id': planId,
       'price_id': priceId,

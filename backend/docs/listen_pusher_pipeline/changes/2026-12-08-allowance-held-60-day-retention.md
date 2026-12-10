@@ -10,13 +10,17 @@ the hold. An authority change (plan, grant, paid coverage, or support credit)
 still does.
 
 At day 59 the job enters `dead/input_expiring` (`input_expiring_leg=allowance`).
-At day 60 the batch staging bucket lifecycle deletes the staged object. The
-phone keeps the local copy (#26970). Idle workers drain closed-month held audio
-when spare capacity exists (#27016). Mobile UI copy is SCA-7497.
+Amended 2026-12-09 (David Zhang, `event:ev-aaef4ec48f9f24cb584b`): instead of a
+whole-bucket day-60 Delete, the prod batch staging bucket transitions objects
+`>= 128 KiB` to `COLDLINE` at day 60 (`soft_delete: 0` intact) so held `#27639`
+speech and legal holds are not silently deleted; explicit user/account erasure
+still deletes immediately. The phone keeps the local copy (#26970). Idle workers
+drain closed-month held audio when spare capacity exists (#27016). Mobile UI
+copy is SCA-7497.
 
 The production retention contract names this cohort as the `allowance_held`
-hold. Its floor is 53 days plus the 7-day margin, which equals the authorized
-day-60 delete.
+hold. Its floor is 53 days plus the 7-day margin, matching the 60-day Coldline
+boundary (and still flooring any future Delete).
 
 ## Rollout
 

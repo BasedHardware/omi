@@ -14680,6 +14680,16 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/lună în primul an';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anual: $price primul an, apoi $yearly pe an';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Același plan, plătit o dată pe an';
 
   @override
@@ -14691,10 +14701,23 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primul an';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/lună, $price pe an';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'De plată azi';
 
   @override
   String get yearlySwitchRenews => 'Se reînnoiește';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date la $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Include credit pentru restul acestei luni.';
@@ -15657,6 +15680,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Comanda a fost plasată. Verifică e-mailul pentru confirmare.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Valorifică un cod preplătit';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aici pot fi valorificate doar codurile plătite integral în avans.';
 
   @override
   String get prepaidCodeEntry => 'Ai un cod?';
@@ -17288,4 +17317,13 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Păstrează planul meu';
+
+  @override
+  String get captureCheckSttKey => 'Verifică cheia API';
+
+  @override
+  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
+
+  @override
+  String get capturePhoneWarm => 'Telefon cald, pauză';
 }

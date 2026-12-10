@@ -14664,6 +14664,16 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mes el primer año';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturado anualmente: $price el primer año, después $yearly al año';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'El mismo plan, un solo pago al año';
 
   @override
@@ -14675,10 +14685,23 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primer año';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes, $price al año';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar hoy';
 
   @override
   String get yearlySwitchRenews => 'Se renueva';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date por $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Incluye crédito por el resto de este mes.';
@@ -15640,6 +15663,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Pedido realizado. Revisa tu correo para ver la confirmación.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Canjear un código de prepago';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí solo se pueden canjear códigos pagados por completo por adelantado.';
 
   @override
   String get prepaidCodeEntry => '¿Tienes un código?';
@@ -17273,4 +17302,13 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Mantener mi plan';
+
+  @override
+  String get captureCheckSttKey => 'Comprobar clave de API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte del audio sin transcribir';
+
+  @override
+  String get capturePhoneWarm => 'Teléfono caliente, en pausa';
 }

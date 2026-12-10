@@ -293,17 +293,65 @@ backend controller) makes a generation change whose period-free `authority`
 digest is unchanged, i.e. only the UTC usage month rolled over, an
 acknowledgement without a release pass. Plan, grant, paid-coverage and
 support-credit changes alter `authority` and still release. The generation
-digest itself is unchanged, so deploying this causes no re-offer wave. An
-owner acknowledged before this shipped may lack stored `authority` and can
-still release on its first changed generation if it has funded allowance.
+digest itself is unchanged, so deploying this causes no re-offer wave.
+
+An owner row acknowledged before `authority` was stored is matched by its
+generation instead. If the stored generation equals the generation that
+today's authority produced in one of the previous three UTC months
+(`ROLLOVER_LOOKBACK_MONTHS`), only the month changed and the hold stands.
+
+A miss is ambiguous. It is decided by the owner's current record, not by how
+old the row is:
+
+- **Plain free** (`plain_free`): the stored plan is `basic` or `free`, and
+  there is no grant or support-credit field at all. The owner stays held and
+  is counted as `legacy_free_held`. For such an owner, a changed generation can
+  only fund the monthly free allowance, which the 2026-12-01 policy does not
+  spend on held audio.
+- **Anything else** (a paid plan, or any grant or credit field, even an expired
+  or disabled one): the owner keeps the legacy release and is counted as
+  `legacy_generation_unmatched`. Paid, grant and credit releases are never
+  withheld.
+
+Rows with no stored generation at all (an owner parked for the first time) are
+a `first_check` and behave as before. Every visit, with the switch on or off,
+stores `authority`. That clears the legacy condition for the next rollover.
+Free held stock therefore does not depend on how many active rows still lack
+`authority`. That number can stay above zero: a capped owner batch, a draining
+owner, a lost claim or a failed entitlement read all skip a visit.
+
+Coordinated B+D activation is unchanged. It still requires all reader roles
+serving, Pipeline's custody-recovery and DEEP-throughput sign-off, and the
+SCA-2173 cost record. Once this change serves on every reader role, free held
+stock no longer depends on the counts-only missing-`authority` sweep. Pipeline
+decides whether that sweep remains an activation gate.
+
+Pre-activation evidence (switch `off`, from GMP):
+
+- Every reader role serves a revision containing this change.
+- `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[24h]))`
+  is non-empty. This shows the controller is visiting owners. With the switch
+  off, a rollover would show as `rollover_reoffered`.
+
+Post-activation readback, for the first rollover after the switch is on:
+
+- `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[6h]))`
+  after 00:00Z on the 1st:
+  - `rollover_held` should roughly equal the active owner count.
+  - `rollover_reoffered` must be 0.
+  - `legacy_free_held` counts plain free legacy rows held.
+  - `legacy_generation_unmatched` counts paid, grant or credit legacy rows
+    released; it should be small.
+  - `first_check` counts owners whose first acknowledged check fell after
+    00:00Z. These keep the existing release rule, because a first check
+    legitimately releases same-month work, for example after a transient
+    allowance failure. Its count is the remaining free exposure.
+- `omi_batch_allowance_held_units` sampled at 1-minute resolution from 23:30Z
+  to 02:00Z. Compare the minimum after 00:00Z with the value at 23:55Z. A
+  maximum over the window can hide a drop. Expect no ready-unit surge.
 
 Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
 at 20 owners per 30 seconds, with extra time for retries and existing drains.
-Before 2027-01-01T00:00Z, Release must confirm the full sweep after the updated
-controller is serving. Use a read-only scan of active `allowance_holds` owner
-records and report the total scanned and the count with missing or empty
-`authority`. Require zero missing before marking rollover protection ready.
-If any remain, investigate the controller and recheck before rollover.
 
 Rollback sets the switch `off` on backend-integration. The next rollover then
 re-offers as before.
@@ -313,16 +361,20 @@ free-tier `allowance_held` audio still parked after rollover
 (`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
 `01a2571b-6843-7416-bbdf-ac6c5b921941`). A plain usage-month rollover does not
 release the hold. An authority change (plan, grant, paid coverage, or support
-credit) still does. At day 59 the job enters `dead/input_expiring`. At day 60
-the GCS staging lifecycle deletes the staged object. The phone retains its
-local copy through #26970. Once #27016 is serving and enabled, idle workers
+credit) still does. At day 59 the job enters `dead/input_expiring`. Under David
+Zhang's 2026-12-09 ruling (`event:ev-aaef4ec48f9f24cb584b`), the prod GCS
+staging bucket replaces the whole-bucket day-60 Delete with day-60
+`SetStorageClass: COLDLINE` (`STANDARD`/`REGIONAL`, `sizeAboveBytes: 131072`,
+`soft_delete: 0` intact) so held `#27639` speech and legal holds never silently
+auto-delete while explicit privacy erasure remains immediate. The phone retains
+its local copy through #26970. Once #27016 is serving and enabled, idle workers
 drain closed-month held audio when spare capacity exists. Mobile UI copy that
 states this retention is SCA-7497, tracked separately so this backend change
 is not held for UI approval. The staged-input age warning at 51 days and the
 day-59 terminal backstop shipped in #26512. The production retention contract
 names this cohort as the `allowance_held` hold: 53 days plus the 7-day margin
-equals the day-60 delete. Watch `omi_batch_allowance_held_units` between
-rollovers.
+matches the 60-day Coldline boundary (and would still floor any future Delete).
+Watch `omi_batch_allowance_held_units` between rollovers.
 
 ## Idle processing of closed capture months
 

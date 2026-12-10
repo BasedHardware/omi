@@ -14626,6 +14626,16 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годишње: $monthly/мес. прве године';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Наплата годишње: $price за прву годину, затим $yearly годишње';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Исти план, плаћање једном годишње';
 
   @override
@@ -14637,10 +14647,23 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Прва година';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес., $price годишње';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'За плаћање данас';
 
   @override
   String get yearlySwitchRenews => 'Обнавља се';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Укључује кредит за остатак овог месеца.';
@@ -15600,6 +15623,12 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Поруџбина је послата. Потврду потражите у е-пошти.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Искористи унапред плаћени код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Овде се могу искористити само у потпуности унапред плаћени кодови.';
 
   @override
   String get prepaidCodeEntry => 'Имате код?';
@@ -17221,4 +17250,13 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Задржи мој план';
+
+  @override
+  String get captureCheckSttKey => 'Проверите API кључ';
+
+  @override
+  String get captureSttAudioRefused => 'Део звука није преписан';
+
+  @override
+  String get capturePhoneWarm => 'Телефон се загрејао, пауза';
 }

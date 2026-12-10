@@ -22084,6 +22084,18 @@
             "title": "App Key",
             "type": "string"
           },
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False when this integration cannot be connected yet",
+            "title": "Available"
+          },
           "connected": {
             "description": "Whether the integration is connected",
             "title": "Connected",
@@ -41608,6 +41620,11 @@
             ],
             "title": "Expected Amount Due"
           },
+          "first_year_offer": {
+            "default": false,
+            "title": "First Year Offer",
+            "type": "boolean"
+          },
           "price_id": {
             "maxLength": 255,
             "minLength": 1,
@@ -43437,6 +43454,18 @@
             "title": "Eligible",
             "type": "boolean"
           },
+          "experiment_arm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "yearly-switch-price-test arm (control, first_year_199, holdout) of an eligible reader it enrolls.",
+            "title": "Experiment Arm"
+          },
           "first_billing_period": {
             "anyOf": [
               {
@@ -43447,6 +43476,18 @@
               }
             ],
             "title": "First Billing Period"
+          },
+          "first_year_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First year price (minor units) of the switch price test; renews at yearly_amount.",
+            "title": "First Year Amount"
           },
           "monthly_amount": {
             "anyOf": [
@@ -73801,6 +73842,18 @@
               "default": false,
               "description": "Include Stripe's invoice preview: the charge today and the renewal date.",
               "title": "Preview",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The app can show the first-year price of the switch price test (first_year_amount).",
+            "in": "query",
+            "name": "first_year_offer",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "The app can show the first-year price of the switch price test (first_year_amount).",
+              "title": "First Year Offer",
               "type": "boolean"
             }
           },
