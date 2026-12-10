@@ -183,9 +183,10 @@ BODY_DIGEST = {
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    # Re-reviewed (SCA-6348 ramp): the execution pass skips rows outside the reason restriction or the
-    # owner share within its one bounded due_jobs scan; census in late_sweep_backlog.
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '318fada57938c402ccc9e7e8b78c52f57150e6014404293fee244bd012381dd2',
+    # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
+    # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '60068097cf0a2d6450048699719f19500453d2e39bf367322dd594e71ca2137a',
+    'database.batch_privacy_late_sweeps._execution_candidates': '591e2f4347a58f95071e6820444769dbc08353b10301f044c55c7286eb8b987f',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
@@ -469,13 +470,21 @@ _add(
         ),
     )
 )
+
+
 # Post-window artifact sweep intent has the same bounded due-at query.
+def _late_sweep_page_cursor(client, combo, trial):
+    if combo.get('after') is not None:
+        combo['after'] = client.snapshot('batch_privacy_late_sweeps/cursor-1', {'due_at': T0, 'execute_at': T0})
+
+
 _add(
     DriverEntry(
         'database.batch_privacy_late_sweeps.due_jobs',
         base={'now': T0},
         neutrals={'limit': _LIMIT},
-        domains={'execution': [False, True]},
+        domains={'execution': [False, True], 'after': [None, True]},
+        setup=_late_sweep_page_cursor,
     )
 )
 _add(DriverEntry('database.batch_privacy_dead_letter_stock.count_dead_letters'))
@@ -499,6 +508,15 @@ _add(
             ],
             'schedule_field': ['due_at', 'execute_at', 'post_window_due_at'],
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_late_sweeps._execution_candidates',
+        ('database.batch_privacy_late_sweeps.due_jobs',),
+        'SCA-7909: pages the bounded execution due query with start_after, at most four pages a tick.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps._execution_candidates'],
     )
 )
 _add(
