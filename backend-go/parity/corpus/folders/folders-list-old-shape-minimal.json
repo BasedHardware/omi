@@ -1,0 +1,50 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "folders",
+ "id": "folders-list-old-shape-minimal",
+ "rules": [
+  "folders.list",
+  "folders.old-shape"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1/folders/folder-old": {
+    "fields": {
+     "name": {
+      "stringValue": "Old"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "order": {
+      "integerValue": "0"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/folders",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
