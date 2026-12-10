@@ -875,42 +875,52 @@ def cancel_user_deletion_wipe(uid: str):
 # The account-deletion reconciler's scan (SCA-7909). ``OMI_GUARDED_SCAN_LEGACY`` naming it restores the
 # previous selection: one ``limit`` filled in status order.
 DELETION_RECONCILE_LOOP = 'account_deletion_reconcile'
-# Per-lane rotation for the fair selection (SCA-7909): the uid of the last record a full lane handed to the
-# reconciler. The next pass starts after it and wraps to the head, so records that keep failing at the
-# head of a lane never hide the ones behind them. Process-local and advisory: a restart starts at the head.
+# Marker documents one status reads per pass (SCA-7909, panel F3): one ``order_by(__name__)`` page after
+# the status's cursor. 8 statuses x 200 = at most 1,600 reads a pass at the default ``limit`` of 100.
+RECONCILE_MARKER_READS_PER_STATUS = 200
+# Per status: the id of the last marker the scan is past. The next pass reads the page after it; a short
+# page (the end of the status) sends the next pass back to the head. Process-local and advisory: a
+# restart starts every status at the head, and each pass still moves a page forward.
 _RECONCILE_LANE_CURSORS: dict[str, str] = {}
+guarded_scan.on_reset_all(_RECONCILE_LANE_CURSORS.clear)
 
 
-class _RotatedLane:
-    """Up to ``cap`` rows of one lane from a uid-ordered stream: rows after the lane's cursor, then the head."""
+class _StatusPage:
+    """One bounded page of one status's markers, in document-id order, after the status's cursor."""
 
-    def __init__(self, name: str, cap: int):
-        self.name, self.cap = name, cap
-        self.after = _RECONCILE_LANE_CURSORS.get(name)
-        self.rows: list[dict] = []
-        self.head: list[dict] = []
+    def __init__(self, status: str, reads: int):
+        self.status, self.reads = status, reads
+        self.after = _RECONCILE_LANE_CURSORS.get(status)
+        self.read: list[str] = []  # Marker ids in read order.
+        self.ended = False  # The page reached the end of the status.
 
-    @property
-    def done(self) -> bool:
-        return len(self.rows) >= self.cap
+    def stream(self) -> Any:
+        collection = account_deletion_collection()
+        query = collection.where('wipe_status', '==', self.status).order_by('__name__')
+        if self.after is not None:
+            query = query.start_after({'__name__': collection.document(self.after)})
+        self.ended = True
+        for doc in query.limit(self.reads).stream():
+            self.read.append(doc.id)
+            yield doc
+        self.ended = len(self.read) < self.reads
 
-    def offer(self, row: dict) -> None:
-        if self.after is not None and row['uid'] <= self.after:
-            if len(self.head) < self.cap:
-                self.head.append(row)
-        elif not self.done:
-            self.rows.append(row)
-
-    def take(self) -> list[dict]:
-        return (self.rows + self.head)[: self.cap]
+    def stop(self) -> None:
+        """The caller stopped reading early: the status has more rows past the last one read."""
+        self.ended = False
 
     def remember(self, taken: list[dict], selected_uids: set[str]) -> None:
-        if len(taken) < self.cap:  # Every eligible row fit: nothing to rotate past.
-            _RECONCILE_LANE_CURSORS.pop(self.name, None)
-            return
-        handed = [row['uid'] for row in taken if row['uid'] in selected_uids]
-        if handed:
-            _RECONCILE_LANE_CURSORS[self.name] = handed[-1]
+        """Move past every row read, except the first candidate the fair selection did not hand out."""
+        skipped = next((row['uid'] for row in taken if row['uid'] not in selected_uids), None)
+        if skipped is not None:
+            index = self.read.index(skipped)
+            cursor = self.read[index - 1] if index else self.after
+        else:
+            cursor = None if self.ended else (self.read[-1] if self.read else self.after)
+        if cursor is None:
+            _RECONCILE_LANE_CURSORS.pop(self.status, None)
+        else:
+            _RECONCILE_LANE_CURSORS[self.status] = cursor
 
 
 def get_pending_deletion_wipes(
@@ -949,9 +959,15 @@ def get_pending_deletion_wipes(
 
     All queries are single-field equality filters on ``wipe_status`` to avoid
     requiring Firestore composite indexes. Age filtering is done in Python.
-    Every query over-fetches and stops after ``limit`` eligible records: a tight
-    ``.limit()`` could return a page made entirely of records that are not due
-    yet (fresh, or inside their backoff window) and starve one that is ready.
+    A tight ``.limit()`` from the head could return a page made entirely of
+    records that are not due yet (fresh, or inside their backoff window) and
+    starve one that is ready. Each status therefore reads one page of at most
+    ``max(limit, RECONCILE_MARKER_READS_PER_STATUS)`` markers in document-id
+    order (the equality index serves it) after that status's cursor, and stops
+    early once ``limit`` are eligible. The next pass continues after the last
+    marker it moved past and wraps to the head at the end of the status, so a
+    stale record behind any number of fresh ones is reached within
+    ``ceil(markers / page)`` passes. The legacy path still streams each status.
     """
     stale_cutoff = datetime.now(timezone.utc) - stale_after
     now = datetime.now(timezone.utc)
@@ -1024,32 +1040,39 @@ def get_pending_deletion_wipes(
         return result
 
     cap = max(limit, 0)
-    rotations: list[_RotatedLane] = []
+    reads = max(cap, RECONCILE_MARKER_READS_PER_STATUS)
+    pages: list[tuple[_StatusPage, list[list[dict]]]] = []
     for status, keep in statuses:
+        page = _StatusPage(status, reads)
         if keep is not None:
-            lane = _RotatedLane(status, cap)
-            for row in eligible(status, keep):
-                lane.offer(row)
-                if lane.done:
-                    break  # Head rows sort before the cursor, so they are already buffered.
-            rotations.append(lane)
+            rows: list[dict] = []
+            for doc in page.stream():
+                data = doc.to_dict()
+                if keep(data):
+                    rows.append(data | {'uid': doc.id})
+                    if len(rows) >= cap:
+                        page.stop()
+                        break
+            pages.append((page, [rows]))
             continue
         # One grace stream feeds two lanes, so admissions whose immediate actions keep failing never
         # crowd out wipes whose grace window has ended.
-        grace_lanes = {name: _RotatedLane(f'{status}:{name}', cap) for name in ('due', 'actions')}
-        for doc in account_deletion_collection().where('wipe_status', '==', status).stream():
-            if all(lane.done for lane in grace_lanes.values()):
-                break
+        grace_lanes: dict[str, list[dict]] = {'due': [], 'actions': []}
+        for doc in page.stream():
             data = doc.to_dict() or {}
             lane = grace_lanes.get(account_deletion_grace_db.grace_reconcile_lane(data, now) or '')
-            if lane is not None:
-                lane.offer(data | {'uid': doc.id})
-        rotations.extend(grace_lanes.values())
-    lanes = [lane.take() for lane in rotations]
+            if lane is not None and len(lane) < cap:
+                lane.append(data | {'uid': doc.id})
+            if all(len(rows) >= cap for rows in grace_lanes.values()):
+                page.stop()
+                break
+        pages.append((page, list(grace_lanes.values())))
+    lanes = [rows for _, status_lanes in pages for rows in status_lanes]
     fair = [row for rank in zip_longest(*lanes) for row in rank if row is not None][:cap]
     selected = {row['uid'] for row in fair}
-    for lane, taken in zip(rotations, lanes):
-        lane.remember(taken, selected)
+    for page, status_lanes in pages:
+        taken = sorted((row for rows in status_lanes for row in rows), key=lambda row: page.read.index(row['uid']))
+        page.remember(taken, selected)
     return fair
 
 

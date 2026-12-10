@@ -88,12 +88,20 @@ class Outcome(enum.Enum):
 
 # Every scan in this process, so tests can start each one at the head (cursors are process-local).
 _SCANS: 'weakref.WeakSet[GuardedScan]' = weakref.WeakSet()
+# Other process-local scan cursors (a loop that pages outside ``GuardedScan.run``) register their reset here.
+_OTHER_RESETS: list[Callable[[], None]] = []
+
+
+def on_reset_all(reset: Callable[[], None]) -> None:
+    _OTHER_RESETS.append(reset)
 
 
 def reset_all_cursors() -> None:
     """Start every scan in this process at the head. For tests that run one loop against several stores."""
     for scan in list(_SCANS):
         scan.reset()
+    for reset in _OTHER_RESETS:
+        reset()
 
 
 def legacy(loop: str) -> bool:

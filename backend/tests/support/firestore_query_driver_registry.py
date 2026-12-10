@@ -3459,6 +3459,16 @@ _add(DriverEntry('database.user_usage.get_yearly_usage_stats', base={'uid': UID,
 _add(DriverEntry('database.users.count_people', base={'uid': UID}))
 _add(DriverEntry('database.users.get_all_ratings', domains={'rating_type': ['memory_summary', 'other']}))
 _add(
+    CoveredByEntry(
+        'database.users._StatusPage.stream',
+        covered_by=('database.users.get_pending_deletion_wipes',),
+        reason=(
+            'the reconciler\'s bounded per-status page (SCA-7909): equality on wipe_status ordered by document id, '
+            'limit max(limit, 200); a later pass adds start_after on the same order, served by the same index'
+        ),
+    )
+)
+_add(
     DriverEntry(
         'database.users.get_pending_deletion_wipes',
         neutrals={
