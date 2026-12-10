@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "Android پر دستیاب نہیں",
     "pageNotAvailableInApp": "یہ صفحہ ایپ میں دستیاب نہیں ہے۔",
     "shopOrderPlacedCheckEmail": "آرڈر دے دیا گیا۔ تصدیق کے لیے اپنی ای میل دیکھیں۔",
+    "prepaidCodeOnlyEntry": "پری پیڈ کوڈ استعمال کریں",
+    "prepaidCodeOnlyDiscountError": "یہاں صرف مکمل طور پر پیشگی ادا شدہ کوڈ استعمال کیے جا سکتے ہیں۔",
     "prepaidCodeEntry": "کوڈ ہے؟",
     "prepaidCodeTitle": "کوڈ ریڈیم کریں",
     "prepaidCodeFieldHint": "اپنا کوڈ درج کریں",

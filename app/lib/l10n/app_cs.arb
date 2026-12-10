@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Na Androidu není k dispozici",
     "pageNotAvailableInApp": "Tato stránka není v aplikaci dostupná.",
     "shopOrderPlacedCheckEmail": "Objednávka byla odeslána. Potvrzení najdete v e-mailu.",
+    "prepaidCodeOnlyEntry": "Uplatnit předplacený kód",
+    "prepaidCodeOnlyDiscountError": "Zde lze uplatnit pouze plně předplacené kódy.",
     "prepaidCodeEntry": "Máte kód?",
     "prepaidCodeTitle": "Uplatnit kód",
     "prepaidCodeFieldHint": "Zadejte svůj kód",

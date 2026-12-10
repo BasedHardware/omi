@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "غير متاح على Android",
     "pageNotAvailableInApp": "هذه الصفحة غير متاحة في التطبيق.",
     "shopOrderPlacedCheckEmail": "تم تقديم الطلب. تحقق من بريدك الإلكتروني للاطلاع على التأكيد.",
+    "prepaidCodeOnlyEntry": "استرداد رمز مدفوع مسبقًا",
+    "prepaidCodeOnlyDiscountError": "يمكن هنا استرداد الرموز المدفوعة بالكامل مسبقًا فقط.",
     "prepaidCodeEntry": "لديك رمز؟",
     "prepaidCodeTitle": "استرداد رمز",
     "prepaidCodeFieldHint": "أدخل رمزك",
