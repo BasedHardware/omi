@@ -895,7 +895,7 @@ def _claim_remote_erasure_transaction(
 ) -> bool:
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
     gate = _validated_gate(gate_ref.get(transaction=transaction))
-    if not _same_stuck_unit(gate, uid, kind, token, target, unit):
+    if gate is None or not _same_stuck_unit(gate, uid, kind, token, target, unit):
         return False
     now = datetime.now(timezone.utc)
     held_at = gate.get("remote_recovery_claimed_at")
@@ -930,7 +930,9 @@ def _settle_claimed_remote_erasure_transaction(
 ) -> bool:
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
     gate = _validated_gate(gate_ref.get(transaction=transaction))
-    if not _same_stuck_unit(gate, uid, kind, token, target, unit) or gate.get("remote_recovery_claim") != claim:
+    if gate is None or not _same_stuck_unit(gate, uid, kind, token, target, unit):
+        return False
+    if gate.get("remote_recovery_claim") != claim:
         return False
     if not proven:
         # Unproven replay: the unit stays stuck and held; free the claim so the next run resumes it.
