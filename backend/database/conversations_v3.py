@@ -1,8 +1,5 @@
-"""Bounded v3 reads and transaction-fenced leases/claims.
-
-Only lifecycle calls commit_projection. Speech uses the existing conversation
-codec; cached outlines are encrypted. Nothing is cleared after a lost race.
-"""
+"""Bounded v3 reads and transaction-fenced leases/claims; only lifecycle calls commit_projection.
+Speech uses the existing conversation codec; cached outlines are encrypted; nothing is cleared after a lost race."""
 
 import copy
 import hashlib
@@ -46,6 +43,7 @@ from database.conversations_v3_row_codec import (
     DEFERRED_PARTS as _DEFERRED_PARTS,
     decode_row,
     encode_row,
+    guard_patch,
     guard_staged,
     report_written,
 )
@@ -57,6 +55,7 @@ from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
+from database.home_feed_writer import note_stored_conversation
 from database.account_deletion_marker import account_deletion_blocks_user_work, account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
@@ -1674,6 +1673,63 @@ BATCH_WRITE_BYTES = 8 * 1024 * 1024
 BATCH_MAX_WRITES = 450
 
 
+def _deleted_targets(gone, rows, existing, recordings):
+    """What a ``target_deleted`` park may log about the planned ids that hold a deletion tombstone: how many are
+    new windows, stored rows or patched neighbours, and how many recordings (and pending ones) feed them."""
+    planned = [row for row in rows if row['id'] in gone]
+    sources = {rid for row in planned for rid in row.get('v3_recording_ids') or ()}
+    stored = sum(row['id'] in existing for row in planned)
+    return 'targets=%d new=%d stored=%d patched=%d sources=%d pending_sources=%d' % (
+        len(gone),
+        len(planned) - stored,
+        stored,
+        len(gone) - len(planned),
+        len(sources),
+        sum(bool((recordings.get(rid) or {}).get('v3_pending')) for rid in sources),
+    )
+
+
+# The load's time query reaches this far around a recording it replans (load: margin).
+NEIGHBOUR_REACH = timedelta(minutes=20)
+
+
+def _existing_targets(taken, rows, recordings):
+    """What a ``target_exists`` park may log about the stored documents that hold a new window's id, to tell why
+    the load did not bring them in: not a builder row (``derived``), named by a loaded recording's claims or
+    within the time query of a loaded pending recording (the load saw it and dropped it), fed by a loaded
+    recording that does not claim it, or none of these. Kinds and counts only."""
+    planned = {row['id']: row for row in rows}
+    pending = [r for r in recordings.values() if r.get('v3_pending') and isinstance(r.get('started_at'), datetime)]
+    claimed = {
+        c.get('conversation_id') for r in recordings.values() for c in r.get('claims') or () if isinstance(c, dict)
+    }
+
+    def near(doc):
+        start, end = doc.get('started_at'), doc.get('finished_at') or doc.get('started_at')
+        if not isinstance(start, datetime) or not isinstance(end, datetime):
+            return False
+        return any(
+            end >= r['started_at'] - NEIGHBOUR_REACH and start <= speech_end(r) + NEIGHBOUR_REACH for r in pending
+        )
+
+    docs = list(taken.items())
+    return (
+        'targets=%d derived=%d open=%d deleted=%d discarded=%d same_start=%d fed_by_loaded=%d claimed_by_loaded=%d '
+        'near_pending=%d'
+        % (
+            len(docs),
+            sum(bool(doc.get('v3_derived')) for _, doc in docs),
+            sum(doc.get('status') == 'in_progress' for _, doc in docs),
+            sum(bool(doc.get('deleted')) for _, doc in docs),
+            sum(bool(doc.get('discarded')) for _, doc in docs),
+            sum(doc.get('started_at') == planned[cid].get('started_at') for cid, doc in docs),
+            sum(bool(set(doc.get('v3_recording_ids') or ()) & recordings.keys()) for _, doc in docs),
+            sum(cid in claimed for cid, _ in docs),
+            sum(near(doc) for _, doc in docs),
+        )
+    )
+
+
 def size_error(error):
     """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
     text = str(error)
@@ -1711,6 +1767,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
     def mark(tx):
         tries[0] += 1
         row = ref.get(transaction=tx).to_dict() or {}
+        note_stored_conversation(tx, ref, row)
         if not row.get('recording') or row.get('deleted'):
             changed[0] = 'skipped'
             return False, None
@@ -2005,6 +2062,7 @@ def commit_projection(
                     raise Conflict('source_changed')
                 batch_moved.add(rid)
             observed[rid] = current or {}
+            note_stored_conversation(tx, coll.document(rid), current)
         watch.reads_done()
         watch.phase('guards')
         absorbed = {cid: row['id'] for row in batch_rows for cid in row.get('_v3_absorbed', ())}
@@ -2029,19 +2087,28 @@ def commit_projection(
 
         def refuse_deleted(ids):
             ids = list(dict.fromkeys(ids))
-            if any(
-                snapshot.exists
-                for _, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
-            ):
-                raise Conflict('target_deleted')
+            gone = {
+                cid
+                for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
+                if snapshot.exists
+            }
+            if gone:
+                conflict = Conflict('target_deleted')
+                conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
+                raise conflict
 
         if not written_only:
             refuse_deleted([*(row['id'] for row in batch_rows), *patched])
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
-        if any(
-            snapshot.exists for _, snapshot in _projection_snapshots(client, coll, tx, new_ids, batch_reads=batch_reads)
-        ):
-            raise Conflict('target_exists')
+        taken = {
+            cid: snapshot.to_dict() or {}
+            for cid, snapshot in _projection_snapshots(client, coll, tx, new_ids, batch_reads=batch_reads)
+            if snapshot.exists
+        }
+        if taken:
+            conflict = Conflict('target_exists')
+            conflict.detail = _existing_targets(taken, batch_rows, recordings)
+            raise conflict
         deleting = set()
         user = client.collection('users').document(uid)
         if final and remove:
@@ -2221,6 +2288,7 @@ def commit_projection(
         replaced = (
             {r['id'] for r in batch_rows} | set(absorbed) | deleting | (retired | settle.keys() if final else set())
         )
+        stood_aside = 0
         for rid, recording in recordings.items():
             if (
                 recording.get('deleted')
@@ -2258,7 +2326,7 @@ def commit_projection(
                     or datetime.now(timezone.utc),
                 }
                 staged['recordings'][rid] = (observed[rid], update)
-                guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
+                stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
@@ -2306,8 +2374,19 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
-            guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
+            stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
+        if stood_aside:
+            # Sources Firestore already stores over the size estimate (#27655): their claim updates go to
+            # Firestore to judge instead of parking the owner on the estimate. Counted per attempt.
+            record_fallback(
+                component='conversations_v3',
+                from_mode='size_estimate',
+                to_mode='firestore_limit',
+                reason='document_size_limit',
+                outcome='recovered',
+                log=logger,
+            )
         lease_update = {
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
             'outline_cache': encrypted_cache,

@@ -29,6 +29,63 @@ checks:
     triggers: [".github/scripts/worker_env_primary.py", ".github/scripts/test_worker_env_primary.py", ".github/scripts/worker_depth_only.py", ".github/scripts/worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
     lanes: ["local", "ci"]
     reason: "SCA-5990: prove the primary-only env CAS writes only the primary, takes its value from the reviewed chart, refuses CAS or T4 drift and runs the rehearsed inverse on a failed roll"
+  - id: pusher-image-only-tests
+    command: ["python3", ".github/scripts/test_pusher_image_only.py"]
+    triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_only.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the prod pusher image-only deploy path, its detector and receipts refuse drift and stale writes; registered after the test sat unwired since it was added"
+  - id: pusher-image-rehearsal-tests
+    command: ["python3", ".github/scripts/test_pusher_image_rehearsal.py"]
+    triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_rehearsal.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the pusher image rehearsal helper used by both pusher deploy workflows stays dry-run and refuses mismatched clusters; registered after the test sat unwired since it was added"
+  - id: pusher-canary-inverse-tests
+    command: ["python3", ".github/scripts/test_pusher_canary_inverse.py"]
+    triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_canary_inverse.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the pusher canary inverse only touches its own fixtures and imports only its declared helpers; registered after the test sat unwired since it was added"
+  - id: worker-go-compute-only-tests
+    command: ["python3", ".github/scripts/test_worker_go_compute_only.py"]
+    triggers: [".github/scripts/worker_go_compute_only.py", ".github/scripts/worker_image_only.py", "backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml", ".github/scripts/test_worker_go_compute_only.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "prove the worker Go compute-only primitive journals and refuses drift; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
+  - id: worker-shadow-percent-only-tests
+    command: ["python3", ".github/scripts/test_worker_shadow_percent_only.py"]
+    triggers: [".github/scripts/worker_shadow_percent_only.py", ".github/scripts/worker_image_only.py", ".github/agent-docs/worker-shadow-percent.md", ".github/scripts/test_worker_shadow_percent_only.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "prove the worker shadow-percent primitive changes only its percent and journals the change; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
+  - id: firestore-missing-index-alert-tests
+    command: ["python3", ".github/scripts/test_ensure_firestore_missing_index_alert.py"]
+    triggers: [".github/scripts/ensure_firestore_missing_index_alert.py", ".github/scripts/ensure_monitoring_metric_alert_policy.py", ".github/workflows/gcp_backend.yml", ".github/scripts/test_ensure_firestore_missing_index_alert.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the backend deploy keeps the Firestore missing-index alert step and its readback treats omitted proto defaults as unchanged; registered after the test sat unwired since it was added"
+  - id: monitoring-metric-alert-policy-tests
+    command: ["python3", ".github/scripts/test_ensure_monitoring_metric_alert_policy.py"]
+    triggers: [".github/scripts/ensure_monitoring_metric_alert_policy.py", ".github/scripts/test_ensure_monitoring_metric_alert_policy.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the shared metric alert-policy helper behind the 5xx, request-storm and missing-index alerts is idempotent; registered after the test sat unwired since it was added"
+  - id: cloud-run-traffic-revision-extract-tests
+    command: ["python3", ".github/scripts/test_extract_single_cloud_run_traffic_revision.py"]
+    triggers: [".github/scripts/extract_single_cloud_run_traffic_revision.py", ".github/workflows/desktop_backend_auto_dev.yml", ".github/workflows/desktop_backend_prod.yml", ".github/workflows/desktop_backend_recover_prod.yml", ".github/scripts/test_extract_single_cloud_run_traffic_revision.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the desktop-backend deploys read exactly one serving revision and ignore zero-traffic tags; registered after the test sat unwired since it was added"
+  - id: grafana-business-tests
+    command: ["python3", ".github/scripts/test_grafana_business.py"]
+    triggers: [".github/scripts/grafana_business.py", "backend/charts/monitoring/grafana/bootstrap_business.py", ".github/workflows/grafana_dashboard_provisioning.yml", ".github/scripts/test_grafana_business.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove Business org provisioning is idempotent, refuses the monitoring org, and writes private token receipts; registered after the test sat unwired since it was added"
+  - id: listen-control-pin-tests
+    command: ["python3", ".github/scripts/test_listen_control_pin.py"]
+    triggers: [".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/test_listen_control_pin.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the listen Helm deploy pins its control chart values; registered after the test sat unwired since it was added"
+  - id: plugins-platform-digest-tests
+    command: ["python3", ".github/scripts/test_plugins_platform_digest.py"]
+    triggers: [".github/workflows/gcp_plugins.yml", ".github/scripts/test_plugins_platform_digest.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "prove the plugins deploy resolves and pins one platform image digest; registered after the test sat unwired since it was added"
   - id: batch-pipeline-tuning-disclosure
     command: ["python3", ".github/scripts/check_batch_tuning_disclosure.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}", "--run-tests"]
     triggers: ["backend/config/batch_pipeline.py", "backend/utils/batch_pipeline/**", "backend/charts/batch-pipeline-worker/**", "backend/charts/pusher/**", "backend/utils/pusher_*.py", ".github/scripts/*check_batch_tuning_disclosure.py", ".github/checks-manifest.yaml"]
@@ -1260,6 +1317,16 @@ checks:
     triggers: ["all"]
     lanes: ["local", "ci"]
     reason: "rollout scaffolding may require lifecycle headers"
+  - id: pipeline-change-notes-retention
+    command: ["python3", ".github/scripts/check_pipeline_change_notes_retention.py"]
+    triggers: ["backend/docs/listen_pusher_pipeline/changes/**", ".github/scripts/check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the changes/ README promised periodic folding that never ran: 476 notes in five weeks, 225 unreferenced pre-2026-11-25 notes pruned 2026-12-09; a fixed count cap (no calendar) keeps the pile bounded"
+  - id: pipeline-change-notes-retention-tests
+    command: ["python3", ".github/scripts/test_check_pipeline_change_notes_retention.py"]
+    triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the change-note retention cap must keep counting only references outside changes/ and pruning oldest first"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]

@@ -684,6 +684,17 @@ def provider_backlog_release_enabled() -> bool:
     return default_off('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED')
 
 
+def provider_backlog_held() -> bool:
+    """A provider-route row not stamped fresh waits for the metered lane or the legacy hold.
+
+    One rule for the ordered merge, which holds such a row, and the GPU overflow pump, which
+    must not move a unit into that hold.
+    """
+    return (
+        kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False) or not provider_backlog_release_enabled()
+    )
+
+
 def provider_fresh_capture_lag_seconds() -> int:
     """Longest capture-to-admission lag at which a provider-route upload is still fresh (2026-11-13).
 

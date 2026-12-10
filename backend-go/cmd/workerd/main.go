@@ -33,9 +33,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) == 1 && args[0] == "preflight" {
+		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate]")
+		return errors.New("usage: workerd [migrate|preflight]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {

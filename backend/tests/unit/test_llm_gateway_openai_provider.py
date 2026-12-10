@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
 from llm_gateway.gateway.auth import ServiceCaller
+from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_byok_credential_context, build_omi_managed_credential_context
+from llm_gateway.gateway.executor import provider_request_for
 from llm_gateway.gateway.providers import (
     AnthropicMessagesProvider,
     MAX_RESPONSE_BYTES_ENV_VAR,
@@ -12,6 +16,7 @@ from llm_gateway.gateway.providers import (
     ProviderFailure,
 )
 from llm_gateway.gateway import providers as providers_mod
+from llm_gateway.gateway.resolver import resolve_chat_completion_route
 from llm_gateway.gateway.schemas import FailureClass, ProviderRef, ProviderRejection
 
 
@@ -115,6 +120,38 @@ async def test_anthropic_provider_flattens_system_text_parts_and_normalizes_fini
 
     assert b'"system":"A\\nB"' in seen_requests[0].content
     assert response['choices'][0]['finish_reason'] == 'stop'
+
+
+@pytest.mark.asyncio
+async def test_open_loop_daily_fallback_sends_haiku_request_without_thinking(monkeypatch):
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'test-key')
+    messages = [{'role': 'system', 'content': 'Return JSON.'}, {'role': 'user', 'content': 'Synthetic day.'}]
+    route = resolve_chat_completion_route(
+        load_gateway_config(prod_mode=True), {'model': 'omi:auto:open-loop-daily-fallback', 'messages': messages}
+    )
+    provider_ref = route.active_route.primary
+    content = '{"loops": [], "surface": []}'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == 'https://api.anthropic.com/v1/messages'
+        payload = json.loads(request.content)
+        assert payload['model'] == 'claude-haiku-5-5'
+        assert payload['thinking'] == {'type': 'disabled'}
+        assert payload['system'] == messages[0]['content']
+        assert payload['messages'] == messages[1:]
+        assert 'temperature' not in payload
+        return httpx.Response(200, json={'content': [{'type': 'text', 'text': content}], 'stop_reason': 'end_turn'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        provider = AnthropicMessagesProvider(http_client=http_client)
+        response = await provider.create_chat_completion(
+            provider_request_for(route, provider_ref),
+            provider_ref=provider_ref,
+            credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
+            timeout_ms=10000,
+        )
+
+    assert response['choices'][0]['message']['content'] == content
 
 
 @pytest.mark.asyncio
