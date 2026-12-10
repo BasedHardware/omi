@@ -2060,6 +2060,63 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "((sum(increase(omi_batch_pipeline_vendor_overflow_diverted_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[5m])) or vector(0)) < bool 1) * on () (min_over_time((sum(max by (provider) (omi_batch_pipeline_vendor_in_flight_limit{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}) - max by (provider) (omi_batch_pipeline_vendor_in_flight{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"})))[5m:1m]) >= bool 8) * on () clamp_max((max(omi_batch_pipeline_admissible_ready_units{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",priority=\"deep\"}) >= bool 500) + (max(omi_batch_pipeline_admissible_ready_units{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",priority=\"fresh\"}) >= bool 300), 1)",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_admissible_ready_units",
+        "omi_batch_pipeline_vendor_in_flight",
+        "omi_batch_pipeline_vendor_in_flight_limit",
+        "omi_batch_pipeline_vendor_overflow_diverted_total"
+      ],
+      "owner_title": "Batch overflow pump - nothing moved while vendor slots are free and the GPU ring waits",
+      "owner_uid": "omi-batch-overflow-pump-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum by (loop) (increase(omi_scan_loop_rows_total{project_id=\"based-hardware\",outcome=~\"stayed|error\"}[10m])) > 0) and on (loop) ((time() - max by (loop) (omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\"})) > 600) and on (loop) ((time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"})) < 600)",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_scan_loop_last_pass_timestamp_seconds",
+        "omi_scan_loop_last_progress_timestamp_seconds",
+        "omi_scan_loop_rows_total"
+      ],
+      "owner_title": "Scan loop - rows stay in the scan and nothing progressed for 10 minutes",
+      "owner_uid": "omi-scan-loop-no-progress",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"})",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_scan_loop_last_pass_timestamp_seconds"
+      ],
+      "owner_title": "Scan loop - no pass for 30 minutes",
+      "owner_uid": "omi-scan-loop-pass-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "count_over_time((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total{project_id=\"based-hardware\",event!=\"_other\"}[5m])) > 0)[1h:5m])",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_log_exception_events_total"
+      ],
+      "owner_title": "Error loop - the same event and exception type in 11 of 12 five-minute buckets",
+      "owner_uid": "omi-error-loop-repeating",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_owner_recognition_conversations_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-pusher-bulk|omi-cloud-run-application-metrics\",surface=~\"live|sync\",outcome=~\"owner_identified|owner_not_identified|single_speaker_all_owner|no_owner_profile\"}[2h]))",
       "file": "alerts/owner-recognition.json",
       "issues": [],
@@ -7188,7 +7245,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 465
+    "query_consumers": 469
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

@@ -38249,6 +38249,7 @@
       "scope": "gmp-cloud-run: every loop that exports the SCA-7909 guarded-scan metrics, in any service. Silent (NoData OK) until those metrics ship.",
       "verification": "Read the loop's own pass log line (rows scanned, moved, stayed, error) in the service named by the alert's namespace label. Not backtested: the metrics are new (SCA-7909). Promotion to page needs 7 days of the series and a replay with no firing outside a real stall.",
       "safe_next_action": "Find why the rows at the head of the loop's scan cannot leave it (exception type in the loop's error line). Do not mute; fix or settle the head rows.",
+      "dashboard_url": "https://monitor.omi.me/d/5be48038-a72b-4938-99ed-7a8747655294",
       "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
     },
     "labels": {
@@ -38267,9 +38268,9 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
       "mute_time_intervals": [
         "omi-tier-silent"
       ]
@@ -38402,6 +38403,7 @@
       "scope": "gmp-cloud-run: loops exporting the SCA-7909 last-pass gauge. A loop whose every exporter is gone drops out of the query (the series goes stale) and does not fire; this catches a live process whose loop stopped.",
       "verification": "Not backtested: the gauge is new (SCA-7909). Check the scheduler or maintenance tick that drives the loop, and the service's recent deploys. 1800 s assumes each loop passes at least every 10 minutes; a slower loop needs its own threshold before promotion.",
       "safe_next_action": "Restore the loop's driver (scheduler job, maintenance tick, leader lease). Do not mute.",
+      "dashboard_url": "https://monitor.omi.me/d/5be48038-a72b-4938-99ed-7a8747655294",
       "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
     },
     "labels": {
@@ -38420,9 +38422,9 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
       "mute_time_intervals": [
         "omi-tier-silent"
       ]
@@ -38555,6 +38557,7 @@
       "scope": "gmp-cloud-run: processes that import utils.metrics (Cloud Run backend, backend-sync, backend-sync-backfill, backend-integration; GKE backend-listen and pusher). The batch-pipeline-worker uses its own registry and is not covered. Counts only WARNING+ lines whose format string has a literal event= and an exception_type=.",
       "verification": "Read the service's logs for event=<event> ... exception_type=<type> (labels on the alert). Agent tier for 48 hours from deploy, then promote with an allowlist of expected contention pairs (see the SCA-7910 backtest table).",
       "safe_next_action": "Fix the failing step or, if the pair is expected contention, add it to this rule's allowlist in source. Do not mute the rule.",
+      "dashboard_url": "https://monitor.omi.me/d/d2d782ef-f537-46b8-969d-f73561ec7d07",
       "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
     },
     "labels": {
@@ -38573,9 +38576,9 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
       "mute_time_intervals": [
         "omi-tier-silent"
       ]
