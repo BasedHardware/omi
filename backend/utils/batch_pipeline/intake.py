@@ -954,24 +954,25 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        pin = await go_session_intake.enroll_external_owner(
-            uid,
-            store,
-            content_id,
-            pin,
-            previous,
-            mode,
-            policy,
-            exclusions=(
-                byok_enabled,
-                repair_job_id,
-                decode,
-                release,
-                _coalescing_group,
-                target.get('record_lane_owner'),
-                admission_store is not None,
-            ),
-        )
+        if admission_store is None:
+            # A journal claim never starts a Go handoff; its pin stays as read above.
+            pin = await go_session_intake.enroll_external_owner(
+                uid,
+                store,
+                content_id,
+                pin,
+                previous,
+                mode,
+                policy,
+                exclusions=(
+                    byok_enabled,
+                    repair_job_id,
+                    decode,
+                    release,
+                    _coalescing_group,
+                    target.get('record_lane_owner'),
+                ),
+            )
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response()
