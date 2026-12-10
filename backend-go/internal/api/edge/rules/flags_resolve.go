@@ -172,3 +172,6 @@ type FlagSnapshot struct {
 	// Age is the time since the store last answered a read for this snapshot.
 	Age time.Duration
 }
+
+// RedisCheckDue reports whether the refresh must ask Redis for the version hint.
+func RedisCheckDue(sinceRedis time.Duration) bool { return sinceRedis >= RedisCheckEvery }
