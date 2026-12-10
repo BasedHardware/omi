@@ -35,7 +35,8 @@ accounts reserved for this test; the decline test runs on the rest.
 303754 (the Superwall design above) to 100% of the arm. Campaign 124047: placement
 `omi_checkout_abandoned` shows paywall 303755 (today's monthly offer sheet). Prices reach both as
 placement params (`params.omi_*`) from our catalog. Closing the decline sheet keeps the reader on
-the onboarding paywall.
+the onboarding paywall. Both placements are disabled until Nik approves the
+side-by-side picture; they are enabled before the rule's rollout goes above 0%.
 
 **Superwall's own experiments (superwall arm only).** Not running yet: each challenger goes to Nik
 as a rendered picture first. Prices and trial terms are only today's: a
