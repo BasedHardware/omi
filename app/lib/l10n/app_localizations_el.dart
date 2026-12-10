@@ -15721,6 +15721,12 @@ class AppLocalizationsEl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Η παραγγελία καταχωρήθηκε. Δείτε το email σας για την επιβεβαίωση.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Εξαργύρωση προπληρωμένου κωδικού';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Εδώ μπορούν να εξαργυρωθούν μόνο πλήρως προπληρωμένοι κωδικοί.';
+
+  @override
   String get prepaidCodeEntry => 'Έχετε κωδικό;';
 
   @override

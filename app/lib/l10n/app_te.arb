@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "Androidలో అందుబాటులో లేదు",
     "pageNotAvailableInApp": "ఈ పేజీ యాప్‌లో అందుబాటులో లేదు.",
     "shopOrderPlacedCheckEmail": "ఆర్డర్ చేయబడింది. నిర్ధారణ కోసం మీ ఇమెయిల్ చూడండి.",
+    "prepaidCodeOnlyEntry": "ప్రీపెయిడ్ కోడ్‌ను ఉపయోగించండి",
+    "prepaidCodeOnlyDiscountError": "పూర్తిగా ముందస్తు చెల్లింపు చేసిన కోడ్‌లను మాత్రమే ఇక్కడ ఉపయోగించవచ్చు.",
     "prepaidCodeEntry": "కోడ్ ఉందా?",
     "prepaidCodeTitle": "కోడ్ రిడీమ్ చేయండి",
     "prepaidCodeFieldHint": "మీ కోడ్ నమోదు చేయండి",

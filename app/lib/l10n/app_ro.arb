@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Indisponibil pe Android",
     "pageNotAvailableInApp": "Această pagină nu este disponibilă în aplicație.",
     "shopOrderPlacedCheckEmail": "Comanda a fost plasată. Verifică e-mailul pentru confirmare.",
+    "prepaidCodeOnlyEntry": "Valorifică un cod preplătit",
+    "prepaidCodeOnlyDiscountError": "Aici pot fi valorificate doar codurile plătite integral în avans.",
     "prepaidCodeEntry": "Ai un cod?",
     "prepaidCodeTitle": "Folosește un cod",
     "prepaidCodeFieldHint": "Introdu codul tău",
