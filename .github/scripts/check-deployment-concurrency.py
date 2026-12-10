@@ -867,7 +867,7 @@ BUILD_ONLY_LANES = {
 BUILD_ONLY_OTHER_MODES = {
     "gcp_backend.yml": ("deploy", "workerd-image-only", "workerd-install", "workerd-rollback",
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
-                        "repair-traffic-only", "operator-qualify-publish", "recover-pump-cap",
+                        "repair-traffic-only", "operator-qualify-publish",
                         "recover-split", "probe-app-icon"),
 }
 
