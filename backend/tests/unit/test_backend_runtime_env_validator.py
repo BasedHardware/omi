@@ -3995,8 +3995,8 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
     generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
     assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
-    # SCA-6348 ramp: one share on the five prod reconciler/consumer hosts (and the pump that
-    # inherits backend's env); every other surface, including the batch worker, stays closed.
+    # SCA-6348 ramp: one share on the five prod reconciler/consumer hosts;
+    # every other surface, including the batch worker, stays closed.
     ramp = {
         'chart/prod/backend-listen',
         'runtime/prod/gke/backend-listen',
@@ -4007,7 +4007,6 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
                 'backend-sync',
                 'backend-sync-backfill',
                 'backend-integration',
-                'backend-projection-pump',
             )
         ),
     }
