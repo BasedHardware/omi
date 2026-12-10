@@ -14611,6 +14611,16 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Årligt: $monthly/md. det første år';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Faktureres årligt: $price for det første år, derefter $yearly om året';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Samme abonnement, betalt én gang om året';
 
   @override
@@ -14622,10 +14632,23 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Første år';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/md., $price årligt';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Betales i dag';
 
   @override
   String get yearlySwitchRenews => 'Fornyes';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date til $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inkluderer kredit for resten af denne måned.';
@@ -15833,7 +15856,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Stadig intet lys? Oplad den i et par minutter.';
 
   @override
-  String get pairingClosedCheckNear => 'Hold Omi tæt ved din telefon, og prøv igen.';
+  String get pairingClosedCheckNear => 'Hold enheden tæt på telefonen, og prøv igen.';
 
   @override
   String get pairingPickerClosed => 'Parringsvinduet blev lukket.';
@@ -16018,7 +16041,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeLockedSubtitle => 'Gemt sikkert · lås op for at læse';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Gemt sikkert, indtil din grænse nulstilles';
+  String get homeLockedSubtitleNoPlans => 'Opbevaret sikkert · opgrader for at behandle';
 
   @override
   String get homeTakingLonger => 'Tager længere tid end sædvanligt';
@@ -16421,6 +16444,18 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Venter på behandling';
+
+  @override
+  String get heldAudioWaitingStatus => 'Venter på behandling';
+
+  @override
+  String get heldAudioKeptNotice => 'Gemt på din telefon. Vores servere opbevarer den i 60 dage.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Opgrader for at behandle nu';
+
+  @override
   String get cloudHeldAudioBody => 'Behandl nu bruger denne måneds minutter, med de nyeste optagelser først.';
 
   @override
@@ -16443,16 +16478,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Intet venter på at blive behandlet';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Venter på, at dine minutter fornyes';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Behandles gratis, når dine minutter fornyes den $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Behandles gratis efter $date';
   }
 
   @override
@@ -17142,4 +17169,13 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.';
+
+  @override
+  String get captureCheckSttKey => 'Tjek API-nøgle';
+
+  @override
+  String get captureSttAudioRefused => 'Noget lyd er ikke transskriberet';
+
+  @override
+  String get capturePhoneWarm => 'Telefon varm, holder pause';
 }

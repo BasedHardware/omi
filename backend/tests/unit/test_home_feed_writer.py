@@ -1,9 +1,28 @@
 """Actual Commit protobuf coverage, including erasure and source preconditions."""
 
-from google.cloud.firestore_v1.types import Document, DocumentMask, Precondition, Value, Write
+import gc
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from google.cloud.firestore_v1 import _helpers
+from google.cloud.firestore_v1.types import (
+    BatchGetDocumentsResponse,
+    CommitResponse,
+    Document,
+    DocumentMask,
+    Precondition,
+    Value,
+    Write,
+)
+
+from config.home import HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV
 
 from database import home_feed_writer as writer
 from database.batch_privacy_write_fence import augment_commit
+from tests.unit.fixtures.offline_firestore_sdk import OfflineFirestoreClient
 
 OWNER = 'projects/p/databases/(default)/documents/users/u'
 
@@ -141,3 +160,189 @@ def test_compact_evidence_binds_to_the_same_write_and_is_cleared_on_replacement(
     for field in (writer.LIST_TRANSCRIPT, writer.LIST_SOURCE_VERSION):
         assert field in replaced.update_mask.field_paths
         assert field not in replaced.update.fields
+
+
+# --- dirty receipts the committing transaction already proved dirty ---------------------------------------
+
+DIRTY = uuid4().hex
+
+
+class _Tx:
+    """The two Transaction attributes the hint reads: the SDK's attempt id, and weakref support."""
+
+    def __init__(self, tx_id=b'attempt-1'):
+        self._id = tx_id
+
+
+def _ref(cid='c'):
+    return SimpleNamespace(path=f'users/u/conversations/{cid}')
+
+
+def _receipts(writes):
+    return [
+        w for w in writes if w.update.name.startswith(f'{OWNER}/episode_links/') and 'home_dirty' in w.update.fields
+    ]
+
+
+def test_known_dirty_conversation_skips_only_its_receipt_upsert():
+    source = update(user_title=Value(string_value='New title'))
+    plain = writer.augment_home_writes([source])
+    hinted = writer.augment_home_writes([source], frozenset({'users/u/conversations/c'}))
+    assert [w.update.name for w in _receipts(plain)] == [f'{OWNER}/episode_links/c']
+    assert _receipts(hinted) == []
+    # The source still carries its new Home version and the control document still turns not-ready.
+    assert 'home_source_version' in hinted[0].update.fields
+    control = next(w for w in hinted if w.update.name == f'{OWNER}/episode_links/{writer.CONTROL}')
+    assert control.update.fields['ready'].boolean_value is False
+    assert len(hinted) == len(plain) - 1
+    # Another conversation in the same commit keeps its receipt.
+    other = update(cid='d', user_title=Value(string_value='Other'))
+    both = writer.augment_home_writes([source, other], frozenset({'users/u/conversations/c'}))
+    assert [w.update.name for w in _receipts(both)] == [f'{OWNER}/episode_links/d']
+
+
+def test_a_tombstone_or_delete_keeps_its_receipt_even_when_hinted():
+    hint = frozenset({'users/u/conversations/c'})
+    deleted = Write(delete=f'{OWNER}/conversations/c')
+    assert _receipts(writer.augment_home_writes([deleted], hint))
+    tombstone = update('deleted_conversations', 'c', deleted=Value(boolean_value=True))
+    assert _receipts(writer.augment_home_writes([tombstone], hint))
+
+
+@pytest.mark.parametrize(
+    'row, dirty',
+    [
+        ({'home_source_version': DIRTY}, True),
+        ({'home_source_version': DIRTY, 'home_prepared': True, 'home_prepared_source_version': uuid4().hex}, True),
+        # Preparation caught up: the receipt was cleared with this version, so the next write must set it.
+        ({'home_source_version': DIRTY, 'home_prepared': True, 'home_prepared_source_version': DIRTY}, False),
+        # Not a version the Commit hook generated: nothing proves a receipt was written with it.
+        ({'home_source_version': 'source-1'}, False),
+        ({'home_source_version': DIRTY.upper()}, False),
+        ({}, False),
+        (None, False),
+    ],
+)
+def test_receipt_known_dirty_needs_a_generated_version_preparation_has_not_caught_up_with(row, dirty):
+    assert writer.receipt_known_dirty(row) is dirty
+
+
+def test_hints_bind_to_the_transaction_attempt_that_read_the_row():
+    tx = _Tx(b'attempt-1')
+    writer.note_stored_conversation(tx, _ref('c'), {'home_source_version': DIRTY})
+    writer.note_stored_conversation(
+        tx, _ref('p'), {'home_source_version': DIRTY, 'home_prepared_source_version': DIRTY}
+    )
+    assert writer.known_dirty_receipts({'transaction': b'attempt-1'}) == {'users/u/conversations/c'}
+    assert writer.known_dirty_receipts({'transaction': b'other'}) == frozenset()
+    assert writer.known_dirty_receipts({}) == frozenset()
+    # A retry begins a new attempt id on the same object: the earlier attempt's reads prove nothing.
+    tx._id = b'attempt-2'
+    assert writer.known_dirty_receipts({'transaction': b'attempt-2'}) == frozenset()
+    writer.note_stored_conversation(tx, _ref('d'), {'home_source_version': DIRTY})
+    assert writer.known_dirty_receipts({'transaction': b'attempt-2'}) == {'users/u/conversations/d'}
+    assert writer.known_dirty_receipts({'transaction': b'attempt-1'}) == frozenset()
+
+
+def test_a_finished_attempt_never_lends_its_hints_to_a_reused_id():
+    finished = _Tx(b'reused')
+    writer.note_stored_conversation(finished, _ref('c'), {'home_source_version': DIRTY})
+    finished._id = None  # Transaction._clean_up after its commit or rollback.
+    assert writer.known_dirty_receipts({'transaction': b'reused'}) == frozenset()
+
+
+def test_hints_live_only_as_long_as_their_transaction():
+    tx = _Tx(b'short-lived')
+    writer.note_stored_conversation(tx, _ref(), {'home_source_version': DIRTY})
+    assert writer.known_dirty_receipts({'transaction': b'short-lived'})
+    del tx
+    gc.collect()
+    assert writer.known_dirty_receipts({'transaction': b'short-lived'}) == frozenset()
+
+
+def test_no_hint_without_an_attempt_id_a_string_path_or_the_switch(monkeypatch):
+    row = {'home_source_version': DIRTY}
+    writer.note_stored_conversation(SimpleNamespace(), _ref(), row)
+    writer.note_stored_conversation(_Tx(b''), _ref(), row)
+    writer.note_stored_conversation(_Tx(b'tuple-path'), SimpleNamespace(path=('users', 'u')), row)
+    assert writer.known_dirty_receipts({'transaction': b'tuple-path'}) == frozenset()
+    monkeypatch.setenv(HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV, 'off')
+    tx = _Tx(b'switched-off')
+    writer.note_stored_conversation(tx, _ref(), row)
+    assert writer.known_dirty_receipts({'transaction': b'switched-off'}) == frozenset()
+
+
+def test_commit_boundary_drops_the_receipt_only_for_the_hinted_attempt():
+    tx = _Tx(b'commit-attempt')
+    writer.note_stored_conversation(tx, _ref('c'), {'home_source_version': DIRTY})
+    source = update(user_title=Value(string_value='New title'))
+    database = 'projects/p/databases/(default)'
+    hinted, _ = augment_commit({'database': database, 'writes': [source], 'transaction': b'commit-attempt'})
+    assert _receipts(hinted.writes) == []
+    assert any(w.update.name == f'{OWNER}/episode_links/{writer.CONTROL}' for w in hinted.writes)
+    # A changed state (no hint, or another attempt) still writes the receipt exactly as before.
+    for request in (
+        {'database': database, 'writes': [source]},
+        {'database': database, 'writes': [source], 'transaction': b'another-attempt'},
+    ):
+        plain, _ = augment_commit(request)
+        assert [w.update.name for w in _receipts(plain.writes)] == [f'{OWNER}/episode_links/c']
+        assert plain.writes[len(plain.writes) - 2].update.fields['home_dirty'].boolean_value is True
+
+
+@pytest.fixture
+def sdk_commits():
+    """Real SDK transactions over mocked RPCs; every Commit passes the production commit boundary."""
+    rows = {}
+    client = OfflineFirestoreClient(project='synthetic-home-receipts')
+    api = MagicMock()
+    client._firestore_api_internal = api
+    commits = []
+
+    def begin(**kwargs):
+        return SimpleNamespace(transaction=f'txn-{api.begin_transaction.call_count}'.encode())
+
+    def batch_get(*, request, **kwargs):
+        out = []
+        for name in request['documents']:
+            row = rows.get(name.split('/documents/', 1)[1])
+            found = Document(name=name, fields=_helpers.encode_dict(row)) if row is not None else None
+            out.append(BatchGetDocumentsResponse(found=found) if found else BatchGetDocumentsResponse(missing=name))
+        return iter(out)
+
+    def commit(*, request, **kwargs):
+        prepared, _ = augment_commit(request)
+        commits.append(prepared)
+        for write in prepared.writes:
+            path = write.update.name.split('/documents/', 1)[1]
+            rows.setdefault(path, {}).update(_helpers.decode_dict(write.update.fields, client))
+        return CommitResponse(commit_time=datetime.now(timezone.utc))
+
+    api.begin_transaction.side_effect = begin
+    api.batch_get_documents.side_effect = batch_get
+    api.commit.side_effect = commit
+    return SimpleNamespace(client=client, rows=rows, commits=commits)
+
+
+def _committed(sdk):
+    return [write.update.name.split('/documents/', 1)[1] for request in sdk.commits for write in request.writes]
+
+
+def test_mark_pending_in_a_real_transaction_skips_only_a_receipt_it_proved_dirty(sdk_commits):
+    from database import conversations_v3
+
+    sdk = sdk_commits
+    path = 'users/u/conversations/r'
+    sdk.rows[path] = {'recording': True, 'v3_pending': False, 'home_source_version': DIRTY}
+    assert conversations_v3.mark_pending('u', 'r', firestore_client=sdk.client) is True
+    assert _committed(sdk) == [path, f'users/u/episode_links/{writer.CONTROL}']
+    assert sdk.rows[path]['v3_pending'] is True
+
+    # Preparation caught up with the stored version: the same write must dirty the receipt again.
+    sdk.commits.clear()
+    version = sdk.rows[path]['home_source_version']
+    sdk.rows[path].update(v3_pending=False, home_prepared=True, home_prepared_source_version=version)
+    sdk.rows['users/u/episode_links/r'] = {'home_dirty': False}
+    assert conversations_v3.mark_pending('u', 'r', firestore_client=sdk.client) is True
+    assert _committed(sdk) == [path, 'users/u/episode_links/r', f'users/u/episode_links/{writer.CONTROL}']
+    assert sdk.rows['users/u/episode_links/r'] == {'home_dirty': True}

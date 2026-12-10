@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Refines the 3.0.20/3.0.21 pendant catch-up from #27953, which has not shipped in a store build yet; its changelog entry already covers the user-visible change."
+}

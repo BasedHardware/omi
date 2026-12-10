@@ -12,7 +12,7 @@ import pytest
 
 from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
-from utils.conversations.v3 import outline, planner
+from utils.conversations.v3 import late_absorb, outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
 NOW = datetime(2026, 11, 16, 12, tzinfo=timezone.utc)
@@ -492,7 +492,7 @@ def test_split_retains_live_id_and_locked_title():
 )
 def test_late_audio_threshold_edges(old, new, age, rewrites, expected):
     assert (
-        planner.late_rewrite(
+        late_absorb.late_rewrite(
             previous_words=old, new_words=new, ended_at=NOW, now=NOW + timedelta(hours=age), rewrites=rewrites
         )
         is expected

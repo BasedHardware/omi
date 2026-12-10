@@ -29,11 +29,14 @@ from config.batch_pipeline import (
     projection_pump_enabled,
     projection_pump_sweep_pages,
     projection_pump_tick_seconds,
+    scan_parking_enabled,
 )
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from database.batch_custody_lane import observe_stock_pass
+from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
 from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
@@ -168,7 +171,9 @@ class Serving:
         releases that unit and its content's ready siblings past the head wait
         (the unit itself also past the catch-up depth hold). Returns the rows committed."""
         release = (
-            self.merge.release_set(recovered) if recovered is not None and recovered_merge_release_enabled() else None
+            list(self.merge.release_set(recovered))
+            if recovered is not None and recovered_merge_release_enabled()
+            else None
         )
         committed = 0
         for _ in range(100):
@@ -375,6 +380,8 @@ class Serving:
         # A failed request needs no in-memory callback to be rediscovered.
         try:
             self.drain_owner(owner_id, recovered=recovered)
+            if recovered is not None:
+                self.unpark_recovered(recovered)
             if self.projector and owner_chain_projection_enabled():
                 return self.projector.project_owner(owner_id, recovered=recovered)
         except Exception as error:
@@ -382,6 +389,23 @@ class Serving:
                 'event=batch_projection action=owner_chain outcome=retry exception_type=%s', error_type(error)
             )
         return []
+
+    def unpark_recovered(self, recovered: str) -> int:
+        """Quarantine settle is a dependency event: the recovered unit and its content's parked rows
+        return to their pages now instead of after their parking timer (BATCH_SCAN_PARKING)."""
+        if self.projector is None or not scan_parking_enabled():
+            return 0
+        try:
+            changed = unpark(self.projector.store, self.merge.release_set(recovered), time.time())
+        except Exception as error:
+            # A missed unpark costs at most one parking timer; the recovery itself goes on.
+            count_parking('event', 'error')
+            logging.getLogger(__name__).warning(
+                'event=batch_scan_parking action=unpark outcome=error exception_type=%s', type(error).__name__
+            )
+            return 0
+        count_parking('event', 'unparked', changed)
+        return changed
 
     def reconcile(
         self,
@@ -870,7 +894,10 @@ def start_serving_from_env():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                await service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                # Publishes the custody rows this pass already read, by lane; reads nothing itself.
+                await observe_stock_pass(
+                    service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                )
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_serving outcome=retry exception_type=%s', type(error).__name__

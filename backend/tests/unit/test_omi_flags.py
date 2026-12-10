@@ -172,6 +172,40 @@ def test_absent_key_is_none_so_callers_keep_their_source(store):
     assert omi_flags.resolve('proactivity_v2', 'u') == omi_flags.Resolved(True)
 
 
+def test_superwall_layer_reserves_enrolled_accounts_on_any_platform(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    assert not omi_flags.in_superwall_paywall_layer('u'), 'no rule reserves nobody'
+
+    store.docs[key] = {'active': False, 'rollout_percentage': 100, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    assert not omi_flags.in_superwall_paywall_layer('u'), 'an inactive rule reserves nobody'
+
+    # An iOS-only rule still reserves the account on the server, which reads without a platform.
+    store.docs[key] = {
+        'active': True,
+        'rollout_percentage': 100,
+        'platforms': ['ios'],
+        'deny_uids': ['denied'],
+        'surfaces': ['mobile', 'backend'],
+    }
+    store.version += 1
+    omi_flags._cache.reset()
+    assert omi_flags.in_superwall_paywall_layer('u')
+    assert not omi_flags.in_superwall_paywall_layer('denied')
+
+
+def test_superwall_layer_follows_the_rollout_bucket(store):
+    key = omi_flags.SUPERWALL_PAYWALL_FLAG_KEY
+    store.docs[key] = {'active': True, 'rollout_percentage': 50, 'surfaces': ['mobile', 'backend']}
+    store.version += 1
+    omi_flags._cache.reset()
+    uids = [f'user-{i}' for i in range(2000)]
+    reserved = [uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)]
+    assert 900 < len(reserved) < 1100
+    assert all(omi_flags.rollout_hash(key, uid) < 0.5 for uid in reserved)
+
+
 def test_refresh_polls_version_and_reloads_only_on_change(store):
     omi_flags.resolve('proactivity_v2', 'u')
     assert store.reads == 1
@@ -549,6 +583,28 @@ def test_merge_rule_refuses_platform_targeting_for_non_mobile_only_keys(surfaces
         cli.merge_rule(None, {**ENTRY, 'surfaces': surfaces}, {'platforms': ['ios']})
 
 
+READOUT_ENTRY = {**ENTRY, 'lifecycle': 'experiment', 'posthog': {'row': 'expected', 'role': 'readout'}}
+
+
+def test_readout_experiments_are_written_here_and_never_mirrored(monkeypatch, capsys):
+    assert cli.registry_entry({'k': READOUT_ENTRY}, 'k') is READOUT_ENTRY
+    for role in ('exposure', 'enable'):
+        with pytest.raises(cli.FlagCliError, match='experiments stay on PostHog'):
+            cli.registry_entry({'k': {**READOUT_ENTRY, 'posthog': {'row': 'expected', 'role': role}}}, 'k')
+    monkeypatch.setattr(cli, 'load_registry', lambda: {'k': READOUT_ENTRY})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    require, posthog, write = Mock(), Mock(), Mock()
+    monkeypatch.setattr(cli.live_preflight, 'require', require)
+    monkeypatch.setattr(cli, 'posthog_rows', posthog)
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    assert cli.main(['set', 'k', '--active', '--rollout', '5', '--reason', 'r', '--yes', '--mirror-posthog']) == 2
+    assert 'results view that stays at 0%' in capsys.readouterr().err
+    require.assert_not_called()
+    posthog.assert_not_called()
+    write.assert_not_called()
+
+
 def test_set_refuses_platform_targeted_mirror_before_external_checks(monkeypatch, capsys):
     monkeypatch.setattr(cli, 'load_registry', lambda: {'k': MOBILE_ENTRY})
     monkeypatch.setattr(cli, '_client', lambda args: object())
@@ -628,6 +684,16 @@ def test_registry_refuses_unknown_keys_and_experiments(registry_rows):
         cli.registry_entry(registry, 'paywall-variant')
     with pytest.raises(cli.FlagCliError):
         cli.registry_entry(registry, 'not-a-flag')
+
+
+def test_registry_entry_writes_experiments_that_have_no_posthog_row():
+    registry = {
+        'on-posthog': {'key': 'on-posthog', 'lifecycle': 'experiment', 'posthog': {'row': 'present', 'id': 1}},
+        'omi-only': {'key': 'omi-only', 'lifecycle': 'experiment', 'posthog': {'row': 'absent', 'role': 'enable'}},
+    }
+    with pytest.raises(cli.FlagCliError):
+        cli.registry_entry(registry, 'on-posthog')
+    assert cli.registry_entry(registry, 'omi-only')['key'] == 'omi-only'
 
 
 @pytest.mark.parametrize('force_python', [False, True])

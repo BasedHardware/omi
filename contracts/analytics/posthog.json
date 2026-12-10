@@ -312,7 +312,9 @@
     "Home Agent Card Dismissed",
     "MCP Key Created",
     "MCP Key First Used",
-    "Mobile Device Health Daily"
+    "Mobile Device Health Daily",
+    "Retention Offer Shown",
+    "Retention Offer Accepted"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -2609,9 +2611,23 @@
    "est_events_per_day": 2771,
    "identified": true
   },
+  "Retention Offer Accepted": {
+   "est_events_per_day": 2,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/README.md"
+   ],
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: Subscription Cancel Kept Plan runs about 1/day."
+  },
   "Retention Offer Shown": {
    "est_events_per_day": 14,
-   "identified": true
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "product/experiments/README.md"
+   ],
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: previous row value; at most the ~31/day Subscription Cancel Flow Started."
   },
   "Rewind Screenshot Viewed": {
    "est_events_per_day": 4147,
@@ -3783,6 +3799,54 @@
     "backend/docs/mcp-analytics.md"
    ],
    "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Superwall Paywall Shown": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Action": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Fallback": {
+   "est_events_per_day": 5,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Paywall Decline Offer Accepted": {
+   "est_events_per_day": 6,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Dismissed": {
+   "est_events_per_day": 12,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Shown": {
+   "est_events_per_day": 17,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
   }
  }
 }

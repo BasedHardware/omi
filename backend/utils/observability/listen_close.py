@@ -12,6 +12,7 @@ codes fold into ``CODE_CLASSES``, so application codes (4xxx, 1008, 1003) count 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Optional
 
@@ -24,6 +25,9 @@ logger = logging.getLogger(__name__)
 CODE_CLASSES = ('1000', '1001', '1006', '1011', 'other')
 INITIATORS = ('client', 'server', 'unknown')
 HELD = ('true', 'false')
+# Why a live attempt that never delivered text was terminalized as a failure (SCA-7923).
+SUPERVISOR_REASONS = ('crash', 'lifetime_done', 'disconnect')
+_LANGUAGE = re.compile(r'(?:multi|[a-z]{2,3}(?:-[A-Za-z]{2,4})?)')
 
 # Teardown's bounded read for a disconnect frame no receive loop consumed.
 CLOSE_FRAME_DRAIN_SECONDS = 0.25
@@ -126,3 +130,49 @@ def record_listen_ws_close(state: Any, *, held: bool, teardown_started_at: float
         )
     except Exception as error:
         logger.warning('Listen websocket close metric failed type=%s', type(error).__name__)
+
+
+def live_failure_source(supervisor_reason: Any = None, *, operation_error: bool = False) -> str:
+    """Bounded label for the path that set ``live_transcription_failed``."""
+    if operation_error:
+        return 'operation_error'
+    reason = str(supervisor_reason)
+    return f'supervisor_{reason}' if reason in SUPERVISOR_REASONS else 'supervisor_other'
+
+
+def teardown_failure_cause(state: Any) -> str:
+    """Which flag made ``_finish_live_transcription`` choose ``failure``, in its precedence order."""
+    if getattr(state, 'stt_terminal_failure', False):
+        return 'stt_terminal'
+    if getattr(state, 'close_code', None) == 1011:
+        return 'close_1011'
+    return 'listen_failed'
+
+
+def log_live_teardown_failure(state: Any, attempt: Any, cause: str) -> None:
+    """One bounded line per live attempt terminalized as ``failure`` at teardown. Never raises.
+
+    ``omi_live_stt_terminal_total{phase="teardown",outcome="failure"}`` folds three flags into one
+    outcome; this line names which one fired and who closed the socket, so a failure class can be
+    attributed by provider, platform and language without reading any session. ``cause`` is fixed
+    when the attempt terminalizes; the close fields are read when this runs, after teardown has
+    observed or performed the close. Fields are closed vocabularies or bounded patterns only;
+    never uid, session or conversation identifiers.
+    """
+    try:
+        language = str(getattr(attempt, 'language', '') or '')
+        initiator = getattr(state, 'ws_close_initiator', None)
+        logger.warning(
+            'live_stt_teardown_failure provider=%s platform=%s source=%s language=%s cause=%s '
+            'failure_source=%s close_initiator=%s close_code_class=%s',
+            getattr(attempt, 'provider', 'unknown'),
+            getattr(attempt, 'platform', 'unknown'),
+            getattr(attempt, 'source', 'unknown'),
+            language if _LANGUAGE.fullmatch(language) else 'other',
+            cause if cause in ('stt_terminal', 'close_1011', 'listen_failed') else 'other',
+            getattr(state, 'live_transcription_failure_source', None) or 'none',
+            initiator if initiator in INITIATORS else 'unknown',
+            close_code_class(getattr(state, 'ws_close_code', None)),
+        )
+    except Exception as error:
+        logger.warning('Live STT teardown failure log failed type=%s', type(error).__name__)

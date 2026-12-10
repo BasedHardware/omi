@@ -268,25 +268,27 @@ def enqueue_summary(uid, row, *, source, user_ended=False):
     return created
 
 
-def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=False):
-    """One task that extracts one conversation's memories. Raises when the task cannot be created.
+def enqueue_memory(uid, *, retry_at=None, redrive=False):
+    """Schedule one owner drain at the next owner-specific 15-second boundary.
 
-    Its own route: a revision that predates the split cannot do this stage, so it answers 404 and the
-    queue retries the task on a revision that can. ``retry_at`` schedules a later try for an extraction
-    that could not be started on the memory queue and did not finish in the caller's task; it goes to
-    the builder queue, which always exists. The sweep uses a separate name so an exhausted delivery's
-    retained task name cannot suppress redrive. If the memory queue is missing, the sweep sends the
-    same named task to the builder queue.
+    Every marker committed before a boundary is visible to that slot's task. A handoff after the
+    boundary gets a fresh name even while the prior task is running. Builder retries and sweeps use
+    distinct names so a retained task name from a normal dispatch cannot suppress recovery.
     """
-    stamp = f'{str(content_hash or "")[:16] or "none"}-{int(attempts or 0)}'
+    owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
+    window = 15
+    offset = int(owner[:8], 16) % window
+    earliest = max(datetime.now(timezone.utc), retry_at) if retry_at else datetime.now(timezone.utc)
+    schedule_at = (math.floor((earliest.timestamp() - offset) / window) + 1) * window + offset
+    mode = 'redrive' if redrive else 'retry' if retry_at else 'drain'
+    task_id = f'conversations-v3-memory-{owner}-{mode}-{schedule_at}'
     url = task_base() + MEMORY_PATH
-    payload = {'uid': uid, 'cid': cid}
+    payload = {'uid': uid}
     if redrive:
-        task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp + '-redrive', slot_seconds=600)
         try:
-            created = enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload)
+            created = enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload, schedule_at=schedule_at)
         except NotFound:
-            created = enqueue_named_task(queue(), url, task_id, payload)
+            created = enqueue_named_task(queue(), url, task_id, payload, schedule_at=schedule_at)
             if created:
                 record_fallback(
                     component='conversations_v3',
@@ -300,13 +302,12 @@ def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=F
         if created:
             metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
         return created
-    task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry')
     return enqueue_named_task(
         queue(handoff.MEMORY if retry_at is None else None),
         url,
         task_id,
         payload,
-        **({} if retry_at is None else {'schedule_at': math.ceil(retry_at.timestamp())}),
+        schedule_at=schedule_at,
     )
 
 

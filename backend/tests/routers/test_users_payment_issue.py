@@ -149,10 +149,13 @@ def test_renewal_body_carries_no_kind_on_the_wire(monkeypatch):
     assert 'kind' not in body['payment_issue']
 
 
-def test_declined_first_trial_charge_is_not_reported_after_stripe_stopped_retrying(monkeypatch):
-    body, _ = _client(monkeypatch, trial_end=NOW - 86400, next_payment_attempt=None)
+@pytest.mark.parametrize('stripe_status', ['past_due', 'unpaid'])
+def test_declined_first_trial_charge_is_reported_after_stripe_stops_retrying(monkeypatch, stripe_status):
+    body, stripe_calls = _client(monkeypatch, stripe_status=stripe_status, trial_end=NOW - 86400)
 
-    assert body.get('payment_issue') is None
+    assert body['payment_issue'] == {'status': stripe_status, 'plan': 'unlimited_v2', 'kind': 'trial_charge_declined'}
+    assert body['subscription']['plan'] == 'basic'
+    assert stripe_calls == ['sub_1', 'in_1']
 
 
 @pytest.mark.parametrize('stripe_status', ['past_due', 'unpaid'])

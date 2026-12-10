@@ -1090,5 +1090,9 @@
   "backend/database/summary_ready_push.py:collection": {
     "policy": "conversations",
     "reason": "The summary-ready push reads an owner's oldest rows and one row by id, keeps only rows is_visible_conversation(hide_home=True) shows, and builds its body from the stored title and the counts of sections and action items. No model or derived work."
+  },
+  "backend/routers/support_ops.py:get_conversation": {
+    "policy": "operator",
+    "reason": "Internal IAM-only support API: one owner-scoped by-id read of a conversation the customer asked support to look at (customer_consent=true), audited in support_actions before the read; never a product read surface."
   }
 }

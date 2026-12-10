@@ -75,6 +75,18 @@ jobs:
             contracts
             scripts
 
+      # Stage 1 of the PR funnel, before the 45-minute proofs. This job is the
+      # required check itself, so the step never skips on proof scope: a fast
+      # tier failure fails "Backend emulator proofs" closed. The helper widens
+      # the sparse tree to the diff plus the fast checks' inputs only.
+      # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "origin/$BASE_REF" --head "$GITHUB_SHA"
+
       - id: pr-diff
         if: github.event_name == 'pull_request'
         name: Read pull-request changed paths

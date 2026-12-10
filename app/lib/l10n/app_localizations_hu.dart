@@ -14675,6 +14675,16 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Éves: $monthly/hó az első évben';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Éves számlázás: az első év $price, utána évi $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ugyanaz a csomag, évente egyszer fizetve';
 
   @override
@@ -14686,10 +14696,23 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Első év';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/hó, évi $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Ma fizetendő';
 
   @override
   String get yearlySwitchRenews => 'Megújul';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Tartalmazza a hónap hátralévő részének jóváírását.';
@@ -15896,7 +15919,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Még mindig nincs fény? Töltsd néhány percig.';
 
   @override
-  String get pairingClosedCheckNear => 'Tartsd az Omit a telefon mellé, majd próbáld újra.';
+  String get pairingClosedCheckNear => 'Tartsd az eszközt a telefonod mellé, majd próbáld újra.';
 
   @override
   String get pairingPickerClosed => 'A párosítási ablak bezárult.';
@@ -16083,7 +16106,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban tárolva, amíg a kereted vissza nem áll';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';
@@ -16488,6 +16511,18 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Feldolgozásra vár';
+
+  @override
+  String get heldAudioWaitingStatus => 'Feldolgozásra vár';
+
+  @override
+  String get heldAudioKeptNotice => 'Elmentve a telefonodon. A szervereinken 60 napig tárolva marad.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Frissíts az azonnali feldolgozásért';
+
+  @override
   String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';
 
   @override
@@ -16510,16 +16545,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
 
   @override
-  String get onTheWayCloudHeldTitle => 'A perceid megújulására vár';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date után ingyen dolgozzuk fel';
   }
 
   @override
@@ -17207,4 +17234,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
+
+  @override
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
+
+  @override
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
+
+  @override
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
 }

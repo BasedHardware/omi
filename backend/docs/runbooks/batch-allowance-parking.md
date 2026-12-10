@@ -313,16 +313,20 @@ free-tier `allowance_held` audio still parked after rollover
 (`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
 `01a2571b-6843-7416-bbdf-ac6c5b921941`). A plain usage-month rollover does not
 release the hold. An authority change (plan, grant, paid coverage, or support
-credit) still does. At day 59 the job enters `dead/input_expiring`. At day 60
-the GCS staging lifecycle deletes the staged object. The phone retains its
-local copy through #26970. Once #27016 is serving and enabled, idle workers
+credit) still does. At day 59 the job enters `dead/input_expiring`. Under David
+Zhang's 2026-12-09 ruling (`event:ev-aaef4ec48f9f24cb584b`), the prod GCS
+staging bucket replaces the whole-bucket day-60 Delete with day-60
+`SetStorageClass: COLDLINE` (`STANDARD`/`REGIONAL`, `sizeAboveBytes: 131072`,
+`soft_delete: 0` intact) so held `#27639` speech and legal holds never silently
+auto-delete while explicit privacy erasure remains immediate. The phone retains
+its local copy through #26970. Once #27016 is serving and enabled, idle workers
 drain closed-month held audio when spare capacity exists. Mobile UI copy that
 states this retention is SCA-7497, tracked separately so this backend change
 is not held for UI approval. The staged-input age warning at 51 days and the
 day-59 terminal backstop shipped in #26512. The production retention contract
 names this cohort as the `allowance_held` hold: 53 days plus the 7-day margin
-equals the day-60 delete. Watch `omi_batch_allowance_held_units` between
-rollovers.
+matches the 60-day Coldline boundary (and would still floor any future Delete).
+Watch `omi_batch_allowance_held_units` between rollovers.
 
 ## Idle processing of closed capture months
 

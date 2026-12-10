@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "FC-device-transfer-commits-only-at-unbounded-end",
+  "family": "work-bounded-resumable",
+  "violated_contract": "A phone-side download of a device's stored backlog must make durable progress on links shorter than the backlog. When the device commits its read cursor only at the end of a read (or on its own timer, which a disconnect or power cut can pre-empt), one unbounded read of the whole backlog restarts from the same cursor on every reconnect, and each partial prefix the phone stored is downloaded again as a fresh copy.",
+  "canonical_prevention": "Ask the device for bounded windows small enough to finish on the shortest observed link, flush and acknowledge each window before requesting the next, and grow the window only after a completed one. Record content-fingerprinted receipts for stored ranges so a re-sent prefix is recognized and skipped instead of stored twice. Prove it against a fake device that drops the link mid-window and replays from its last committed cursor.",
+  "canonical_prevention_artifact": [
+    "app/lib/services/wals/legacy_ring_windows.dart",
+    "app/lib/services/wals/legacy_ring_receipts.dart",
+    "app/test/support/legacy_ring_model.dart",
+    "app/test/unit/legacy_ring_windows_test.dart",
+    "app/test/unit/legacy_ring_receipts_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/services/wals/ring_storage_sync.dart",
+    "app/lib/services/wals/legacy_ring_windows.dart",
+    "app/lib/services/wals/legacy_ring_receipts.dart"
+  ],
+  "status": "open"
+}

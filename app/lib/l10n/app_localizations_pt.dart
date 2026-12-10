@@ -14646,6 +14646,16 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mês no primeiro ano';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Cobrado anualmente: $price no primeiro ano, depois $yearly por ano';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'O mesmo plano, pago uma vez por ano';
 
   @override
@@ -14657,10 +14667,23 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primeiro ano';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mês, $price por ano';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar hoje';
 
   @override
   String get yearlySwitchRenews => 'Renova em';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date por $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclui crédito pelo restante deste mês.';
@@ -15869,7 +15892,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Continua sem luz? Carregue-o durante alguns minutos.';
 
   @override
-  String get pairingClosedCheckNear => 'Mantenha o Omi junto ao telefone e tente novamente.';
+  String get pairingClosedCheckNear => 'Mantenha o dispositivo junto ao telemóvel e tente novamente.';
 
   @override
   String get pairingPickerClosed => 'A janela de emparelhamento foi fechada.';
@@ -16058,7 +16081,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeLockedSubtitle => 'Salvas com segurança · desbloqueie para ler';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Salvas com segurança até seu limite ser renovado';
+  String get homeLockedSubtitleNoPlans => 'Guardadas em segurança · faça upgrade para processar';
 
   @override
   String get homeTakingLonger => 'Está demorando mais do que o normal';
@@ -16463,6 +16486,18 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Aguardando processamento';
+
+  @override
+  String get heldAudioWaitingStatus => 'Aguardando processamento';
+
+  @override
+  String get heldAudioKeptNotice => 'Salvo no seu celular. Nossos servidores o mantêm por 60 dias.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Fazer upgrade para processar agora';
+
+  @override
   String get cloudHeldAudioBody => 'Processar agora usa os minutos deste mês, começando pelas gravações mais recentes.';
 
   @override
@@ -16485,16 +16520,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nada aguardando para processar';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Aguardando a renovação dos minutos';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Processamento gratuito após a renovação dos minutos em $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Processamento gratuito após $date';
   }
 
   @override
@@ -17187,4 +17214,13 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.';
+
+  @override
+  String get captureCheckSttKey => 'Verificar chave de API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte do áudio não transcrita';
+
+  @override
+  String get capturePhoneWarm => 'Telefone quente, pausando';
 }
