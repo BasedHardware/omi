@@ -9,7 +9,9 @@ would replace. Release owns dispatch. The run holds the worker's prod lock,
 The allowlist is `BUCKET_AUDIO_DERIVED`, rendered from `audioDerivedBucket`. The value must equal the
 production chart value at the dispatched `branch`, the full merged source SHA. The workflow, the writer
 and the scripts it imports must be identical at that SHA and at the running workflow. One side of
-`worker_env_change` is the reviewed value, and the other is `""` or `null`. `null` means the entry is absent.
+`worker_env_change` is the reviewed value, and the other is `""` or `null`. `""` matches the entry the API
+server returns for an empty value, `{"name": "BUCKET_AUDIO_DERIVED"}` with no `value` member; that is the live
+primary's shape on 2026-12-10. `null` means the entry is absent.
 
 ## Dispatch
 
@@ -19,7 +21,7 @@ Then dispatch `service=batch-pipeline-worker environment=prod branch=<merged SHA
 - `mode=worker-env-primary`
 - `depth_operation=plan`, then `apply` once the plan passes
 - `worker_env_change={"key":"BUCKET_AUDIO_DERIVED","from":"","to":"omi-audio-derived-uc1"}`
-  (use `"from":null` if the entry is absent)
+  (`"from":""` matches the live value-less entry; use `"from":null` only if the entry is absent)
 - `expected_worker_digest`, `expected_worker_uid` and `expected_worker_resource_version`
 
 `plan` checks the change against a fresh read. It runs a server dry-run of the forward patch and another of

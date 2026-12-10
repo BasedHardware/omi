@@ -28,6 +28,10 @@ FORWARD = {"key": KEY, "from": "", "to": BUCKET}
 MUTATING = {"patch", "apply", "replace", "edit", "delete", "set", "scale", "rollout", "create", "label", "annotate"}
 
 
+def omitempty(entry):
+    return {name: value for name, value in entry.items() if not (name == "value" and value == "")}
+
+
 def reviewed(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
@@ -36,7 +40,8 @@ def workload(kind, name, image_digest=DIGEST, bucket=""):
     api_version = "apps/v1" if kind == "Deployment" else "batch/v1"
     entries = [{"name": "BATCH_PIPELINE_UID_ALLOWLIST", "value": PRIVATE}]
     if bucket is not None:
-        entries.append({"name": KEY, "value": bucket})
+        # Live shape (prod read 2026-12-10T00:04Z): the API server omits an empty value.
+        entries.append(omitempty({"name": KEY, "value": bucket}))
     entries.append({"name": "BATCH_PIPELINE_WORKER_PIPELINE_DEPTH", "value": "3"})
     template = {
         "spec": {"containers": [{"name": "worker", "image": f"{env.REPOSITORY}@{image_digest}", "env": entries}]}
@@ -69,7 +74,7 @@ def env_entries(obj):
 
 
 def bucket_of(obj):
-    values = [entry["value"] for entry in env_entries(obj) if entry["name"] == KEY]
+    values = [entry.get("value", "") for entry in env_entries(obj) if entry["name"] == KEY]
     return values[0] if values else None
 
 
@@ -135,6 +140,9 @@ class Cluster:
             else:
                 assert op["op"] == "remove"
                 del node[leaf]
+        # The API server stores and returns env entries with an empty value dropped.
+        for container in env.pod_spec(result)["containers"]:
+            container["env"] = [omitempty(entry) for entry in container.get("env", [])]
         admission = self.patch_admission.get(len(self.previews) + len(self.writes))
         if admission:
             admission(result)
@@ -178,18 +186,20 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         forward, composed = cluster.previews
         self.assertEqual(composed[: len(forward)], forward)
         path = forward[-1]["path"]
+        self.assertEqual(path, "/spec/template/spec/containers/0/env/1")
+        # The test matches the live value-less entry; the replace writes the whole entry.
         self.assertEqual(
             forward[-2:],
             [
-                {"op": "test", "path": path[: -len("/value")], "value": {"name": KEY, "value": ""}},
-                {"op": "replace", "path": path, "value": BUCKET},
+                {"op": "test", "path": path, "value": {"name": KEY}},
+                {"op": "replace", "path": path, "value": {"name": KEY, "value": BUCKET}},
             ],
         )
         self.assertEqual(
             composed[len(forward) :],
             [
-                {"op": "test", "path": path[: -len("/value")], "value": {"name": KEY, "value": BUCKET}},
-                {"op": "replace", "path": path, "value": ""},
+                {"op": "test", "path": path, "value": {"name": KEY, "value": BUCKET}},
+                {"op": "replace", "path": path, "value": {"name": KEY}},
             ],
         )
         self.assertEqual(cluster.writes, [])
@@ -197,7 +207,7 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         self.assertEqual(bucket_of(cluster.primary), "")
         self.assertNotIn(PRIVATE, json.dumps([cluster.receipts, cluster.previews]))
         receipt = cluster.receipts[0]
-        self.assertEqual(receipt["forward"], {"key": KEY, "before": "", "after": BUCKET, "only_spec_change": path[:-6]})
+        self.assertEqual(receipt["forward"], {"key": KEY, "before": "", "after": BUCKET, "only_spec_change": path})
         self.assertEqual(
             json.loads(receipt["inverse_dispatch"]["worker_env_change"]), {"key": KEY, "from": BUCKET, "to": ""}
         )
@@ -216,7 +226,8 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         self.assertEqual(cluster.waits, [env.ROLLOUT_TIMEOUT])
         self.assertEqual(bucket_of(cluster.primary), BUCKET)
         expected = copy.deepcopy(before["spec"])
-        env_entries({"kind": "Deployment", "spec": expected})[1]["value"] = BUCKET
+        self.assertEqual(env_entries(before)[1], {"name": KEY})
+        env_entries({"kind": "Deployment", "spec": expected})[1] = {"name": KEY, "value": BUCKET}
         self.assertEqual(cluster.primary["spec"], expected)
         readback = cluster.receipts[-1]
         self.assertEqual(readback["phase"], "rollout readback")
@@ -242,7 +253,41 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                 cluster.execute(operation="apply", change={"key": KEY, "from": BUCKET, "to": target})
                 self.assertEqual(bucket_of(cluster.primary), target)
                 self.assertEqual(len(env_entries(cluster.primary)), 3 if target == "" else 2)
+                if target == "":
+                    # The server stores the restored empty value as the value-less live shape.
+                    self.assertEqual(env_entries(cluster.primary)[1], {"name": KEY})
+                    self.assertEqual(cluster.writes[0][-1]["value"], {"name": KEY})
                 self.assertNoT4Write(cluster)
+
+    def test_value_less_live_entry_round_trips_to_the_exact_live_spec(self):
+        # Prod 2026-12-10T00:04Z: the primary holds {"name": "BUCKET_AUDIO_DERIVED"} with no value member.
+        cluster = Cluster()
+        live = copy.deepcopy(cluster.primary)
+        self.assertEqual(env_entries(live)[1], {"name": KEY})
+        admitted = []
+        original = cluster.call
+
+        def recording(*args):
+            result = original(*args)
+            if args[0] == "patch":
+                admitted.append(result)
+            return result
+
+        cluster.call = recording
+        cluster.execute()
+        forward, restored = admitted
+        self.assertEqual(env_entries(forward)[1], {"name": KEY, "value": BUCKET})
+        self.assertEqual(restored["spec"], live["spec"])
+        self.assertEqual(env.project(live, 0, 1, KEY, BUCKET)["spec"], forward["spec"])
+        self.assertEqual(env.project(forward, 0, 1, KEY, "")["spec"], live["spec"])
+
+    def test_explicit_empty_value_member_fails_closed(self):
+        # A server never returns "value": "" (omitempty); if it did, the stored-form test op refuses the write.
+        cluster = Cluster()
+        env_entries(cluster.primary)[1] = {"name": KEY, "value": ""}
+        with self.assertRaisesRegex(ValueError, "CAS conflict"):
+            cluster.execute(operation="apply")
+        self.assertEqual(cluster.writes, [])
 
     def test_cas_mismatches_refuse_before_any_patch(self):
         for kwargs, message in (
@@ -345,6 +390,8 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
             lambda obj: obj["metadata"].update(name=env.T4),
             lambda obj: env_entries(obj).append({"name": KEY, "value": ""}),
             lambda obj: env_entries(obj)[1].update(value=None, valueFrom={"configMapKeyRef": {}}),
+            lambda obj: env_entries(obj)[1].update(valueFrom={"configMapKeyRef": {}}),
+            lambda obj: env_entries(obj)[1].update(value=7),
             lambda obj: env.pod_spec(obj)["containers"].append(copy.deepcopy(env.pod_spec(obj)["containers"][0])),
         ):
             with self.subTest(change=change):
@@ -396,11 +443,10 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         self.assertEqual(len(cluster.writes), 2)
         inverse = cluster.writes[1]
         self.assertEqual([op["path"] for op in inverse[:2]], ["/metadata/uid", "/metadata/resourceVersion"])
-        self.assertEqual(
-            inverse[2],
-            {"op": "test", "path": inverse[3]["path"][: -len("/value")], "value": {"name": KEY, "value": BUCKET}},
-        )
-        self.assertEqual(inverse[3], {"op": "replace", "path": inverse[3]["path"], "value": ""})
+        entry = inverse[3]["path"]
+        self.assertEqual(inverse[2], {"op": "test", "path": entry, "value": {"name": KEY, "value": BUCKET}})
+        self.assertEqual(inverse[3], {"op": "replace", "path": inverse[3]["path"], "value": {"name": KEY}})
+        self.assertEqual(env_entries(cluster.primary)[1], {"name": KEY})
         self.assertEqual(bucket_of(cluster.primary), "")
         self.assertEqual(cluster.waits, [env.ROLLOUT_TIMEOUT, env.INVERSE_WAIT])
         self.assertEqual(cluster.receipts[-1]["phase"], "inverse after failed apply")

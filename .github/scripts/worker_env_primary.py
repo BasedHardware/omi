@@ -111,18 +111,27 @@ def env_state(obj, key):
     if not matches:
         return state, index, len(env), None
     entry = env[matches[0]]
+    # The API server omits an empty value, so a set-but-empty entry reads back as {"name": key}.
+    if entry.keys() == {"name"}:
+        return state, index, matches[0], ""
     require(entry.keys() == {"name", "value"} and isinstance(entry["value"], str), f"{key} must be a literal value")
     return state, index, matches[0], entry["value"]
 
 
+def stored(key, value):
+    """The entry exactly as the API server holds it: an empty value is dropped (omitempty)."""
+    return {"name": key} if value == "" else {"name": key, "value": value}
+
+
 def change_ops(entry_path, key, before, after):
-    """JSON patch for before -> after at entry_path; tests the prior entry wherever it exists."""
-    test = [{"op": "test", "path": entry_path, "value": {"name": key, "value": before}}] if before is not None else []
+    """JSON patch for before -> after at entry_path; tests the prior entry, in its stored form, wherever it exists."""
     if before is None:
-        return [{"op": "add", "path": entry_path, "value": {"name": key, "value": after}}]
+        return [{"op": "add", "path": entry_path, "value": stored(key, after)}]
+    test = {"op": "test", "path": entry_path, "value": stored(key, before)}
     if after is None:
-        return test + [{"op": "remove", "path": entry_path}]
-    return test + [{"op": "replace", "path": f"{entry_path}/value", "value": after}]
+        return [test, {"op": "remove", "path": entry_path}]
+    # Replace the whole entry: a value member may be absent, and an empty target must drop it.
+    return [test, {"op": "replace", "path": entry_path, "value": stored(key, after)}]
 
 
 def project(obj, index, env_index, key, after):
@@ -131,9 +140,9 @@ def project(obj, index, env_index, key, after):
     if after is None:
         del env[env_index]
     elif env_index == len(env):
-        env.append({"name": key, "value": after})
+        env.append(stored(key, after))
     else:
-        env[env_index]["value"] = after
+        env[env_index] = stored(key, after)
     return expected
 
 
@@ -312,7 +321,9 @@ def execute(operation, change, digest_value, uid, version, emit, *, read, run=ku
         failure = "worker rollout wait failed or timed out"
     if failure is None:
         readback = get_primary(run)
-        admitted(readback, expected["spec"], uid, "post-rollout primary drift; inverse not attempted", after_rollout=True)
+        admitted(
+            readback, expected["spec"], uid, "post-rollout primary drift; inverse not attempted", after_rollout=True
+        )
         try:
             unchanged("after the primary roll")
         except ValueError as error:
