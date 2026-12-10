@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-decline-control-monthly-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Arm A (control): the shipped monthly 7-day trial sheet over the trial paywall after the yearly checkout is left, light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-decline-long-trial-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Arm B (long_trial): the yearly plan with a 30-day free trial over the trial paywall after the yearly checkout is left, light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-decline-first-year-199-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Arm C (first_year_199): the new-owner first-year US$199 sheet over the trial paywall after the yearly checkout is left, light. Flutter widget render of the real widgets with the app fonts, iPhone 390x844, English (not a device capture).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

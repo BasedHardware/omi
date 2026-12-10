@@ -110,21 +110,14 @@ abstract final class SuperwallPaywallActions {
   static const names = {buyYearly, buyMonthly, restore, close};
 
   static void Function(String name)? _handler;
-  static void Function(PaywallInfo info)? _onPresented;
 
   static final SuperwallDelegate delegate = _Delegate();
 
   /// The page showing the paywall takes the actions; it clears them when it closes.
-  static void attach(void Function(String name) handler, {void Function(PaywallInfo info)? onPresented}) {
-    _handler = handler;
-    _onPresented = onPresented;
-  }
+  static void attach(void Function(String name) handler) => _handler = handler;
 
   static void detach(void Function(String name) handler) {
-    if (identical(_handler, handler)) {
-      _handler = null;
-      _onPresented = null;
-    }
+    if (identical(_handler, handler)) _handler = null;
   }
 
   /// Unknown names are ignored: the paywall can only ask for the actions this build knows.
@@ -133,8 +126,6 @@ abstract final class SuperwallPaywallActions {
     if (!names.contains(name)) return;
     _handler?.call(name);
   }
-
-  static void _presented(PaywallInfo info) => _onPresented?.call(info);
 }
 
 class _Delegate extends SuperwallDelegate {
@@ -142,7 +133,7 @@ class _Delegate extends SuperwallDelegate {
   void handleCustomPaywallAction(String name) => SuperwallPaywallActions.dispatch(name);
 
   @override
-  void didPresentPaywall(PaywallInfo paywallInfo) => SuperwallPaywallActions._presented(paywallInfo);
+  void didPresentPaywall(PaywallInfo paywallInfo) {}
 
   @override
   void subscriptionStatusDidChange(SubscriptionStatus newValue) {}
