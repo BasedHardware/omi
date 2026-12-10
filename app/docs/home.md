@@ -86,7 +86,9 @@ reader leaves, or that fails, closes the plans sheet back to Home
   before the oldest recording's 60-day limit. Recordings 60 days old or older never show on Home
   and never count in the row; its sheet and the Activity log list them as "Too old to
   transcribe" with Save and Delete (no Transcribe or Try Again). Save shares WAV files through the
-  system share sheet (one per recording, or Save All in one sheet) and never changes custody.
+  system share sheet (one per recording, or Save All in one sheet) and never changes custody. Save All
+  also saves the phone's `owner_unknown` files (REQ-004), and Activity's On this phone offers it
+  when nothing there can be sent.
   Nothing is deleted on its own. Recordings made before 2026-10-22 (the WAL custody migration
   turned that backlog into held recordings; `phoneOnlyAgingBacklogCutoff`) never bring back the
   old-audio row or count in it; they are listed and failed-send and storage rows apply as usual.

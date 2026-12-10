@@ -17245,6 +17245,9 @@ class AppLocalizationsTe extends AppLocalizations {
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
 
   @override

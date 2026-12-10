@@ -9,15 +9,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Adapter selections. "fixed"/"shadow" adapters make no external call; "live" ones read or
-// deliver for real.
+// Adapter selections. "fixed"/"shadow"/"off" adapters make no external call; "live" ones
+// read, deliver or store for real.
 const (
 	adapterFixed  = "fixed"
 	adapterShadow = "shadow"
+	adapterOff    = "off"
 	adapterLive   = "live"
 )
 
@@ -30,7 +32,7 @@ func unported() []string {
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
 		"finalization (process_conversation_task)",
 		"speaker learning (run_authorized_person_learning)",
-		"private-cloud custody (opcodes 203/204)",
+		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
 		"developer webhook notifications (send_notification)",
 	}
 }
@@ -39,8 +41,12 @@ func unported() []string {
 type adapterConfig struct {
 	settings    string
 	devWebhooks string
+	custody     string
 	redis       redisx.Config
 	firestore   docstore.Config
+	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
+	privateBucket    string
+	encryptionSecret string
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -51,12 +57,15 @@ var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 const prodFirestoreProject = "based-hardware"
 
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
-	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow}
+	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow, custody: adapterOff}
 	if v, ok := lookup("PUSHD_SETTINGS"); ok && v != "" {
 		a.settings = v
 	}
 	if v, ok := lookup("PUSHD_DEV_WEBHOOKS"); ok && v != "" {
 		a.devWebhooks = v
+	}
+	if v, ok := lookup("PUSHD_CUSTODY"); ok && v != "" {
+		a.custody = v
 	}
 	switch a.settings {
 	case adapterFixed:
@@ -67,29 +76,48 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	default:
 		return adapterConfig{}, fmt.Errorf("PUSHD_SETTINGS must be %q or %q", adapterFixed, adapterLive)
 	}
-	switch a.devWebhooks {
-	case adapterShadow:
-	case adapterLive:
-		// Shadow mode runs beside Python's pusher: a live delivery here would reach the
-		// user's endpoint twice.
-		if mode != modeServe || a.settings != adapterLive {
-			return adapterConfig{}, errors.New("PUSHD_DEV_WEBHOOKS=live delivers to users' endpoints; " +
-				"it needs PUSHD_MODE=serve and PUSHD_SETTINGS=live")
+	// Shadow mode runs beside Python's pusher: a live delivery here would reach the user's
+	// endpoint twice, and Python owns custody, so a shadow pod never writes audio.
+	if err := a.checkServeOnly("PUSHD_DEV_WEBHOOKS", a.devWebhooks, adapterShadow, mode,
+		"delivers to users' endpoints"); err != nil {
+		return adapterConfig{}, err
+	}
+	if err := a.checkServeOnly("PUSHD_CUSTODY", a.custody, adapterOff, mode, "writes users' audio"); err != nil {
+		return adapterConfig{}, err
+	}
+	if a.custody == adapterLive {
+		if err := a.readCustody(lookup); err != nil {
+			return adapterConfig{}, err
 		}
-	default:
-		return adapterConfig{}, fmt.Errorf("PUSHD_DEV_WEBHOOKS must be %q or %q", adapterShadow, adapterLive)
 	}
 	if mode != modeServe {
 		return a, nil
 	}
-	if a.settings != adapterLive || a.devWebhooks != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live and PUSHD_DEV_WEBHOOKS=live")
+	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.custody != adapterLive {
+		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live " +
+			"and PUSHD_CUSTODY=live")
 	}
 	if missing := unported(); len(missing) > 0 {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +
 			strings.Join(missing, "; ") + ". See cmd/pushd/README.md; this build serves shadow only")
 	}
 	return a, nil
+}
+
+// checkServeOnly accepts off (the shadow value) or live for a selection whose live adapter
+// has an effect Python's pusher also has; live needs PUSHD_MODE=serve and live settings.
+func (a *adapterConfig) checkServeOnly(key, value, off, mode, effect string) error {
+	switch value {
+	case off:
+		return nil
+	case adapterLive:
+		if mode != modeServe || a.settings != adapterLive {
+			return fmt.Errorf("%s=live %s; it needs PUSHD_MODE=serve and PUSHD_SETTINGS=live", key, effect)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%s must be %q or %q", key, off, adapterLive)
+	}
 }
 
 // readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD, user "default")
@@ -129,5 +157,20 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 		return errors.New("FIRESTORE_DATABASE_ID names an unsupported database for FIRESTORE_PROJECT")
 	}
 	a.firestore = docstore.Config{Project: project, Database: database, Emulator: emulator}
+	return nil
+}
+
+// readCustody reads the private-cloud-sync bucket and the key Python's encrypt_audio_chunk
+// derives owners' keys from; names match the Python pusher's environment.
+func (a *adapterConfig) readCustody(lookup lookupEnv) error {
+	bucket, _ := lookup("BUCKET_PRIVATE_CLOUD_SYNC")
+	secret, _ := lookup("ENCRYPTION_SECRET")
+	a.privateBucket, a.encryptionSecret = strings.TrimSpace(bucket), strings.TrimSpace(secret)
+	if a.privateBucket == "" {
+		return errors.New("PUSHD_CUSTODY=live needs BUCKET_PRIVATE_CLOUD_SYNC")
+	}
+	if err := crypt.Check(a.encryptionSecret); err != nil {
+		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
+	}
 	return nil
 }
