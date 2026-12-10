@@ -279,8 +279,8 @@ def rules() -> list[dict]:
     # measured for an eligible paid owner. The sample rotates across owners, so it
     # is read with max_over_time; the observed-at clock stops a replica that
     # stopped sweeping from paging for a hold it has since drained.
-    paid_age = 'omi_held_content_paid_oldest_age_seconds{project_id="based-hardware",namespace="backend-sync"}'
-    paid_clock = 'omi_held_content_paid_observed_at_seconds{project_id="based-hardware",namespace="backend-sync"}'
+    paid_age = 'omi_held_content_paid_oldest_age_seconds{project_id="based-hardware",cluster="__run__",namespace="backend-sync"}'
+    paid_clock = 'omi_held_content_paid_observed_at_seconds{project_id="based-hardware",cluster="__run__",namespace="backend-sync"}'
     paid_hold_age = _flow_rule(
         'omi-flow-cap-paid-hold-age',
         'Actionable paid hold older than seven days',

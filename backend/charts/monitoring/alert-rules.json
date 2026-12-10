@@ -37990,7 +37990,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\"}[2h])) < 1800)",
+          "expr": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) < 1800)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

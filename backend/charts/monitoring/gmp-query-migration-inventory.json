@@ -546,7 +546,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",namespace=\"backend-sync\"}[2h])) < 1800)",
+      "expression": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) < 1800)",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
