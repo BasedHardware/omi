@@ -125,6 +125,28 @@ void main() {
     expect(shares, hasLength(1));
   });
 
+  test('Save All reports a skipped file before the share sheet opens', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final view = LocalRecordingsProvider(
+        ledger: ledger,
+        initialize: false,
+        ownerUnknownAudio: () async => [
+              OrphanAudioExportFile(
+                path: '${dir.path}/${name(1710000000)}',
+                info: BatchRecordingInfo.fromFileName(name(1710000000))!,
+              ),
+            ]);
+    addTearDown(view.dispose);
+    await view.refresh();
+    final sharesAtPartial = <int>[];
+    final result = await view.saveAllAudio(view.recordings, onPartial: (_) => sharesAtPartial.add(shares.length));
+    expect(sharesAtPartial, [0], reason: 'the partial export is reported once, before any share sheet');
+    expect(result.skipped, 1);
+    expect(shares, hasLength(1));
+  });
+
   for (final scenario in [
     (label: 'partial export shows an error and still shares', skipFile: true, dismiss: false),
     (label: 'complete export shares without an error', skipFile: false, dismiss: false),

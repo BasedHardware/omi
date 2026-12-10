@@ -226,8 +226,9 @@ class AudioPlayerUtils extends ChangeNotifier {
   /// only. Throws when nothing could be built.
   Future<({ShareResultStatus status, int saved, int skipped})> shareLocalAudio(
     List<Wal> wals,
-    List<OrphanAudioExportFile> files,
-  ) async {
+    List<OrphanAudioExportFile> files, {
+    void Function(int skipped)? onPartial,
+  }) async {
     final shareDir = Directory('${(await getTemporaryDirectory()).path}/omi-shared-audio');
     // The previous share's files: its share sheet has closed by the time another share starts.
     if (await shareDir.exists()) await shareDir.delete(recursive: true);
@@ -278,6 +279,8 @@ class AudioPlayerUtils extends ChangeNotifier {
       }
     }
     if (built.isEmpty) throw Exception('No audio on this phone could be saved');
+    // A partial export says so before the share sheet opens, so a skipped file never reads as saved.
+    if (skipped > 0) onPartial?.call(skipped);
 
     final result = await SharePlus.instance.share(ShareParams(
       files: built,

@@ -27,11 +27,11 @@ Future<void> savePhoneAudio(
     final ShareResultStatus status;
     var count = recordings.length;
     if (source == 'all') {
-      final result = await provider.saveAllAudio(recordings);
-      if (result.skipped > 0) {
+      // A partial export reports the failure before its share sheet opens, then shares the rest.
+      final result = await provider.saveAllAudio(recordings, onPartial: (_) {
         if (context.mounted) OmiFeedback.error(context, failed);
-        return;
-      }
+      });
+      if (result.skipped > 0) return;
       status = result.status;
       count = result.saved;
     } else {
