@@ -1074,9 +1074,8 @@ void broadcast_battery_level(struct k_work *work_item)
     (void) work_item;
     uint16_t battery_millivolt;
     struct bt_conn *conn = get_current_connection_ref();
-    uint32_t next_refresh_interval = (is_connected && conn != NULL)
-                                         ? BATTERY_REFRESH_INTERVAL_CONNECTED
-                                         : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
+    uint32_t next_refresh_interval =
+        (is_connected && conn != NULL) ? BATTERY_REFRESH_INTERVAL_CONNECTED : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
 
     int battery_err = battery_get_millivolt(&battery_millivolt);
     struct battery_diagnostics battery = {.charge_pin = UINT8_MAX};

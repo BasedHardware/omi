@@ -33,10 +33,7 @@ bool omi_mic_aad_on_started(struct omi_mic_aad_fsm *fsm, int64_t now_ms)
     return true;
 }
 
-bool omi_mic_aad_on_audio_window(struct omi_mic_aad_fsm *fsm,
-                                 bool voice_detected,
-                                 bool sync_active,
-                                 int64_t now_ms)
+bool omi_mic_aad_on_audio_window(struct omi_mic_aad_fsm *fsm, bool voice_detected, bool sync_active, int64_t now_ms)
 {
     if (!fsm || fsm->state != OMI_MIC_ACTIVE) {
         return false;
@@ -78,9 +75,8 @@ bool omi_mic_aad_finish_sleep(struct omi_mic_aad_fsm *fsm, bool wake_already_hig
         if (fsm->false_wake_limit && fsm->immediate_wake_streak >= fsm->false_wake_limit) {
             fsm->aad_disabled = true;
         }
-        uint32_t doubled = (fsm->current_hold_ms > fsm->max_hold_ms / 2U)
-                               ? fsm->max_hold_ms
-                               : (fsm->current_hold_ms * 2U);
+        uint32_t doubled =
+            (fsm->current_hold_ms > fsm->max_hold_ms / 2U) ? fsm->max_hold_ms : (fsm->current_hold_ms * 2U);
         fsm->current_hold_ms = doubled;
     } else {
         fsm->immediate_wake_streak = 0U;

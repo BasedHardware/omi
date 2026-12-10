@@ -50,10 +50,7 @@ bool omi_mic_aad_on_started(struct omi_mic_aad_fsm *fsm, int64_t now_ms);
  * Record a silence/voice decision window. Returns true if the hold interval
  * elapsed and the mic should request AAD sleep.
  */
-bool omi_mic_aad_on_audio_window(struct omi_mic_aad_fsm *fsm,
-                                 bool voice_detected,
-                                 bool sync_active,
-                                 int64_t now_ms);
+bool omi_mic_aad_on_audio_window(struct omi_mic_aad_fsm *fsm, bool voice_detected, bool sync_active, int64_t now_ms);
 
 /* Begin entering AAD sleep (only allowed from ACTIVE). */
 bool omi_mic_aad_begin_sleep(struct omi_mic_aad_fsm *fsm, bool sync_active, int64_t now_ms);
