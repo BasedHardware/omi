@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from config.batch_pipeline_pendant_journal import batch_bucket_name
 from database.pendant_journal_queries import child_rows
+from database import legal_holds
 from database.legal_holds import journal_erasure_unit
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.pendant_journal_page import Key
@@ -116,8 +117,68 @@ def _begin_erasure(uid, *, client, revoke, expected, stage):
     return repos[0].transaction(begin)
 
 
+# Gate kinds a journal original erasure can hold: its own bounded unit, or an account wipe's gate.
+_JOURNAL_GATE_KINDS = ('pendant_original_erasure', 'account_deletion')
+_TARGET = 'pendant-journal:'
+
+
+def _archive_target(owner_key, name):
+    return f'{_TARGET}archive:{owner_key}:{name}'
+
+
+def _input_target(uri):
+    return f'{_TARGET}input:{uri}'
+
+
+def _erase_all(storage, locator):
+    for _ in range(32):
+        if erase_versions(storage, locator):
+            return
+    raise RuntimeError('more journal versions to erase')
+
+
+def settle_stuck_erasure(uid, *, client, bucket, stage):
+    """Release an account gate left held by a journal erasure whose GCS outcome stayed unknown.
+
+    Re-issues the same idempotent version erasure; only a proven-settled re-issue releases the
+    gate (legal_holds.settles_unknown_erasure). Gates held for any other target are left to
+    their own consumers. Returns True when a gate was released.
+    """
+    released = False
+    for kind in _JOURNAL_GATE_KINDS:
+        stuck = legal_holds.stuck_remote_erasure(uid, kind=kind, firestore_client=client)
+        if stuck is None:
+            continue
+        token, target = stuck
+        if not target.startswith(_TARGET):
+            continue
+        place, _, rest = target[len(_TARGET) :].partition(':')
+        try:
+            if place == 'archive':
+                owner_key, _, name = rest.partition(':')
+                if owner_key != privacy_owner_key(uid):
+                    continue
+                storage, locator = bucket, Intent(owner_key, name)
+            elif place == 'input':
+                storage, locator = batch_input(uid, rest, stage)
+            else:
+                continue
+        except ValueError:
+            continue  # Not a locator this code wrote; leave the gate held.
+        if legal_holds.settles_unknown_erasure(lambda: _erase_all(storage, locator)):
+            released = legal_holds.settle_stuck_remote_erasure(
+                uid, kind=kind, token=token, firestore_client=client
+            ) or released
+    return released
+
+
 def _erase_pending(uid, requests, bucket):
     for repo, root, pending, generation in requests:
+        if bucket is None:
+            from utils.other.storage import get_private_cloud_sync_bucket
+
+            bucket = get_private_cloud_sync_bucket()
+        settle_stuck_erasure(uid, client=repo.client, bucket=bucket, stage=repo.stage)
         _erase_generation(uid, root.id, repo, root, pending, generation, bucket)
 
 
@@ -144,23 +205,24 @@ def _erase_generation(uid, owner_key, repo, root, pending, generation, bucket):
         with journal_erasure_unit(uid, firestore_client=repo.client) as unit:
             repo.transaction(drop)
 
-    def erase_locator(storage, locator):
+    def erase_locator(storage, locator, target):
+        # The tagged target lets settle_stuck_erasure re-issue this exact erasure after a lost outcome.
         for _ in range(32):
             with journal_erasure_unit(uid, firestore_client=repo.client) as unit:
-                if unit.remote(lambda: erase_versions(storage, locator), target=locator.path):
+                if unit.remote(lambda: erase_versions(storage, locator), target=target):
                     return
         raise RuntimeError('more journal versions to erase')
 
     def erase_object(row):
         if row['bucket'] != bucket.name:
             raise RuntimeError('journal archive bucket mismatch')
-        erase_locator(bucket, Intent(owner_key, row['object']))
+        erase_locator(bucket, Intent(owner_key, row['object']), _archive_target(owner_key, row['object']))
 
     for snap in child_rows(root, 'batch_inputs'):
         row = snap.to_dict()
         if row['generation'] == generation:
             inputs, locator = batch_input(uid, row['uri'], repo.stage)
-            erase_locator(inputs, locator)
+            erase_locator(inputs, locator, _input_target(row['uri']))
             remove(snap.reference)
 
     for snap in child_rows(root, 'intents'):
