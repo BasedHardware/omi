@@ -11,7 +11,7 @@ for this unit. Nothing below claims a comparison with Python.
 | Layer | What | Result |
 | --- | --- | --- |
 | Compiled | `go build ./...`, `go vet` on both packages | clean |
-| Lint | `make lint` (whole module) | 0 issues |
+| Lint | `make lint` (whole module) | 0 issues before the merge of `origin/go-port/integration`. After it, 1 finding, not in this unit: `tools/archcheck/api.go:108` (`exhaustive`, a type switch), a file that merge brought in. Nothing in `internal/api/folders` or `internal/adapters/folderstore` |
 | Structure | `make arch`, after merging `origin/go-port/integration` at `24cf205c307` (the captain's API-unit role, `Reasons()` and DESIGN-note checks) | 12 findings, all in `internal/api/folders`, all "takes a context but no apix.Call" (11 port methods and the route handler field): the type cannot be named until `internal/platform/apix` exists (`requests/apix-and-registration.md`). The role, `Reasons()` and DESIGN-note checks pass |
 | Unit | `internal/api/folders/rules` (19 tests), `internal/api/folders` (10 tests on scripted ports) | pass, `-race` |
 | Emulator | `internal/adapters/folderstore` (26 tests on the Firestore emulator, `-race`), including the routes driven over the real adapter | pass |
