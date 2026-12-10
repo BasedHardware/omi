@@ -1,8 +1,7 @@
 """Single-field, bounded query builders for batch privacy and retention."""
 
 from typing import Any
-from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1.base_query import Or
+from google.cloud.firestore_v1 import FieldFilter, Or
 
 
 def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
