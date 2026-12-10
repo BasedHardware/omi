@@ -11,10 +11,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// recordPartSeconds is the assignment part length the record oracle splits
-// a unit into (TestRecordReplacementPythonParity).
-const recordPartSeconds = 300
-
 // RecordWriter publishes a session by its kind. A native recording replaces
 // the provisional text of the recording conversation it names, one unit per
 // chunk, through ReplaceRecord. Every other kind uses the session writer
@@ -84,37 +80,44 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 	}
 	binding := RecordBinding{TargetID: row.ConversationID, SegmentIDs: keys, Native: true}
 	for _, c := range chunks {
-		requests, err := w.recordRequests(row, binding, c)
+		request, err := w.recordRequest(row, binding, c)
 		if err != nil {
 			return err
 		}
-		for _, request := range requests {
-			_, err = w.ReplaceRecord(ctx, a, request)
-			if errors.Is(err, rules.AssignmentError("record_target_missing")) {
-				return session.ErrDeleted
-			}
-			if err != nil {
-				return err
-			}
+		_, err = w.ReplaceRecord(ctx, a, request)
+		if isTerminalRecordError(err) {
+			return session.ErrDeleted
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// recordRequests builds the replacement of one chunk: one request per
-// assignment part, or one terminal-empty request when no word survived.
-func (w RecordWriter) recordRequests(row session.Session, binding RecordBinding, c session.Chunk) ([]RecordRequest, error) {
+// isTerminalRecordError reports target lifecycle refusals that cannot succeed
+// on retry (missing, soft-deleted/merged, or moved off the batch record lane).
+func isTerminalRecordError(err error) bool {
+	return errors.Is(err, rules.AssignmentError("record_target_missing")) ||
+		errors.Is(err, rules.AssignmentError("record_target_retired")) ||
+		errors.Is(err, rules.AssignmentError("record_route_owner_changed"))
+}
+
+// recordRequest builds the single replacement request for one chunk, matching
+// Python projection.py:1090 (record-origin units are never split into parts,
+// so the whole chunk span replaces provisional text in one atomic transaction).
+func (w RecordWriter) recordRequest(row session.Session, binding RecordBinding, c session.Chunk) (RecordRequest, error) {
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-		return nil, session.ErrInvalid
+		return RecordRequest{}, session.ErrInvalid
 	}
 	media, err := decodeSpeech(c, meta, row.ConversationID)
 	if err != nil {
-		return nil, err
+		return RecordRequest{}, err
 	}
 	media.BatchSegmentID, media.TimingStore = media.SegmentID, "batch"
 	unit := RecordUnit{CaptureAt: c.CaptureStart, Duration: c.CaptureEnd - c.CaptureStart}
-	request := func(incoming rules.AssignmentRow) RecordRequest {
+	build := func(incoming rules.AssignmentRow) RecordRequest {
 		now := w.Clock.Now()
 		return RecordRequest{Plan: RecordPlanInput{
 			OwnerID: row.UID, Binding: binding, Span: RecordSpan(binding, unit), Incoming: incoming,
@@ -125,25 +128,17 @@ func (w RecordWriter) recordRequests(row session.Session, binding RecordBinding,
 	}
 	if len(media.Words) == 0 {
 		unit.TerminalEmptyOutcome = "no_recoverable_speech"
-		return []RecordRequest{request(RecordSilenceIncoming(binding, unit, row.Protection))}, nil
+		return build(RecordSilenceIncoming(binding, unit, row.Protection)), nil
 	}
-	parts, err := rules.SplitAssignmentMedia(media, recordPartSeconds, urlUUID)
+	incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
+		Media: media, RecordOrigin: true, AuthoritativeLabels: true, VendorTurns: true, UUIDv5URL: urlUUID,
+		Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID,
+			Language: meta.Language, DataProtectionLevel: row.Protection},
+	})
 	if err != nil {
-		return nil, err
+		return RecordRequest{}, err
 	}
-	out := make([]RecordRequest, 0, len(parts))
-	for _, part := range parts {
-		incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
-			Media: part, RecordOrigin: true, AuthoritativeLabels: true, VendorTurns: true, UUIDv5URL: urlUUID,
-			Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID,
-				Language: meta.Language, DataProtectionLevel: row.Protection},
-		})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, request(incoming))
-	}
-	return out, nil
+	return build(incoming), nil
 }
 
 // bindRecord reads the recording conversation the admission named. A missing

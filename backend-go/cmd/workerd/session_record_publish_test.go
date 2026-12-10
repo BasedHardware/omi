@@ -71,7 +71,7 @@ func (f *recordFixture) admit(record sessionRecordWire) int {
 func (f *recordFixture) settle() {
 	f.t.Helper()
 	ctx := f.t.Context()
-	leases, err := f.store.Claim(ctx, session.GPU, 4, 60, time.Minute)
+	leases, err := f.store.Claim(ctx, session.GPU, 4, 400, time.Minute)
 	if err != nil || len(leases) == 0 {
 		f.t.Fatalf("claim: %+v %v", leases, err)
 	}
@@ -328,5 +328,101 @@ func TestNativeRecordRolloverParksWithoutAnyWrite(t *testing.T) {
 	}
 	if state := f.state(); !state.dirty || state.flushed == state.revision || state.finished || f.summaryDue() {
 		t.Fatalf("a rollover must leave the revision unpublished and unpromoted: %+v", state)
+	}
+}
+
+func TestNativeRecordChunkWithLongPausePreservesAllSpeech(t *testing.T) {
+	// F1: a native_record chunk whose speech spans a >=120 s pause (or >300 s
+	// unit) must replace the whole chunk span in one ReplaceRecord transaction
+	// so later speech never wipes earlier speech (matching projection.py:1090).
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	f.ranges = []session.RecordRange{{Start: recordCapture, End: recordCapture + 400, Revision: 1}}
+	f.finish.SealedAt = recordCapture + 400
+	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
+		t.Fatalf("native admission = %d", code)
+	}
+	// Widen the admitted chunk's capture span to 360 s and settle two speech
+	// runs separated by a 150 s pause (which SplitAssignmentMedia would split).
+	if _, err := f.pool.Exec(ctx, `UPDATE session_chunks SET capture_end_s=$1 WHERE uid=$2`, float64(recordCapture+360), f.uid); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := f.store.Claim(ctx, session.GPU, 4, 400, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim: %+v %v", leases, err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"audio_seconds": 360, "speech_seconds": 6.0,
+		"words": []map[string]any{
+			{"word": "First", "timestamp": []float64{1.0, 2.0}},
+			{"word": "run.", "timestamp": []float64{2.1, 3.0}},
+			{"word": "Second", "timestamp": []float64{160.0, 161.0}},
+			{"word": "run.", "timestamp": []float64{161.1, 162.0}},
+		},
+		"diarization": map[string]any{"turns": []map[string]any{
+			{"start": 1, "end": 3, "speaker": "SPEAKER_01"},
+			{"start": 160, "end": 162, "speaker": "SPEAKER_02"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope(func(a queue.Admitting) error {
+		if granted, authErr := f.store.Authorize(ctx, a, leases[0].Chunk.Key, leases[0].Reservation()); authErr != nil || !granted {
+			t.Fatalf("grant: %v %v", granted, authErr)
+		}
+		if _, settleErr := f.store.Settle(ctx, a, leases[0].Chunk.Key, leases[0].Reservation(), session.Result{Payload: raw, SpeechSeconds: 6.0, Paid: true}); settleErr != nil {
+			return settleErr
+		}
+		f.sid = leases[0].Chunk.SessionID
+		return nil
+	})
+	for range 2 {
+		if pubErr := f.runtime.publish(ctx); pubErr != nil {
+			t.Fatal(pubErr)
+		}
+	}
+	got := strings.Join(f.transcript(), " ")
+	if !strings.Contains(got, "First run.") || !strings.Contains(got, "Second run.") {
+		t.Fatalf("both speech runs must survive in one replacement: %q", got)
+	}
+	if f.ops["record/write"] != 1 {
+		t.Fatalf("long native_record chunk wrote %d times, want 1", f.ops["record/write"])
+	}
+}
+
+func TestNativeRecordSoftDeletedTargetRetiresSession(t *testing.T) {
+	// F2: a recording soft-deleted/merged after session binding returns
+	// record_target_retired, which must retire the session instead of retrying.
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
+		t.Fatalf("native admission = %d", code)
+	}
+	f.settle()
+	// First pass binds the live recording conversation.
+	if err := f.runtime.publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Recording is then soft-deleted/merged before the flush pass runs.
+	ref := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording")
+	doc := f.recording()
+	doc["deleted"] = true
+	if _, err := ref.Set(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runtime.publish(ctx); err != nil {
+		t.Fatalf("retired target publish = %v", err)
+	}
+	var deleted bool
+	if err := f.pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM sessions WHERE uid=$1 AND session_id=$2`, f.uid, f.sid).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted {
+		t.Fatalf("soft-deleted recording must retire the session: deleted=%t state=%+v", deleted, f.state())
+	}
+	reads := f.ops["record/read"]
+	if err := f.runtime.publish(ctx); err != nil || f.ops["record/read"] != reads {
+		t.Fatalf("retired session must not retry: %v %v", err, f.ops)
 	}
 }

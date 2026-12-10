@@ -204,7 +204,9 @@ func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *te
 	for name, wire := range map[string]sessionAdmissionWire{
 		"native without a target": untargeted, "native with an untrusted capture": untrusted, "chunk outside the seal": outside,
 		"native without ranges": recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord}),
-		"WAL with a Finish":     recordAdmission(audio, sessionRecordWire{Kind: session.WAL, RecordRanges: ranges, Finish: finish}),
+		// Matches #27907 sessionstore contract: all-silent record uploads bind no session and are refused with 422.
+		"native all silent": recordAdmission(silentSessionWAV(), sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges, Finish: finish}),
+		"WAL with a Finish": recordAdmission(audio, sessionRecordWire{Kind: session.WAL, RecordRanges: ranges, Finish: finish}),
 	} {
 		if code := on.post("owner", wire); code != http.StatusUnprocessableEntity {
 			t.Errorf("%s while on = %d, want 422", name, code)
