@@ -445,7 +445,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
           : _fallbackIcon(app, isAvailable),
       title: app.displayName,
       trailing: trailing,
-      onTap: isAvailable
+      onTap: (statusError || isAvailable)
           ? () {
               if (isLoading) return;
               if (statusError) {

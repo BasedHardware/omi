@@ -285,7 +285,7 @@ async def get_gmail_messages_tool(
             'Gmail',
             unavailable
             or 'Gmail is not connected. Please connect your Google account from settings to view your emails.',
-            'Gmail access token not found. Please reconnect your Google account from settings.',
+            unavailable or 'Gmail access token not found. Please reconnect your Google account from settings.',
             'Error checking Gmail connection',
         )
         if access_err:
@@ -295,7 +295,7 @@ async def get_gmail_messages_tool(
         clock = clock_for_config(config, uid)
 
         # A Google grant created before Gmail was requested carries no Gmail scope; calling
-        # the Gmail API with it fails with an opaque 403, so ask for a reconnect instead.
+        # the Gmail API with it fails with an opaque 403. Only suggest consent when it is available.
         if not google_integration_has_scope(integration, GMAIL_READONLY_SCOPE):
             return unavailable or (
                 'Gmail access has not been granted for this Google account. '
@@ -331,7 +331,7 @@ async def get_gmail_messages_tool(
             refresh_google_token,
             uid,
             integration,
-            "Google authentication expired. Please reconnect your Google account from settings.",
+            unavailable or "Google authentication expired. Please reconnect your Google account from settings.",
             (
                 "Authentication failed",
                 "401",

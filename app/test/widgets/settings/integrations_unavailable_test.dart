@@ -28,8 +28,7 @@ class _NoChatApps extends MessagingChannelsProvider {
 }
 
 void main() {
-  testWidgets('an integration the server cannot connect yet reads Coming soon and does not start OAuth',
-      (tester) async {
+  Future<TestBrowser> pumpIntegrations(WidgetTester tester, IntegrationProvider integrations) async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     final browser = TestBrowser()..install();
@@ -41,10 +40,6 @@ void main() {
       ..retrieveAppsGroupedOverride = (() async => [])
       ..getEnabledAppsOverride = (() async => const [])
       ..retrievePopularAppsOverride = (() async => []);
-    final integrations = IntegrationProvider(
-        fetchStatus: (key) async =>
-            IntegrationResponse(appKey: key, connected: false, available: key != IntegrationApp.gmail.key),
-        persistPref: (_, __) async {});
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider<IntegrationProvider>.value(value: integrations),
@@ -63,9 +58,54 @@ void main() {
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+    return browser;
+  }
+
+  testWidgets('an integration the server cannot connect yet reads Coming soon and does not start OAuth',
+      (tester) async {
+    final integrations = IntegrationProvider(
+        fetchStatus: (key) async =>
+            IntegrationResponse(appKey: key, connected: false, available: key != IntegrationApp.gmail.key),
+        persistPref: (_, __) async {});
+    final browser = await pumpIntegrations(tester, integrations);
     expect(find.text('Coming Soon'), findsOneWidget);
     await tester.tap(find.text('Gmail'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Continue'), findsNothing);
+    expect(browser.launches, isEmpty);
   });
+
+  for (final availableAfterRetry in [false, true]) {
+    testWidgets('an unavailable Gmail row retries a failed refresh and recovers to available=$availableAfterRetry',
+        (tester) async {
+      var gmailReads = 0;
+      final integrations = IntegrationProvider(
+        fetchStatus: (key) async {
+          if (key != IntegrationApp.gmail.key) return IntegrationResponse(appKey: key, connected: false);
+          gmailReads++;
+          if (gmailReads == 2) return null;
+          return IntegrationResponse(appKey: key, connected: false, available: gmailReads >= 3 && availableAfterRetry);
+        },
+        persistPref: (_, __) async {},
+      );
+      final browser = await pumpIntegrations(tester, integrations);
+      expect(find.text('Coming Soon'), findsOneWidget);
+
+      await integrations.loadFromBackend(forceRefresh: true);
+      await tester.pump();
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(integrations.isAppAvailable(IntegrationApp.gmail), isFalse);
+
+      await tester.tap(find.text('Gmail'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(gmailReads, 3);
+      expect(find.text('Try Again'), findsNothing);
+      expect(integrations.isAppAvailable(IntegrationApp.gmail), availableAfterRetry);
+      expect(find.text('Coming Soon'), availableAfterRetry ? findsNothing : findsOneWidget);
+      expect(find.text('Continue'), findsNothing);
+      expect(browser.launches, isEmpty);
+    });
+  }
 }

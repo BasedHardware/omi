@@ -8,7 +8,7 @@ all resolve through the source grant and its *granted* scopes.
 """
 
 from typing import Any, Dict, Optional
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -182,3 +182,60 @@ async def test_gmail_tool_queries_gmail_once_the_scope_is_granted():
         result = await gmail_tools.get_gmail_messages_tool.ainvoke({}, config=config)
 
     assert result == 'No emails found.'
+
+
+@pytest.mark.parametrize('consent_pending', [True, False])
+async def test_gmail_missing_token_only_suggests_reconnect_when_consent_can_succeed(
+    stored_grants, monkeypatch, consent_pending
+):
+    _, provider = resolve_integration_provider('google_calendar')
+    if not consent_pending:
+        monkeypatch.setitem(provider, 'consent_pending_scopes', ())
+    stored_grants['google_calendar'] = {**GRANT_WITH_GMAIL, 'access_token': None}
+
+    result = await gmail_tools.get_gmail_messages_tool.ainvoke(
+        {}, config={'configurable': {'user_id': 'u1', 'user_timezone': 'UTC'}}
+    )
+
+    assert ('not available' in result.lower()) is consent_pending
+    assert ('reconnect' in result.lower()) is not consent_pending
+
+
+@pytest.mark.parametrize('consent_pending', [True, False])
+@pytest.mark.parametrize('refresh_raises', [True, False])
+async def test_gmail_expired_grant_only_suggests_reconnect_when_consent_can_succeed(
+    stored_grants, monkeypatch, consent_pending, refresh_raises
+):
+    _, provider = resolve_integration_provider('google_calendar')
+    if not consent_pending:
+        monkeypatch.setitem(provider, 'consent_pending_scopes', ())
+    stored_grants['google_calendar'] = GRANT_WITH_GMAIL
+    fetch = AsyncMock(side_effect=RuntimeError('Google API error 401'))
+    refresh = AsyncMock(side_effect=RuntimeError('refresh denied') if refresh_raises else None, return_value=None)
+    monkeypatch.setattr(gmail_tools, 'get_gmail_messages', fetch)
+    monkeypatch.setattr(gmail_tools, 'refresh_google_token', refresh)
+
+    result = await gmail_tools.get_gmail_messages_tool.ainvoke(
+        {}, config={'configurable': {'user_id': 'u1', 'user_timezone': 'UTC'}}
+    )
+
+    fetch.assert_awaited_once()
+    refresh.assert_awaited_once_with('u1', GRANT_WITH_GMAIL)
+    assert ('not available' in result.lower()) is consent_pending
+    assert ('reconnect' in result.lower()) is not consent_pending
+
+
+async def test_existing_gmail_grant_can_refresh_while_new_consent_is_pending(stored_grants, monkeypatch):
+    stored_grants['google_calendar'] = GRANT_WITH_GMAIL
+    fetch = AsyncMock(side_effect=[RuntimeError('Google API error 401'), []])
+    refresh = AsyncMock(return_value='refreshed-token')
+    monkeypatch.setattr(gmail_tools, 'get_gmail_messages', fetch)
+    monkeypatch.setattr(gmail_tools, 'refresh_google_token', refresh)
+
+    result = await gmail_tools.get_gmail_messages_tool.ainvoke(
+        {}, config={'configurable': {'user_id': 'u1', 'user_timezone': 'UTC'}}
+    )
+
+    assert result == 'No emails found.'
+    assert fetch.await_count == 2
+    assert fetch.await_args.kwargs['access_token'] == 'refreshed-token'
