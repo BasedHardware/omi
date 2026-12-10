@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import Omi_Computer
@@ -5,6 +6,32 @@ import XCTest
 /// Capture must follow the user's screen-analysis setting: an unlock must not restart it
 /// after it was turned off, and the consent-notification resume is an explicit "on".
 final class CaptureHonorsOffSettingTests: XCTestCase {
+  @MainActor
+  func testLifecycleInjectionRefusesProductionAndNonLocalProfiles() {
+    for (nonProduction, localProfile) in [(false, false), (false, true), (true, false)] {
+      let result = CaptureInterruptionAutomation.post(
+        event: "unlock", nonProduction: nonProduction, localProfile: localProfile,
+        post: { _ in XCTFail("An unapproved profile received a lifecycle event") })
+      XCTAssertNotNil(result["error"])
+    }
+  }
+
+  @MainActor
+  func testLocalLifecycleInjectionUsesTheProductionObserverNames() {
+    var names: [Notification.Name] = []
+    for event in ["lock", "unlock", "sleep"] {
+      let result = CaptureInterruptionAutomation.post(
+        event: event, nonProduction: true, localProfile: true,
+        post: { names.append($0) })
+      XCTAssertEqual(result["scope"], "this process only")
+    }
+    XCTAssertEqual(names, [.screenDidLock, .screenDidUnlock, NSWorkspace.willSleepNotification])
+    let invalid = CaptureInterruptionAutomation.post(
+      event: "other", nonProduction: true, localProfile: true,
+      post: { _ in XCTFail("An invalid event was dispatched") })
+    XCTAssertNotNil(invalid["error"])
+  }
+
   func testUnlockDoesNotRestartCaptureWhenSettingIsOff() {
     XCTAssertFalse(
       ProactiveAssistantsPlugin.shouldRestartMonitoringAfterUnlock(
