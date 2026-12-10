@@ -57,6 +57,8 @@ _stubs = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'google.cloud.firestore_v1.FieldFilter',
     'pinecone',
     'typesense',
