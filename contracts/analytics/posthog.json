@@ -3824,6 +3824,30 @@
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
   },
+  "Paywall Decline Offer Accepted": {
+   "est_events_per_day": 6,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Dismissed": {
+   "est_events_per_day": 12,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Paywall Decline Offer Shown": {
+   "est_events_per_day": 17,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
   "Subscription Cancel Offer Accepted": {
    "est_events_per_day": 4,
    "identified": true,

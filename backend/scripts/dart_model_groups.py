@@ -610,6 +610,8 @@ SCHEMA_GROUPS = {
             'CancelFlowOfferResponse',
             'CancelFlowOfferRequest',
             'YearlySwitchResponse',
+            'NewOwnerOfferResponse',
+            'PaywallDeclineOfferResponse',
             'PlanLimits',
             'routers__payment__PricingOption',
             'AvailablePlansResponse',
