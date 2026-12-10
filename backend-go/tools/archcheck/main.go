@@ -18,7 +18,9 @@
 //     take a context take the shell's apix.Call, which nothing outside the shell may keep in
 //     a struct, hand to a goroutine or mint. Everything else a family obeys, it obeys.
 //   - docs.go: tests exist beside code, READMEs name tests that exist, files and AGENTS.md
-//     stay small, migrations are numbered, and no comment silences a check.
+//     stay small, migrations are numbered, and no comment silences a check. An API unit has
+//     its DESIGN note, docs/ports/<unit>/DESIGN.md, with an implicit-state section and a
+//     crash and race table.
 package main
 
 import (
@@ -75,6 +77,9 @@ type tree struct {
 	readmes map[string]string
 	// migrations lists the SQL files under any migrations directory.
 	migrations []string
+	// designs maps a unit's docs directory name, the <unit> of docs/ports/<unit>/DESIGN.md,
+	// to that note's contents.
+	designs map[string]string
 }
 
 func check(root string) ([]string, error) {
@@ -98,7 +103,7 @@ func load(root string) (*tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &tree{root: root, module: module, readmes: map[string]string{}}
+	t := &tree{root: root, module: module, readmes: map[string]string{}, designs: map[string]string{}}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -151,6 +156,12 @@ func (t *tree) add(path, rel string) error {
 		t.readmes[rel] = string(data)
 	case strings.HasSuffix(rel, ".sql") && filepath.Base(filepath.Dir(rel)) == "migrations":
 		t.migrations = append(t.migrations, rel)
+	case filepath.Base(rel) == designNote && filepath.ToSlash(filepath.Dir(filepath.Dir(rel))) == portDocs:
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		t.designs[filepath.Base(filepath.Dir(rel))] = string(data)
 	}
 	return nil
 }

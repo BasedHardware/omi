@@ -18,6 +18,8 @@ type Call interface {
 type Reason string
 `
 
+const designFixture = "DESIGN: ledgers.\n\n## Reads\n\nNone.\n\n## Implicit state\n\nNone.\n\n## 9. Crash and race table\n\n| Step |\n"
+
 // cleanAPI is an HTTP unit the checker has never heard of: a root package with a port, a
 // subpackage, a rules package, and an adapter that implements the port.
 func cleanAPI() map[string]string {
@@ -54,6 +56,7 @@ func Reasons() []apix.Reason { return []apix.Reason{ReasonMissing, reasonStale} 
 `,
 		"internal/api/ledgers/ledgers_test.go":     testFile("ledgers", "Ledgers"),
 		"internal/api/ledgers/README.md":           "# ledgers\n\n`TestLedgers`\n",
+		"docs/ports/ledgers/DESIGN.md":             designFixture,
 		"internal/api/ledgers/wire/wire.go":        "package wire\n\n// Entry is one row.\ntype Entry struct{ ID string }\n",
 		"internal/api/ledgers/wire/wire_test.go":   testFile("wire", "LedgerWire"),
 		"internal/api/ledgers/rules/rules.go":      "package rules\n\nimport \"time\"\n\nfunc Open(t time.Time) time.Time { return t }\n",
@@ -385,5 +388,32 @@ func TestReasonsListsEveryReasonConstantOfAnAPIPackageOnce(t *testing.T) {
 	expect(t, found, "internal/api/refunds/wire/reasons.go", "got [], want [ReasonMissing]")
 	if len(found) != 5 {
 		t.Fatalf("unexpected diagnostics:\n%s", strings.Join(found, "\n"))
+	}
+}
+
+func TestAnAPIUnitShipsItsDesignNoteWithImplicitStateAndACrashTable(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	// A unit with only a rules package so far still needs its note.
+	files["internal/api/invoices/rules/rules.go"] = "package rules\n"
+	files["internal/api/invoices/rules/rules_test.go"] = testFile("rules", "InvoiceRules")
+	// A hyphenated unit name describes a Go directory without the hyphen.
+	files["internal/api/latefees/latefees.go"] = "package latefees\n"
+	files["internal/api/latefees/latefees_test.go"] = testFile("latefees", "LateFees")
+	files["internal/api/latefees/README.md"] = "# late fees\n"
+	files["docs/ports/late-fees/DESIGN.md"] = designFixture
+	// Prose and bold text are not headings, and one heading is not both.
+	files["internal/api/payouts/payouts.go"] = "package payouts\n"
+	files["internal/api/payouts/payouts_test.go"] = testFile("payouts", "Payouts")
+	files["internal/api/payouts/README.md"] = "# payouts\n"
+	files["docs/ports/payouts/DESIGN.md"] = "DESIGN: payouts.\n\n**Implicit state** none.\n\nThe crash and race table is below.\n\n### crash and race table\n"
+	// A note for a unit with no code, and other documents, ask for nothing.
+	files["docs/ports/refunds/DESIGN.md"] = "DESIGN: refunds.\n"
+	files["docs/ports/README.md"] = "# ports\n"
+	found := problems(t, files)
+	expect(t, found, "internal/api/invoices: no docs/ports/invoices/DESIGN.md")
+	expect(t, found, "docs/ports/payouts/DESIGN.md", `no heading "Implicit state"`)
+	if len(found) != 2 {
+		t.Fatalf("unexpected problems:\n%s", strings.Join(found, "\n"))
 	}
 }

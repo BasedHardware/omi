@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -67,6 +69,7 @@ func checkDocs(t *tree) []string {
 				"%s: migration files are named NNN_description.sql so they apply in one order everywhere", path))
 		}
 	}
+	problems = append(problems, designRule(t)...)
 	return append(problems, agentsRule(t.root)...)
 }
 
@@ -137,4 +140,70 @@ func agentsRule(root string) []string {
 			lines, maxAgentsLines)}
 	}
 	return nil
+}
+
+const (
+	// portDocs holds one directory of documents per ported unit.
+	portDocs = "docs/ports"
+	// designNote is the note a unit writes before its code.
+	designNote = "DESIGN.md"
+)
+
+// designHeadings are the sections a unit's DESIGN note must have. They are the two an agent
+// skips when it ports the happy path: the state Python keeps without saying so, and what is
+// durable at each point where the process can die or two actors can interleave.
+var designHeadings = []string{"Implicit state", "Crash and race table"}
+
+var heading = regexp.MustCompile(`(?m)^#{1,6}[ \t]+(.+)$`)
+
+// designRule requires docs/ports/<unit>/DESIGN.md, with the headings above, for every
+// directory under internal/api that holds Go code. The docs directory is the Go directory's
+// name, optionally with hyphens: internal/api/latefees is described by docs/ports/late-fees,
+// because a unit's name may have a hyphen and a Go package directory should not.
+func designRule(t *tree) []string {
+	units := map[string]bool{}
+	for _, s := range t.sources {
+		parts := strings.Split(s.dir, "/")
+		if len(parts) >= 3 && parts[0] == "internal" && parts[1] == apiDir {
+			units[parts[2]] = true
+		}
+	}
+	var problems []string
+	for unit := range units {
+		var notes []string
+		for name := range t.designs {
+			if strings.ReplaceAll(name, "-", "") == unit {
+				notes = append(notes, name)
+			}
+		}
+		sort.Strings(notes)
+		if len(notes) == 0 {
+			problems = append(problems, fmt.Sprintf(
+				"internal/%s/%s: no %s/%s/%s: an HTTP unit ships its DESIGN note before its code, so the reads, "+
+					"writes, implicit state and crash points are stated where the next agent will look",
+				apiDir, unit, portDocs, unit, designNote))
+			continue
+		}
+		for _, name := range notes {
+			problems = append(problems, missingHeadings(name, t.designs[name])...)
+		}
+	}
+	return problems
+}
+
+func missingHeadings(unit, text string) []string {
+	var titles []string
+	for _, match := range heading.FindAllStringSubmatch(text, -1) {
+		titles = append(titles, strings.ToLower(match[1]))
+	}
+	var problems []string
+	for _, want := range designHeadings {
+		if !slices.ContainsFunc(titles, func(title string) bool { return strings.Contains(title, strings.ToLower(want)) }) {
+			problems = append(problems, fmt.Sprintf(
+				"%s/%s/%s: no heading %q: say what state the Python keeps implicitly, and what is durable at "+
+					"each step where the process can die or two actors can interleave",
+				portDocs, unit, designNote, want))
+		}
+	}
+	return problems
 }
