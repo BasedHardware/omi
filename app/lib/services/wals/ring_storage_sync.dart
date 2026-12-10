@@ -18,7 +18,12 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/ring_dropped_baseline.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/legacy_ring_read_guard.dart';
+import 'package:omi/services/wals/legacy_ring_backoff.dart';
+import 'package:omi/services/wals/legacy_ring_windows.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart' show waitForRingRead, decodeCustodyRingAudio;
 import 'package:omi/services/wals/wal.dart';
@@ -101,6 +106,8 @@ class _RingPass {
     required this.droppedDelta,
     required this.admittedGeneration,
     required this.usesLegacyFraming,
+    required this.legacyNoCaptureMute,
+    required this.legacyAppReclaim,
     required this.manual,
   });
 
@@ -117,6 +124,8 @@ class _RingPass {
   final int? droppedDelta;
   final int admittedGeneration;
   final bool usesLegacyFraming;
+  final bool legacyNoCaptureMute;
+  final bool legacyAppReclaim;
   final bool manual;
 
   /// The unread range as it stood when the pass began. The pass does not chase
@@ -127,6 +136,8 @@ class _RingPass {
   int recordsCredited = 0;
   int recordsDownloaded = 0;
   int recordsDeduped = 0;
+  LegacyRingPassFix? legacy; // Bounded legacy windows, receipts and backoff.
+  bool linkLost = false;
 
   // Recording continuity across the reads of one pass. A recording that spans
   // two reads is still one recording: it keeps its clock run and, when the
@@ -194,6 +205,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         codec.getFramesPerSecond();
     _backlog = (seconds: seconds, bytes: packets * RingProtocol.recordSize);
     _backlogObservedAt = _clock();
+    final droppedDelta = _droppedBaselines.peekDelta('$deviceId:${info.ringId}', info.droppedPackets,
+        prefs: SharedPreferencesUtil.rawPreferences);
     DebugLogManager.logEvent('pendant_custody', {
       'action': 'ring_backlog_observed',
       'device': deviceId,
@@ -205,6 +218,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       'unread_packets': info.unreadPackets,
       'capacity_packets': info.capacityPackets,
       'dropped_packets': info.droppedPackets,
+      if (droppedDelta != null) 'dropped_delta': droppedDelta,
       'reader_active': reading,
     });
   }
@@ -234,7 +248,8 @@ class RingStorageSyncImpl implements RingStorageSync {
   @override
   bool get isSyncing => _isSyncing;
 
-  final Map<String, int> _droppedBaseline = {};
+  final RingDroppedBaselineStore _droppedBaselines = RingDroppedBaselineStore();
+  final _legacyWindows = LegacyRingWindows();
 
   int _totalBytesDownloaded = 0;
   DateTime? _downloadStartTime;
@@ -588,7 +603,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     }
 
     final wals = _wals.where((w) => w.status == WalStatus.miss && w.storage == WalStorage.sdcard).toList();
-    if (wals.isEmpty) return null;
+    if (wals.isEmpty || !await _legacyBackoffAdmits(manual)) return null;
 
     _resetSyncState();
     _isSyncing = true;
@@ -638,6 +653,7 @@ class RingStorageSyncImpl implements RingStorageSync {
   @override
   Future<SyncLocalFilesResponse?> syncWal({required Wal wal, IWalSyncProgressListener? progress}) async {
     if (ringDrainRecoveryEnabled && _isSyncing) throw StateError('Ring read already in progress');
+    await _legacyBackoffAdmits(true);
     _resetSyncState();
     _isSyncing = true;
     // A recording page can hold a Wal from before setDevice() rebuilt the list,
@@ -674,6 +690,22 @@ class RingStorageSyncImpl implements RingStorageSync {
       listener.onWalUpdated();
     }
     return SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
+  }
+
+  Future<bool> _legacyBackoffAdmits(bool manual) async {
+    final device = _device;
+    if (device == null) return false;
+    return LegacyRingBrownoutBackoff.shared.admitRead(
+        deviceId: device.id,
+        firmware: device.firmwareRevision,
+        manual: manual,
+        now: _clock(),
+        charging: () async {
+          final c = _testConnection ??
+              await (_connectionResolver?.call(device.id) ??
+                  ServiceManager.instance().device.ensureConnection(device.id));
+          return c is OmiDeviceConnection ? c.lastChargingStatus ?? await c.readChargingStatus() : null;
+        });
   }
 
   /// Pull the unread ring contents from the device, parse opus frames, register
@@ -744,13 +776,10 @@ class RingStorageSyncImpl implements RingStorageSync {
     }
     var ringInfo = initialInfo;
     if (ringInfo.unreadPackets <= 0) {
+      _droppedBaselines.observeAndLog('$deviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
+          ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
       Logger.debug('RingStorageSync._syncRing: nothing to read');
       return true;
-    }
-    if (ringInfo.droppedPackets > 0) {
-      DebugLogManager.logWarning('RingStorageSync: ring overwrote ${ringInfo.droppedPackets} packets before sync', {
-        'ringInfo': ringInfo.toString(),
-      });
     }
     final status = await connection.getRingStatus();
     if (!stillEpoch()) return false;
@@ -807,16 +836,17 @@ class RingStorageSyncImpl implements RingStorageSync {
       if (fresh.unreadPackets <= 0) return true;
     }
     if (!stillEpoch()) return false;
-    final droppedKey = '$custodyDeviceId:${ringInfo.ringId}';
-    final lastDropped = _droppedBaseline[droppedKey];
-    final droppedDelta = lastDropped == null ? null : (ringInfo.droppedPackets - lastDropped).clamp(0, 1 << 62);
-    _droppedBaseline[droppedKey] = ringInfo.droppedPackets;
+    final droppedDelta = _droppedBaselines.observeAndLog('$custodyDeviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
+        ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
 
     final firmware = _device?.firmwareRevision;
     final usesLegacyFraming = (firmware == '3.0.20' || firmware == '3.0.21') &&
         ringInfo.infoBytes == 31 &&
         ringInfo.contractVersion == 0 &&
         effectiveCaps == 0;
+    final legacyNoCaptureMute =
+        ringId == null && effectiveCaps == 0 && !(await LegacyPauseRingFilter.deviceSupportsCaptureMute(connection));
+    if (!stillEpoch()) return false;
 
     final pass = _RingPass(
       wal: wal,
@@ -832,6 +862,8 @@ class RingStorageSyncImpl implements RingStorageSync {
       droppedDelta: droppedDelta,
       admittedGeneration: admittedGeneration,
       usesLegacyFraming: usesLegacyFraming,
+      legacyNoCaptureMute: legacyNoCaptureMute,
+      legacyAppReclaim: usesLegacyFraming && firmware == '3.0.20',
       manual: manual,
     );
 
@@ -839,12 +871,29 @@ class RingStorageSyncImpl implements RingStorageSync {
     // write head it has always had.
     final observations = connection is OmiDeviceConnection ? connection.fleetRing : null;
     if (ringId == null || (effectiveCaps & RingProtocol.capAppAckReclaim) == 0) {
+      final legacy = pass.legacy = await LegacyRingPassFix.start(
+          usesLegacyFraming: usesLegacyFraming,
+          deviceId: custodyDeviceId,
+          info: ringInfo,
+          windows: _legacyWindows,
+          clock: _clock);
       observations?.pass('started');
       var complete = false;
       try {
-        return complete = await _readRingRange(pass, pass.startSeq, null) != null;
+        if (legacy == null) return complete = await _readRingRange(pass, pass.startSeq, null) != null;
+        return complete =
+            await legacy.drain(pass.startSeq, pass.endSeq, stillEpoch, (s, n) => _readRingRange(pass, s, n));
       } finally {
         observations?.pass(complete ? 'completed' : 'abandoned');
+        await legacy?.finish(
+            complete: complete,
+            linkLost: pass.linkLost,
+            charging: connection is OmiDeviceConnection ? connection.lastChargingStatus : null,
+            startSeq: pass.startSeq,
+            endSeq: pass.endSeq,
+            downloaded: pass.recordsDownloaded,
+            credited: pass.recordsCredited,
+            deduped: pass.recordsDeduped);
       }
     }
 
@@ -1010,8 +1059,29 @@ class RingStorageSyncImpl implements RingStorageSync {
       if (!completer.isCompleted) completer.complete(false);
     };
     final reassembler = RingRecordReassembler();
+    if (pass.legacyNoCaptureMute) {
+      await SharedPreferencesUtil.enqueueLegacyPauseUpdate(
+        (prefs, _) =>
+            LegacyPauseWindowStore.sealClosedSeqEnds(prefs, custodyDeviceId, writeSeq: pass.ringInfo.writeSeq),
+      );
+    }
+    final legacyPauseFilter = LegacyPauseRingFilter.forRead(
+      legacyNoCaptureMute: pass.legacyNoCaptureMute,
+      deviceId: custodyDeviceId,
+      rtcValid: rtcValid,
+      currentlyMuted: SharedPreferencesUtil().capturePolicy.muted,
+      prefs: SharedPreferencesUtil.rawPreferences,
+    );
+    bool skippedPauseGap = false;
+    final legacyGuard = LegacyRingReadGuard.forRead(
+        legacyFraming: pass.usesLegacyFraming,
+        codec: wal.codec,
+        phoneNowSeconds: phoneNow,
+        diagnosticsDevice: custodyDeviceId);
+    final legacyRead = pass.legacy?.beginRead(); // Content receipts for this window.
     final List<List<int>> bytesData = []; // parsed opus frames awaiting flush
     final recordSeqs = <int>[];
+    final recordFps = <Uint8List?>[];
     final recordFrameCounts = <int>[];
     final recordTimestamps = <int>[];
     // Per record: whether it starts a new contiguous recording (a chunk never
@@ -1165,6 +1235,7 @@ class RingStorageSyncImpl implements RingStorageSync {
                             .sourceMarks(custodyDeviceId, epoch, indexedRing)
                             ?.recordingForDrain(chunkSeqs.first, counts, SharedPreferencesUtil().uid),
                     phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist(),
+                    stampFileDigest: legacyRead != null,
                     nextCollisionSequence: () => _storageFileSeq++);
             if (ringDrainRecoveryEnabled && ringId != null) {
               readValidator = await _custody.createReadValidator();
@@ -1174,9 +1245,13 @@ class RingStorageSyncImpl implements RingStorageSync {
             if (ringDrainRecoveryEnabled && localSync.sessionGeneration != admittedGeneration) {
               throw StateError('Ring chunk belongs to a retired account session');
             }
+            await legacyRead?.recordChunk(
+                localWal, file.path.split('/').last, fileBytes, chunkSeqs, recordFps.sublist(0, recordsToTake));
             for (final s in chunkSeqs) {
               if (s == provenSeq) provenSeq = s + 1;
             }
+            if (legacyPauseFilter != null) provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
+            provenSeq = legacyRead?.advanceProven(provenSeq) ?? provenSeq;
             if (ringId != null && (ringDrainRecoveryEnabled || connection.ringCustodyEpoch == epoch)) {
               for (final range in contiguousRanges(chunkSeqs)) {
                 await _custody.recordDurableRingRange(custodyDeviceId, epoch, ringId, range.$1, range.$2, [
@@ -1216,6 +1291,7 @@ class RingStorageSyncImpl implements RingStorageSync {
               'durable_flush_latency_ms': DateTime.now().millisecondsSinceEpoch - flushStartedAt,
             });
             recordSeqs.removeRange(0, recordsToTake);
+            recordFps.removeRange(0, recordsToTake);
             recordFrameCounts.removeRange(0, recordsToTake);
             recordTimestamps.removeRange(0, recordsToTake);
             recordBreaks.removeRange(0, recordsToTake);
@@ -1307,19 +1383,20 @@ class RingStorageSyncImpl implements RingStorageSync {
       // reassembler. The firmware does NOT align chunks to record boundaries.
       final payload = value.sublist(1);
       if (payload.isEmpty) return;
-      reassembler.append(payload);
       _updateSpeed(payload.length);
-
-      final records = reassembler.drainRecords();
+      final legacyRecords = legacyGuard?.drain(payload);
+      final records = legacyRecords?.map((r) => r.record).toList() ?? (reassembler..append(payload)).drainRecords();
       final intervalStart = readStart + recordsConsumed;
       final durableNow = ringDrainRecoveryEnabled && ringId != null && records.isNotEmpty
           ? await _custody.validatedRecordRanges(custodyDeviceId, epoch, ringId,
               startSeq: intervalStart, endSeq: intervalStart + records.length, readValidator: readValidator)
           : const <(int, int)>[];
-      for (final record in records) {
+      if (records.isNotEmpty) await legacyRead?.beginBatch(intervalStart, intervalStart + records.length);
+      for (var i = 0; i < records.length; i++) {
+        final record = records[i];
         final seq = readStart + recordsConsumed;
         final audio = record.sublist(RingProtocol.timestampBytes);
-        final List<List<int>> frames;
+        List<List<int>> frames;
         try {
           frames = !ringDrainRecoveryEnabled || pass.usesLegacyFraming
               ? RingProtocol.parseAudioPayload(audio)
@@ -1332,7 +1409,22 @@ class RingStorageSyncImpl implements RingStorageSync {
           rethrow;
         }
         recordsConsumed += 1;
+        if (legacyGuard != null) {
+          final admitted = legacyGuard.admit(legacyRecords![i], frames);
+          if (admitted == null) continue; // Nothing here is an encoder frame; persist none of it.
+          frames = admitted;
+        }
         final rawTs = RingProtocol.readRecordTimestamp(record);
+        if (legacyPauseFilter != null &&
+            legacyPauseFilter.shouldDropRecord(
+              seq: seq,
+              rawTs: rawTs,
+              recordTimePlausible: useRecordTime(rawTs),
+            )) {
+          skippedPauseGap = true;
+          provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
+          continue;
+        }
         // Normalize only presentation time. seq/ringId and every durability
         // proof below continue to come from the untouched ring coordinates.
         final ts = deviceCaptureClockRepairOff || useRecordTime(rawTs) ? rawTs : 0;
@@ -1375,12 +1467,16 @@ class RingStorageSyncImpl implements RingStorageSync {
           }
         }
 
-        if (durableNow.any((r) => r.$1 <= seq && seq < r.$2) ||
+        final fp = legacyRead?.fingerprint(record, clean: legacyGuard?.clean ?? true);
+        final receiptHit = await legacyRead?.isDuplicate(seq, fp) ?? false;
+        if (receiptHit ||
+            durableNow.any((r) => r.$1 <= seq && seq < r.$2) ||
             ((!ringDrainRecoveryEnabled || ringId == null) &&
                 await _custody.isDurableLiveRecord(custodyDeviceId, ringId, seq, memo: proofMemo))) {
           skippedDuplicates++;
           skippedProofGap = true;
           if (seq == provenSeq) provenSeq = seq + 1;
+          if (receiptHit && bytesData.isEmpty) bufferBaseElapsed = elapsedTotal;
           continue;
         }
 
@@ -1407,10 +1503,17 @@ class RingStorageSyncImpl implements RingStorageSync {
         lastRawRecordTs = rawTs;
 
         recordSeqs.add(seq);
+        recordFps.add(fp);
         recordTimestamps.add(ts);
         recordFrameCounts.add(frames.length);
-        recordBreaks.add(boundary.breaks || untrustedBreak || (ringDrainRecoveryEnabled && skippedProofGap));
+        final legacyBreak = legacyGuard?.takeChunkBreak() ?? false; // Always advance the guard's state.
+        recordBreaks.add(boundary.breaks ||
+            untrustedBreak ||
+            (ringDrainRecoveryEnabled && skippedProofGap) ||
+            legacyBreak ||
+            skippedPauseGap);
         skippedProofGap = false;
+        skippedPauseGap = false;
         recordRuns.add(currentRun);
         bytesData.addAll(frames);
       }
@@ -1461,6 +1564,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         if (!acceptingNotifications || completer.isCompleted) return;
         if (ringDrainRecoveryEnabled &&
             (connection.ringCustodyEpoch != epoch || _localSync?.sessionGeneration != admittedGeneration)) {
+          pass.linkLost |= connection.ringCustodyEpoch != epoch;
           if (!completer.isCompleted) completer.complete(false);
           return;
         }
@@ -1508,8 +1612,15 @@ class RingStorageSyncImpl implements RingStorageSync {
               persistenceProgress();
             }
           }
-        }).catchError((e) {
+        }).catchError((Object e, StackTrace stack) {
           Logger.debug('RingStorageSync: notification handler error: $e');
+          unawaited(DebugLogManager.logError(e, stack, 'RingStorageSync notification failed', {
+            'device': custodyDeviceId,
+            'phase': 'notification',
+            'error_type': e.runtimeType.toString(),
+            'start_seq': readStart,
+            'processed_records': recordsConsumed,
+          }));
           if (!completer.isCompleted) completer.complete(false);
         });
       },
@@ -1521,6 +1632,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     _notifyStream!.onDone(() {
       if (!completer.isCompleted) {
         Logger.debug('RingStorageSync: BLE stream closed mid-transfer');
+        pass.linkLost = true;
         completer.complete(false);
       }
     });
@@ -1611,6 +1723,10 @@ class RingStorageSyncImpl implements RingStorageSync {
       Logger.debug('RingStorageSync: final flush error: $e');
     }
     if (ringDrainRecoveryEnabled) await advanceDurablePrefix('read_exit');
+    if (legacyPauseFilter != null) provenSeq = legacyPauseFilter.advanceProvenOverDropped(provenSeq);
+    provenSeq = legacyRead?.advanceProven(provenSeq) ?? provenSeq;
+    legacyPauseFilter?.logSummary();
+    legacyGuard?.logSummary(recordsConsumed);
     if (malformedSeq case final failedSeq?) {
       RingCustodyDiagnostics.shared.event(
         custodyDeviceId,
@@ -1646,9 +1762,12 @@ class RingStorageSyncImpl implements RingStorageSync {
     final beginConsistent = !beginAborted &&
         (beginStartSeq == null ||
             (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsConsumed)));
+    // After realignment the record count can still match even if a spliced
+    // record replaced an original. On 3.0.20 ADVANCE would free that original.
     final doneConsistent = doneNextSeq != null &&
         doneNextSeq == readStart + recordsConsumed &&
-        reassembler.pendingBytes == 0 &&
+        (legacyGuard?.pendingBytes ?? reassembler.pendingBytes) == 0 &&
+        (!pass.legacyAppReclaim || legacyGuard?.clean != false) &&
         beginConsistent;
     final fullyProven = doneNextSeq != null && provenSeq >= doneNextSeq!;
     final advancedOk = reachedDone &&
@@ -1657,7 +1776,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         !_isCancelled &&
         doneConsistent &&
         fullyProven &&
-        (!ringDrainRecoveryEnabled || _localSync?.sessionGeneration == admittedGeneration);
+        (!ringDrainRecoveryEnabled || _localSync?.sessionGeneration == admittedGeneration) &&
+        (legacyRead == null || await legacyRead.mayAdvance());
     pass.recordsDownloaded += recordsConsumed;
     pass.recordsDeduped += skippedDuplicates;
     if (advancedOk) {
@@ -1681,6 +1801,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         'residual_legacy_risk': ringId == null,
       });
       if (!ok) return null;
+      await legacyRead?.released(doneNextSeq!);
       pass.recordsCredited += recordsConsumed;
       pass.lastRecordTs = lastRecordTs;
       pass.lastRawRecordTs = lastRawRecordTs;
@@ -1692,6 +1813,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       Logger.debug(
         'RingStorageSync: skipping advance (reachedDone=$reachedDone doneOk=$doneOk flushError=$flushError cancelled=$_isCancelled records=$recordsConsumed doneConsistent=$doneConsistent fullyProven=$fullyProven)',
       );
+      if (pass.legacyAppReclaim && legacyGuard?.clean == false) pass.legacy?.logUnclean(readStart, recordsConsumed);
       if (!stopSent) await _stopRingTransfer(connection, epoch);
       return null;
     }

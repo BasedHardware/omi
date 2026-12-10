@@ -154,7 +154,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | productJourneyStarted | Product Journey Started | journey, surface, object_id | active | mobile-product-outcomes |
 | productJourneyFirstResult | Product Journey First Result | journey, surface, object_id, duration_ms | active | mobile-product-outcomes |
 | productJourneyOutcome | Product Journey Outcome | journey, surface, object_id, outcome, failure, duration_ms, result_count | active | mobile-product-outcomes |
-| productValueEvent | Product Value | kind, surface, object_id | active | mobile-product-outcomes |
+| productValueEvent | Product Value | kind, surface, object_id, home_passage_ms, home_passage_ready_ms | active | mobile-product-outcomes |
 | conversationAction | Conversation Action | action, surface | active | mobile-conversation-actions |
 | conversationAskOpened | Conversation Ask Opened | conversation_state | active | mobile-conversation-ask-state |
 | speakerTagPromptsViewed | Speaker Tag Prompts Viewed | prompt_count, first_time | active | speaker-tag-prompts-funnel |
@@ -185,9 +185,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | upgradeBillingProvider | Upgrade Billing Provider | provider, stage, billing_interval | active | subscription-funnel |
 | subscriptionPlanChanged | Subscription Plan Changed | previous_plan, new_plan, billing_interval, change_source | active | subscription-funnel |
 | subscriptionCancelReasonSelected | Subscription Cancel Reason Selected | reason | active | subscription-funnel |
-| subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details | active | subscription-funnel |
-| subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason | active | subscription-funnel |
-| subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason | active | subscription-funnel |
+| subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details, trial_notice | active | subscription-funnel |
+| subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason, trial_notice | active | subscription-funnel |
+| subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason, trial_notice | active | subscription-funnel |
 | subscriptionYearlySwitchShown | Subscription Yearly Switch Shown | surface | active | subscription-funnel |
 | subscriptionYearlySwitchOpened | Subscription Yearly Switch Opened | surface | active | subscription-funnel |
 | subscriptionYearlySwitchConfirmed | Subscription Yearly Switch Confirmed | surface | active | subscription-funnel |
@@ -209,6 +209,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallMonthlyFallbackShown | Paywall Monthly Fallback Shown | trial | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackAccepted | Paywall Monthly Fallback Accepted | trial, outcome | active | mobile-instrumentation-presence |
 | paywallMonthlyFallbackDismissed | Paywall Monthly Fallback Dismissed | trial | active | mobile-instrumentation-presence |
+| superwallPaywallShown | Superwall Paywall Shown | experiment_id, variant_id | active | mobile-instrumentation-presence |
+| superwallPaywallAction | Superwall Paywall Action | action, outcome, experiment_id, variant_id | active | mobile-instrumentation-presence |
+| superwallPaywallFallback | Superwall Paywall Fallback | reason | active | mobile-instrumentation-presence |
 | paywallProofShown | Paywall Proof Shown | quotes | active | mobile-instrumentation-presence |
 | onboardingWebviewShown | Onboarding Webview Shown | none | active | mobile-instrumentation-presence |
 | onboardingWebviewCompleted | Onboarding Webview Completed | none | active | mobile-instrumentation-presence |
@@ -224,10 +227,11 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | livePreviewNotRequested | Live Preview Not Requested | reason, mid_session | active | live-preview |
 | livePreviewVerdict | Live Preview Verdict | verdict, platform, verdict_latency_ms, hold_duration_ms, held_frames, hold_timeout_replayed | active | live-preview |
 | livePreviewNotes | Live Preview Notes | engine, outcome, latency_ms, bullet_count | active | live-preview |
+| walReceiptRecovery | WAL Receipt Recovery | outcome, bytes_avoided | active | wal-receipt-recovery |
 | walUploadRefused | WAL Upload Refused | reason, status_code | active | wal-upload-refusals |
-| subscriptionPaymentIssueShown | Subscription Payment Issue Shown | none | active | subscription-payment-recovery |
-| subscriptionPaymentIssueUpdateTapped | Subscription Payment Issue Update Tapped | none | active | subscription-payment-recovery |
-| subscriptionPaymentIssuePortalOpened | Subscription Payment Issue Portal Opened | none | active | subscription-payment-recovery |
+| subscriptionPaymentIssueShown | Subscription Payment Issue Shown | trial_charge_declined | active | subscription-payment-recovery |
+| subscriptionPaymentIssueUpdateTapped | Subscription Payment Issue Update Tapped | trial_charge_declined | active | subscription-payment-recovery |
+| subscriptionPaymentIssuePortalOpened | Subscription Payment Issue Portal Opened | trial_charge_declined | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyShown | Subscription Payment Issue Monthly Shown | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyTapped | Subscription Payment Issue Monthly Tapped | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlySwitched | Subscription Payment Issue Monthly Switched | none | active | subscription-payment-recovery |
@@ -237,10 +241,11 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
-| mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects |
+| mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects, device-link-build-health |
 | walStopDrain | WAL Stop Drain | late_frames_indexed, result | active | wal-stop-drain |
 | orphanAudioRecovery | Orphan Audio Recovery | class_working_count, class_working_bytes, class_unparseable_count, class_unparseable_bytes, class_recoverable_count, class_recoverable_bytes, class_expired_count, class_expired_bytes, class_owner_unknown_count, class_owner_unknown_bytes, age_0_7_count, age_0_7_bytes, age_8_14_count, age_8_14_bytes, age_15_28_count, age_15_28_bytes, age_29_45_count, age_29_45_bytes, age_over_45_count, age_over_45_bytes, age_unknown_count, age_unknown_bytes, adopted, changed, referenced, passCap, dailyCap, pressureCap, result, census_complete, expired_since_census, outside_documents | active | orphan-audio-recovery |
 | orphanAudioReclaim | Orphan Audio Reclaim | deleted_files, deleted_bytes, working, unknown_capture_time, capture_too_young, mtime_too_young, outside_documents, pass_cap, sources_changed, referenced, file_changed, sidecar_type, duration_ms, result, census_complete | active | orphan-audio-reclaim |
+| orphanAudioReceiptless | Orphan Audio Receiptless Custody | phase, receiptless_managed_count, receiptless_managed_bytes, managed_receipt_missing_skip_count, receipt_scan_truncated, census_complete | active | orphan-audio-receiptless |
 | orphanReclaimDryRun | Orphan Reclaim Dry Run | audio_files, logical_bytes, allocated_bytes, unknown_allocation_files, candidate_files, candidate_logical_bytes, candidate_allocated_bytes, wall_ms, cpu_ms, free_bytes, prior_incomplete_passes, reclaim_off, completed, prior_interrupted, server_proof_known, predicate_referenced_files, predicate_referenced_logical_bytes, predicate_referenced_allocated_bytes, predicate_candidate_files, predicate_candidate_logical_bytes, predicate_candidate_allocated_bytes, predicate_managed_receipt_files, predicate_managed_receipt_logical_bytes, predicate_managed_receipt_allocated_bytes, predicate_outside_documents_files, predicate_outside_documents_logical_bytes, predicate_outside_documents_allocated_bytes, predicate_working_files, predicate_working_logical_bytes, predicate_working_allocated_bytes, predicate_unknown_capture_time_files, predicate_unknown_capture_time_logical_bytes, predicate_unknown_capture_time_allocated_bytes, predicate_capture_too_young_files, predicate_capture_too_young_logical_bytes, predicate_capture_too_young_allocated_bytes, predicate_mtime_too_young_files, predicate_mtime_too_young_logical_bytes, predicate_mtime_too_young_allocated_bytes, predicate_pass_cap_files, predicate_pass_cap_logical_bytes, predicate_pass_cap_allocated_bytes, predicate_file_changed_files, predicate_file_changed_logical_bytes, predicate_file_changed_allocated_bytes, predicate_sidecar_type_files, predicate_sidecar_type_logical_bytes, predicate_sidecar_type_allocated_bytes, source_live_receipt_files, source_live_receipt_logical_bytes, source_live_receipt_allocated_bytes, source_limitless_files, source_limitless_logical_bytes, source_limitless_allocated_bytes, source_mobile_batch_files, source_mobile_batch_logical_bytes, source_mobile_batch_allocated_bytes, source_native_batch_files, source_native_batch_logical_bytes, source_native_batch_allocated_bytes, source_framed_recording_files, source_framed_recording_logical_bytes, source_framed_recording_allocated_bytes, source_other_audio_files, source_other_audio_logical_bytes, source_other_audio_allocated_bytes, age_0_7_files, age_0_7_logical_bytes, age_0_7_allocated_bytes, age_8_28_files, age_8_28_logical_bytes, age_8_28_allocated_bytes, age_29_67_files, age_29_67_logical_bytes, age_29_67_allocated_bytes, age_over_67_files, age_over_67_logical_bytes, age_over_67_allocated_bytes, age_unknown_files, age_unknown_logical_bytes, age_unknown_allocated_bytes, proof_outside_orphan_scope_files, proof_outside_orphan_scope_logical_bytes, proof_outside_orphan_scope_allocated_bytes, proof_server_confirmation_unknown_files, proof_server_confirmation_unknown_logical_bytes, proof_server_confirmation_unknown_allocated_bytes, gate_reclaim_off_files, gate_reclaim_off_logical_bytes, gate_reclaim_off_allocated_bytes, gate_journal_unavailable_files, gate_journal_unavailable_logical_bytes, gate_journal_unavailable_allocated_bytes, gate_sources_changed_files, gate_sources_changed_logical_bytes, gate_sources_changed_allocated_bytes, gate_memory_unavailable_files, gate_memory_unavailable_logical_bytes, gate_memory_unavailable_allocated_bytes, evidence_unreadable_metadata, prior_unreadable_metadata, evidence_changed_metadata, prior_changed_metadata, evidence_invalid_rows, prior_invalid_rows, evidence_missing_reference_identity, prior_missing_reference_identity, evidence_missing_file_references, prior_missing_file_references, evidence_stat_errors, prior_stat_errors, evidence_links_skipped, prior_links_skipped, evidence_unreadable_directories, prior_unreadable_directories, evidence_incomplete_preferences, prior_incomplete_preferences, snapshot_gate_open, journal_readable, sources_stable | active | orphan-reclaim-dry-run |
 | walIndexMix | WAL Index Mix | rows, encoded_bytes, invalid_rows, invalid_bytes, not_disk_rows, not_disk_bytes, playback_copy_rows, playback_copy_bytes, empty_ring_marker_rows, empty_ring_marker_bytes, protected_rows, protected_bytes, pending_rows, pending_bytes, synced_unconfirmed_rows, synced_unconfirmed_bytes, synced_recent_rows, synced_recent_bytes, synced_old_rows, synced_old_bytes, duplicate_groups, duplicate_extra_rows, duplicate_extra_bytes, duplicate_file_missing_rows, same_path_variant_rows, census_complete | active | wal-index-mix |
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
@@ -255,6 +260,22 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | pendantStopQuestionShown | Pendant Stop Question Shown | none | active | pendant-stop-question |
 | pendantStopQuestionAnswered | Pendant Stop Question Answered | reason, days_without_connection, note_provided, plan | active | pendant-stop-question |
 | pendantStopQuestionDismissed | Pendant Stop Question Dismissed | none | active | pendant-stop-question |
+| captureStallEpisode | Capture Stall Episode | transition, condition, pending_seconds_bucket, stalled_hours, network_up, device_connected | active | capture-stall-prevalence |
+| agentConnectOptionTapped | Agent Connect Option Tapped | surface, option | active | agent-connect |
+| agentKeyCreated | Agent Key Created | agent, method | active | agent-connect |
+| onboardingAiToolsAnswered | Onboarding AI Tools Answered | chatgpt, claude, coding_agents, personal_agents, other, none | active | agent-connect |
+| homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
+| homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
+| homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
+| homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
+| homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
+| homeSampleConversationDismissed | Home Sample Conversation Dismissed | none | active | home-sample-conversation |
+| accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
+| connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
+| connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
+| paywallDeclineOfferShown | Paywall Decline Offer Shown | arm | active | paywall-decline-offer |
+| paywallDeclineOfferAccepted | Paywall Decline Offer Accepted | arm, outcome | active | paywall-decline-offer |
+| paywallDeclineOfferDismissed | Paywall Decline Offer Dismissed | arm | active | paywall-decline-offer |
 
 ## App Review Opportunity decisions
 

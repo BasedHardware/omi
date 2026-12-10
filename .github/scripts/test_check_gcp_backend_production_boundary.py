@@ -256,6 +256,11 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
     def test_selected_production_smoke_retries_only_before_an_http_response(self) -> None:
         composite = (ROOT / CHECKER.DEPLOY_BACKEND_STACK_ACTION).read_text(encoding="utf-8")
         smoke = composite.split(f"- name: {CHECKER.PROD_SMOKE}\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertIn(
+            "SMOKE_DEADLINE_SECONDS: ${{ inputs.cloud_run_service == 'backend' && "
+            "inputs.selected_split_binding != '' && '30' || '65' }}",
+            smoke,
+        )
         run_block = smoke.split("\n      run: |\n", 1)[1]
         # Stop at the end of the YAML block, before any step-level comments.
         run_lines = takewhile(lambda line: not line.strip() or line.startswith("        "), run_block.splitlines(True))
@@ -319,13 +324,10 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
                     "PROBE_SECRET_PROJECT": "fixture",
                     "FIREBASE_AUTH_PROJECT_ID": "fixture",
                     "SMOKE_CLOUD_RUN_SERVICE": "backend",
+                    "SMOKE_DEADLINE_SECONDS": "1" if scenario == "deadline" else "30",
                     "SCENARIO": scenario,
                 }
-                attempt_script = script
-                if scenario == "deadline":
-                    self.assertIn("deadline = time.monotonic() + 65", script)
-                    attempt_script = script.replace("deadline = time.monotonic() + 65", "deadline = time.monotonic() + 1")
-                command = ["bash", "-c", attempt_script]
+                command = ["bash", "-c", script]
                 if scenario == "cancel_during_delay":
                     log = root / "smoke.log"
                     with log.open("w") as stdout, subprocess.Popen(command, env=env, stdout=stdout) as process:
@@ -339,6 +341,8 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
                 else:
                     result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=10)
                     self.assertEqual(result.returncode, exit_code, result.stderr)
+                    if scenario == "deadline":
+                        self.assertIn("exceeded the 1-second deadline", result.stderr)
                     output = result.stdout
                 reports = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
                 self.assertEqual([report["attempt"] for report in reports], list(range(1, attempts + 1)))

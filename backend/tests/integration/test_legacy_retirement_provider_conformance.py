@@ -26,10 +26,10 @@ class Artifacts:
 
     def persist_recovery_result(self, item, payload, token):
         uri = 'gs://synthetic/results/' + token
-        self.results[token] = uri
+        self.results[token] = (uri, payload)
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         return self.results.get(token)
 
 

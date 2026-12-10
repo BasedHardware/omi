@@ -7,10 +7,12 @@ import 'package:flutter/services.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -200,12 +202,33 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
       final failuresAtTap = v3?.finishFailures;
       var started = false;
       var closed = false;
+      // A phone-mic capture's End is its one Finish (SCA-6403): it stops the phone, seals its audio and
+      // processes it. A pendant's End is unchanged.
+      final phoneMic = capture.liveCaptureSource == 'phone';
       try {
-        final finish =
-            capture.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: conversation.id);
-        started = v3?.finishRow != null && !identical(v3!.finishRow, previousFinish);
-        await finish;
-        closed = true;
+        if (phoneMic) {
+          final finish = finishPhoneCapture(capture, liveConversationId: conversation.id);
+          started = v3?.finishRow != null && !identical(v3!.finishRow, previousFinish);
+          final outcome = await finish;
+          // The phone's Finish may publish its finish row only once the phone has stopped.
+          started = started || (v3?.finishRow != null && !identical(v3!.finishRow, previousFinish));
+          if (outcome is FinishFailed || outcome is FinishNotReceived) {
+            // Says what happened to the audio; never offers to record again.
+            if (!context.mounted) return;
+            final message = finishMessage(context, outcome);
+            if (message != null) {
+              outcome is FinishFailed ? OmiFeedback.error(context, message) : OmiFeedback.info(context, message);
+            }
+            return;
+          }
+          closed = true;
+        } else {
+          final finish =
+              capture.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: conversation.id);
+          started = v3?.finishRow != null && !identical(v3!.finishRow, previousFinish);
+          await finish;
+          closed = true;
+        }
       } catch (_) {
         // The close kept the capture. End stays on detail so the user can retry it.
         return;

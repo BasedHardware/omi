@@ -107,6 +107,9 @@ envFrom:
       name: dev-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID
+    value: "omi-uc1"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -158,6 +161,12 @@ env:
   - name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED
     value: "true"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
     value: "true"
   - name: LIVE_PRIVACY_LEASE
     value: "shadow"
@@ -237,6 +246,12 @@ env:
     value: "0"
   - name: RECORD_SEAL_OVERLAP_TRIM_ENABLED
     value: "true"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED
@@ -566,6 +581,8 @@ env:
   - name: STT_LIVE_DEMAND_ENABLED
     value: "false"
   - name: STT_LIVE_DEMAND_PERCENT
+    value: "0"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
     value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: ""

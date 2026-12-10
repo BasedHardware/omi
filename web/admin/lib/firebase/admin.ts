@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
+import { firestoreDatabaseId } from "./database-id";
 import { countFirestoreReads } from "./read-counter";
 
 export type FirebaseAdminCredentialMode =
@@ -86,6 +87,7 @@ function ensureInitialized() {
   try {
     if (plan.mode === "service-account-key") {
       admin.initializeApp({
+        projectId: plan.projectId,
         credential: admin.credential.cert({
           projectId: plan.projectId,
           clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
@@ -112,12 +114,9 @@ function ensureInitialized() {
 
 export function getDb() {
   ensureInitialized();
-  // Same build-time switch as the browser client, so the dashboard moves as one (SCA-6184).
+  const app = admin.app();
   return countFirestoreReads(
-    getFirestore(
-      admin.app(),
-      process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID || "(default)"
-    )
+    getFirestore(app, firestoreDatabaseId(app.options.projectId))
   );
 }
 

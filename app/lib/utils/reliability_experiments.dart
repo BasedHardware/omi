@@ -36,14 +36,9 @@ class ReliabilityExperiments {
 
   /// name -> what turning it on changes. Register here before using a name.
   static const Map<String, String> registered = {
-    'receipt_long_poll': 'While foregrounded, one open receipts-wait request (waitForSyncReceipts) reports finished '
-        'upload jobs; those jobs leave the per-job GET polling. Off: GET polling only, the endpoint is never called.',
-    'receipt_finished_note': 'With receipt_long_poll, against a server running the same experiment (its wait reads '
-        'job state only for a job it knows finished). The receipts wait lists the 16 most recently uploaded jobs '
-        'instead of rotating through all of them, and a job the wait covers also gets an ordinary status GET once '
-        'it is a minute old, at most once a minute (the server\'s longer hints still apply); in the foreground a '
-        'reconcile pass runs at least once a minute while jobs are outstanding. Off: a job the wait covers is '
-        'never status-polled.',
+    'shared_capture_receipts': 'For positioned mono WALs, reconcile durable Listen packs before multipart upload.',
+    'receipt_long_poll': 'In the foreground, wait for the 16 newest uploaded jobs using completion notes and '
+        'poll outstanding jobs once a minute as a backstop, honoring longer server hints. Off: paced GETs only.',
     'receipt_check_during_drain': 'While one upload or drain is in flight, accepted jobs are status-checked every '
         '20 s. Off: no status check until the drain ends.',
     'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
@@ -131,6 +126,23 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
+    'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
+        'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
+        'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '
+        'journal reaches 2,000 records or 4 MiB; the backup copy is refreshed there. wals.json keeps its format. '
+        'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
+        'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
+        'before, and the first such save removes a journal left from when it was on.',
+    'locked_uplink_park': 'After the app has been in the background for 30 s with a live Omi pendant (Opus, '
+        'pendant ring custody active, safety copy accepting every frame, no storage pressure, no voice question, '
+        'onboarding, custom speech-to-text, call, Transcribe Later, on-phone retention or pending End), the live '
+        'transcription socket closes and its reconnects stop. The pendant keeps streaming into the safety copy as '
+        'before; every 150 s that audio is offered for upload, so the radio can sleep in between. The Live Activity '
+        'shows recording, not reconnecting. Opening the app, a pendant button, a Live Activity action, an End, '
+        'turning Transcribe Later on or off, or the safety copy refusing a frame reconnects the socket and uploads '
+        'the parked audio at once (disabling the remote flag reconnects on the next 150 s burst check or on app '
+        'open); an End stamps its time before waiting (up to 10 s) for that upload. Off: the socket stays open, and '
+        'reconnects, while the phone is locked.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

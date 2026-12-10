@@ -193,6 +193,11 @@ KNOWN_RAW = {
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
+    ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
+        1,
+        'Production drill: removes only a prior harness-owned synthetic marker before seeding the next '
+        'generation. Any marker without the drill owner fields is refused, never adopted.',
+    ),
     ('scripts/staging/claim_bench.py', 'cleanup', 'users', 'delete'): (
         1,
         'Staging-only synthetic owner fixture with its own cleanup.',

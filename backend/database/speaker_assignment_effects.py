@@ -17,6 +17,7 @@ from database.legal_holds import external_write_fence
 from database.people_generation import bump_people_generation
 from database import speaker_learning_jobs as learning_jobs, recurring_voice_assignments, recurring_voices
 from database.notes_identity import identifier_retraction
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from utils.observability.recurring_voices import profile_event
 from utils.observability.fallback import record_fallback
 from utils.owner_voice_evidence import retract_owner_contributions
@@ -38,7 +39,7 @@ class AssignmentBookkeeping:
 def run_assignment_transaction(client: Any, assign: Any, *, uid: str) -> Any:
     bookkeeping = AssignmentBookkeeping()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(transaction):
         bookkeeping.involved = False
         bookkeeping.recurring_events = ()

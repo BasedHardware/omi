@@ -1,0 +1,42 @@
+[
+  {
+    "usage_day": "2026-11-04",
+    "project_class": "prod",
+    "service": "App Engine",
+    "margin_group": "firestore",
+    "usage_variable": true,
+    "net": "120.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_class": "prod",
+    "service": "Compute Engine",
+    "margin_group": "compute",
+    "usage_variable": false,
+    "net": "300.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_class": "prod",
+    "service": "Vertex AI",
+    "margin_group": "other",
+    "usage_variable": false,
+    "net": "65.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_class": "prod",
+    "service": "Gemini API",
+    "margin_group": "other",
+    "usage_variable": false,
+    "net": "5.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_class": "dev",
+    "service": "Vertex AI",
+    "margin_group": "other",
+    "usage_variable": false,
+    "net": "1.0"
+  }
+]

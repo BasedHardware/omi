@@ -167,9 +167,9 @@ cloud_tasks:
     # Stage queues for the builder (utils/conversations/v3/handoff.py, rollout switch stage_queues).
     # Created 2026-12-01T17:57Z by Release (SCA-6050, David GO 17:52Z); `enabled: true` keeps the config-train
     # in step. If they are missing every hand-off to them fails and the stage runs in the task that tried.
-    # One conversation's summary and its derived effects per task; sized like the builder queue it relieves.
+    # One first summary and its effects per task. Allow for peak arrivals and slower provider responses.
     enabled: true
-    max_concurrent_dispatches: 64
+    max_concurrent_dispatches: 96
     max_dispatches_per_second: 20
     max_attempts: 10
     min_backoff: 30s
@@ -181,7 +181,7 @@ cloud_tasks:
     # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
     # conversation, or the conversation is held) is retried by the queue.
     enabled: true
-    max_concurrent_dispatches: 24
+    max_concurrent_dispatches: 64
     max_dispatches_per_second: 10
     max_attempts: 10
     min_backoff: 30s
@@ -201,7 +201,7 @@ cloud_tasks:
   conversations-v3-backfill:
     # Operator-planned per-owner v3 backfill/repair steps (utils/conversations/v3/backfill.py). One
     # dispatch at a time keeps historical outline/notes work off the live conversations-v3 queue
-    # and bounds it to one owner partition; a 503 (owner busy) retries after a minute.
+    # and bounds it to one owner partition; a 409 retry_response (locked) retries on queue backoff.
     max_concurrent_dispatches: 1
     max_dispatches_per_second: 1
     max_attempts: 5

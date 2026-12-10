@@ -1,6 +1,6 @@
 """GPU-capacity overflow to batch STT vendors: one rule for every recording (SCA-5986).
 
-A GPU-capable unit that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS``
+Outside idle allowance processing, a GPU-capable unit that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS``
 moves to a vendor, oldest first, whatever its priority. The GPU keeps serving in priority order;
 the vendors take whatever has waited longest. A vendor takes a unit only into a free fleet-wide
 in-flight slot (``VendorHealthService.reserve_slot``), so overflow can never send a vendor more than its
@@ -19,8 +19,15 @@ It takes the unit out of the ring (``scheduler.unlink_ready_in_transaction``: a 
 does, a later unit spliced after its ready predecessor, so an unstamped or GPU-only head never
 blocks the stamped units behind it), writes the provider route an admission-time vendor start
 writes (``route_selection._as_stt_route``), bumps the owner revision and arms the provider-stt
-outbox row; the wake follows the commit, and a lost wake is re-woken by the outbox sweep. A scanned
+outbox row; the wake follows the commit, and a lost wake is re-woken by the outbox sweep. The moved
+unit also takes the merge class provider admission stamps (``fresh_on_vendor_route``), and a unit
+the merge would hold on the vendor route does not move. A scanned
 row the pump cannot move leaves the scan (``settle_in_transaction``), so it never holds the prefix.
+A row whose move or settle raises cannot be written that way, so the pass reads past a page that held
+such rows (``STUCK_SCAN_PAGES``). When the privacy fence refused the write (``BatchPrivacyBlocked``),
+the fence-exempt, overflow_due_at-only ``defer_privacy_blocked_overflow`` takes the row out of the
+scan for the record defer's window, ``RECORD_DRAIN_PRIVACY_DEFER_SECONDS`` (#27881). Any other error
+leaves the row as it is.
 
 A pass runs at most once per ``PUMP_INTERVAL_SECONDS`` fleet-wide (a Redis token): after each
 provider-stage delivery, which frees a slot, and from the enrichment maintenance sweep (every 2 min).
@@ -34,8 +41,17 @@ import logging
 import time
 from typing import Any, Callable, cast
 
+from config.batch_pipeline import (
+    FRESH_CAPTURE_LAG_SECONDS,
+    Priority,
+    provider_backlog_held,
+    provider_fresh_capture_lag_seconds,
+    provider_merge_membership_enabled,
+)
 from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
+from config.record_drain import record_drain_privacy_defer_seconds
 from config.policy import BatchUnitPolicy
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
@@ -56,6 +72,9 @@ logger = logging.getLogger(__name__)
 PUMP_INTERVAL_SECONDS = 5.0
 # Moves per pass; with the 5 s pacing this is far above any vendor's slot bound.
 MAX_MOVES_PER_PASS = 32
+# Pages one pass reads when rows whose move raised stay in the scan. 2026-12-09: 100 such rows of
+# 4 privacy-blocked owners filled the only page and no unit moved for hours.
+STUCK_SCAN_PAGES = 8
 
 
 @dataclass
@@ -64,6 +83,8 @@ class PumpPass:
     moved: int = 0
     # Scanned rows that could not move, taken out of the scan: re-dated to their wait's end, or unstamped.
     settled: int = 0
+    # Rows the privacy fence refused, taken out of the scan by the fence-exempt overflow_due_at defer.
+    deferred: int = 0
 
 
 def waited_since(job: dict) -> float:
@@ -73,16 +94,42 @@ def waited_since(job: dict) -> float:
     return max(enqueued, float(available)) if isinstance(available, (int, float)) else enqueued
 
 
+def admission_lag(job: dict) -> float:
+    """Capture end to admission, the lag both admissions class a unit on; the GPU wait is not in it."""
+    return (
+        float(job.get('enqueued_at') or 0.0)
+        - float(job.get('capture_at') or 0.0)
+        - float(job.get('duration_seconds') or 0.0)
+    )
+
+
+def fresh_on_vendor_route(job: dict) -> bool:
+    """The merge class the moved unit carries: what a vendor start at its admission would have stamped.
+
+    GPU admission classes a unit fresh within ten minutes of capture, provider admission within a
+    day (``provider_fresh_capture_lag_seconds``), because a provider row that is not fresh is held
+    with the provider backlog and has no other way to commit. A moved unit that kept the GPU stamp
+    was transcribed by the vendor and never merged.
+    """
+    if job.get('fresh_capture') is True or not provider_merge_membership_enabled():
+        return job.get('fresh_capture') is True
+    return admission_lag(job) <= provider_fresh_capture_lag_seconds()
+
+
 def movable(job: dict, now: float, cutoff: float) -> bool:
     """The pump's rule on one row; the move transaction checks it again on the fresh read."""
     return (
         bool(job)
         and job.get('state') == 'ready'
+        and job.get('priority') != Priority.BACKLOG
+        and not job.get('idle_backlog')
         and isinstance(job.get(OVERFLOW_LANGUAGE_FIELD), str)
         and bool(job[OVERFLOW_LANGUAGE_FIELD])
         and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'
         and is_admissible_ready(job, now)
         and waited_since(job) <= cutoff
+        # A unit the merge would hold on the vendor route stays on the GPU.
+        and (fresh_on_vendor_route(job) or not provider_backlog_held())
     )
 
 
@@ -109,6 +156,11 @@ def move_in_transaction(
     if not unlink_ready_in_transaction(tx, job):
         return False
     policy = BatchUnitPolicy.from_dict(job['policy'])
+    if provider_merge_membership_enabled() and job.get('fresh_capture') is not True:
+        job['fresh_capture'] = fresh_on_vendor_route(job)
+        if job['fresh_capture'] and admission_lag(job) > FRESH_CAPTURE_LAG_SECONDS:
+            # Fresh for the merge only, as provider admission stamps it (enqueue_in_transaction).
+            job['late_upload'] = True
     route = SttRoute(
         'provider',
         'byok' if policy.provider_reason == 'byok' else 'none',
@@ -196,11 +248,25 @@ def run_pass(
             return result
         enter_seconds = thresholds()[0]
         cutoff = now - enter_seconds
-        rows = aged(now, AGED_READY_SCAN_LIMIT)
-        result.scanned = len(rows)
         # Oldest first by the stamped due clock; the current threshold and a deferral's later availability are re-checked.
 
-        def settle(segment_id: str) -> bool:
+        defer_seconds = record_drain_privacy_defer_seconds()
+        defer = getattr(store, 'defer_privacy_blocked_overflow', None)
+
+        def refused(segment_id: str, error: Exception) -> None:
+            """Only a privacy-fence refusal is deferred; the defer rechecks the fence in its own transaction."""
+            if not isinstance(error, BatchPrivacyBlocked) or not defer_seconds or defer is None:
+                return
+            try:
+                result.deferred += bool(defer(segment_id, now + defer_seconds, now))
+            except Exception as defer_error:
+                logger.warning(
+                    'event=batch_vendor_overflow_privacy_defer outcome=error exception_type=%s',
+                    type(defer_error).__name__,
+                )
+
+        def settle(segment_id: str) -> bool | None:
+            """True when the row left the scan, False when it did not, None when the write raised."""
             try:
                 return bool(
                     store.run(lambda tx: settle_in_transaction(tx, segment_id, now=now, enter_seconds=enter_seconds))
@@ -209,49 +275,72 @@ def run_pass(
                 logger.warning(
                     'event=batch_vendor_overflow_settle outcome=error exception_type=%s', type(error).__name__
                 )
-                return False
+                refused(segment_id, error)
+                return None
 
-        candidates = []
-        for job in rows:
-            if movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD]):
-                candidates.append(job)
-            else:
-                result.settled += bool(settle(job['segment_id']))
         wakes: dict[str, str] = {}
-        for job in candidates:
-            if result.moved >= MAX_MOVES_PER_PASS or not any(free.values()):
+        after = None
+        for _ in range(STUCK_SCAN_PAGES):
+            rows = aged(now, AGED_READY_SCAN_LIMIT) if after is None else aged(now, AGED_READY_SCAN_LIMIT, after=after)
+            result.scanned += len(rows)
+            # Rows on this page whose move or settle raised.
+            stuck = 0
+            candidates = []
+            for job in rows:
+                if movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD]):
+                    candidates.append(job)
+                else:
+                    settled = settle(job['segment_id'])
+                    result.settled += bool(settled)
+                    stuck += settled is None
+            for job in candidates:
+                if result.moved >= MAX_MOVES_PER_PASS or not any(free.values()):
+                    break
+                service = next((s for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD]) if free.get(s, 0) > 0), None)
+                if service is None:
+                    continue
+                segment_id = job['segment_id']
+                # A fresh reservation only (another pass or a running call may hold this unit's slot), with
+                # a lease token so the rollback below removes exactly this reservation.
+                lease = health.reserve_slot(service, segment_id)
+                if lease is None:
+                    free[service] = 0
+                    continue
+                moved, failed = False, False
+
+                def move(tx: Any, segment_id: str = segment_id, service: str = service) -> bool:
+                    return move_in_transaction(
+                        tx, segment_id, service, now=now, cutoff=cutoff, outbox=outbox, wakes=wakes, in_cohort=in_cohort
+                    )
+
+                try:
+                    moved = store.run(move)
+                except Exception as error:
+                    failed = True
+                    stuck += 1
+                    logger.warning(
+                        'event=batch_vendor_overflow_move outcome=error exception_type=%s', type(error).__name__
+                    )
+                    refused(segment_id, error)
+                if not moved:
+                    health.release_reservation(service, segment_id, lease)
+                    if not failed:
+                        # The fresh read refused it (changed, or no longer linked): out of the scan too.
+                        settled = settle(segment_id)
+                        result.settled += bool(settled)
+                        stuck += settled is None
+                    continue
+                free[service] -= 1
+                result.moved += 1
+                metrics.overflow_diverted(service, int(job['priority']))
+            if (
+                not stuck
+                or len(rows) < AGED_READY_SCAN_LIMIT
+                or result.moved >= MAX_MOVES_PER_PASS
+                or not any(free.values())
+            ):
                 break
-            service = next((s for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD]) if free.get(s, 0) > 0), None)
-            if service is None:
-                continue
-            segment_id = job['segment_id']
-            # A fresh reservation only (another pass or a running call may hold this unit's slot), with
-            # a lease token so the rollback below removes exactly this reservation.
-            lease = health.reserve_slot(service, segment_id)
-            if lease is None:
-                free[service] = 0
-                continue
-            moved, failed = False, False
-
-            def move(tx: Any, segment_id: str = segment_id, service: str = service) -> bool:
-                return move_in_transaction(
-                    tx, segment_id, service, now=now, cutoff=cutoff, outbox=outbox, wakes=wakes, in_cohort=in_cohort
-                )
-
-            try:
-                moved = store.run(move)
-            except Exception as error:
-                failed = True
-                logger.warning('event=batch_vendor_overflow_move outcome=error exception_type=%s', type(error).__name__)
-            if not moved:
-                health.release_reservation(service, segment_id, lease)
-                if not failed:
-                    # The fresh read refused it (changed, or no longer linked): out of the scan too.
-                    result.settled += bool(settle(segment_id))
-                continue
-            free[service] -= 1
-            result.moved += 1
-            metrics.overflow_diverted(service, int(job['priority']))
+            after = (rows[-1][OVERFLOW_DUE_FIELD], rows[-1]['segment_id'])
         for row_id, wake_token in wakes.items():
             try:
                 outbox.wake(row_id, wake_token)
@@ -265,10 +354,11 @@ def run_pass(
     if result.scanned:
         # Rows scanned on every pass that read any (the production-Firestore read contract).
         logger.info(
-            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d',
+            'event=batch_vendor_overflow_pump rows_scanned=%d moved=%d settled=%d deferred=%d',
             result.scanned,
             result.moved,
             result.settled,
+            result.deferred,
         )
     return result
 

@@ -13,6 +13,7 @@ import time
 from typing import Any, NamedTuple
 
 import redis.asyncio as aioredis
+from database.redis_connection import create_async_redis_client
 
 from config.live_stt_state import stage
 
@@ -88,7 +89,7 @@ async def update_presence(uid: str, socket_id: str, state: str) -> PresenceSnaps
         state = 'unknown'
     try:
         if _client is None:
-            _client = aioredis.Redis(
+            _client = create_async_redis_client(
                 host=os.getenv('REDIS_DB_HOST') or 'localhost',
                 port=int(os.getenv('REDIS_DB_PORT', '6379')),
                 password=os.getenv('REDIS_DB_PASSWORD'),

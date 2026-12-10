@@ -12,7 +12,7 @@ class RecordingWaitDeferrals {
 
   static const defaultWaitSeconds = 30;
   static const _maxLocalWaitSeconds = 300;
-  static const _maxServerWaitSeconds = 1800;
+  static const maxServerWaitSeconds = 1800;
   static const _maxBaseSeconds = 240; // Leave room for jitter even at the cap.
   static const _streakRetention = Duration(minutes: 30);
   static const _prefKey = 'recordingCustodyWaitsV2';
@@ -21,7 +21,10 @@ class RecordingWaitDeferrals {
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
   final Map<String, ({int deadlineMs, int baseSeconds})> _waits = {};
+  int _maxDeadlineMs = 0;
   String? _owner;
+
+  static final _storageKeys = <String, String>{};
 
   static String? key({String? recordingGroup, String? filePath}) {
     if (recordingGroup != null) return 'group:$recordingGroup';
@@ -32,13 +35,24 @@ class RecordingWaitDeferrals {
   }
 
   // An upload group can include location. Keep raw group identity out of prefs.
-  static String _storageKey(String key) => sha256.convert(utf8.encode(key)).toString();
+  static String _storageKey(String key) {
+    final known = _storageKeys[key];
+    if (known != null) return known;
+    if (_storageKeys.length >= 8192) _storageKeys.clear();
+    return _storageKeys[key] = sha256.convert(utf8.encode(key)).toString();
+  }
+
+  bool get hasActiveWaits {
+    _loadOwner();
+    return _waits.isNotEmpty && _now().millisecondsSinceEpoch < _maxDeadlineMs;
+  }
 
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();
     if (_waits.isEmpty) return false;
     final now = _now().millisecondsSinceEpoch;
+    if (now >= _maxDeadlineMs) return false;
     final wait = _waits[_storageKey(key)];
     return wait != null && wait.deadlineMs > now && _validDeadline(wait.deadlineMs, wait.baseSeconds, now);
   }
@@ -49,7 +63,7 @@ class RecordingWaitDeferrals {
     final now = _now().millisecondsSinceEpoch;
     _waits.removeWhere((_, wait) => !_validDeadline(wait.deadlineMs, wait.baseSeconds, now));
     final seconds = recordingWaitSeconds ?? retryAfterSeconds;
-    final hintLimit = recordingWaitSeconds != null ? _maxServerWaitSeconds : _maxLocalWaitSeconds;
+    final hintLimit = recordingWaitSeconds != null ? maxServerWaitSeconds : _maxLocalWaitSeconds;
     final hint = (seconds == null || seconds <= 0) ? defaultWaitSeconds : min(seconds, hintLimit);
     final storageKeys = keys.map(_storageKey).toList();
     final previousBase = storageKeys.fold(0, (base, key) => max(base, _waits[key]?.baseSeconds ?? 0));
@@ -60,17 +74,30 @@ class RecordingWaitDeferrals {
     for (final key in storageKeys) {
       _waits[key] = (deadlineMs: deadline, baseSeconds: base);
     }
+    _recomputeMaxDeadline();
     await _save();
   }
 
   Future<void> clear(Set<String> keys) async {
+    if (keys.isEmpty) return;
     _loadOwner();
     if (_waits.isEmpty) return;
     var changed = false;
     for (final key in keys) {
       if (_waits.remove(_storageKey(key)) != null) changed = true;
     }
-    if (changed) await _save();
+    if (changed) {
+      _recomputeMaxDeadline();
+      await _save();
+    }
+  }
+
+  void _recomputeMaxDeadline() {
+    var maxDeadline = 0;
+    for (final wait in _waits.values) {
+      if (wait.deadlineMs > maxDeadline) maxDeadline = wait.deadlineMs;
+    }
+    _maxDeadlineMs = maxDeadline;
   }
 
   bool _validDeadline(int deadline, int base, int now) =>
@@ -83,6 +110,7 @@ class RecordingWaitDeferrals {
     if (_owner == owner) return;
     _owner = owner;
     _waits.clear();
+    _maxDeadlineMs = 0;
     if (owner.isEmpty) return;
     final raw = prefs.getString(_prefKey);
     if (raw.isEmpty) return;
@@ -97,8 +125,9 @@ class RecordingWaitDeferrals {
         if (value is List && value.length == 2 && value[0] is int && value[1] is int) {
           final deadline = value[0] as int;
           final base = value[1] as int;
-          if (base > 0 && base <= _maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
+          if (base > 0 && base <= maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
             _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base);
+            if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;
           }
         }
       }

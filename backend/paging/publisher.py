@@ -1,10 +1,12 @@
-"""Authentication and normalization for the one approved publisher."""
+"""Authentication and normalization of signed, publisher-scoped operations alerts."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import re
+
+from .queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PUBLISHER, QUEUE_TARGET
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,12 @@ REDIS = Route(
     'grafana-redis', 'omi-redis-cache-conn-page', 'prod-serving-redis', 'redis-wake', 'oncall-primary', 'bark'
 )
 ROUTES = {(REDIS.publisher, REDIS.uid, REDIS.target): REDIS}
+# Each signed queue instance gets its own durable episode and fixed phone text.
+QUEUE_ROUTES = {
+    (uid, queue): Route(QUEUE_PUBLISHER, uid, queue, f'queue-flow-{uid}-{queue}', 'oncall-primary', 'bark')
+    for uid, queues in QUEUE_PAGE_INSTANCES.items()
+    for queue in queues
+}
 MAX_EVENT_AGE = timedelta(minutes=15)
 
 
@@ -67,14 +75,19 @@ def parse_time(value):
     return parsed.astimezone(timezone.utc)
 
 
-def parse_events(payload, now):
+def parse_events(payload, now, *, publisher=REDIS.publisher):
     alerts = payload['alerts']
     if not isinstance(alerts, list) or not 1 <= len(alerts) <= 4 or payload.get('truncatedAlerts', 0) != 0:
         raise ValueError('invalid alert group')
     events = []
     for alert in alerts:
         labels = alert['labels']
-        route = ROUTES[('grafana-redis', labels['alert_identity'], labels['paging_target'])]
+        if publisher == QUEUE_PUBLISHER:
+            if labels['paging_target'] != QUEUE_TARGET:
+                raise ValueError('unrecognized queue paging target')
+            route = QUEUE_ROUTES[labels['alert_identity'], labels['queue']]
+        else:
+            route = ROUTES[publisher, labels['alert_identity'], labels['paging_target']]
         status = alert['status']
         starts_at = parse_time(alert['startsAt'])
         fingerprint = alert['fingerprint']

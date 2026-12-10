@@ -17,7 +17,6 @@ from typing import Any
 
 import httpx
 from prometheus_client import Counter
-from redis.asyncio import Redis
 from redis.exceptions import WatchError
 
 from config.vertex_reservations import (
@@ -32,6 +31,7 @@ from config.vertex_reservations import (
     observe,
     observed_state,
 )
+from database.redis_connection import create_async_redis_client
 from utils.observability.fallback import record_fallback
 from utils.executors import start_background_task
 from utils.llm.vertex_reservation_response import completed_provisioned_traffic
@@ -72,7 +72,7 @@ class ReservationState:
                     logger.warning('vertex_reservation_storage mode=process_local reason=not_configured')
                     self._local_logged = True
                 return None
-            self._client = Redis(
+            self._client = create_async_redis_client(
                 host=host,
                 port=int(os.getenv('REDIS_DB_PORT', '6379')),
                 password=os.getenv('REDIS_DB_PASSWORD'),

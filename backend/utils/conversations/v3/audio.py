@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from database import conversations as conversations_db
 from utils.conversations.v3.outline import utc, playback_origin
+from utils.other.gcs_read_reuse import ReadMemo
 
 
 class V3PieceNotReady(RuntimeError):
@@ -114,6 +115,7 @@ def build_artifact(uid, conversation):
 
     pcm_buf = bytearray()
     spans = []
+    listing_memo = ReadMemo()
     origin = utc(conversation['started_at'])
     parts = sorted(
         conversation['_v3_playback_parts'],
@@ -129,14 +131,23 @@ def build_artifact(uid, conversation):
             selected = None
             if af.get('source_fingerprint'):
                 selected = playback.resolve_sources(
-                    af, playback.list_audio_chunks(uid, part['recording_id'], source_identity=True)
+                    af,
+                    playback.list_audio_chunks(
+                        uid,
+                        part['recording_id'],
+                        source_identity=True,
+                        playback_sources=[af],
+                        listing_memo=listing_memo,
+                        raw_memo=listing_memo,
+                    ),
                 )
             pcm = playback._merge_playback_sources(  # pyright: ignore[reportPrivateUsage] -- shared source identity/PCM assembly
-                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected
+                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected, raw_memo=listing_memo
             )
             if selected is not None:
                 playback.validate_sources(
-                    [af], playback.list_audio_chunks(uid, part['recording_id'], source_identity=True)
+                    [af],
+                    playback.list_audio_chunks(uid, part['recording_id'], source_identity=True, strict_refresh=True),
                 )
         except FileNotFoundError as exc:
             raise V3PieceNotReady() from exc

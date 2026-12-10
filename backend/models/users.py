@@ -140,6 +140,9 @@ class Subscription(BaseModel):
     # have None until their first post-deploy webhook fires (renewal/cancel/etc.)
     # and are treated as pre-cutoff (grandfathered) until then.
     current_period_start: Optional[int] = None
+    # Provider-confirmed trial interval (Unix seconds); display metadata only.
+    trial_start: Optional[int] = None
+    trial_end: Optional[int] = None
     stripe_subscription_id: Optional[str] = None
     current_price_id: Optional[str] = None
     features: List[str] = []
@@ -159,6 +162,9 @@ class Subscription(BaseModel):
             data.pop('provider', None)
         if isinstance(data, dict) and data.get('prepaid') is None:
             data.pop('prepaid', None)
+        for key in ('trial_start', 'trial_end'):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
 
@@ -284,15 +290,20 @@ class PaymentIssueMonthlySwitch(BaseModel):
 
 
 class PaymentIssue(BaseModel):
-    """A paid plan whose renewal charge failed and can still be paid.
+    """A paid plan whose charge failed and can still be paid.
 
-    Set only while the stored Stripe subscription is past_due or unpaid with an
-    open invoice. The fix is a Stripe-hosted page the client opens through
+    ``renewal_declined``: a renewal charge failed; set while the stored Stripe subscription is
+    past_due or unpaid with an open invoice. ``trial_charge_declined``: the first charge after a
+    free trial failed; set only while the subscription is past_due and Stripe still retries that
+    invoice. The fix is a Stripe-hosted page the client opens through
     POST /v1/payments/customer-portal; this response carries no payment URL.
     """
 
     status: Literal['past_due', 'unpaid']
     plan: PlanType
+    # Omitted for a renewal, so a renewal body is unchanged; clients read a missing kind as a renewal.
+    # Clients that predate ``kind`` ignore it and draw the renewal row.
+    kind: Literal['renewal_declined', 'trial_charge_declined'] = 'renewal_declined'
     # A declined yearly renewal may move to the same plan's monthly price instead
     # (utils/monthly_switch.py). Omitted when not offered; older clients ignore it.
     monthly_switch: Optional[PaymentIssueMonthlySwitch] = None
@@ -302,6 +313,8 @@ class PaymentIssue(BaseModel):
         data = handler(self)
         if data.get('monthly_switch') is None:
             data.pop('monthly_switch', None)
+        if data.get('kind') == 'renewal_declined':
+            data.pop('kind', None)
         return data
 
 

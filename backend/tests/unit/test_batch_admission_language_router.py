@@ -48,7 +48,7 @@ def setup(monkeypatch, language, *, owner=None, single=False, user_language='en'
         row['record_lane_owner'] = owner
     user = {'language': user_language, 'transcription_preferences': {'single_language_mode': single}}
     if profile is not None:
-        user['live_stt_language_sessions'] = profile
+        user['live_stt_language_sessions_v2'] = profile
     client = StrictFirestore({USER: user, CONVERSATION: row})
     store = MemoryStore()
     store.client, store.namespace = client, 'batch_pipeline_dev'

@@ -41,7 +41,10 @@ class _PhoneSync extends LocalWalSyncImpl {
   }
 
   @override
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) async {
     events?.add('phone-live');
     return null;
   }

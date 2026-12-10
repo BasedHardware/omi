@@ -233,7 +233,7 @@ def test_operator_dry_run_or_single_merge_write_without_uid(
     assert operator().main(args, client_factory=factory) == 0
     assert 'synthetic-private-owner' not in capsys.readouterr().out
     if apply:
-        factory.assert_called_once_with(project='based-hardware')
+        factory.assert_called_once_with(project='based-hardware', database='omi-uc1')
         factory.return_value.collection.return_value.document.return_value.set.assert_called_once_with(
             {'cohorts': {environment: {'batch-pipeline': operation == '--add'}}}, merge=True, timeout=3.0, retry=None
         )
@@ -395,3 +395,33 @@ def test_serving_composition_roots_bind_private_cohort_runtime():
         text = (Path(__file__).parents[2] / relative).read_text()
         assert 'from utils.rollout_cohorts import configure_rollout_runtime' in text
         assert 'configure_rollout_runtime()' in text
+
+
+def test_ramp_with_retired_go_finalization_names_still_parses():
+    # Prod `_ramp` revision 63 carries both retired names. A reader that drops either from
+    # RAMP_NAMES rejects the whole document, including batch-pipeline and legacy-sync (H1).
+    from database import rollout_cohorts as store
+
+    assert {'go-finalization', 'go-finalization-bucket-percent'} <= set(store.RAMP_NAMES)
+    document = store.normalize_ramp_document(
+        {
+            'schema_version': store.RAMP_SCHEMA_VERSION,
+            'revision': 63,
+            'envs': {
+                'prod': {
+                    'percents': {
+                        'batch-pipeline': 100.0,
+                        'batch-vendor-routing': 100.0,
+                        'go-finalization': 100.0,
+                        'go-finalization-bucket-percent': 0,
+                    },
+                    'legacy_sync': 'dark',
+                }
+            },
+        }
+    )
+    percents = document['envs']['prod']['percents']
+    assert percents['go-finalization'] == 100.0
+    assert percents['go-finalization-bucket-percent'] == 0.0
+    assert percents['batch-pipeline'] == 100.0
+    assert document['envs']['prod']['legacy_sync'] == 'dark'

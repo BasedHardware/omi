@@ -414,7 +414,7 @@ def test_reactivate_falls_back_to_stripe_when_local_subscription_is_stale():
     }
 
     with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
-        router.stripe.Subscription, "modify"
+        router.stripe.Subscription, "modify", return_value={"status": "active", "cancel_at_period_end": False}
     ) as mock_modify:
         result = router._try_reactivate_subscription("u1", "price_same")
 

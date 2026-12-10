@@ -34,8 +34,20 @@ Live, unknown and mixed-sidecar identities stay pending; bare tokens alert for a
 explicitly authorized operator. The ordinary admission drainer independently
 proves the retained tail before enqueueing any processing.
 
-`backlog` and `oldest_unsealed_seconds` describe the sampled unsealed pending rows,
-including tokenless/refused rows. They are lower bounds, not global gauges, when
+`backlog` and `oldest_unsealed_seconds` describe the sampled unsealed pending rows
+this sweeper can still act on: bare-token rows, seal candidates and rows over the
+seal cap. Rows it can never seal are `parked` (with `oldest_parked_seconds`)
+instead: `upload_failed` (the upload_failed repair owns them), `no_tokens` (no
+producer to prove dead) and `privacy_refused` (deleted, discarded or private sync
+off, at classification or by the seal's own privacy check). Parked rows keep their
+disposition counts and are never cleared or written; they no longer hold the
+backlog alert open on a healthy sweeper, and a row-level privacy refusal no longer
+takes a seal-cap slot from a sealable row. A row is parked as `privacy_refused` only
+when `seal_refusal` itself returns that verdict with the same producer proof, so the
+disposition and precedence match the seal; restore-origin discarded rows still emit
+the orphan-parked signal. `parked` and `oldest_parked_seconds` are log fields only (no
+log metric or alert): a growing parked population shows up in the hourly disposition
+counts, not in the backlog alert. All of these are lower bounds, not global gauges, when
 `discovery_saturated=true`; an unseen older row is possible because available_at
 is a retry schedule, not a finish-time index. The ordinary drainer rotates retries.
 No-job rows are outside this monitor's scope.
