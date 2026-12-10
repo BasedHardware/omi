@@ -943,7 +943,11 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
         assert "needs" not in job
         checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
         scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
-        assert scope == checkout + 1
+        # Checkout hygiene only (the hydration recovery) may sit between the
+        # checkout and the self-scoping step; no real work may run first.
+        between = job["steps"][checkout + 1 : scope]
+        assert [step.get("name") for step in between] == ["Recover checkout after a truncated blob fetch"]
+        assert job["steps"][checkout].get("continue-on-error") is True
         assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
         assert job["steps"][scope].get("continue-on-error") is True
         assert any(
