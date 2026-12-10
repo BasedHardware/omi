@@ -19,7 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Aborted, NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -123,6 +123,7 @@ from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapsho
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_by_id
 from database.fsr_read_cache import fresh_cache_reads
+from utils.served_cancel_flag import with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
     resolve_transcription_allowance,
@@ -823,6 +824,12 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
         delete_person(uid, person_id)
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         raise account_gate_busy_http_exception() from error
+    except Aborted as error:
+        raise account_gate_busy_http_exception() from error
+    except ValueError as error:
+        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
+            raise account_gate_busy_http_exception() from error
+        raise
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -1834,6 +1841,7 @@ async def _user_subscription_response(
     # Grandfather is read from the true plan before the label is remapped for
     # clients whose enum predates `plus`/`unlimited_v2` (see wire_plan_for_client).
     desktop_grandfather_until = neo_grandfather_until(subscription)
+    subscription = with_served_cancel_flag(subscription)
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 
     return UserSubscriptionResponse(

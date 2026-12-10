@@ -23,6 +23,7 @@
 #include <zephyr/sys/ring_buffer.h>
 
 #include "accel.h"
+#include "battery.h"
 #include "battery_guard.h"
 #include "boot_identity.h"
 #include "button.h"
@@ -31,7 +32,6 @@
 #include "diagnostics.h"
 #include "features.h"
 #include "haptic.h"
-#include "lib/battery/battery.h"
 #include "mic.h"
 #include "recovery_diagnostics.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
@@ -59,9 +59,6 @@ static bool storage_full_warned = false;
 
 extern bool is_connected;
 extern bool is_off;
-#ifdef CONFIG_OMI_ENABLE_BATTERY
-extern bool is_charging;
-#endif
 static atomic_t pusher_stop_flag;
 static bool advertising_started;
 
@@ -910,7 +907,7 @@ static ssize_t settings_charging_status_read_handler(struct bt_conn *conn,
                                                      uint16_t len,
                                                      uint16_t offset)
 {
-    uint8_t charging_status = is_charging ? 1U : 0U;
+    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
     LOG_INF("Reading charging status: %u", charging_status);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &charging_status, sizeof(charging_status));
 }
@@ -1041,7 +1038,7 @@ static int notify_charging_status(struct bt_conn *conn, bool force_notify)
         return 0;
     }
 
-    uint8_t charging_status = is_charging ? 1U : 0U;
+    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
     if (!force_notify && charging_status_last_notified == (int8_t) charging_status) {
         return 0;
     }
@@ -1062,22 +1059,15 @@ K_WORK_DELAYABLE_DEFINE(battery_work, broadcast_battery_level);
 void broadcast_battery_level(struct k_work *work_item)
 {
     (void) work_item;
-    uint16_t battery_millivolt;
+    struct battery_reading reading;
     uint32_t next_refresh_interval = (is_connected && current_connection != NULL)
                                          ? BATTERY_REFRESH_INTERVAL_CONNECTED
                                          : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
 
-    int battery_err = battery_get_millivolt(&battery_millivolt);
-    struct battery_diagnostics battery = {.charge_pin = UINT8_MAX};
-    if (battery_err == 0) {
-        battery_get_diagnostics(&battery);
-        omi_diagnostics_set_battery_mv(battery.millivolts);
-    } else {
-        omi_diagnostics_set_battery_mv(UINT16_MAX);
-    }
-    if (battery_err == 0 && battery_get_percentage(&battery_percentage, battery_millivolt) == 0) {
-
-        LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", battery_millivolt, battery_percentage);
+    if (battery_sample_read(&reading) == 0) {
+        battery_percentage = reading.percent;
+        omi_diagnostics_set_battery_mv(reading.mv);
+        LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", reading.mv, reading.percent);
 
         if (is_connected && current_connection != NULL) {
             /* Report battery even during an SD sync. It's 1 byte at most every few
@@ -1092,16 +1082,13 @@ void broadcast_battery_level(struct k_work *work_item)
         if (err) {
             LOG_ERR("Error updating battery level: %d", err);
         }
-        /* Debounced and never while charging (3.0.24): one sag below the
-         * threshold, or a reading on the charger, no longer powers off. An
-         * unreadable charger pin (charge_pin unknown) counts as not charging,
-         * so a stale "charging" can never suppress protection indefinitely. */
-        bool charging = battery.charge_pin == 1U;
-        if (battery_critical_should_shutdown(&battery_critical, battery_millivolt, charging)) {
-            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", battery_millivolt);
-            turnoff_all();
+        if (battery_critical_should_shutdown(&battery_critical, reading.mv, reading.external_power) &&
+            !battery_power_present()) {
+            LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", reading.mv);
+            turnoff_critical();
         }
     } else {
+        omi_diagnostics_set_battery_mv(UINT16_MAX);
         LOG_ERR("Failed to read battery level");
     }
 
@@ -2225,14 +2212,6 @@ int transport_start()
     }
 
 #ifdef CONFIG_OMI_ENABLE_BATTERY
-    int battErr = 0;
-    battErr |= battery_charge_start();
-    if (battErr) {
-        LOG_ERR("Battery init failed (err %d)", battErr);
-    } else {
-        LOG_INF("Battery initialized");
-    }
-
     k_work_schedule(&battery_work, K_MSEC(3000));
 #endif
 

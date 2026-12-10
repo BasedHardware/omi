@@ -44,6 +44,7 @@ class ServerBatchSuppressionReason(StrEnum):
     MULTI_CHANNEL = 'multi_channel'
     PHONE_CALL = 'phone_call'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PUSHER_UNAVAILABLE = 'pusher_unavailable'
     CAPTURE_NOT_OWNED = 'capture_not_owned'
     PLATFORM_UNSELECTED = 'platform_unselected'
