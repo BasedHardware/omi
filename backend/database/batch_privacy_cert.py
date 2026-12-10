@@ -99,6 +99,7 @@ FALLBACK_REASONS = (
     'commit_budget',
     'precall_stale',
     'scope_ended',
+    'unheld',
 )
 OUTCOMES = ('agree', 'cert_allow_full_deny', 'cert_deny_full_allow')
 # Comparison cohorts: 'shadow' owners (env shadow, or outside the serving uid
@@ -816,15 +817,22 @@ _IN_RECHECK: ContextVar[bool] = ContextVar('bpp_cert_in_recheck', default=False)
 
 
 class _Worker:
-    """The executor task a copied context runs: its permit and, once submitted, its future."""
+    """The executor task a copied context runs: its permit and, once submitted, its future.
 
-    __slots__ = ('permit', 'future')
+    ``hold`` is False for work declared to make no provider call (``bind_worker(hold=False)``):
+    it never keeps the permit's holds, and any request it sends anyway walks live first.
+    """
 
-    def __init__(self, permit: 'Permit'):
+    __slots__ = ('permit', 'future', 'hold')
+
+    def __init__(self, permit: 'Permit', hold: bool = True):
         self.permit = permit
         self.future: Any = None
+        self.hold = hold
 
     def track(self, future) -> None:
+        if not self.hold:
+            return
         self.permit.track(future)
         self.future = future  # set after tracking: a worker counts as tracked only once it is
 
@@ -864,7 +872,11 @@ class Permit:
     scope ends and every tracked worker finished. Executor tasks submitted from
     the scope (``utils.executors.submit_with_context``) are tracked, so a caller
     that stops waiting at its request deadline does not end the count while the
-    worker still has a model request open.
+    worker still has a model request open. Tasks marked
+    ``utils.executor_marks.no_provider_call`` (exports that make no provider
+    call: task-integration sync, user webhooks) are not tracked, so a
+    slow tail never keeps the drain count past its cap; any request such a task
+    sends under a certificate permit walks live first, scope open or not.
 
     After the scope ends, a worker that inherited the permit still dispatches
     through it. An observing permit records ``after_close`` and never reads or
@@ -912,24 +924,38 @@ class Permit:
                 hold.track(future)
 
     def close(self) -> None:
+        # Holds close under the permit lock, so a ``track`` either runs first (an open hold counts
+        # its future) or after (it sees ``_closed`` and its worker's dispatch walks live). Lock
+        # order permit -> hold -> epoch, as in ``track``; a hold never takes the permit lock.
         with self._lock:
             self._closed = True
-            holds = list(self._holds)
-        for hold in holds:
-            hold.close()
+            for hold in self._holds:
+                hold.close()
 
     def _tracked_worker(self) -> bool:
         """This thread runs a worker this permit tracks, and that worker has not finished."""
         worker = _WORKER.get()
         return worker is not None and worker.permit is self and worker.future is not None and not worker.future.done()
 
-    def _counted_after_close(self) -> bool:
-        """After the scope ended: the current authority needs no hold, or a hold still counts this worker.
+    def _unheld_worker(self) -> bool:
+        """This thread runs a task of this scope declared to make no provider call (never held)."""
+        worker = _WORKER.get()
+        return worker is not None and worker.permit is self and not worker.hold
 
-        Every hold that was open when a worker was tracked, and every hold renewed
-        while it ran, tracks it; so an open hold counts a tracked running worker.
+    def _covered(self) -> bool:
+        """A hold counts a request sent now from this thread under the current authority.
+
+        Authority that is not a certificate needs no hold. Under a certificate: the
+        open scope's hold counts its own thread and its tracked workers, never an
+        unheld task; after the scope ended, only an open hold that tracks this
+        still-running worker does (every hold open when a worker was tracked, and
+        every hold renewed while it ran, tracks it).
         """
         if self.source != 'certificate':
+            return True
+        if self._unheld_worker():
+            return False
+        if not self._closed:
             return True
         return self._tracked_worker() and any(hold.open for hold in self._holds)
 
@@ -946,17 +972,22 @@ class Permit:
                 _dispatched(self.site, 'refused')
                 raise self.denied
             fresh = self.fresh()
-            if fresh and (not self._closed or self._counted_after_close()):
+            if fresh and self._covered():
                 _dispatched(self.site, 'fresh')
                 return
             if not fresh:
                 fallback(self.site or 'other', 'precall_stale')
-            # A renewed certificate hold is kept only by tracked workers once the scope ended;
-            # anything else checks live, which holds nothing.
-            certificate = not self._closed or self._tracked_worker()
+            # A renewed certificate hold is kept only by the open scope or a tracked worker;
+            # anything else (an unheld task, an untracked thread after the scope) checks live,
+            # which holds nothing.
+            unheld = self._unheld_worker()
+            certificate = not unheld and (not self._closed or self._tracked_worker())
             token = _IN_RECHECK.set(True)
             try:
-                renewed = self._check() if certificate else self._check(certificate=False)
+                if certificate:
+                    renewed = self._check()
+                else:
+                    renewed = self._check(certificate=False, reason='unheld' if unheld else 'scope_ended')
             except Exception as error:
                 # Only an enforcing check raises: refused or unverifiable authority sends nothing.
                 self.denied = error
@@ -981,7 +1012,7 @@ class Permit:
         if self.denied is not None or (self._closed and not self.enforce):
             self.at_dispatch()  # raises the latched refusal, or records an observed late dispatch
             return
-        if self.fresh() and (not self._closed or self._counted_after_close()):
+        if self.fresh() and self._covered():
             _dispatched(self.site, 'fresh')
             return
         from utils.executors import db_executor, run_blocking
@@ -1004,26 +1035,21 @@ class Permit:
             raise denied from exc
 
 
-def bind_worker(ctx) -> '_Worker | None':
+def bind_worker(ctx, *, hold: bool = True) -> '_Worker | None':
     """Before submitting an executor task that runs in ``ctx`` (a copy of the current context).
 
     Inside a permit scope, marks ``ctx`` as that permit's worker and returns the
     handle whose ``track(future)`` keeps the permit's holds until the task ends.
-    Outside one, returns None and changes nothing.
+    ``hold=False`` declares a task that makes no provider call: ``track`` keeps
+    nothing, and any request the task sends under a certificate walks live first.
+    Outside a scope, returns None and changes nothing.
     """
     permit = _DISPATCH.get()
     if permit is None:
         return None
-    worker = _Worker(permit)
+    worker = _Worker(permit, hold)
     ctx.run(_WORKER.set, worker)
     return worker
-
-
-def track_current(future) -> None:
-    """Keep the running permit's holds until ``future`` finishes. No-op outside a permit scope."""
-    permit = _DISPATCH.get()
-    if permit is not None:
-        permit.track(future)
 
 
 def _dispatch_permit(request) -> 'Permit | None':
@@ -1075,6 +1101,7 @@ def authorize_precall(
     expected_generation=None,
     point: str = 'precall',
     certificate: bool = True,
+    reason: str = 'scope_ended',
 ) -> Permit:
     """Check privacy right before a provider call (STT vendor request, summary LLM).
 
@@ -1089,7 +1116,8 @@ def authorize_precall(
     ``BatchPrivacyBlocked`` when the authority refuses. The returned permit
     checks again at every outbound request once it is older than 5 s.
     ``certificate=False`` walks live without reading a certificate (a dispatch
-    after the scope ended that no tracked worker would hold).
+    no hold would count: after the scope ended, or from an unheld task), counted
+    as fallback ``reason``.
     """
     current = owner_mode(uid)
     if current == 'off' or site not in SITES or SITES[site][1]:
@@ -1099,7 +1127,9 @@ def authorize_precall(
     if not enforce:
         try:
             resolved = client() if callable(client) else client
-            permit = _authorize(resolved, uid, ids, site, current, expected_generation, certificate=certificate)
+            permit = _authorize(
+                resolved, uid, ids, site, current, expected_generation, certificate=certificate, reason=reason
+            )
         except Exception as error:
             from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
@@ -1114,7 +1144,7 @@ def authorize_precall(
             'shadow',
             site=site,
             enforce=False,
-            check=lambda certificate=True: authorize_precall(
+            check=lambda certificate=True, reason='scope_ended': authorize_precall(
                 client,
                 uid,
                 ids,
@@ -1122,6 +1152,7 @@ def authorize_precall(
                 expected_generation=expected_generation,
                 point='dispatch',
                 certificate=certificate,
+                reason=reason,
             ),
         )
     if callable(client):
@@ -1134,8 +1165,16 @@ def authorize_precall(
         current,
         expected_generation,
         certificate=certificate,
-        check=lambda certificate=True: authorize_precall(
-            client, uid, ids, site, expected_generation=expected_generation, point='dispatch', certificate=certificate
+        reason=reason,
+        check=lambda certificate=True, reason='scope_ended': authorize_precall(
+            client,
+            uid,
+            ids,
+            site,
+            expected_generation=expected_generation,
+            point='dispatch',
+            certificate=certificate,
+            reason=reason,
         ),
     )
 
@@ -1150,6 +1189,7 @@ def _authorize(
     *,
     check=None,
     certificate: bool = True,
+    reason: str = 'scope_ended',
 ) -> Permit:
     from database.batch_pipeline_privacy import (
         BatchPrivacyBlocked,
@@ -1160,7 +1200,7 @@ def _authorize(
     from database import privacy_check_metrics as metrics
 
     owner = privacy_owner_key(uid)
-    evaluation = Evaluation(site, False, 'redis_down' if certificate else 'scope_ended')
+    evaluation = Evaluation(site, False, 'redis_down' if certificate else reason)
     epoch = None
     sent = time.monotonic()
     if certificate and storage.available(client):

@@ -25,7 +25,7 @@ from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
 from tests.unit.test_bpp_cert import UID, World, count
 from tests.unit.test_bpp_cert_dispatch import model_handler, openai_client, revoke, summarize, token_reads
-from utils import executors
+from utils import executor_marks, executors
 from utils.other import request_deadline
 
 WAIT = 120  # seconds; generous for loaded CI hosts, never reached on the happy path
@@ -143,19 +143,6 @@ def test_the_deadline_helpers_track_an_abandoned_call(w):
 def test_work_submitted_outside_a_scope_is_not_bound(w, pool):
     future = executors.submit_with_context(pool, cert._WORKER.get)
     assert future.result(timeout=WAIT) is None
-    cert.track_current(future)  # no scope: nothing to keep
-    assert settled_inflight() == 0
-
-
-def test_track_current_keeps_the_running_permit(w, pool):
-    permit = summary_permit(w)
-    release = threading.Event()
-    with permit:
-        future = pool.submit(release.wait, 5)
-        cert.track_current(future)
-    assert cert.inflight('external') == 1
-    release.set()
-    future.result(timeout=WAIT)
     assert settled_inflight() == 0
 
 
@@ -178,8 +165,14 @@ def test_executors_reach_the_certificate_module_without_importing_it(monkeypatch
         for alias in getattr(node, 'names', [])
     }
     assert not any('batch_privacy_cert' in name for name in imported), 'no import cycle through executors'
-    monkeypatch.delitem(sys.modules, 'database.batch_privacy_cert')
-    assert executors.bind_privacy_worker(contextvars.copy_context()) is None
+    # A scope is running, so a reference executors kept to the module (not through sys.modules) would bind.
+    token = cert._DISPATCH.set(SimpleNamespace())
+    try:
+        assert executors.bind_privacy_worker(contextvars.copy_context()) is not None, 'loaded: the scope binds'
+        monkeypatch.delitem(sys.modules, 'database.batch_privacy_cert')
+        assert executors.bind_privacy_worker(contextvars.copy_context()) is None
+    finally:
+        cert._DISPATCH.reset(token)
 
 
 # --- after the scope: an enforcing permit never dispatches silently -----------------------------------------
@@ -310,3 +303,190 @@ def test_shadow_after_close_records_the_dispatch_and_never_reads_or_blocks(w, po
     assert len(calls) == 1 and w.reads == [], 'shadow never reads after its scope'
     assert permit.denied is None and permit.rechecks == 0
     assert count(cert.PRECALL_DISPATCH, 'summary_precall', 'after_close') == after_close + 1
+
+
+# --- F1: close() ends the holds atomically with track() ---------------------------------------------------
+def test_close_ends_its_holds_under_the_permit_lock(w):
+    permit = summary_permit(w)
+    hold = permit.hold
+    assert hold is not None
+    owned = []
+    original = hold.close
+
+    def close():
+        owned.append(permit._lock._is_owned())
+        original()
+
+    hold.close = close
+    with permit:
+        pass
+    assert owned == [True], 'a hold released outside the permit lock lets a racing track() miss it'
+    assert settled_inflight() == 0
+
+
+def test_a_track_racing_close_is_counted_or_sees_the_scope_closed(w):
+    """A track() that starts while close() is ending the holds waits for it, then finds the scope closed."""
+    permit = summary_permit(w)
+    hold = permit.hold
+    assert hold is not None
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    racer = threading.Thread(target=permit.track, args=(future,))
+    original = hold.close
+    blocked = []
+
+    def close():
+        original()  # the hold is released here, before close() returns
+        racer.start()
+        racer.join(0.2)
+        blocked.append(racer.is_alive())
+
+    hold.close = close
+    with permit:
+        pass
+    racer.join(WAIT)
+    assert blocked == [True], 'track() ran inside close(): it could see a released hold for an open scope'
+    assert permit._closed and not hold.open and cert.inflight('external') == 0
+    worker = cert._Worker(permit)
+    worker.future = future
+    ctx = contextvars.copy_context()
+    ctx.run(cert._WORKER.set, worker)
+    assert not ctx.run(permit._covered), 'uncounted after close: its dispatch walks live'
+    future.set_result(None)
+
+
+def test_a_track_before_close_keeps_the_hold_until_its_future_ends(w):
+    permit = summary_permit(w)
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    with permit:
+        permit.track(future)
+    assert cert.inflight('external') == 1
+    future.set_result(None)
+    assert settled_inflight() == 0
+
+
+# --- F4: provider work keeps the drain count; a non-provider tail never does ------------------------------
+def external_gauge() -> float:
+    """This process's exported ``bpp_cert_inflight{kind="external"}``, summed over seqs."""
+    return sum(
+        sample.value
+        for metric in cert.INFLIGHT.collect()
+        for sample in metric.samples
+        if sample.labels.get('kind') == 'external' and sample.labels.get('pod') == cert.process_labels()[2]
+    )
+
+
+def test_a_timed_out_caller_keeps_the_exported_external_count_until_the_provider_call_ends(w, pool):
+    permit = summary_permit(w)
+    calls, started, release = [], threading.Event(), threading.Event()
+    with pytest.raises(request_deadline.RequestDeadlineExceeded):
+        with permit:
+            future = executors.submit_with_context(pool, late_model_call(calls, started, release))
+            assert started.wait(WAIT)
+            stall_past_deadline(future)
+    assert not future.done() and external_gauge() == 1, 'the caller timed out; the provider call is still open'
+    release.set()
+    future.exception(timeout=WAIT)
+    assert settled_inflight() == 0 and external_gauge() == 0
+
+
+def test_model_postprocess_work_is_never_marked_as_a_non_provider_tail():
+    """Only exports that never call a model opt out of the hold; goal, memory, task and vector work keep it."""
+    source = Path(executors.__file__).parent / 'conversations' / 'process_conversation.py'
+    tree = ast.parse(source.read_text())
+    marked = [
+        ast.unparse(arg)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'no_provider_call'
+        for arg in node.args
+    ]
+    decorated = [
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any('no_provider_call' in ast.unparse(d) for d in node.decorator_list)
+    ]
+    assert set(marked) | set(decorated) == {'_run_auto_sync', '_run_webhook'}
+    submitted = {
+        ast.unparse(node.args[1])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'submit_with_context'
+    }
+    for model_work in ('update_goal_progress', 'save_structured_vector', '_save_action_items'):
+        assert model_work in submitted, f'{model_work} is still submitted unmarked, so it keeps the hold'
+
+
+def unheld_tail(calls, started, release):
+    """A marked export (task sync, webhook) still running long after the scope; it may send anyway."""
+
+    @executor_marks.no_provider_call
+    def run():
+        started.set()
+        assert release.wait(WAIT)
+        return summarize(openai_client(model_handler(calls), max_retries=0))
+
+    return run
+
+
+@pytest.mark.parametrize('submit', [executors.submit_with_context, executors.submit_with_context_retry])
+def test_a_non_provider_tail_past_the_drain_cap_holds_no_external_count(w, pool, now, submit):
+    permit = summary_permit(w)
+    calls, started, release = [], threading.Event(), threading.Event()
+    with permit:
+        future = submit(pool, unheld_tail(calls, started, release))
+        assert started.wait(WAIT)
+        assert cert.inflight('external') == 1, 'only the open scope counts'
+    now[0] += 121.0  # past the epoch script's 120 s external drain cap
+    assert not future.done()
+    assert cert.inflight('external') == 0 and external_gauge() == 0, 'the tail never holds the drain'
+    unheld = count(cert.FALLBACKS, 'summary_precall', 'unheld')
+    w.reads.clear()
+    release.set()
+    assert isinstance(future.exception(timeout=WAIT), openai.InternalServerError), 'sent after a live walk; mock 500'
+    assert len(calls) == 1 and w.walked(), 'nothing counts it, so it never sends under cached authority'
+    assert count(cert.FALLBACKS, 'summary_precall', 'unheld') == unheld + 1
+    assert settled_inflight() == 0
+
+
+def test_a_non_provider_tail_that_dispatches_is_refused_when_the_live_walk_refuses(w, pool, now):
+    permit = summary_permit(w)
+    calls, started, release = [], threading.Event(), threading.Event()
+    with permit:
+        future = executors.submit_with_context(pool, unheld_tail(calls, started, release))
+        assert started.wait(WAIT)
+    now[0] += 121.0
+    revoke(w)
+    release.set()
+    error = future.exception(timeout=WAIT)
+    assert error is not None and not isinstance(error, openai.InternalServerError), 'refused before sending'
+    assert calls == [] and isinstance(permit.denied, privacy.BatchPrivacyBlocked)
+    assert settled_inflight() == 0
+
+
+def test_a_non_provider_task_walks_live_even_while_the_scope_is_open(w, pool, now):
+    """The scope's hold ends with the scope, so it never covers a request from a task that outlives it."""
+    permit = summary_permit(w)
+    calls, started, release = [], threading.Event(), threading.Event()
+    with permit:
+        future = executors.submit_with_context(pool, unheld_tail(calls, started, release))
+        assert started.wait(WAIT)
+        now[0] += 1.0  # inside the 5 s window: a held worker would send without reading
+        w.reads.clear()
+        release.set()
+        assert isinstance(future.exception(timeout=WAIT), openai.InternalServerError)
+        assert len(calls) == 1 and w.walked()
+    assert settled_inflight() == 0
+
+
+def test_a_non_provider_task_under_a_shadow_permit_never_reads(w, pool, now, monkeypatch):
+    w.check()
+    monkeypatch.setenv('BPP_CERT_MODE', 'shadow')
+    permit = cert.authorize_precall(w.db, UID, ('source',), 'summary_precall')
+    calls, started, release = [], threading.Event(), threading.Event()
+    with permit:
+        future = executors.submit_with_context(pool, unheld_tail(calls, started, release))
+        assert started.wait(WAIT)
+        w.reads.clear()
+        release.set()
+        assert isinstance(future.exception(timeout=WAIT), openai.InternalServerError)
+    assert len(calls) == 1 and w.reads == [] and permit.rechecks == 0
+    assert settled_inflight() == 0
