@@ -40,7 +40,7 @@ def run():
 
     uid = 'synthetic-qualify-' + uuid4().hex
     key = Key(privacy_owner_key(uid), Source('ab' * 32, uuid4().hex), 1, 0)
-    client = firestore.Client(project=project, credentials=AnonymousCredentials())
+    client = firestore.Client(project=project, credentials=AnonymousCredentials(), database='(default)')
     try:
         intake = Intake(client, 'dev', lambda tx, k: require_private_archive(client, tx, uid, k))
         owner = intake._owner(key)
