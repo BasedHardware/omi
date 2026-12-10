@@ -19,7 +19,11 @@ import pytest
 from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
-from tests.unit.test_sync_capture_time_skew import _default_skew, _filename, client  # noqa: F401
+from tests.unit.test_sync_capture_time_skew import (  # noqa: F401  (pytest fixtures)
+    _default_skew,  # pyright: ignore[reportPrivateUsage, reportUnusedImport]
+    _filename,  # pyright: ignore[reportPrivateUsage]
+    client,  # pyright: ignore[reportUnusedImport]
+)
 from routers import sync as router
 from utils.batch_pipeline import go_session_intake, intake
 from utils.batch_pipeline.live_upload import record_route_possible, registered_record_response
@@ -95,14 +99,16 @@ def _pinned_intake(monkeypatch, target, admitted, reads):
 def test_go_pinned_upload_to_a_record_owned_conversation_is_refused_retryably(monkeypatch, owner):
     admitted, reads = [], []
     response = _pinned_intake(monkeypatch, {'record_lane_owner': owner, 'language': 'en'}, admitted, reads)
+    assert response is not None
     assert response.status_code == 503
-    assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
+    assert json.loads(bytes(response.body))['code'] == 'sync_batch_unavailable'
     assert admitted == [True]
 
 
 def test_go_pinned_ordinary_upload_still_admits_to_go_with_no_extra_reads(monkeypatch):
     admitted, reads = [], []
     response = _pinned_intake(monkeypatch, {'language': 'en'}, admitted, reads)
+    assert response is not None
     assert response.status_code == 202
     assert admitted == [False]
     # The guard uses the target row privacy authorization already loaded.
