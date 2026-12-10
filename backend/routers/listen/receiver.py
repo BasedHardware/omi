@@ -2683,7 +2683,7 @@ class ListenReceiver(ReplayFilterMixin):
         frame_timer = FrameTimer(request.codec, multi_channel=self.host.is_multi_channel)
         edge = getattr(request, 'listen_edge', False)
         edge_seq = edge_pcm_bytes = 0
-        edge_control = None
+        edge_control = (0, False)
         edge_vad_active = False
         shadow = None
         shadow_enabled = enabled('LISTEN_EDGE_SHADOW_VAD')
@@ -2754,7 +2754,7 @@ class ListenReceiver(ReplayFilterMixin):
                         if not self.host.state.active:
                             break
                         frame_probabilities = ()
-                        if edge_frame is not None:
+                        if edge_frame is not None and batch is not None:
                             frame_timer.stop()
                             data = edge_frame.raw
                             start_window = edge_pcm_bytes // 1024 * 512
@@ -2827,7 +2827,7 @@ class ListenReceiver(ReplayFilterMixin):
                                 continue
                             try:
                                 decoded: bytes = data
-                                if edge_frame is not None:
+                                if edge_frame is not None and batch is not None:
                                     if batch.flags & DECODE_FAILED:
                                         raise ValueError('edge decoder rejected frame')
                                     decoded = edge_frame.pcm
