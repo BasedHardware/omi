@@ -340,6 +340,30 @@ def max_window_seconds() -> int:
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
 
 
+OUTLINE_POLICIES = ('off', 'key', 'due', 'due_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: which rule decides a stretch's stored outline and its model call.
+
+    ``off`` (default, and any unknown value) is main. ``key``: an outline is stored and found by what was said
+    alone. ``due``: ``key``, and ``outline_due.outline_due`` decides the call for a stretch that has a stored
+    outline. ``due_np``: ``due``, with the preceding conversation left out of the key (it stays in the prompt).
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'off').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'off'
+
+
+def outline_due_growth() -> float:
+    """``OMI_V3_OUTLINE_DUE_GROWTH``: an open stretch is outlined again once its words reach this multiple of the
+    words its stored outline read. Default 1.5; a value that is not a number above 1 reads as the default."""
+    try:
+        value = float(os.getenv('OMI_V3_OUTLINE_DUE_GROWTH', '1.5'))
+    except ValueError:
+        return 1.5
+    return value if 1 < value < float('inf') else 1.5
+
+
 def backfill_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_BACKFILL', 'off').strip().lower() == 'on'
 
