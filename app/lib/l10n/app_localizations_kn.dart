@@ -14666,6 +14666,16 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'ವಾರ್ಷಿಕ: ಮೊದಲ ವರ್ಷ ತಿಂಗಳಿಗೆ $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'ವಾರ್ಷಿಕ ಬಿಲ್: ಮೊದಲ ವರ್ಷ $price, ನಂತರ ವರ್ಷಕ್ಕೆ $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'ಅದೇ ಯೋಜನೆ, ವರ್ಷಕ್ಕೊಮ್ಮೆ ಪಾವತಿ';
 
   @override
@@ -14677,10 +14687,23 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'ಮೊದಲ ವರ್ಷ';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'ತಿಂಗಳಿಗೆ $monthly, ವರ್ಷಕ್ಕೆ $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'ಇಂದು ಪಾವತಿ';
 
   @override
   String get yearlySwitchRenews => 'ನವೀಕರಣ';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'ಈ ತಿಂಗಳ ಉಳಿದ ಅವಧಿಯ ಕ್ರೆಡಿಟ್ ಒಳಗೊಂಡಿದೆ.';
@@ -15645,6 +15668,12 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'ಆರ್ಡರ್ ಮಾಡಲಾಗಿದೆ. ದೃಢೀಕರಣಕ್ಕಾಗಿ ನಿಮ್ಮ ಇಮೇಲ್ ನೋಡಿ.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'ಪ್ರಿಪೇಯ್ಡ್ ಕೋಡ್ ಬಳಸಿ';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ಇಲ್ಲಿ ಸಂಪೂರ್ಣವಾಗಿ ಮುಂಗಡ ಪಾವತಿಸಿದ ಕೋಡ್‌ಗಳನ್ನು ಮಾತ್ರ ಬಳಸಬಹುದು.';
 
   @override
   String get prepaidCodeEntry => 'ಕೋಡ್ ಇದೆಯೇ?';
@@ -17206,4 +17235,13 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
+
+  @override
+  String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
+
+  @override
+  String get captureSttAudioRefused => 'ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ';
+
+  @override
+  String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
 }

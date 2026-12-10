@@ -15,8 +15,8 @@ type lookupEnv func(string) (string, bool)
 // config is every environment input, read once at startup.
 type config struct {
 	addr string
-	// mode is "shadow" (the default: fixed settings, no egress) or "live" (real adapters).
-	// live starts only once every port has its adapter; see liveSinks and README.md.
+	// mode is "shadow" or "serve". serve starts only when every port has a production
+	// adapter (adapters.go, unported); README.md has the gate.
 	mode string
 	// maxSessions bounds concurrent sockets; excess sockets are accepted and closed 1013.
 	maxSessions int
@@ -30,15 +30,15 @@ type config struct {
 	shutdownGrace time.Duration
 	// finalizeTimeout bounds process-scoped finalization tasks at shutdown.
 	finalizeTimeout time.Duration
-	// shadowSettings are the switches every shadow session uses, to exercise buffering.
+	// shadowSettings are the switches every session uses while PUSHD_SETTINGS=fixed.
 	shadowSettings pushd.Settings
-	// live is read only in live mode.
-	live liveConfig
+	// adapters selects the production adapters.
+	adapters adapterConfig
 }
 
 const (
 	modeShadow = "shadow"
-	modeLive   = "live"
+	modeServe  = "serve"
 )
 
 func readConfig(lookup lookupEnv) (config, error) {
@@ -53,15 +53,16 @@ func readConfig(lookup lookupEnv) (config, error) {
 	if v, ok := lookup("PUSHD_MODE"); ok && v != "" {
 		cfg.mode = v
 	}
-	var err error
 	switch cfg.mode {
-	case modeShadow:
-	case modeLive:
-		if cfg.live, err = readLiveConfig(lookup); err != nil {
-			return config{}, err
-		}
+	case modeShadow, modeServe:
 	default:
-		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeLive)
+		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeServe)
+	}
+	var err error
+	// Serving without a production adapter for every port would silently drop work, so
+	// the adapter check refuses it at startup, like Python's _validate_static_capabilities.
+	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode); err != nil {
+		return config{}, err
 	}
 	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
 		return config{}, err
