@@ -422,6 +422,82 @@ class GeneratedYearlySwitchResponse {
   }
 }
 
+class GeneratedNewOwnerOfferResponse {
+  final String? currency;
+  final int? expiresAt;
+  final int? offerAmount;
+  final String? priceId;
+  final String? promotionCode;
+  final int? regularAmount;
+  final String state;
+
+  const GeneratedNewOwnerOfferResponse({
+    this.currency,
+    this.expiresAt,
+    this.offerAmount,
+    this.priceId,
+    this.promotionCode,
+    this.regularAmount,
+    required this.state,
+  });
+
+  factory GeneratedNewOwnerOfferResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedNewOwnerOfferResponse(
+      currency: _readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: false, nullable: true),
+      expiresAt: _readFieldValue<int>(_readField(json, const ["expires_at"]), "expires_at", _readInt, requiredField: false, nullable: true),
+      offerAmount: _readFieldValue<int>(_readField(json, const ["offer_amount"]), "offer_amount", _readInt, requiredField: false, nullable: true),
+      priceId: _readFieldValue<String>(_readField(json, const ["price_id"]), "price_id", _readString, requiredField: false, nullable: true),
+      promotionCode: _readFieldValue<String>(_readField(json, const ["promotion_code"]), "promotion_code", _readString, requiredField: false, nullable: true),
+      regularAmount: _readFieldValue<int>(_readField(json, const ["regular_amount"]), "regular_amount", _readInt, requiredField: false, nullable: true),
+      state: _required(_readFieldValue<String>(_readField(json, const ["state"]), "state", _readString, requiredField: true, nullable: false), "state"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'currency': currency,
+      'expires_at': expiresAt,
+      'offer_amount': offerAmount,
+      'price_id': priceId,
+      'promotion_code': promotionCode,
+      'regular_amount': regularAmount,
+      'state': state,
+    };
+  }
+}
+
+class GeneratedPaywallDeclineOfferResponse {
+  final String? arm;
+  final String experiment;
+  final GeneratedNewOwnerOfferResponse? newOwnerOffer;
+  final int? trialDays;
+
+  const GeneratedPaywallDeclineOfferResponse({
+    this.arm,
+    required this.experiment,
+    this.newOwnerOffer,
+    this.trialDays,
+  });
+
+  factory GeneratedPaywallDeclineOfferResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaywallDeclineOfferResponse(
+      arm: _readFieldValue<String>(_readField(json, const ["arm"]), "arm", _readString, requiredField: false, nullable: true),
+      experiment: _required(_readFieldValue<String>(_readField(json, const ["experiment"]), "experiment", _readString, requiredField: true, nullable: false), "experiment"),
+      newOwnerOffer: _readFieldValue<GeneratedNewOwnerOfferResponse>(_readField(json, const ["new_owner_offer"]), "new_owner_offer", (value) => _readObject(value, GeneratedNewOwnerOfferResponse.fromJson), requiredField: false, nullable: true),
+      trialDays: _readFieldValue<int>(_readField(json, const ["trial_days"]), "trial_days", _readInt, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'arm': arm,
+      'experiment': experiment,
+      'new_owner_offer': newOwnerOffer?.toJson(),
+      'trial_days': trialDays,
+    };
+  }
+}
+
 class GeneratedPlanLimits {
   final double? chatCostUsdPerMonth;
   final int? chatQuestionsPerMonth;
