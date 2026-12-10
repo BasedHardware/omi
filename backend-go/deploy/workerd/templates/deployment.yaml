@@ -94,7 +94,6 @@ spec:
                 secretKeyRef:
                   name: prod-omi-workerd-runtime
                   key: {{ $key }}
-                  optional: true
             {{- end }}
             {{- end }}
           {{- if or .Values.erase.enabled .Values.intake.enabled }}
