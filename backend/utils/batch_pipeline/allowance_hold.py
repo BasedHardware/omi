@@ -31,8 +31,10 @@ CLAIM_SECONDS = 120
 OWNER_BATCH_SIZE = 100
 OWNER_CHECK_CONCURRENCY = 32
 # Stored generations this many UTC months back can still be recognised as a
-# pure rollover when the owner row predates the stored authority. Held audio
-# expires at day 60, so older generations no longer guard any held stock.
+# pure rollover when the owner row predates the stored authority. Every visit
+# rewrites the stored generation and, since #26951, the authority, so an active
+# row is at most one check old; an older generation means the row was inactive
+# and only units parked since its reactivation can be released by it.
 ROLLOVER_LOOKBACK_MONTHS = 3
 
 # Readback for the 2027-01-01 rollover (SCA-6157): one increment per owner
@@ -155,17 +157,27 @@ class Entitlement(tuple):
         return made
 
 
-def _rollover(row: dict, current: str, period_free: str | None, prior: frozenset) -> bool:
-    """Only the usage month changed since the owner's acknowledged generation."""
+def _classify(row: dict, current: str, period_free: str | None, prior: frozenset) -> str | None:
+    """Why the acknowledged generation changed, or None when it did not.
+
+    ``rollover``: only the usage month changed. ``legacy_unmatched``: the row
+    predates the stored authority and its generation matches no recent month,
+    so a change cannot be told apart from a rollover; it keeps the legacy
+    release and is counted on its own.
+    """
     previous = row.get('generation')
-    if previous is None or previous == current or period_free is None:
-        return False
+    if previous == current:
+        return None
+    if previous is None:
+        return 'first_check'
+    if period_free is None:
+        return 'unknown'  # Injected resolver without authority: legacy release.
     stored = row.get('authority')
     if stored is not None:
-        return stored == period_free
+        return 'rollover' if stored == period_free else 'authority_changed'
     # Acknowledged before the authority was stored: the old generation is
     # today's authority at an earlier month exactly when nothing else changed.
-    return previous in prior
+    return 'rollover' if previous in prior else 'legacy_unmatched'
 
 
 class AllowanceHolds:
@@ -263,7 +275,7 @@ class AllowanceHolds:
                 current, allowed = result
                 period_free = getattr(result, 'authority', None)
                 prior = getattr(result, 'prior', frozenset())
-                decisions: list[tuple[bool, bool, bool]] = []
+                decisions: list[tuple[str | None, bool]] = []
 
                 def acknowledge(tx):
                     decisions.clear()
@@ -273,10 +285,10 @@ class AllowanceHolds:
                     changed = current != row.get('generation')
                     # Same authority, different generation: only the usage month
                     # rolled over. Acknowledge it without re-offering held audio.
-                    rollover = _rollover(row, current, period_free, prior)
-                    hold = rollover and rollover_hold_enabled()
+                    kind = _classify(row, current, period_free, prior)
+                    hold = kind == 'rollover' and rollover_hold_enabled()
                     if changed:
-                        decisions.append((row.get('generation') is None, rollover, hold))
+                        decisions.append((kind, hold))
                     row.update(
                         generation=current,
                         draining=changed and allowed and not hold,
@@ -294,14 +306,17 @@ class AllowanceHolds:
                     return 0
                 if decisions:
                     # Transactions may retry; decisions holds only the committed attempt.
-                    first, rollover, hold = decisions[-1]
-                    GENERATION_CHANGES.labels(
-                        outcome=(
-                            'first_check'
-                            if first
-                            else 'rollover_held' if hold else 'rollover_reoffered' if rollover else 'authority_changed'
-                        )
-                    ).inc()
+                    kind, hold = decisions[-1]
+                    if kind == 'rollover':
+                        GENERATION_CHANGES.labels(outcome='rollover_held' if hold else 'rollover_reoffered').inc()
+                    elif kind == 'first_check':
+                        GENERATION_CHANGES.labels(outcome='first_check').inc()
+                    elif kind == 'authority_changed':
+                        GENERATION_CHANGES.labels(outcome='authority_changed').inc()
+                    elif kind == 'legacy_unmatched':
+                        GENERATION_CHANGES.labels(outcome='legacy_generation_unmatched').inc()
+                    else:
+                        GENERATION_CHANGES.labels(outcome='unknown').inc()
             idle = not owner.get('draining') and now < self.idle_until and batch_idle_backlog.enabled()
             if idle:
                 page_size = min(page_size, batch_idle_backlog.RELEASE_PAGE)

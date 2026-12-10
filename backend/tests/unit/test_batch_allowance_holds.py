@@ -378,12 +378,13 @@ def test_owner_without_recorded_authority_still_releases_on_a_plan_change(discov
     december = stamp('2026-12-01T00:00:30')
     store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
     del store.rows['allowance_holds', key]['authority']
-    changed = _changes('authority_changed')
+    unmatched = _changes('legacy_generation_unmatched')
     discovery.user['subscription'] = {'plan': 'unlimited_v2', 'status': 'active'}
     discovery.clock[0] = december
     assert controller.tick(december) == 1
     assert store.rows['jobs', 'held']['state'] == 'ready'
-    assert _changes('authority_changed') == changed + 1
+    # Unverified without a stored authority: counted apart from authority_changed.
+    assert _changes('legacy_generation_unmatched') == unmatched + 1
 
 
 def test_owner_without_recorded_authority_outside_the_lookback_keeps_the_legacy_release(discovery, monkeypatch):
@@ -391,8 +392,86 @@ def test_owner_without_recorded_authority_outside_the_lookback_keeps_the_legacy_
     later = stamp('2027-03-01T00:00:30')  # November is four months back.
     store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=later)
     del store.rows['allowance_holds', key]['authority']
+    unmatched = _changes('legacy_generation_unmatched')
     discovery.clock[0] = later
     assert controller.tick(later) == 1
+    assert _changes('legacy_generation_unmatched') == unmatched + 1
+
+
+def test_reactivated_legacy_row_with_an_old_generation_is_counted_unmatched(discovery, monkeypatch):
+    # An owner row last acknowledged in August, before authority was stored,
+    # reactivated by a unit parked in December: the stored generation is older
+    # than the lookback, so the change is ambiguous and keeps the legacy release.
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    january = stamp('2027-01-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=january)
+    row = store.rows['allowance_holds', key]
+    del row['authority']
+    row['generation'] = generation(discovery.user, stamp('2026-08-15'))
+    store.rows['jobs', 'held']['allowance_held_at'] = stamp('2026-12-31T23:58:00')
+    row['cutoff'] = 0
+    unmatched, changed = _changes('legacy_generation_unmatched'), _changes('authority_changed')
+    discovery.clock[0] = january
+    assert controller.tick(january) == 1
+    assert _changes('legacy_generation_unmatched') == unmatched + 1
+    assert _changes('authority_changed') == changed
+    assert store.rows['allowance_holds', key]['authority']  # The next rollover is matched by authority.
+
+
+def test_stored_authority_change_is_counted_as_authority_changed(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, _ = _parked_owner(discovery, monkeypatch, managed_from=december)
+    changed, held = _changes('authority_changed'), _changes('rollover_held')
+    discovery.user['subscription'] = {'plan': 'unlimited_v2', 'status': 'active'}
+    discovery.clock[0] = december
+    assert controller.tick(december) == 1
+    assert _changes('authority_changed') == changed + 1
+    assert _changes('rollover_held') == held
+
+
+def test_first_check_of_a_new_owner_is_counted(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    first = _changes('first_check')
+    _parked_owner(discovery, monkeypatch, managed_from=stamp('2026-12-01'))
+    assert _changes('first_check') == first + 1
+
+
+def test_literal_off_with_stored_authority_reoffers_and_counts(discovery, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'off')
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
+    assert store.rows['allowance_holds', key]['authority']
+    reoffered = _changes('rollover_reoffered')
+    discovery.clock[0] = december
+    assert controller.tick(december) == 1
+    assert _changes('rollover_reoffered') == reoffered + 1
+
+
+def test_retried_acknowledge_counts_only_the_committed_attempt(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
+    commit = store.run
+
+    def retry_once(body):
+        if getattr(body, '__name__', '') == 'acknowledge' and not retried:
+            retried.append(True)
+            # A first attempt that read a different authority, then aborted.
+            stale = MemoryStore()
+            stale.rows = deepcopy(store.rows)
+            stale.rows['allowance_holds', key]['authority'] = 'superseded'
+            stale.run(body)
+        return commit(body)
+
+    retried = []
+    store.run = retry_once
+    changed, held = _changes('authority_changed'), _changes('rollover_held')
+    discovery.clock[0] = december
+    assert controller.tick(december) == 0
+    assert retried
+    assert _changes('rollover_held') == held + 1
+    assert _changes('authority_changed') == changed
 
 
 def test_rollover_switch_off_counts_the_reoffer(discovery, monkeypatch):
@@ -404,6 +483,20 @@ def test_rollover_switch_off_counts_the_reoffer(discovery, monkeypatch):
     discovery.clock[0] = december
     assert controller.tick(december) == 1
     assert _changes('rollover_reoffered') == reoffered + 1
+
+
+def test_prior_generations_match_the_legacy_digest_across_the_year_boundary():
+    import hashlib
+    import json
+
+    user = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    december = stamp('2026-12-15')
+    effective = effective_subscription_payload(
+        user['subscription'], None, now=datetime.fromtimestamp(december, timezone.utc)
+    )
+    legacy = [user['subscription'], False, allowance_hold.campaign_enabled(), None, effective, '2026-12']
+    stored = hashlib.sha256(json.dumps(legacy, sort_keys=True, default=str).encode()).hexdigest()
+    assert stored in allowance_hold.prior_generations(user, stamp('2027-01-01T00:00:30'))
 
 
 def test_prior_generations_cross_the_year_boundary():

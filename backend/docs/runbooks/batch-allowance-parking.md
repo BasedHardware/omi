@@ -296,24 +296,51 @@ support-credit changes alter `authority` and still release. The generation
 digest itself is unchanged, so deploying this causes no re-offer wave.
 
 An owner row acknowledged before `authority` was stored is matched by its
-generation instead: if the stored generation equals the generation today's
-authority produced in one of the previous three UTC months
-(`ROLLOVER_LOOKBACK_MONTHS`), only the month changed and the hold stands. Any
-other inputs (a plan, grant or credit change) give a different digest and
-release as before. A missing `authority` therefore no longer releases at the
-rollover, and the counts-only Firestore sweep for missing `authority` is not a
-readiness gate. Rows with no stored generation at all (an owner parked for the
-first time) are a first check and behave as before.
+generation instead. If the stored generation equals the generation that
+today's authority produced in one of the previous three UTC months
+(`ROLLOVER_LOOKBACK_MONTHS`), only the month changed and the hold stands. A
+miss is ambiguous: it keeps the legacy release and is counted as
+`legacy_generation_unmatched`, separately from verified `authority_changed`.
+Rows with no stored generation at all (an owner parked for the first time) are
+a `first_check` and behave as before.
 
-Readback, from GMP, with no Firestore reads:
+Why the miss is bounded without a Firestore sweep:
+
+- Every controller visit rewrites the stored generation. Since #26951 serves,
+  every visit also writes `authority`, whether or not the switch is on.
+- An `active` owner is revisited every `CHECK_SECONDS`. A row that still
+  lacks `authority` at the rollover was therefore not visited after #26951
+  served (backend-integration, 2026-12-09), which means it was inactive.
+- An inactive row holds no units. `park()` reactivates it with
+  `check_at = now`, and the next controller pass stores `authority`.
+- An unmatched legacy row at the rollover can therefore release only units
+  parked after its reactivation and before its first visit: at most one
+  controller pass before 00:00Z.
+
+Coordinated B+D activation is unchanged. It still requires all reader roles
+serving, Pipeline's custody-recovery and DEEP-throughput sign-off, and the
+SCA-2173 cost record. This only removes the counts-only missing-`authority`
+sweep from rollover readiness.
+
+Pre-activation evidence (switch `off`, from GMP):
+
+- Every reader role serves a revision containing this change. That is the
+  readiness condition the sweep stood in for.
+- `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[24h]))`
+  is non-empty. This shows the controller is visiting owners. With the switch
+  off, a rollover would show as `rollover_reoffered`.
+
+Post-activation readback, for the first rollover after the switch is on:
 
 - `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[6h]))`
-  in the six hours after 00:00Z on the 1st. `rollover_held` should roughly
-  equal the active owner count. `rollover_reoffered` must be 0 while the switch
-  is on. `authority_changed` counts plan, grant and credit changes, and
-  `first_check` counts newly parked owners.
-- `max(omi_batch_allowance_held_units)` does not drop at 00:00Z, and there is
-  no ready-unit surge.
+  after 00:00Z on the 1st:
+  - `rollover_held` should roughly equal the active owner count.
+  - `rollover_reoffered` must be 0.
+  - `legacy_generation_unmatched` should be near 0. Each one is a reactivated
+    legacy row, bounded as above.
+- `omi_batch_allowance_held_units` sampled at 1-minute resolution from 23:30Z
+  to 02:00Z. Compare the minimum after 00:00Z with the value at 23:55Z. A
+  maximum over the window can hide a drop. Expect no ready-unit surge.
 
 Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
 at 20 owners per 30 seconds, with extra time for retries and existing drains.
