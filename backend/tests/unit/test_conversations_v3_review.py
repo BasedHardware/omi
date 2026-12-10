@@ -290,7 +290,6 @@ async def test_malformed_outline_uses_cached_deterministic_fallback(builder, mon
 @pytest.mark.asyncio
 async def test_malformed_outline_is_published_but_not_cached_and_open_retries(builder, monkeypatch):
     monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
-    from utils.conversations.v3 import summary
 
     committed, _ = builder
     recording = source()
@@ -303,7 +302,7 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
     (row,) = committed[0][4]
     assert not committed[0][5]
     assert row['v3_process_failure_reason'] == 'outline'
-    assert summary.needs_open_reconcile(row)
+    assert service.policy.needs_open_reconcile(row)
     old_cache = [{'fingerprint': 'fingerprint', 'entries': [{'first_line': 1, '_outline_failed': True}]}]
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {row['id']: row}, old_cache))
     await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=row['id'])

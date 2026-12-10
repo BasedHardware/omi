@@ -3632,7 +3632,7 @@ async def conversation_summary_stream(
     first_open_gating = v3_summary_first_open_gating_enabled()
     promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
     allow_generation = not first_open_gating or detail_intent != '0'
-    if allow_generation and v3_summary.needs_open_reconcile(conversation, promote_llm=promote_llm):
+    if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
         reconcile_pending = True
         try:
             from utils.executors import start_background_task

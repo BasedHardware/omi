@@ -72,7 +72,6 @@ from utils.conversations.v3 import (
     models,
     metrics,
     policy,
-    summary,
     visibility,
     context,
 )
@@ -1672,7 +1671,7 @@ async def reconcile(
             if target is None:
                 return 'stored'
             # An earlier open may have recovered the row before this pass acquired the lease.
-            if promote_outline and not summary.needs_open_reconcile(target, promote_llm=True):
+            if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
                 return 'stored'
             ids = set(target.get('v3_recording_ids') or [])
             groups = [
