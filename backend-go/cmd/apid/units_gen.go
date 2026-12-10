@@ -6,6 +6,7 @@ package main
 // mounts lists every unit's mount function, sorted by mount file name.
 func mounts() []mount {
 	return []mount{
+		{name: "appscatalog", build: mountAppsCatalog},
 		{name: "edge", build: mountEdge},
 		{name: "telemetry", build: mountTelemetry},
 	}
