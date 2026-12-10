@@ -28,6 +28,10 @@ Future<void> savePhoneAudio(
     var count = recordings.length;
     if (source == 'all') {
       final result = await provider.saveAllAudio(recordings);
+      if (result.skipped > 0) {
+        if (context.mounted) OmiFeedback.error(context, failed);
+        return;
+      }
       status = result.status;
       count = result.saved;
     } else {
