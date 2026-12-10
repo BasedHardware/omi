@@ -90,6 +90,7 @@ class OmiBackgroundAudioStreamer internal constructor(
     // The ID token lasts an hour and only Dart renews it, so renew here when Flutter is gone.
     private var renewal: Renewal? = null
     private var nextRenewalAtMs = 0L
+    private var nextRefusedRenewalAtMs = 0L
 
     fun isConfiguredFor(address: String): Boolean {
         val config = settingsReader.config() ?: return false
@@ -115,6 +116,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             activeSettings = null
             renewal = null
             nextRenewalAtMs = 0L
+            nextRefusedRenewalAtMs = 0L
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -276,11 +278,13 @@ class OmiBackgroundAudioStreamer internal constructor(
         return expiresAtMs - now < TOKEN_EXPIRY_MARGIN_MS && requestRenewal(settings, now, refused = false)
     }
 
-    // Caller holds lock. Rate limited so a refused account cannot hammer the token endpoint.
+    // Caller holds lock. Rate limited so a refused account cannot hammer the token endpoint. A refusal
+    // has its own limit: the server rejecting the token must not wait out an early renewal's interval.
     private fun requestRenewal(settings: NativeBleStreamSettings, now: Long, refused: Boolean): Boolean {
-        if (renewal != null || now < nextRenewalAtMs) return false
+        if (renewal != null || now < (if (refused) nextRefusedRenewalAtMs else nextRenewalAtMs)) return false
         renewal = Renewal(settings.uid, settings.token, now, refused)
         nextRenewalAtMs = now + RENEW_MIN_INTERVAL_MS
+        if (refused) nextRefusedRenewalAtMs = nextRenewalAtMs
         return true
     }
 

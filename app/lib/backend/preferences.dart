@@ -148,7 +148,8 @@ class SharedPreferencesUtil {
     if (_authTokenCache.isEmpty) {
       _authTokenCache = _instance.getString('authToken');
     }
-    await _syncNativeAuthToken(_authTokenCache);
+    // No token here is not a sign-out (that removes the mirror itself): Android may hold its own renewed one.
+    if (_authTokenCache.isNotEmpty || !_mirrorNativeAuthToken) await _syncNativeAuthToken(_authTokenCache);
   }
 
   /// Pin Light for everyone who never chose an appearance by hand. The Oct 4 2026
@@ -527,7 +528,7 @@ class SharedPreferencesUtil {
     return wrote ?? false;
   }
 
-  static Future<void> _deleteSecureAuthToken() async {
+  static Future<void> _deleteSecureAuthToken({bool keepNativeMirror = false}) async {
     final fallback = _testSecureFallback;
     if (fallback != null) {
       fallback.remove(_authTokenSecureKey);
@@ -544,7 +545,7 @@ class SharedPreferencesUtil {
         });
       }
     }
-    await _syncNativeAuthToken('');
+    if (!keepNativeMirror) await _syncNativeAuthToken('');
   }
 
   /// Native Android still reads SharedPreferences. Mirror the live token there
@@ -1657,6 +1658,13 @@ class SharedPreferencesUtil {
       unawaited(_writeSecureAuthToken(value));
       unawaited(_syncNativeAuthToken(value));
     }
+  }
+
+  /// Forgets a token that expired while its refresh failed for now (offline). Not a sign-out: Android's
+  /// copy stays, because the native streamer renews that one itself and may hold a newer token.
+  void dropExpiredAuthToken() {
+    _authTokenCache = '';
+    unawaited(_deleteSecureAuthToken(keepNativeMirror: true));
   }
 
   int get tokenExpirationTime => getInt('tokenExpirationTime');

@@ -527,6 +527,28 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(1, h.renewals.size)
     }
 
+    @Test fun `handshake refused after a slow early renewal renews once more and holds the socket`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time + 4 * 60_000)
+        h.frame(1)
+        h.time += 2_000
+        h.frame(2)
+        h.sockets.single().refuse(401)
+        assertEquals(2, h.renewals.size)
+        // Held behind the refusal's renewal, not reopened with the rejected token.
+        h.time += 14_999
+        h.frame(3)
+        assertEquals(1, h.sockets.size)
+        h.renewed("token-b")
+        h.frame(4)
+        assertEquals("Bearer token-b", h.sockets.last().request().header("Authorization"))
+        h.sockets.last().open()
+        assertEquals(listOf(1, 2, 3, 4), h.sockets.last().values())
+        // A second refusal inside the interval does not renew again.
+        h.sockets.last().refuse(401)
+        assertEquals(2, h.renewals.size)
+    }
+
     @Test fun `refused token that still looks valid waits the full renewal timeout`() {
         val h = Harness()
         h.prefs.values["nativeAuthToken"] = jwt(h.time + 6 * 60_000)
