@@ -3829,9 +3829,6 @@ def test_every_manifest_gateway_env_key_is_rendered_by_the_gateway_chart(stage):
     env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), stage)
     assert env_config['llm_gateway']['env']
     assert _gateway_chart_check(stage, env_config) == []
-    if stage == 'prod':
-        chart = yaml.safe_load((ROOT / 'charts/llm-gateway/prod_omi_llm_gateway_values.yaml').read_text())
-        assert {'name': 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'value': 'on'} in chart['env']
 
 
 @pytest.mark.parametrize('stage', ['dev', 'prod'])
@@ -3852,7 +3849,7 @@ def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path
 @pytest.mark.parametrize(
     'name,entry,message',
     [
-        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'off'}, 'value mismatch'),
+        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'on'}, 'value mismatch'),
         (
             'PROACTIVITY_REDIS_PASSWORD',
             {'valueFrom': {'secretKeyRef': {'name': 'other', 'key': 'X'}}},

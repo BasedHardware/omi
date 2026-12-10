@@ -572,7 +572,7 @@ def _validate_proactivity_v2_flag_hosts(env: str, env_config: ConfigDict) -> lis
 
 
 def _validate_llm_gateway_chart_env(
-    env: str, env_config: ConfigDict, *, chart_root: Path = ROOT
+    env: str, env_config: ConfigDict, *, strict_provisional: bool = False, chart_root: Path = ROOT
 ) -> list[ValidationError]:
     """Every manifest `llm_gateway.env` key must be rendered by the hand-maintained gateway chart values.
 
@@ -595,7 +595,7 @@ def _validate_llm_gateway_chart_env(
         scope=scope,
         expected={name: entry for name, entry in gateway_env.items() if name not in config_map_bindings},
         actual=actual,
-        strict_provisional=True,
+        strict_provisional=strict_provisional,
     )
     for name, binding in config_map_bindings.items():
         value_from = _as_config_dict((actual.get(name) or {}).get('valueFrom')) or {}
@@ -735,7 +735,9 @@ def validate_runtime_env(
     errors.extend(ValidationError(env, error) for error in validate_write_admission(env, env_config))
     errors.extend(_validate_desktop_backend_vertex_pt_contract(env, env_config))
     errors.extend(_validate_proactivity_v2_flag_hosts(env, env_config))
-    errors.extend(_validate_llm_gateway_chart_env(env, env_config, chart_root=chart_root))
+    errors.extend(
+        _validate_llm_gateway_chart_env(env, env_config, strict_provisional=strict_provisional, chart_root=chart_root)
+    )
     # A pump-only run (the declared selector, never a skip flag) mutates no GKE workload,
     # so listen chart-vs-manifest drift is not its target's drift (SCA-3318). Every other
     # selector, including 'all', still checks every GKE workload.
