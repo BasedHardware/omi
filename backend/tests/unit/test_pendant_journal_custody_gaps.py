@@ -52,7 +52,7 @@ def gates(monkeypatch):
         monkeypatch.setattr(legal_holds, name, getattr(legal_holds, name).to_wrap)
     client = _GateClient()
     client.qualified = []
-    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: client.qualified.append(bucket.name))
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, **k: client.qualified.append(bucket.name))
     return client
 
 
@@ -192,7 +192,7 @@ def test_unproven_replay_keeps_the_gate_held_and_resumable(monkeypatch, gates, o
 def test_a_bucket_that_fails_qualification_keeps_the_gate_held(monkeypatch, gates):
     _seed(gates)
 
-    def soft_delete(bucket):
+    def soft_delete(bucket, **k):
         raise RuntimeError('journal bucket does not permit immediate physical erasure')
 
     monkeypatch.setattr(erasure, 'qualify_bucket', soft_delete)
@@ -396,7 +396,7 @@ def test_batch_inputs_are_erased_on_their_persisted_bucket(monkeypatch):
     monkeypatch.setattr(
         local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: SimpleNamespace(name=name))
     )
-    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: None)
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, **k: None)
     path = f'batch-pipeline/batch_pipeline_dev/owners/{OWNER}/audio/{"a" * 64}/{"b" * 8}.enc'
     storage, locator = erasure.batch_input(UID, f'gs://old-batch-bucket/{path}', 'dev')
     assert storage.name == 'old-batch-bucket' and locator.path == path
@@ -457,7 +457,7 @@ def test_one_identified_unit_holds_the_gate_across_pages_on_the_persisted_bucket
     monkeypatch.setattr(
         local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: SimpleNamespace(name=name))
     )
-    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: qualified.append(bucket.name))
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, **k: qualified.append(bucket.name))
     pages = _pages(monkeypatch, False, False, True)
     row = {'key': [OWNER, 'x', 'y', 7], 'bucket': 'old-bucket', 'object': NAME}
     repo, finished = _generation(monkeypatch, Unit, {'batch_inputs': [], 'intents': [_Snap(row)]})
@@ -476,7 +476,7 @@ def test_an_unresolved_unit_never_lets_the_generation_finish(monkeypatch):
             self.unresolved = True  # the in-flight mark could not be cleared
             return True
 
-    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket: None)
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, **k: None)
     row = {'key': [OWNER, 'x', 'y', 7], 'bucket': 'archive-bucket', 'object': NAME}
     repo, finished = _generation(monkeypatch, Unit, {'batch_inputs': [], 'intents': [_Snap(row)]})
     with pytest.raises(RuntimeError, match='unresolved'):
@@ -710,3 +710,114 @@ def test_bounded_unit_release_window_follows_a_slow_remote_erasure(monkeypatch, 
             unit.remote(slow, target=ARCHIVE, unit='u1')
     expected = 109.0 + legal_holds.UNIT_REMOTE_CLEAR_SECONDS if remote else 100.0 + legal_holds.UNIT_HOLD_SECONDS
     assert releases == [expected]
+
+
+# --- one deadline caps every GCS call; the generic stale path never touches identified units ---
+
+
+class _Blob:
+    def __init__(self, bucket, generation=None):
+        self.bucket, self.generation, self.size = bucket, generation, None
+
+    def _call(self, name, timeout):
+        self.bucket.calls.append((name, timeout))
+        self.bucket.clock.now += self.bucket.cost
+
+    def reload(self, *, timeout, retry, if_generation_match=None):
+        assert retry is None
+        self._call('reload', timeout)
+        self.generation, self.size = self.bucket.live, 1
+
+    def upload_from_string(self, data, *, if_generation_match, retry, timeout):
+        self._call('upload', timeout)
+        self.generation = self.bucket.live = self.bucket.live + 1
+
+    def delete(self, *, if_generation_match, retry, timeout):
+        self._call('delete', timeout)
+
+
+class _Bucket:
+    name = 'archive-bucket'
+
+    def __init__(self, clock, cost, versions):
+        self.clock, self.cost, self.live, self.calls = clock, cost, 100, []
+        self.versions = versions
+
+    def blob(self, path, generation=None):
+        return _Blob(self, generation)
+
+    def list_blobs(self, *, prefix, versions, max_results, timeout, retry):
+        self.calls.append(('list', timeout))
+        self.clock.now += self.cost
+        rows = [SimpleNamespace(name=prefix, generation=g) for g in range(1, self.versions + 1)]
+        return rows + [SimpleNamespace(name=prefix, generation=self.live)]
+
+
+def test_every_gcs_call_is_capped_by_the_time_left_and_none_is_sent_after_it(monkeypatch):
+    from utils.batch_pipeline import pendant_journal_archive as archive
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(archive.time, 'monotonic', lambda: clock.now)
+    monkeypatch.setattr(erasure.time, 'monotonic', lambda: clock.now)
+    bucket = _Bucket(clock, cost=4.0, versions=200)
+    with pytest.raises((archive.ErasureDeadlineReached, erasure.JournalErasureIncomplete)):
+        erasure._erase_through(bucket, erasure.Intent(OWNER, NAME), 10.0)
+    assert len(bucket.calls) >= 3  # it made progress before stopping
+    sent_at, at = [], 0.0
+    for name, timeout in bucket.calls:
+        assert timeout <= min(erasure._RPC_SECONDS, 10.0 - at) and timeout > 0
+        sent_at.append(at)
+        at += 4.0
+    assert max(sent_at) < 10.0  # nothing was sent at or after the deadline
+
+
+def test_replay_qualification_is_capped_by_the_replay_deadline(monkeypatch, gates):
+    _seed(gates)
+    seen = []
+    monkeypatch.setattr(erasure, 'qualify_bucket', lambda bucket, *, deadline: seen.append(deadline))
+    _pages(monkeypatch, True)
+    assert _settle(gates) is True
+    [deadline] = seen
+    assert 0 < deadline - erasure.time.monotonic() <= erasure._UNIT_SECONDS
+
+
+def test_qualify_bucket_never_waits_past_the_deadline(monkeypatch):
+    reloads = []
+    bucket = SimpleNamespace(
+        reload=lambda *, timeout, retry: reloads.append(timeout),
+        soft_delete_policy=SimpleNamespace(retention_duration_seconds=0),
+        retention_period=None,
+        default_event_based_hold=False,
+    )
+    now = erasure.time.monotonic()
+    erasure.qualify_bucket(bucket, deadline=now + 3)
+    assert reloads and reloads[0] <= 3
+    with pytest.raises(TimeoutError):
+        erasure.qualify_bucket(bucket, deadline=now - 1)
+    assert len(reloads) == 1
+
+
+@pytest.mark.parametrize('kind', ['pendant_original_erasure', 'account_deletion', 'explicit_memory_deletion'])
+def test_a_competing_generic_stale_settlement_never_fails_an_identified_unit(gates, kind):
+    # A wipe or sweep using the generic 60 s stale path, after 60 s, sees no stuck erasure and cannot settle it.
+    _seed(gates, kind=kind, age=legal_holds.UNIT_REMOTE_STUCK_SECONDS + 1)
+    assert legal_holds.stuck_remote_erasure(UID, kind=kind, firestore_client=gates) is None
+    settled = legal_holds._settle_remote_erasure_transaction.to_wrap(
+        gates.transaction(), gates, UID, kind, 't1', datetime.now(timezone.utc)
+    )
+    assert settled is False and _held(gates.docs[GATE])
+
+
+def test_an_expired_replay_cannot_settle_or_release_after_a_new_claim(gates):
+    unit = dict(kind='pendant_original_erasure', token='t1', target=ARCHIVE, unit='u1')
+    _seed(gates)
+    lease = erasure._CLAIM_SECONDS
+    assert legal_holds.claim_stuck_remote_erasure(UID, **unit, claim='A', firestore_client=gates, lease=lease)
+    gates.docs[GATE]['remote_recovery_claimed_at'] -= timedelta(seconds=lease + 1)  # A's lease lapses mid-replay
+    assert legal_holds.claim_stuck_remote_erasure(UID, **unit, claim='B', firestore_client=gates, lease=lease)
+    assert not legal_holds.settle_claimed_remote_erasure(UID, **unit, claim='A', firestore_client=gates, release=True)
+    assert not legal_holds.release_remote_erasure_claim(
+        UID, **unit, claim='A', reason='incomplete', firestore_client=gates
+    )
+    gate = gates.docs[GATE]
+    assert gate['state'] == 'running' and gate['remote_inflight'] is True and gate['remote_recovery_claim'] == 'B'

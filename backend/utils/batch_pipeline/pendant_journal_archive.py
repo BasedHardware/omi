@@ -147,7 +147,21 @@ class ObjectLocator(Protocol):
     def path(self) -> str: ...
 
 
-def fence_late_creation(bucket, intent: ObjectLocator, *, timeout=10):
+class ErasureDeadlineReached(TimeoutError):
+    """The caller's deadline passed before the next call was sent. Nothing is left in flight."""
+
+
+def call_timeout(timeout, deadline):
+    """One call's timeout within ``deadline`` (time.monotonic()); refuse to send once it has passed."""
+    if deadline is None:
+        return timeout
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise ErasureDeadlineReached('erasure deadline reached before the next call')
+    return min(timeout, left)
+
+
+def fence_late_creation(bucket, intent: ObjectLocator, *, timeout=10, deadline=None):
     """Fence the exact locator before version enumeration. Never delete the live marker.
 
     A race returns PreconditionFailed to the durable erase owner. It retries this
@@ -155,17 +169,19 @@ def fence_late_creation(bucket, intent: ObjectLocator, *, timeout=10):
     """
     blob = bucket.blob(intent.path)
     try:
-        blob.reload(retry=None, timeout=timeout)
+        blob.reload(retry=None, timeout=call_timeout(timeout, deadline))
         observed = int(blob.generation or 0)
         if observed <= 0:
             raise ValueError('missing erase generation')
         if blob.size == len(_MARKER):
-            raw = blob.download_as_bytes(if_generation_match=observed, timeout=timeout, retry=None)
+            raw = blob.download_as_bytes(
+                if_generation_match=observed, timeout=call_timeout(timeout, deadline), retry=None
+            )
             if raw == _MARKER:
                 return observed
     except NotFound:
         observed = 0
-    blob.upload_from_string(_MARKER, if_generation_match=observed, retry=None, timeout=timeout)
+    blob.upload_from_string(_MARKER, if_generation_match=observed, retry=None, timeout=call_timeout(timeout, deadline))
     generation = int(blob.generation or 0)
     if generation <= 0:
         raise ValueError('missing marker generation')
@@ -177,15 +193,16 @@ def erase_versions(bucket, intent: ObjectLocator, *, limit=16, timeout=10, deadl
 
     Bucket soft-delete/versioning settings require separate operator qualification.
     Never infer a successful physical purge from this adapter on a soft-delete bucket.
-    ``deadline`` (time.monotonic()) stops before the next delete and returns False, so a
-    caller can bound one remote unit's wall time.
+    ``deadline`` (time.monotonic()) caps every call's timeout by the time left, stops before
+    the next delete (returning False) and raises ErasureDeadlineReached before any other call
+    once it has passed, so a caller bounds one remote unit's wall time. No call retries.
     """
     if type(limit) is not int or not 1 <= limit <= 64:
         raise ValueError('invalid erase page size')
-    marker = fence_late_creation(bucket, intent, timeout=timeout)
+    marker = fence_late_creation(bucket, intent, timeout=timeout, deadline=deadline)
     seen = 0
     for item in bucket.list_blobs(
-        prefix=intent.path, versions=True, max_results=limit + 1, timeout=timeout, retry=None
+        prefix=intent.path, versions=True, max_results=limit + 1, timeout=call_timeout(timeout, deadline), retry=None
     ):
         if item.name != intent.path:
             raise ValueError('unexpected object sharing the intent prefix')
@@ -198,12 +215,12 @@ def erase_versions(bucket, intent: ObjectLocator, *, limit=16, timeout=10, deadl
             seen += 1
             try:
                 bucket.blob(intent.path, generation=generation).delete(
-                    if_generation_match=generation, retry=None, timeout=timeout
+                    if_generation_match=generation, retry=None, timeout=call_timeout(timeout, deadline)
                 )
             except NotFound:
                 pass
     if seen:
         return False  # fresh bounded listing verifies the last page on retry
     live = bucket.blob(intent.path)
-    live.reload(if_generation_match=marker, retry=None, timeout=timeout)
+    live.reload(if_generation_match=marker, retry=None, timeout=call_timeout(timeout, deadline))
     return True

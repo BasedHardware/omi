@@ -823,6 +823,8 @@ def stuck_remote_erasure(uid: str, *, kind: str, firestore_client: Any) -> tuple
     gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
     if gate is None or gate["state"] != "running" or gate["kind"] != kind or not gate.get("remote_inflight"):
         return None
+    if gate.get("remote_unit") is not None:
+        return None  # An identified unit settles only through its own claim (stuck_remote_unit).
     since = gate.get("remote_inflight_at")
     target = gate.get("remote_target")
     if not isinstance(since, datetime) or not isinstance(target, str) or not target:
@@ -840,8 +842,8 @@ def _settle_remote_erasure_transaction(
     gate = _validated_gate(gate_ref.get(transaction=transaction))
     if gate is None or gate["state"] != "running" or gate["kind"] != kind or gate["token"] != token:
         return False
-    if not gate.get("remote_inflight"):
-        return False
+    if not gate.get("remote_inflight") or gate.get("remote_unit") is not None:
+        return False  # Identified units settle only via settle_claimed_remote_erasure.
     transaction.set(
         gate_ref,
         {**gate, "state": "failed", "finished_at": now, "remote_inflight": False, "remote_target": None},

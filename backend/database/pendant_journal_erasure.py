@@ -13,16 +13,16 @@ from database import legal_holds
 from database.legal_holds import journal_erasure_unit
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.pendant_journal_page import Key
-from utils.batch_pipeline.pendant_journal_archive import Intent, erase_versions
+from utils.batch_pipeline.pendant_journal_archive import ErasureDeadlineReached, Intent, call_timeout, erase_versions
 from utils.batch_pipeline.pendant_journal_wire import Source
 
 
-def qualify_bucket(bucket):
+def qualify_bucket(bucket, *, deadline=None):
     from utils.other.local_storage import LocalBucket
 
     if isinstance(bucket, LocalBucket):
         return
-    bucket.reload(timeout=10, retry=None)
+    bucket.reload(timeout=call_timeout(10, deadline), retry=None)
     if (
         bucket.soft_delete_policy.retention_duration_seconds
         or bucket.retention_period
@@ -40,7 +40,7 @@ class BatchInput:
 _BUCKET_NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{1,220}[a-z0-9]')
 
 
-def persisted_bucket(name, configured=None):
+def persisted_bucket(name, configured=None, *, deadline=None):
     """Open and qualify the bucket a journal row persisted, never the current config.
 
     The row (and the gate target copied from it) is server-written, so its bucket is the one
@@ -52,14 +52,14 @@ def persisted_bucket(name, configured=None):
     if not isinstance(name, str) or not _BUCKET_NAME.fullmatch(name):
         raise ValueError('invalid persisted journal bucket')
     bucket = configured if configured is not None and configured.name == name else create_storage_client().bucket(name)
-    qualify_bucket(bucket)
+    qualify_bucket(bucket, deadline=deadline)
     return bucket
 
 
-def batch_input(uid, uri, stage):
+def batch_input(uid, uri, stage, *, deadline=None):
     """The persisted batch input locator, on the bucket its URI names (see ``persisted_bucket``)."""
     bucket_name, path = _input_locator(uid, uri, stage)
-    return persisted_bucket(bucket_name), BatchInput(path)
+    return persisted_bucket(bucket_name, deadline=deadline), BatchInput(path)
 
 
 def _input_locator(uid, uri, stage):
@@ -143,10 +143,12 @@ def _begin_erasure(uid, *, client, revoke, expected, stage):
 # Gate kinds a journal original erasure can hold: its own bounded unit, or an account wipe's gate.
 _JOURNAL_GATE_KINDS = ('pendant_original_erasure', 'account_deletion')
 _TARGET = 'pendant-journal:'
-# One remote unit (live or replay) erases page after page, _PAGE versions at _RPC_SECONDS per GCS
-# call, under one in-flight mark until the final proof. No page, delete or resolve retry starts
-# after its _UNIT_SECONDS deadline, so a unit keeps its mark at most ~95 s: the deadline plus one
-# page's fence, list, delete and reload. Recovery waits _STUCK_SECONDS and claims for _CLAIM_SECONDS.
+# One remote unit (live or replay) erases page after page, _PAGE versions per page, under one
+# in-flight mark until the final proof. Every GCS call (qualification included) gets at most
+# _RPC_SECONDS and never more than the time left before the unit's _UNIT_SECONDS deadline; no call,
+# page or resolve retry is sent after it, and no call retries. So a unit's remote work ends by its
+# deadline and its mark is cleared within the clear window after. Recovery waits _STUCK_SECONDS
+# and claims for _CLAIM_SECONDS.
 _PAGE = 4
 _RPC_SECONDS = 5
 _UNIT_SECONDS = 60.0
@@ -225,15 +227,15 @@ def _parse_target(uid, target, stage):
     return None
 
 
-def _open_target(uid, parsed, bucket, stage):
+def _open_target(uid, parsed, bucket, stage, deadline):
     place, bucket_name, rest = parsed
     if place == 'archive':
-        return persisted_bucket(bucket_name, bucket), Intent(*rest)
-    return batch_input(uid, rest, stage)
+        return persisted_bucket(bucket_name, bucket, deadline=deadline), Intent(*rest)
+    return batch_input(uid, rest, stage, deadline=deadline)
 
 
 def _unsettled_reason(error):
-    if isinstance(error, JournalErasureIncomplete):
+    if isinstance(error, (JournalErasureIncomplete, ErasureDeadlineReached)):
         return 'incomplete'
     if isinstance(error, JournalErasureUnproven):
         return 'unproven'
@@ -271,7 +273,9 @@ def settle_stuck_erasure(uid, *, client, bucket, stage):
         ):
             continue
         try:
-            _erase_through(*_open_target(uid, parsed, bucket, stage), time.monotonic() + _UNIT_SECONDS)
+            # One deadline covers the replay's qualification read, every page and every call.
+            deadline = time.monotonic() + _UNIT_SECONDS
+            _erase_through(*_open_target(uid, parsed, bucket, stage, deadline), deadline)
         except Exception as error:  # noqa: BLE001 - an unproven replay leaves the gate held
             reason = _unsettled_reason(error)
             logging.getLogger(__name__).warning(
