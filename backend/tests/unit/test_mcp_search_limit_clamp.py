@@ -84,3 +84,38 @@ def test_omitted_limit_keeps_the_default_of_ten(captured):
     mcp_router.search_conversations(query='budget review', uid=UID)
 
     assert captured['limit'] == 10
+
+
+# HTTP boundary: the same contract through FastAPI's request parsing, so a future switch to
+# ``Query(ge=1, le=100)`` (which would answer 422 instead of clamping) is a visible change.
+
+
+@pytest.fixture
+def http_client(captured):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(mcp_router.router)
+    app.dependency_overrides[mcp_router.get_uid_with_mcp_conversations_read] = lambda: UID
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    'raw, forwarded',
+    [('0', 1), ('-5', 1), ('1000', 100), ('25', 25)],
+)
+def test_http_request_answers_200_and_forwards_clamped_limit(http_client, captured, raw, forwarded):
+    response = http_client.get('/v1/mcp/conversations/search', params={'query': 'budget review', 'limit': raw})
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert captured['limit'] == forwarded
+    assert captured['uid'] == UID
+
+
+def test_http_request_without_limit_forwards_default_of_ten(http_client, captured):
+    response = http_client.get('/v1/mcp/conversations/search', params={'query': 'budget review'})
+
+    assert response.status_code == 200
+    assert captured['limit'] == 10
