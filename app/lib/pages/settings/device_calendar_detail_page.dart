@@ -321,12 +321,12 @@ class _ColorDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final value = int.tryParse(hex.replaceFirst('#', ''), radix: 16);
     if (value == null) return const SizedBox.shrink();
+    final color = Color(0xFF000000 | value); // omi-ux-allow: color-literal -- OS calendar color
     return Container(
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        color: Color(
-            0xFF000000 | value), // omi-ux-allow: color-literal -- OS calendar color hex from EventKit/CalendarContract
+        color: color,
         shape: BoxShape.circle,
       ),
     );
