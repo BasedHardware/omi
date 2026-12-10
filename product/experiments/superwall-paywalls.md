@@ -67,6 +67,15 @@ on the rest, `control` included, as it would on today's paywalls.
 (`Upgrade Succeeded`, then `Billing Subscription Started` from the Stripe webhook), `superwall`
 against `control`, same eligibility and the same exposure point on both sides.
 
+**What control is.** Tests 1 (`paywall-trial-yearly-only`, PostHog 708394) and 3
+(`onboarding-trial-paywall-after-connect`, 708395) run in the `control` half, so control is
+today's paywall stack with those tests in it. Fixed before launch:
+- Primary (the decision read): `superwall` against the whole `control` half, "our current mix".
+  That is what Superwall would replace.
+- Secondary (sensitivity only): `superwall` against control readers in the `control` arm of both
+  tests (`$feature/paywall-trial-yearly-only` and `$feature/onboarding-trial-paywall-after-connect`).
+  Both are reported; a disagreement is reported and does not overturn the primary.
+
 **Volume (PostHog, 14 days to 2026-12-09, onboarding paywall only).** About 270 viewers a day;
 28.6% start a trial within 24 h (iOS 34%, Android 21%). Trial to paid, Stripe, Nov 8-30 organic
 trials: yearly 50%, monthly 64%. The other openers add viewers; they were not counted here.
@@ -97,7 +106,8 @@ not from a store receipt.
 
 **Turning it on.** From `backend/`, with the flag store environment:
 `python scripts/omi_flags.py set superwall-paywalls --active --rollout <share> --boolean --platforms ios --reason "<why>"`.
-Start with `--allow <uid>` and `--rollout 0`. The rollout share is the experiment's population;
+Only once the live store build contains the 50/50 arm split (#28055): an earlier build would put
+every enrolled reader on Superwall with no control. Start with `--allow <uid>` and `--rollout 0`. The rollout share is the experiment's population;
 half of it gets Superwall (`--rollout 100` = 50/50 of every eligible iOS reader).
 
 **Rollback.** `python scripts/omi_flags.py set superwall-paywalls --inactive --reason "<why>"` (no
