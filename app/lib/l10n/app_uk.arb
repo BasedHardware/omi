@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Добрий день, це стоматологія. Нам потрібно перенести вашу чистку в четвер.",
     "homeSampleConversationLine2": "Пʼятниця може підійти. Я перевірю й передзвоню.",
     "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Завантажити все",
     "captureCheckSttKey": "Перевірте API-ключ",
     "captureSttAudioRefused": "Частину аудіо не транскрибовано",
     "capturePhoneWarm": "Телефон нагрівається, пауза",

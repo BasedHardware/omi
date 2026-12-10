@@ -17162,7 +17162,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'सभी डाउनलोड करें';
 
   @override
   String get captureCheckSttKey => 'API कुंजी जांचें';
