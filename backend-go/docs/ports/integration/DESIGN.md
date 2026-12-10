@@ -150,6 +150,7 @@ departures that land here:
 | --- | --- | --- | --- |
 | D10 config-read-once | Env read at import and per call (`backend/main.py:139,170-172`) | `b.Env` records every key; `apid -print-env` prints them by unit | `TestPrintEnvListsEveryKeyAUnitReads` (`cmd/apid/main_test.go`) |
 | D4 one implementation per mechanism | The admin-key check exists in `utils/admin_key.py:8` and per-router copies | One authenticator per `AuthClass`, wired once in `auth.go` | `TestEveryWiredAuthClassHasOneAuthenticator` (`cmd/apid/auth_test.go`) |
+| A1 undecided verifier | A certificate fetch failure inside `verify_token` is not an `InvalidIdTokenError`, so it leaves `_resolve_current_user_uid` unhandled (`backend/utils/other/endpoints.py:356-360`) | The Firebase authenticator answers `503 {"detail":{"code":"auth_unavailable","retryable":true}}` with `Retry-After: 1`, reason `auth_unavailable`; it never accepts and never reports a good token as invalid | `TestFirebaseUserAnswersAsPythonsUserDependencyDoes` (`cmd/apid/auth_test.go`), cases "keys unavailable" and "caller cancelled" |
 | registration | One literal every router edits (`backend/app_roles.py:187`) | One file per unit, generated list | `TestMountListIsFresh`; `tools/mountgen` tests |
 
 ## Decision
