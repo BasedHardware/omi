@@ -49,10 +49,7 @@ env:
 jobs:
   changes:
     name: Detect Changes
-    # Sub-minute job: ubuntu-slim keeps it out of the saturated ubuntu-latest queue
-    # (2026-12-10: wait p50 0.9 min against 21 min). Kill switch: repository
-    # variable OMI_CI_SLIM_DISABLED=true routes it back without a PR.
-    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       has_admin: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_admin) }}
