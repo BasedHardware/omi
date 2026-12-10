@@ -32,6 +32,9 @@ PRUNE_TO = 150
 
 def list_notes(root: Path) -> list[str]:
     directory = root / CHANGES_DIR
+    if not directory.is_dir():
+        # Cone-mode sparse checkouts without backend/ have no notes to judge.
+        return []
     return sorted(path.name for path in directory.iterdir() if path.is_file() and NOTE_NAME.match(path.name))
 
 
@@ -92,6 +95,9 @@ def main(argv: list[str] | None = None) -> int:
             ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
         ).stdout.strip()
     )
+    if not (root / CHANGES_DIR).is_dir():
+        print(f"pipeline change notes: skipped; {CHANGES_DIR} is not in this checkout")
+        return 0
     notes = list_notes(root)
     unreferenced = unreferenced_notes(notes, referenced_names(root, notes))
     to_prune = notes_to_prune(unreferenced)

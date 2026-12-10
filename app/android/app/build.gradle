@@ -227,6 +227,10 @@ dependencies {
     implementation 'io.intercom.android:intercom-sdk:latest.release'
     implementation 'com.twilio:voice-android:6.10.2'
     implementation 'com.google.firebase:firebase-messaging:24.1.0'
+    // Same BoM as the firebase_core plugin (FirebaseSDKVersion), so native token
+    // renewal adds no new SDK version.
+    implementation platform('com.google.firebase:firebase-bom:33.11.0')
+    implementation 'com.google.firebase:firebase-auth'
 }
 
 // Local dev uses the non-production Firebase emulator project. Do not try to

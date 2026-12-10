@@ -29,10 +29,6 @@ from scripts.runtime_image_contracts import docker_target_instructions, dockerfi
 
 ROOT = Path(__file__).resolve().parents[2]
 PENDING = 'backend/logging_rollout_pending.json'
-# These run infrastructure/test binaries, not production backend Python services.
-NON_PRODUCTION = {
-    'backend/testing/chaos-oom/Dockerfile.harness',
-}
 
 
 def launch_target(argv: list[str]) -> str:
@@ -276,7 +272,7 @@ def inventory(root: Path = ROOT) -> dict[str, dict[str, int]]:
                 raise ValueError(f'{dockerfile}: shared omi_logging.py missing or shadowed')
 
     for dockerfile in sorted(set(dockerfiles(root)) | set(by_docker)):
-        if dockerfile.relative_to(root).as_posix() in NON_PRODUCTION | native:
+        if dockerfile.relative_to(root).as_posix() in native:
             continue
         registered = by_docker.get(dockerfile, [])
         if (

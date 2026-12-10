@@ -86,6 +86,34 @@ def registered_script_paths() -> set[str]:
     return {token for check in manifest.checks for token in check.command if token.endswith(".py")}
 
 
+def unregistered_ci_script_tests(manifest: Manifest, root: Path) -> list[str]:
+    """`.github/scripts/test_*.py` files that nothing in CI ever executes.
+
+    Tests there are not collected by any runner's discovery; they run only when
+    a manifest command names them, a manifest command's own script or wrapper
+    names them (e.g. `--run-tests`, `scripts/run-*.sh`), or a workflow does.
+    """
+    command_texts: list[str] = []
+    for check in manifest.checks:
+        command_texts.append(" ".join(check.command))
+        for token in check.command:
+            path = root / token
+            # Read wrappers and checkers, not other test modules: a test that
+            # merely mentions another test's name does not execute it.
+            if token.startswith(("-", "{")) or "/" not in token or TEST_MODULE_RE.search(token):
+                continue
+            text = path.read_text(encoding="utf-8") if path.is_file() else head_blob(root, token)
+            if text:
+                command_texts.append(text)
+    workflow_texts = [p.read_text(encoding="utf-8") for p in sorted((root / ".github/workflows").glob("*.y*ml"))]
+    haystack = "\n".join(command_texts + workflow_texts)
+    return [
+        test.relative_to(root).as_posix()
+        for test in sorted((root / ".github/scripts").glob("test_*.py"))
+        if test.name not in haystack
+    ]
+
+
 TEST_MODULE_RE = re.compile(r"(?:^|/)test[_-][A-Za-z0-9_.-]*\.py$")
 
 
@@ -327,6 +355,33 @@ class ManifestContractTests(unittest.TestCase):
         exempt = {item.path for item in manifest.exempt}
         missing = sorted(deterministic_workflow_references(WORKFLOWS_DIR) - registered - exempt)
         self.assertEqual(missing, [], f"workflow checks missing from manifest/exempt: {missing}")
+
+    def test_ci_script_tests_are_registered(self) -> None:
+        """Every `.github/scripts/test_*.py` must run somewhere in CI.
+
+        Eleven deploy-script suites once sat here unexecuted for months because
+        nothing collects this directory; a test that never runs proves nothing.
+        """
+        missing = unregistered_ci_script_tests(load_manifest(MANIFEST_PATH), REPO_ROOT)
+        self.assertEqual(missing, [], f"register these in .github/checks-manifest.yaml: {missing}")
+
+    def test_unregistered_ci_script_test_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/scripts").mkdir(parents=True)
+            (root / ".github/workflows").mkdir()
+            (root / ".github/scripts/test_wired.py").write_text("")
+            (root / ".github/scripts/test_wrapped.py").write_text("")
+            (root / ".github/scripts/test_orphan.py").write_text("")
+            (root / ".github/scripts/check_wrapped.py").write_text('RUN = "test_wrapped.py"\n')
+            manifest = Manifest(
+                (
+                    Check("wired", ("python3", ".github/scripts/test_wired.py"), ("x",), ("ci",), "r"),
+                    Check("wrapped", ("python3", ".github/scripts/check_wrapped.py", "--run-tests"), ("x",), ("ci",), "r"),
+                ),
+                (),
+            )
+            self.assertEqual(unregistered_ci_script_tests(manifest, root), [".github/scripts/test_orphan.py"])
 
     def test_ci_lane_is_reachable_from_repo_checks(self) -> None:
         workflow = (WORKFLOWS_DIR / "repo-checks.yml").read_text(encoding="utf-8")
