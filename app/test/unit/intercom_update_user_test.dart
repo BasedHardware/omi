@@ -74,6 +74,28 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
   });
 
+  /// Native SDK state as the plugin reports it: null is nobody, '' is anonymous, else the user id.
+  String? nativeUser;
+  void statefulNative() {
+    nativeUser = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'logout':
+          nativeUser = null;
+        case 'loginUnidentifiedUser':
+          nativeUser = '';
+        case 'loginIdentifiedUserWithUserId':
+          nativeUser = (call.arguments as Map)['userId'] as String;
+        case 'isUserLoggedIn':
+          return nativeUser != null;
+        case 'fetchLoggedInUserAttributes':
+          return {'user_id': nativeUser == '' ? null : nativeUser};
+      }
+      return null;
+    });
+  }
+
   Map<Object?, Object?> sent() => calls.singleWhere((c) => c.method == 'updateUser').arguments as Map;
 
   test('sends the email, name and uid it is given', () async {
@@ -102,7 +124,7 @@ void main() {
       ..email = 'ada@example.com'
       ..givenName = 'Ada';
     await manager.syncCurrentUser();
-    expect(calls.map((call) => call.method), ['logout', 'loginIdentifiedUserWithUserId', 'updateUser']);
+    expect(calls.map((call) => call.method), ['isUserLoggedIn', 'loginIdentifiedUserWithUserId', 'updateUser']);
     expect(sent()['email'], prefs.email);
     expect(sent()['userId'], 'uid-1');
   });
@@ -146,7 +168,8 @@ void main() {
       await sync;
       expect(calls.where((call) => call.method == 'updateUser'), isEmpty);
       await manager.disposeForTesting();
-      expect(calls.last.method, 'logout', reason: 'late native identity is cleared');
+      final afterLogin = calls.map((call) => call.method).skipWhile((m) => m != 'loginIdentifiedUserWithUserId');
+      expect(afterLogin.elementAt(1), 'logout', reason: 'late native identity is cleared');
     });
   }
   test('account B cannot complete before pending native login A; final SDK identity is B', () async {
@@ -264,5 +287,43 @@ void main() {
     });
     await expectLater(manager.displayMessenger(), throwsStateError);
     expect(calls.where((call) => call.method == 'displayMessenger'), isEmpty);
+  });
+
+  test('signing in after anonymous support keeps that user, so Intercom merges it into the account', () async {
+    statefulNative();
+    gateway.user = null;
+    auth.handleAuthUserChanged(null);
+    SharedPreferencesUtil().uid = '';
+    await manager.displayMessenger();
+    expect(nativeUser, '');
+    calls.clear();
+    gateway.user = const AuthUserSnapshot(uid: 'uid-1', email: 'ada@example.com');
+    auth.handleAuthUserChanged('uid-1');
+    SharedPreferencesUtil().uid = 'uid-1';
+    await manager.syncCurrentUser();
+    expect(calls.where((call) => call.method == 'logout'), isEmpty);
+    expect(nativeUser, 'uid-1');
+  });
+
+  test('an anonymous user the SDK kept from an earlier launch is reused, not logged out', () async {
+    statefulNative();
+    nativeUser = '';
+    gateway.user = null;
+    auth.handleAuthUserChanged(null);
+    SharedPreferencesUtil().uid = '';
+    await manager.displayMessenger();
+    expect(calls.where((call) => call.method == 'logout' || call.method == 'loginUnidentifiedUser'), isEmpty);
+    expect(calls.where((call) => call.method == 'displayMessenger'), hasLength(1));
+  });
+
+  test('signing out of an identified account still logs it out before anonymous support', () async {
+    statefulNative();
+    await manager.syncCurrentUser();
+    gateway.user = null;
+    auth.handleAuthUserChanged(null);
+    SharedPreferencesUtil().uid = '';
+    await manager.displayMessenger();
+    expect(calls.map((call) => call.method).skipWhile((m) => m != 'updateUser').skip(1).first, 'logout');
+    expect(nativeUser, '');
   });
 }

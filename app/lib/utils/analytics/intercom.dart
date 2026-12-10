@@ -37,14 +37,35 @@ class IntercomManager {
 
   void _observeSession() {
     _sessionSubscription ??= _auth.sessionGenerationEvents.listen((_) {
+      final identified = _nativeSession != null;
       _sessionRevision++;
       _nativeSession = null;
       _anonymousRevision = null;
       // A native login cannot be cancelled. Logout waits behind it, before any newer login.
       unawaited(_serializeIdentity(() async {
-        if (_isIntercomEnabled) await intercom.logout();
+        if (!_isIntercomEnabled) return;
+        if (identified) {
+          await intercom.logout();
+        } else {
+          await _logoutUnlessAnonymous();
+        }
       }).catchError((Object _) {}));
     });
+  }
+
+  /// Intercom orphans an anonymous user's conversations on logout, and merges them into the
+  /// account when an identified login follows. So an anonymous native user is never logged out.
+  Future<void> _logoutUnlessAnonymous() async {
+    if (!await _nativeHasUser(anonymous: false)) return;
+    await intercom.logout();
+  }
+
+  /// SDK contract: an unidentified login reports neither user_id nor email.
+  Future<bool> _nativeHasUser({required bool anonymous}) async {
+    if (!await intercom.isUserLoggedIn()) return false;
+    final attributes = await intercom.fetchLoggedInUserAttributes();
+    bool blank(Object? value) => value == null || '$value'.isEmpty;
+    return (blank(attributes['user_id']) && blank(attributes['email'])) == anonymous;
   }
 
   @visibleForTesting
@@ -111,7 +132,7 @@ class IntercomManager {
     await _serializeIdentity(() async {
       if (!current()) return;
       if (_nativeSession == null || !_auth.isSessionSnapshotCurrent(_nativeSession!)) {
-        await intercom.logout();
+        await _logoutUnlessAnonymous();
         if (!current()) return;
         var identified = false;
         // The SDK catches PlatformException: only its callback confirms native identity.
@@ -119,7 +140,11 @@ class IntercomManager {
           userId: uid,
           statusCallback: IntercomStatusCallback(onSuccess: () => identified = true),
         );
-        if (!identified || !current()) {
+        if (!identified) {
+          await _logoutUnlessAnonymous();
+          return;
+        }
+        if (!current()) {
           await intercom.logout();
           return;
         }
@@ -143,6 +168,11 @@ class IntercomManager {
       if (!current() || _anonymousRevision == revision) return;
       _nativeSession = null;
       _anonymousRevision = null;
+      // The SDK keeps an anonymous user across launches; reuse it rather than orphan it.
+      if (await _nativeHasUser(anonymous: true)) {
+        _anonymousRevision = revision;
+        return;
+      }
       await intercom.logout();
       if (!current()) return;
       var identified = false;
