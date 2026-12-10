@@ -15,7 +15,7 @@ from utils import new_owner_offer, play_stripe_guard
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
-from utils import late_subscription_event
+from utils import late_subscription_event, refunded_period
 import os
 from datetime import datetime, timezone
 
@@ -322,11 +322,13 @@ def _latest_invoice_id(stripe_sub: dict) -> str | None:
 
 
 def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
-    """Whether the current period's latest invoice is paid (Stripe IO; call off the event loop).
+    """Whether the current period's latest invoice is paid and the money was kept (Stripe IO; call
+    off the event loop).
 
     No latest invoice, or one that is open, void, uncollectible or draft, means the
-    period was not paid. A Stripe read failure raises so the webhook is retried
-    rather than granting or revoking on a guess.
+    period was not paid. A refund leaves the invoice `paid`, so a fully refunded
+    period is read from its charges (#26365). A Stripe read failure raises so the
+    webhook is retried rather than granting or revoking on a guess.
     """
     latest = stripe_sub.get('latest_invoice')
     if not latest:
@@ -338,7 +340,7 @@ def _cancel_grace_period_paid(stripe_sub: dict) -> bool:
             if e.code == 'resource_missing':
                 return False
             raise
-    return latest.get('status') == 'paid'
+    return latest.get('status') == 'paid' and not refunded_period.period_fully_refunded(stripe_sub)
 
 
 def _invoice_subscription_id(invoice: dict) -> str | None:
@@ -1785,6 +1787,9 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     current = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
     if current is None or current.stripe_subscription_id != subscription_id or is_paid_plan(current.plan):
         return
+    # A late or repeated invoice.paid must not bring back a period that was refunded since (#26365).
+    if await run_blocking(stripe_executor, refunded_period.period_fully_refunded, subscription_obj):
+        return
     restored = _build_subscription_from_stripe_object(
         subscription_obj, grant_cancel_grace=True, now=now, period_paid=True
     )
@@ -1826,6 +1831,44 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
         raise
     if subscription_obj.get('status') != 'canceled' or _latest_invoice_id(subscription_obj) != invoice_id:
         return {"status": "success"}
+    return await _end_cancel_grace(subscription_obj, f"{event['type']} for invoice {invoice_id}")
+
+
+async def _end_refunded_cancel_grace(event: dict) -> dict:
+    """End a paid-through grace once the canceled subscription's period is fully refunded (#26365).
+
+    The cancel can land first, when the period really is paid and the grace is right; this ends
+    it when the refund follows. Everything is read live, so a late or repeated delivery, a partial
+    refund, or a refund on a subscription that is still running changes nothing.
+    """
+    charge = event['data']['object']
+    charge_id = charge.get('id')
+    if not refunded_period.guard_enabled() or not charge_id or not refunded_period.charge_fully_refunded(charge):
+        return {"status": "success"}
+    subscription_id = await run_blocking(stripe_executor, refunded_period.refunded_subscription_id, charge_id)
+    if not subscription_id:
+        return {"status": "success"}
+    try:
+        subscription_obj = await run_blocking(stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id))
+    except stripe.error.InvalidRequestError as e:
+        if e.code == 'resource_missing':
+            return {"status": "success"}
+        raise
+    if subscription_obj.get('status') != 'canceled' or not await run_blocking(
+        stripe_executor, refunded_period.period_fully_refunded, subscription_obj
+    ):
+        return {"status": "success"}
+    return await _end_cancel_grace(subscription_obj, f"full refund of charge {charge_id}", keep_other_paid=True)
+
+
+async def _end_cancel_grace(subscription_obj: dict, reason: str, *, keep_other_paid: bool = False) -> dict:
+    """Move the user's stored paid-through grace for this canceled subscription to Basic.
+
+    Only a stored paid row for this same subscription is changed, so a Play row or a row a
+    different subscription already owns is left alone. With ``keep_other_paid`` a different
+    active paid subscription (a second plan, a prepaid code) takes the row instead of Basic.
+    """
+    subscription_id = subscription_obj.get('id')
     metadata = subscription_obj.get('metadata') or {}
     if metadata.get('app_id'):
         return {"status": "success"}
@@ -1850,16 +1893,20 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
         or not is_paid_plan(current.plan)
     ):
         return {"status": "success"}
-    basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
+    ended = project_subscription(subscription_obj, None, get_basic_plan_limits())
+    if keep_other_paid:
+        other = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
+        if other and other.stripe_subscription_id != subscription_id:
+            ended = other
     try:
-        await run_blocking(db_executor, users_db.update_user_subscription, uid, basic.model_dump())
+        await run_blocking(db_executor, users_db.update_user_subscription, uid, ended.model_dump())
     except FirestoreNotFound:
-        logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
+        logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping grace end ({reason})")
         return {"status": "success"}
     await run_blocking(db_executor, set_credits_invalidation_signal, uid)
     logger.info(
-        f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
-        f"of canceled sub {subscription_id}."
+        f"Ended paid-through grace for user {uid}: {reason} of canceled sub {subscription_id}; "
+        f"stored plan is now {ended.plan.value}."
     )
     return {"status": "success"}
 
@@ -2284,6 +2331,15 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid, event, subscription_obj, current_subscription, new_subscription
                         )
                     logger.info(f"Subscription for user {uid} updated from webhook event: {event['type']}.")
+                    if (
+                        grace_candidate
+                        and not adopted_active_paid
+                        and is_paid_plan(new_subscription.plan)
+                        and await run_blocking(stripe_executor, refunded_period.period_fully_refunded, subscription_obj)
+                    ):
+                        # A refund that landed between the grace decision above and the write: its own
+                        # event may already have run against the older row, so end the grace here.
+                        await _end_cancel_grace(subscription_obj, "full refund during cancel", keep_other_paid=True)
                 except FirestoreNotFound:
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, "
@@ -2394,6 +2450,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
 
     if event['type'] in ('invoice.voided', 'invoice.marked_uncollectible'):
         return await _end_unpaid_cancel_grace(event)
+
+    if event['type'] == 'charge.refunded':
+        return await _end_refunded_cancel_grace(event)
 
     if event['type'] in ['invoice.paid', 'invoice.payment_succeeded']:
         invoice = event['data']['object']
