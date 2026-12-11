@@ -141,7 +141,7 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
 }
 
 finish() {
-    local name head unit merged routes cases departures base requests answered open tmp merges
+    local name head unit apid_unit merged routes cases departures base requests answered open tmp merges
     routes=$(cd "$go_dir" && go run ./cmd/apid -print-routes)
     merges=$(git log --first-parent --format=%s --grep='^merge(go-port): lane/' HEAD)
     tmp=$(mktemp "${TMPDIR:-/tmp}/round-seen.XXXXXX")
@@ -153,6 +153,11 @@ finish() {
         echo "| --- | --- | --- | --- | --- | --- | --- | --- |"
         for name in $(lanes); do
             unit=$(field "$name" 2)
+            apid_unit=$unit
+            case $unit in
+            developer-api) apid_unit=developer ;;
+            conversations-read) apid_unit=conversations ;;
+            esac
             head=$(git rev-parse --verify --quiet "origin/lane/$name^{commit}" || true)
             merged="not merged"
             if [[ -n $head ]]; then
@@ -182,7 +187,7 @@ finish() {
             done
             printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' "$name" "$unit" \
                 "${head:+\`${head:0:11}\`}" "$merged" \
-                "$(printf '%s\n' "$routes" | awk -F'\t' -v unit="$unit" '$3 == unit' | wc -l | tr -d ' ')" \
+                "$(printf '%s\n' "$routes" | awk -F'\t' -v unit="$apid_unit" '$3 == unit' | wc -l | tr -d ' ')" \
                 "$cases" "$departures" "${open:-none}"
         done
     } >"$here/../README.md"

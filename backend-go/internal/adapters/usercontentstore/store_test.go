@@ -1,0 +1,143 @@
+package usercontentstore_test
+
+import (
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+)
+
+func TestFencedWrites(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	ctx := t.Context()
+	call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	store := usercontentstore.New(docs.Store, nil, clock.Fixed{T: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}, nil)
+	u := usercontent.Usage{Date: "2026-01-02", Zone: "UTC", Device: "device", Counters: map[string]int64{"listening_seconds": 12}}
+	if stepErr := store.Usage(ctx, call, u); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	u.Counters["listening_seconds"] = 5
+	if stepErr := store.Usage(ctx, call, u); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	snap, err := docs.Raw.Doc("users/owner/desktop_daily_usage/2026-01-02__device").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Data()["listening_seconds"] != int64(12) {
+		t.Fatal("an older heartbeat lowered the stored counter")
+	}
+	if _, stepErr := store.PatchProfile(ctx, call, usercontent.Record{"profile_text": "example", "source": "user_edit"}); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	profile, err := store.PatchProfile(ctx, call, usercontent.Record{"data_sources_used": int64(1)})
+	if err != nil || profile["profile_text"] != "example" {
+		t.Fatalf("partial patch lost existing profile: %v", err)
+	}
+	person, err := store.CreatePerson(ctx, call, "Sample Person")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok := person["id"].(string)
+	if !ok {
+		t.Fatal("created person has no id")
+	}
+	again, err := store.CreatePerson(ctx, call, "sample person")
+	if err != nil || again["id"] != id {
+		t.Fatalf("name retry mismatch: %v", err)
+	}
+	if stepErr := store.RenamePerson(ctx, call, id, "Renamed Person"); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	generation, err := docs.Raw.Doc("users/owner/people_meta/generation").Get(ctx)
+	if err != nil || generation.Data()["generation"] != int64(2) {
+		t.Fatalf("people generation mismatch: %v", err)
+	}
+	docs.Mark(t, "owner", map[string]any{"status": "deleting"})
+	if err := store.Usage(ctx, call, u); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("expected deletion fence, got %v", err)
+	}
+}
+
+func TestSharedProjection(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	ctx := t.Context()
+	owner := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	public := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthNone}})
+	store := usercontentstore.New(docs.Store, cache, clock.Fixed{}, nil)
+	id := "share-" + owner.Operation("test")
+	if _, err := docs.Raw.Collection("users").Doc("owner").Collection("daily_summaries").Doc(id).Set(ctx, map[string]any{
+		"headline": "Straße", "date": "2026-01-02", "locations": []map[string]any{{"address": "private example"}},
+		"stats": map[string]any{"watching_by_hour": []map[string]any{{"hour": "2026-01-02T01:00:00Z", "minutes": 1}}, "total_conversations": 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.Recaps(ctx, owner, usercontent.Page{Limit: 10, Query: "STRASSE"})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Unicode recap search: got %d rows, %v", len(rows), err)
+	}
+	if stepErr := store.Visibility(ctx, owner, id, "shared"); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	row, err := store.Shared(ctx, public, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, ok := row["stats"].(map[string]any)
+	if row["locations"] != nil || !ok || stats["watching_by_hour"] != nil {
+		t.Fatal("shared response exposed private fields")
+	}
+	if stepErr := store.Visibility(ctx, owner, id, "private"); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	if _, stepErr := cache.Do(ctx, "SET", "daily-summary:"+id, "owner"); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	if _, err := store.Shared(ctx, public, id); !errors.Is(err, usercontent.ErrMissing) {
+		t.Fatalf("stale share index returned %v", err)
+	}
+	if stepErr := store.Visibility(ctx, owner, id, "shared"); stepErr != nil {
+		t.Fatal(stepErr)
+	}
+	docs.Mark(t, "owner", map[string]any{"status": "deleting"})
+	if _, err := store.Shared(ctx, public, id); !errors.Is(err, usercontent.ErrMissing) {
+		t.Fatalf("deletion fence returned %v", err)
+	}
+}
+
+func TestChatFeedback(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	ctx := t.Context()
+	store := usercontentstore.New(docs.Store, nil, clock.Fixed{}, func() string { return "event" })
+	call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	ref := docs.Raw.Doc("users/owner/messages/internal")
+	if _, err := ref.Set(ctx, map[string]any{"id": "external", "chat_session_id": "session"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ChatRating(ctx, call, usercontent.Rating{ID: "external", Value: -1, Reason: "too_verbose: synthetic comment"}); err != nil {
+		t.Fatal(err)
+	}
+	message, err := ref.Get(ctx)
+	if err != nil || message.Data()["rating"] != int64(-1) {
+		t.Fatalf("message rating: %v", err)
+	}
+	event, err := docs.Raw.Doc("feedback_events/event").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data := event.Data(); data["reason"] != "too_verbose" || data["chat_session_id"] != "session" || data["comment"] != nil {
+		t.Fatal("feedback event has the wrong projection")
+	}
+}

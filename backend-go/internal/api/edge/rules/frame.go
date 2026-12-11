@@ -91,14 +91,12 @@ func FramePins(pins []Pin, width, height int) (Frame, bool) {
 		scale := tilePx * math.Pow(2, float64(zoom))
 		return spanX*scale <= roomX && spanY*scale <= roomY
 	}
-	zoom := streetZoom
-	for zoom > 0 && !fits(zoom) {
-		zoom--
+	for zoom := streetZoom; zoom >= 0; zoom-- {
+		if fits(zoom) {
+			return Frame{Center: fromWorld(centerX, (minY+maxY)/2), Zoom: zoom}, true
+		}
 	}
-	if !fits(zoom) {
-		return Frame{}, false
-	}
-	return Frame{Center: fromWorld(centerX, (minY+maxY)/2), Zoom: zoom}, true
+	return Frame{}, false
 }
 
 // Point is a position in the render's scale=2 pixels.

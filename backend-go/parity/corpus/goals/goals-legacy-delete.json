@@ -1,0 +1,104 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2040-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {},
+    "redis_observe": [
+      "ail:ver:uid-test-goals"
+    ]
+  },
+  "id": "goals-legacy-delete",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.lifecycle",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted_id": "g1",
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "ended_at": {
+            "timestampValue": "2040-01-02T03:04:05Z"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "is_active": {
+            "booleanValue": false
+          },
+          "relationship_disposition": {
+            "stringValue": "retain"
+          },
+          "status": {
+            "stringValue": "abandoned"
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2040-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_after": {
+      "ail:ver:uid-test-goals": null
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/goals/g1",
+    "query": []
+  }
+}

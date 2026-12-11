@@ -123,7 +123,7 @@ func TestLanecheckRefusesEachWayOfMovingTheGoalposts(t *testing.T) {
 		{"deleted manifest", with(pilotManifest, ""), nil, "manifest_shrunk"},
 		{"unreadable case", with(pilotCase, `{"then":`), nil, "case_unreadable"},
 		{"harness path", with("backend-go/tools/parity/compare.go", "package main\n"), nil, "frozen"},
-		{"recorder", with("backend/testing/port_goldens/app.py", "x = 1\n"), nil, "frozen"},
+		{"recorder", with("backend-go/parity/port_goldens/app.py", "x = 1\n"), nil, "frozen"},
 		{"kit binary", with("backend-go/cmd/parityd/main.go", "package main\n"), nil, "frozen"},
 		{"workflow", with(".github/workflows/x.yml", "on: push\n"), nil, "frozen"},
 		{"registry", with("backend-go/parity/units.json", "{}"), nil, "frozen"},

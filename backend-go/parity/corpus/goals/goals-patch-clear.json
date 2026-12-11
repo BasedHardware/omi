@@ -1,0 +1,140 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "current_value": {
+            "integerValue": "1"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "target_value": {
+            "integerValue": "10"
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-patch-clear",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.patch",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advice": null,
+      "created_at": "2026-01-01T14:00:00Z",
+      "current_value": 0.0,
+      "desired_outcome": "Read more",
+      "ended_at": null,
+      "focus_rank": null,
+      "goal_id": "g1",
+      "goal_type": "scale",
+      "horizon_at": null,
+      "id": "g1",
+      "is_active": true,
+      "latest_progress_sequence": 0,
+      "max_value": 10.0,
+      "metric": null,
+      "min_value": 0.0,
+      "source": "imported",
+      "status": "background",
+      "success_criteria": [],
+      "target_value": 0.0,
+      "title": "Read more",
+      "unit": null,
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "current_value": {
+            "nullValue": null
+          },
+          "goal_type": {
+            "nullValue": null
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "max_value": {
+            "nullValue": null
+          },
+          "metric": {
+            "nullValue": null
+          },
+          "min_value": {
+            "nullValue": null
+          },
+          "target_value": {
+            "nullValue": null
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "unit": {
+            "nullValue": null
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "json": {
+      "clear_metric": true
+    },
+    "method": "PATCH",
+    "path": "/v1/goals/g1",
+    "query": []
+  }
+}

@@ -1,0 +1,130 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2020-01-01": {
+        "fields": {
+          "desktop_chat": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "doubleValue": 1.0000003
+                }
+              }
+            }
+          },
+          "desktop_chat_account": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "integerValue": "500"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2024-01-01": {
+        "fields": {
+          "desktop_chat": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "stringValue": ""
+                }
+              }
+            }
+          },
+          "desktop_chat_secondary": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "doubleValue": 500.0
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-01": {
+        "fields": {
+          "desktop_chat": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "nullValue": null
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/z-not-a-date": {
+        "fields": {
+          "desktop_chat": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "doubleValue": 0.2345674
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "entitlements-total-primary-account",
+  "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "entitlements.total"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "total_cost_usd": 1.234568
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/llm-usage/total",
+    "query": []
+  }
+}

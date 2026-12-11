@@ -2,10 +2,8 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [
       {
         "lane": "firebase.signin",
@@ -36,11 +34,11 @@
       }
     ],
     "redis": {
-      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa": {
-        "ttl_seconds": 300,
-        "value": "{\"credentials\": \"{\\\"provider\\\": \\\"apple\\\", \\\"id_token\\\": \\\"aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl\\\", \\\"access_token\\\": \\\"access-token-synthetic\\\", \\\"provider_id\\\": \\\"apple.com\\\", \\\"full_name\\\": \\\"Ada Lovelace\\\"}\", \"redirect_uri\": \"omi://auth/callback\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"provider\": \"apple\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
-      }
-    }
+      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa": "{\"credentials\": \"{\\\"provider\\\": \\\"apple\\\", \\\"id_token\\\": \\\"aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl\\\", \\\"access_token\\\": \\\"access-token-synthetic\\\", \\\"provider_id\\\": \\\"apple.com\\\", \\\"full_name\\\": \\\"Ada Lovelace\\\"}\", \"redirect_uri\": \"omi://auth/callback\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"provider\": \"apple\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
+    },
+    "redis_observe": [
+      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa"
+    ]
   },
   "id": "authsession-token-apple-custom-token-sets-name",
   "normalize": [],
@@ -53,28 +51,6 @@
   "then": null,
   "unit": "authsession",
   "when": {
-    "form": [
-      [
-        "grant_type",
-        "authorization_code"
-      ],
-      [
-        "code",
-        "66666666-7777-4888-8999-aaaaaaaaaaaa"
-      ],
-      [
-        "redirect_uri",
-        "omi://auth/callback"
-      ],
-      [
-        "code_verifier",
-        "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-      ],
-      [
-        "use_custom_token",
-        "true"
-      ]
-    ],
     "headers": [
       [
         "content-type",
@@ -83,6 +59,7 @@
     ],
     "method": "POST",
     "path": "/v1/auth/token",
-    "query": []
+    "query": [],
+    "text": "grant_type=authorization_code&code=66666666-7777-4888-8999-aaaaaaaaaaaa&redirect_uri=omi%3A%2F%2Fauth%2Fcallback&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk&use_custom_token=true"
   }
 }

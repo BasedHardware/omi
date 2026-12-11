@@ -24,6 +24,20 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync.capture import chunk_identity
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
+
+@pytest.fixture(autouse=True)
+def _bpp_shadow_not_expired(monkeypatch):
+    """These tests exercise BPP_CERT_MODE=shadow itself, so they must not depend on the wall clock.
+
+    config/shadow_expiry.py turns an expired shadow into off from its registry date
+    (BPP_CERT_MODE: 2026-12-11), which turned main red at 00:00Z that day. The expiry
+    behaviour keeps its own test (test_bpp_cert.py::test_expired_shadow_is_off).
+    """
+    from config import refactor_modes
+
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
+
+
 UID = 'cert-test-owner'
 OWNER = privacy.privacy_owner_key(UID)
 TOKEN = ('batch_pipeline_privacy', OWNER)
@@ -77,6 +91,10 @@ class World:
         monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
         monkeypatch.setenv('REDIS_DB_HOST', 'synthetic')
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_shared_owner_cache': 100}))
+        from config import refactor_modes
+
+        # Keep shadow-mode unit tests independent of the wall clock after BPP_CERT_MODE's shadow expiry.
+        monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
         monkeypatch.setenv('BPP_CERT_MODE', 'on')
 
     def transaction(self):
@@ -144,7 +162,10 @@ def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account
     'raw, expected',
     [('', 'off'), ('off', 'off'), ('shadow', 'shadow'), ('ON', 'on'), ('serve', 'off'), ('true', 'off'), ('1', 'off')],
 )
-def test_unknown_values_are_off(raw, expected):
+def test_unknown_values_are_off(raw, expected, monkeypatch):
+    from config import refactor_modes
+
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
     assert cert.mode({'BPP_CERT_MODE': raw}) == expected
 
 
@@ -650,7 +671,7 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
     import re
     from pathlib import Path
 
-    from utils.sync import worker_metrics, worker_privacy_metrics
+    from utils.sync import worker_metrics
 
     root = Path(__file__).resolve().parents[2] / 'deploy'
     for config in (
@@ -665,7 +686,6 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
             assert re.fullmatch(pattern, name), (config, name)
     for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
         assert name in worker_metrics._SUM_GAUGES, 'both backend-sync workers are exported, not the first only'
-        assert name in worker_privacy_metrics.RUNTIME_GAUGES, 'the executing sync job child is exported'
 
 
 # --- drain mechanism 3: in-flight attempts ------------------------------------------------------

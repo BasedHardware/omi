@@ -70,6 +70,7 @@ func TestSubmitResolvesARecordingThroughTheCallersBinding(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.seed(t, "users/"+owner+"/conversations/conv-1", map[string]any{"trace_id": "trace-1"})
+	b.seed(t, "users/"+owner+"/conversations/rec-none", map[string]any{"id": "rec-none"})
 	b.seed(t, "users/"+owner+"/recording_sessions/rec-1", map[string]any{
 		"uid": owner, "recording_session_id": "rec-1", "conversation_id": "conv-1",
 	})
@@ -132,7 +133,7 @@ func TestTenantWritesRefuseAnOwnerBeingDeleted(t *testing.T) {
 	}
 	for _, path := range []string{
 		"feedback_events/" + rules.FeedbackEventID(owner, "fb-1", telemetry.Digest), "csat_ratings/macos_" + owner,
-		"users/" + owner + "/dismissed_announcements/a-1",
+		"users/" + owner + "/dismissed_announcements/a-1", "batch_pipeline_privacy/" + telemetry.Digest([]byte(owner)),
 	} {
 		if b.Exists(t, path) {
 			t.Errorf("%s was written for an owner being deleted", path)
@@ -185,6 +186,9 @@ func TestOptOutWritesOnlyToAUserDocumentThatExists(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.seed(t, "users/"+owner, map[string]any{"name": "x", "email_preferences": map[string]any{"digest": true}})
+	memoPath := "batch_pipeline_privacy/" + telemetry.Digest([]byte(owner))
+	const previousMemo = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	b.seed(t, memoPath, map[string]any{"memo_token": previousMemo, "memo_schema": int64(1), "generation": int64(7)})
 	if err := b.store.OptOut(t.Context(), callFor(t, owner), testNow()); err != nil {
 		t.Fatalf("opt-out: %v", err)
 	}
@@ -194,11 +198,16 @@ func TestOptOutWritesOnlyToAUserDocumentThatExists(t *testing.T) {
 	if user["name"] != "x" || preferences["digest"] != true || preferences["lifecycle_opted_out"] != true || !at.Equal(testNow()) {
 		t.Fatalf("user after opt-out: name %v, preferences %v", user["name"], preferences)
 	}
+	memo := b.read(t, memoPath)
+	version := as[string](memo["memo_token"])
+	if len(version) != 32 || version == previousMemo || memo["memo_schema"] != int64(1) || memo["generation"] != int64(7) {
+		t.Fatalf("privacy memo after opt-out: %v", memo)
+	}
 	if err := b.store.OptOut(t.Context(), callFor(t, "uid-test-gone"), testNow()); err != nil {
 		t.Fatalf("opt-out for a uid with no document: %v", err)
 	}
-	if b.Exists(t, "users/uid-test-gone") {
-		t.Error("a user document was created for an account that has none")
+	if b.Exists(t, "users/uid-test-gone") || b.Exists(t, "batch_pipeline_privacy/"+telemetry.Digest([]byte("uid-test-gone"))) {
+		t.Error("opt-out created a user or privacy document for an absent account")
 	}
 }
 

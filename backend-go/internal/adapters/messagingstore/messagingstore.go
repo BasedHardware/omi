@@ -5,8 +5,7 @@
 //   - Every scan is ordered by the pass's time, then by path, and resumes from a cursor.
 //   - A delete of an account's document runs in docstore.Fenced on that account, so the
 //     store itself refuses it while the account is being deleted.
-//   - A delete under channel_identities belongs to no account. docstore has no write for
-//     that yet, so those go through Unowned (unowned.go).
+//   - Deletes under channel_identities run in docstore.InTree, scoped to one identity.
 //   - Every failure is classified, so the queue knows whether to retry or stop.
 package messagingstore
 
@@ -42,17 +41,23 @@ const (
 	// CauseUnavailable means Firestore could not serve the call now.
 	CauseUnavailable queue.Cause = "messaging_cleanup_unavailable"
 	// CauseRejected means Firestore refused the call and will refuse it again: a missing
-	// permission or index, or a write this build has no way to make.
+	// permission or index, or an invalid request.
 	CauseRejected queue.Cause = "messaging_cleanup_rejected"
 )
 
 // Causes lists every cause this adapter returns, for the kind's declaration.
 func Causes() []queue.Cause { return []queue.Cause{CauseUnavailable, CauseRejected} }
 
+type documents interface {
+	ScanCollection(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
+	ScanGroup(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
+	Fenced(context.Context, docstore.Live, string, func(*docstore.Tx) error) error
+	InTree(context.Context, docstore.Ref, func(*docstore.Tree) error) error
+}
+
 // Store reads and deletes the cleanup's rows.
 type Store struct {
-	Docs    *docstore.Store
-	Unowned Unowned
+	Docs documents
 }
 
 // account is the docstore.Live of one fenced delete. The cleanup's job belongs to no

@@ -124,6 +124,8 @@ func (t *GlobalTx) doc(ref Ref) (*firestore.DocumentRef, error) {
 //   - client_telemetry_days, client_telemetry_dedup, client_telemetry_observations,
 //     client_telemetry_channel_roster: backend/database/client_telemetry.py. Fleet aggregates
 //     and an operator's roster; the roster's document id is an account id, as Python stores it.
+//   - support_actions, support_audit_log: backend/database/support_actions.py and
+//     backend/utils/support_api_auth.py. The operator audit belongs to the pinned plane.
 //   - llm_gateway_attempts: backend/database/llm_gateway_accounting.py. Only an attempt with
 //     no account is created here; an attempt for an account is written through Fenced.
 //
@@ -142,6 +144,8 @@ func globalTransactional(collection string) bool {
 		"client_telemetry_dedup",
 		"client_telemetry_observations",
 		"client_telemetry_channel_roster",
+		"support_actions",
+		"support_audit_log",
 		"llm_gateway_attempts":
 		return true
 	default:

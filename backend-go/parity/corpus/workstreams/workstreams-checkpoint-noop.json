@@ -1,0 +1,156 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/continuation_checkpoints/checkpoint_b9a532e97e3f63e7ce9e907cd20fdc12": {
+        "fields": {
+          "checkpoint_id": {
+            "stringValue": "checkpoint_b9a532e97e3f63e7ce9e907cd20fdc12"
+          },
+          "context_summary": {
+            "stringValue": "Synthetic continuation"
+          },
+          "last_event_sequence": {
+            "integerValue": "3"
+          },
+          "runtime_id": {
+            "stringValue": "runtime"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-checkpoint-noop",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.checkpoints",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "checkpoint_id": "checkpoint_b9a532e97e3f63e7ce9e907cd20fdc12",
+      "context_summary": "Synthetic continuation",
+      "evidence_refs": [],
+      "last_event_sequence": 3,
+      "runtime_id": "runtime",
+      "updated_at": "2030-01-15T12:00:00Z",
+      "workstream_id": "thread"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-workstreams/workflow_mutation_receipts/mutation_64f78e9ab1900d44887c24e926006f39": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "request_hash": {
+            "stringValue": "abf75ff48cf471cf462807e2823cb90ab8157a59292a12ab119e151be3c753fc"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "checkpoint_id": {
+                  "stringValue": "checkpoint_b9a532e97e3f63e7ce9e907cd20fdc12"
+                },
+                "context_summary": {
+                  "stringValue": "Synthetic continuation"
+                },
+                "evidence_refs": {
+                  "arrayValue": {}
+                },
+                "last_event_sequence": {
+                  "integerValue": "3"
+                },
+                "runtime_id": {
+                  "stringValue": "runtime"
+                },
+                "updated_at": {
+                  "timestampValue": "2030-01-15T12:00:00Z"
+                },
+                "workstream_id": {
+                  "stringValue": "thread"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "checkpoint"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "context_summary": "Synthetic continuation",
+      "last_event_sequence": 3,
+      "runtime_id": "runtime"
+    },
+    "method": "PUT",
+    "path": "/v1/workstreams/thread/checkpoints/runtime",
+    "query": []
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "dev_api_keys/test-key": {
+        "fields": {
+          "app_id": {
+            "stringValue": "developer_api"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "hashed_key": {
+            "stringValue": "3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9"
+          },
+          "key_prefix": {
+            "stringValue": "omi_dev_0123...cdef"
+          },
+          "name": {
+            "stringValue": "Test key"
+          },
+          "scopes": {
+            "nullValue": null
+          },
+          "user_id": {
+            "stringValue": "uid-test-developer"
+          }
+        }
+      }
+    },
+    "id_seed": 34,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-api-scopes-firestore-null",
+  "normalize": [],
+  "rules": [
+    "developer-api.key-introspection",
+    "developer-api.scopes",
+    "developer-api.lookup-miss"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "developer-api",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_0123456789abcdef0123456789abcdef"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/dev/key",
+    "query": []
+  }
+}

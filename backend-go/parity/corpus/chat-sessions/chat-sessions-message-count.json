@@ -1,0 +1,61 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat/messages/m1": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "m1"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "synthetic message"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/reported": {
+        "fields": {
+          "reported": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-message-count",
+  "normalize": [],
+  "rules": [
+    "messages.count"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/stats/chat-messages",
+    "query": []
+  }
+}

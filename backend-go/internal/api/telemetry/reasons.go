@@ -40,6 +40,8 @@ const (
 	ReasonCSATInvalid apix.Reason = "csat_invalid"
 	// ReasonCSATUnavailable is a store fault while recording a rating.
 	ReasonCSATUnavailable apix.Reason = "csat_unavailable"
+	// ReasonUnsubscribeServed labels a served confirmation or completion page.
+	ReasonUnsubscribeServed apix.Reason = "unsubscribe_served"
 	// ReasonUnsubscribeInvalid is a missing, malformed or forged unsubscribe token.
 	ReasonUnsubscribeInvalid apix.Reason = "unsubscribe_invalid"
 	// ReasonUnsubscribeUnavailable is an opt-out that could not be written; the caller sees
@@ -63,7 +65,7 @@ func Reasons() []apix.Reason {
 		ReasonTelemetryUnavailable, ReasonTelemetryTruncated, ReasonTelemetryOwnerRequired, ReasonFleetRefused,
 		ReasonFleetTooLarge, ReasonFleetRateLimited, ReasonFleetLimiterUnavailable, ReasonFeedbackTargetMissing,
 		ReasonFeedbackConflict, ReasonFeedbackUnavailable, ReasonCSATInvalid, ReasonCSATUnavailable,
-		ReasonUnsubscribeInvalid, ReasonUnsubscribeUnavailable, ReasonAnnouncementInvalid, ReasonAnnouncementMissing,
+		ReasonUnsubscribeServed, ReasonUnsubscribeInvalid, ReasonUnsubscribeUnavailable, ReasonAnnouncementInvalid, ReasonAnnouncementMissing,
 		ReasonAnnouncementExists, ReasonAnnouncementUnavailable,
 	}
 }

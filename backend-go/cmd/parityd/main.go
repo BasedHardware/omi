@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +40,7 @@ import (
 
 // TestAdminKey is the synthetic principal's prefix: `Authorization: Bearer <TestAdminKey><uid>`.
 // It is the shell's test key, and the Python recorder sets ADMIN_KEY to the same value
-// (backend/testing/port_goldens/app.py), so one `when.headers` works on both runtimes.
+// (backend-go/parity/port_goldens/app.py), so one `when.headers` works on both runtimes.
 const TestAdminKey = apitest.TestAdminKey
 
 // Kit is everything a unit is wired with for one case. A new Kit is built on every reset.
@@ -87,36 +86,6 @@ func (k *Kit) Serve(unit apix.Unit, deps apitest.Deps) Mount {
 		routes = append(routes, Route{Method: route.Method, Pattern: route.Pattern})
 	}
 	return Mount{Routes: routes, Handler: apitest.Handler(unit, deps)}
-}
-
-// unitFactory builds one unit for one case from the kit. It runs again on every reset, so a
-// unit holds no state across cases.
-type unitFactory func(k *Kit) (Mount, error)
-
-var registered = map[string]unitFactory{
-	"action-items":        mountActionItems,
-	"apps-catalog":        mountAppsCatalog,
-	"conversations-read":  mountConversationsRead,
-	"conversations-write": mountConversationsWrite,
-	"edge":                mountEdge,
-	"folders":             mountFolders,
-	"goals":               mountGoals,
-	"memories":            mountMemories,
-	"phone-calls":         mountPhoneCalls,
-	"pilot":               mountPilot,
-	"telemetry":           mountTelemetry,
-	"updates":             mountUpdates,
-	"user-notifications":  mountUserNotifications,
-	"users":               mountUsers,
-}
-
-func unitIDs() []string {
-	ids := make([]string, 0, len(registered))
-	for id := range registered {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 type providerFlags map[string]string
@@ -207,7 +176,7 @@ func (cfg config) endpoints() map[string]string {
 // meter counts billed-equivalent Firestore operations from docstore's accounting hooks: one
 // read per looked-up document (found or missing) and per query result, one for a query that
 // returns nothing, plus skipped offset rows; one write or delete per committed write. The
-// Python recorder counts the same way (_Cost in backend/testing/port_goldens/app.py).
+// Python recorder counts the same way (_Cost in backend-go/parity/port_goldens/app.py).
 type meter struct {
 	reads, gateReads, fenceReads, writes, deletes atomic.Int64
 }

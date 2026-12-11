@@ -1,0 +1,315 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g2": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "0"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g3": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "1"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g4": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "2"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g5": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "3"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g6": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "4"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-focus-replacement",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.focus",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advice": null,
+      "created_at": "2026-01-01T14:00:00Z",
+      "current_value": 0.0,
+      "desired_outcome": "Read more",
+      "ended_at": null,
+      "focus_rank": 0,
+      "goal_id": "g1",
+      "goal_type": "scale",
+      "horizon_at": null,
+      "id": "g1",
+      "is_active": true,
+      "latest_progress_sequence": 0,
+      "max_value": 10.0,
+      "metric": null,
+      "min_value": 0.0,
+      "source": "imported",
+      "status": "focused",
+      "success_criteria": [],
+      "target_value": 0.0,
+      "title": "Read more",
+      "unit": null,
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 11,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "0"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g2": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-goals/workflow_mutation_receipts/mutation_ba5aa30c037a411ea62a72da9430a71e": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "request_hash": {
+            "stringValue": "44015d5cb3da0579ac1643f2655fd5f9bb138475a6e5008f04341a6cfd80ec21"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "created_at": {
+                  "timestampValue": "2026-01-01T14:00:00Z"
+                },
+                "desired_outcome": {
+                  "stringValue": "Read more"
+                },
+                "focus_rank": {
+                  "integerValue": "0"
+                },
+                "goal_id": {
+                  "stringValue": "g1"
+                },
+                "id": {
+                  "stringValue": "g1"
+                },
+                "is_active": {
+                  "booleanValue": true
+                },
+                "latest_progress_sequence": {
+                  "integerValue": "0"
+                },
+                "metric": {
+                  "nullValue": null
+                },
+                "source": {
+                  "stringValue": "imported"
+                },
+                "status": {
+                  "stringValue": "focused"
+                },
+                "success_criteria": {
+                  "arrayValue": {}
+                },
+                "title": {
+                  "stringValue": "Read more"
+                },
+                "updated_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "why_it_matters": {
+                  "nullValue": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ],
+      [
+        "Idempotency-Key",
+        "fixture-key"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "focus_rank": 0,
+      "replacement_goal_id": "g2"
+    },
+    "method": "POST",
+    "path": "/v1/goals/g1/focus",
+    "query": []
+  }
+}

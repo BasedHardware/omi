@@ -6,6 +6,10 @@
 package updates
 
 import (
+	"crypto/subtle"
+	"strings"
+	"time"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
@@ -41,7 +45,7 @@ func (u unit) routes() []apix.Route {
 	get := func(pattern string, policy apix.Policy, handle apix.HandlerFunc) apix.Route {
 		return apix.Route{Method: "GET", Pattern: pattern, Policy: policy, Handle: handle}
 	}
-	return []apix.Route{
+	return append([]apix.Route{
 		get("/v2/firmware/latest", latest, apix.Typed(decodeFirmware(firmwareLatest), u.firmware, encodeFirmware)),
 		get("/v2/firmware/stable", firmware, apix.Typed(decodeFirmware(firmwareStable), u.firmware, encodeFirmware)),
 		get("/v2/firmware/version", firmware, apix.Typed(decodeFirmware(firmwareVersion), u.firmware, encodeFirmware)),
@@ -57,5 +61,42 @@ func (u unit) routes() []apix.Route {
 			Method: "POST", Pattern: "/v2/desktop/clear-cache", Policy: admin,
 			Handle: apix.Typed(decodeNothing, u.clearCache, encodeCleared),
 		},
+	}, u.registryRoutes(desktop)...)
+}
+
+func (u unit) registryRoutes(policy apix.Policy) []apix.Route {
+	admin := policy
+	admin.Auth = []apix.AuthClass{apix.AuthAdminKey}
+	write := admin
+	write.MaxBodyBytes = 64 << 10
+	signed := write
+	signed.Auth = []apix.AuthClass{apix.AuthSignedToken}
+	previewPublish := verifyCapability("Secret-Key", "", u.ports.PreviewKey, 403, "You are not authorized to publish desktop previews")
+	previewDelist := verifyCapability("Secret-Key", "", u.ports.PreviewKey, 403, "You are not authorized to delist desktop previews")
+	beta := verifyCapability("Authorization", "Bearer ", u.ports.BetaPromotionKey, 401, "Unauthorized")
+	return []apix.Route{
+		{Method: "POST", Pattern: "/v2/desktop/releases", Policy: write, Handle: apix.Typed(decodeRegistryObject, u.register, encodeCreated)},
+		{Method: "GET", Pattern: "/v2/desktop/releases/{release_id}", Policy: admin, Handle: apix.Typed(decodeReleaseID, u.release, encodeObject)},
+		{Method: "POST", Pattern: "/v2/desktop/channels/promote", Policy: write, Handle: apix.Typed(decodeMove, u.promote, encodeObject)},
+		{Method: "POST", Pattern: "/v2/desktop/previews/publish", Policy: signed, Verify: previewPublish, Handle: apix.Typed(decodePublish, u.publish, encodeCreated)},
+		{Method: "DELETE", Pattern: "/v2/desktop/previews/{slug}", Policy: signed, Verify: previewDelist, Handle: apix.Typed(decodeDelist, u.delist, encodeObject)},
+		{Method: "POST", Pattern: "/v2/desktop/beta/candidates/reserve", Policy: signed, Verify: beta, Handle: apix.Typed(decodeCandidate, u.reserve, encodeObject)},
+		{Method: "POST", Pattern: "/v2/desktop/beta/promote-candidate", Policy: signed, Verify: beta, Handle: apix.Typed(decodeCandidate, u.admit, encodeObject)},
+		{Method: "PUT", Pattern: "/v2/desktop/beta/admission", Policy: write, Handle: apix.Typed(decodeAdmission, u.setAdmission, encodeObject)},
+		{Method: "POST", Pattern: "/v2/desktop/beta/breakglass", Policy: write, Handle: apix.Typed(decodeIncident, u.breakglass, encodeObject)},
+	}
+}
+
+func verifyCapability(header, prefix, secret string, status int, detail string) apix.SignedVerifier {
+	return func(in apix.Input, _ time.Time) (apix.Principal, *apix.Error) {
+		value, ok := strings.CutPrefix(in.Header(header), prefix)
+		if secret != "" && ok && subtle.ConstantTimeCompare([]byte(value), []byte(secret)) == 1 {
+			return apix.Principal{Class: apix.AuthSignedToken}, nil
+		}
+		reason := apix.ReasonUnauthenticated
+		if status == 403 {
+			reason = apix.ReasonForbidden
+		}
+		return apix.Principal{}, &apix.Error{Status: status, Reason: reason, Detail: detail}
 	}
 }

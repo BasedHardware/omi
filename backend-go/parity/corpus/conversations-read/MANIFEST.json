@@ -2,7 +2,7 @@
   "cases": [
     {
       "id": "conversations-read-count-archive",
-      "sha256": "53ba41d8ea4d83ad4d4c39b14d096b9fd0791228a783a951f383ddd25c10fdde"
+      "sha256": "c2df70f81796367365ebd339afb3b7b1a66e6ccf965cd237adecedfabf4eb6c5"
     },
     {
       "id": "conversations-read-count-completed",
@@ -101,6 +101,10 @@
       "sha256": "2cde474c323b5823f818eb312cf2cc80ed9c7f5ae570614a4d664145ae589a2f"
     },
     {
+      "id": "conversations-read-detail-stored-emoji",
+      "sha256": "34f22c43da915bb9351362580cdb8d8f8676275f650697571e3a0383445f470e"
+    },
+    {
       "id": "conversations-read-detail-unsupported-shape",
       "sha256": "97abb43d67329b805b4c552a710e1816908b5bddda1fd0f68026f1f4feeb6acc"
     },
@@ -190,7 +194,7 @@
     },
     {
       "id": "conversations-read-shared-private",
-      "sha256": "9f7f1e7eb410ce4a78d87e32f0edd9d31ff5a03fe01c3ff562f12fb106ba6dfe"
+      "sha256": "306a89707a45cdfc4c95e892696888b973fa3460c59bb4731bf7fbeb9e816fe9"
     },
     {
       "id": "conversations-read-shared-public",
@@ -203,6 +207,10 @@
     {
       "id": "conversations-read-transcripts-models-empty",
       "sha256": "d3b0789a30eb66e9ccf5252565c7379e702eaa4722a288746de71ff21dc962bd"
+    },
+    {
+      "id": "conversations-read-transcripts-provider-order",
+      "sha256": "a624127ee049f82fa03f9c71267ea2b3e703dc61db0e4a908bf049eabd05003d"
     }
   ],
   "python": {

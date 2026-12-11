@@ -82,11 +82,11 @@ func list(tx *docstore.Tx, parent docstore.Ref, req goals.Read, now time.Time) (
 			}
 			return compareCreated(a, b)
 		})
-		return goalWire(list[0], now), nil
+		return goalResponse(list[0], now), nil
 	}
 	slices.SortStableFunc(list, func(a, b goals.Document) int { return compareCreated(b, a) })
 	for i, g := range list {
-		list[i] = goalWire(g, now)
+		list[i] = goalResponse(g, now)
 	}
 	return list, nil
 }
@@ -128,11 +128,11 @@ func readGoal(tx *docstore.Tx, parent, ref docstore.Ref, req goals.Read, now tim
 	if !found {
 		return nil, missing()
 	}
-	g := goalWire(normalized(req.ID, data), now)
+	g := normalized(req.ID, data)
 	if req.Operation == goals.Detail {
-		return detail(tx, parent, ref, req.ID, g)
+		return detail(tx, parent, ref, req.ID, goalWire(g, now))
 	}
-	return g, nil
+	return goalResponse(g, now), nil
 }
 
 func events(tx *docstore.Tx, ref docstore.Ref, limit int) ([]goals.Document, error) {

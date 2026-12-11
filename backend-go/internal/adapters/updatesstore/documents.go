@@ -42,7 +42,7 @@ func (d *Documents) Document(ctx context.Context, call apix.Call) (map[string]an
 // Read resolves a macOS channel pointer to its validated immutable manifest.
 func (d *Documents) Read(ctx context.Context, call apix.Call, channel rules.Channel) (rules.PointerRelease, any, bool, error) {
 	var release rules.PointerRelease
-	pointer, found, err := d.read(ctx, call, "desktop_update_channels", "macos-"+string(channel))
+	pointer, found, err := d.read(ctx, call, channelsCollection, "macos-"+string(channel))
 	if err != nil || !found {
 		return release, nil, false, err
 	}
@@ -51,7 +51,7 @@ func (d *Documents) Read(ctx context.Context, call apix.Call, channel rules.Chan
 	if !hasID || id == "" || !valid {
 		return release, nil, false, errors.New("invalid desktop channel pointer")
 	}
-	fields, found, err := d.read(ctx, call, "desktop_release_manifests", id)
+	fields, found, err := d.read(ctx, call, manifestsCollection, id)
 	if err != nil {
 		return release, nil, false, err
 	}
@@ -77,13 +77,11 @@ func (d *Documents) Read(ctx context.Context, call apix.Call, channel rules.Chan
 
 // Immutable reads a preview artifact by its registry key.
 func (d *Documents) Immutable(ctx context.Context, call apix.Call, slug, sourceSHA string) (rules.PreviewManifest, bool, error) {
-	fields, found, err := d.read(ctx, call, "desktop_preview_manifests", slug+":"+sourceSHA)
+	fields, found, err := d.read(ctx, call, previewCollection, slug+":"+sourceSHA)
 	if err != nil || !found {
 		return rules.PreviewManifest{}, found, err
 	}
-	manifest, refusal := rules.NormalizePreview(fields, func(name string) string {
-		return rules.PreviewIdentity(sha256.Sum256([]byte(name)))
-	})
+	manifest, refusal := normalizePreview(fields)
 	if refusal != nil {
 		return rules.PreviewManifest{}, false, refusal
 	}
@@ -95,7 +93,7 @@ func (d *Documents) Immutable(ctx context.Context, call apix.Call, slug, sourceS
 
 // Current reads the preview currently selected for a slug.
 func (d *Documents) Current(ctx context.Context, call apix.Call, slug string) (rules.PreviewManifest, bool, error) {
-	pointer, found, err := d.read(ctx, call, "desktop_preview_pointers", slug)
+	pointer, found, err := d.read(ctx, call, slugCollection, slug)
 	if err != nil || !found {
 		return rules.PreviewManifest{}, found, err
 	}
@@ -117,4 +115,10 @@ func pointerGeneration(pointer map[string]any) (int64, bool) {
 		return 0, true
 	}
 	return rules.Generation(raw)
+}
+
+func normalizePreview(fields map[string]any) (rules.PreviewManifest, *rules.RefusalError) {
+	return rules.NormalizePreview(fields, func(name string) string {
+		return rules.PreviewIdentity(sha256.Sum256([]byte(name)))
+	})
 }

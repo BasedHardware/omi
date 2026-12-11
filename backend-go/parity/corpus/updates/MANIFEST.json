@@ -29,8 +29,16 @@
       "sha256": "47514ce5144b0e5c3edd625c6f666c98d48438aa3d012d8d3369c1d4efe127cc"
     },
     {
+      "id": "updates-beta-admission-resumes-reserved",
+      "sha256": "a220197bcf0fd3d710ef47ccfc8b859b3c9eb3054608b55cc8a6112c933bfb37"
+    },
+    {
       "id": "updates-beta-admission-wrong-key",
       "sha256": "301694c3097b771c61a3fd278bd0fcf0ad11dff8b5f778f14f3d8ec0d8c3f24f"
+    },
+    {
+      "id": "updates-breakglass-rollback-pauses-admission",
+      "sha256": "2d3842b906c716632967edba281956a95de5d632808718f1913efcbd8587e75f"
     },
     {
       "id": "updates-breakglass-wrong-key",
@@ -185,6 +193,18 @@
       "sha256": "9e226a75a5a32d14269d0bbf0172f32b7664fadba28e689def98e534d08452df"
     },
     {
+      "id": "updates-preview-delist-missing",
+      "sha256": "1612bdb1f28e214a7dd82320255b547b882f65116f47128779c425fafec38b59"
+    },
+    {
+      "id": "updates-preview-delist-retains-artifact",
+      "sha256": "fd53efcb79470abd7d9d63bd8d4c978ccabc258e8c8864b45be3111a9bdd99f3"
+    },
+    {
+      "id": "updates-preview-delist-stale",
+      "sha256": "156a6020a3ff3c9d63faee2e6998db4e58dc40e97e80b61b1bfe0a9dfed90620"
+    },
+    {
       "id": "updates-preview-delist-wrong-key",
       "sha256": "ba89026b8f46f82fe60f787947b11da8dad3c61d49ca0c5597997d2c214e3806"
     },
@@ -195,6 +215,22 @@
     {
       "id": "updates-preview-malformed-source-sha",
       "sha256": "b898998b124b6e0377cc0ae89da6f8b82b1e785b32cd109cd4a64c62d9323228"
+    },
+    {
+      "id": "updates-preview-publish-creates",
+      "sha256": "545902bc40897605f76c6cda981d784b71f882d05e9adce264242bf76cb47017"
+    },
+    {
+      "id": "updates-preview-publish-exact-retry",
+      "sha256": "22b6cecdc04e2fc27ecdf29195cb521cc5f6e43d36d7b91eb6bd506a5e646d40"
+    },
+    {
+      "id": "updates-preview-publish-immutable-conflict",
+      "sha256": "8f2393c1898fd13d41350c01e48bf1349952b0af473ef8ce685b7495ece79cd2"
+    },
+    {
+      "id": "updates-preview-publish-stale",
+      "sha256": "3b5541ebf829eebed38f7759701b8c6d0a761a2c6546ea40aab9a0d4641d4915"
     },
     {
       "id": "updates-preview-publish-wrong-key",
@@ -209,6 +245,14 @@
       "sha256": "fb671f4dda0535b778813fd5a851d4a2da9d1dfb04232fd17df764c6e887f874"
     },
     {
+      "id": "updates-promote-candidate-paused",
+      "sha256": "7a618ca0852fb4ac2647d42f0d6a0f18e2efa4639dfb17468815480906245553"
+    },
+    {
+      "id": "updates-promote-candidate-wrong-reservation",
+      "sha256": "25d058e2881dea3030bc5052444df0c0083ea1001cc9a6f950f0edd113be33b7"
+    },
+    {
       "id": "updates-promote-stale-generation-refused",
       "sha256": "86e0581032d9dd678732bef32b53068ed4c33753fb4672e9629b9091820060b7"
     },
@@ -221,8 +265,24 @@
       "sha256": "31c20099dc981d08b1b941f2bace7f18fba8cbc0edab5ccf4a5e7cef16f13d35"
     },
     {
+      "id": "updates-reserve-candidate-cannot-go-backward",
+      "sha256": "6c2cd5ac225263df5b0d4603fd7179857ea93fe4bbf077e4b0563063f6fdeab8"
+    },
+    {
+      "id": "updates-reserve-candidate-creates",
+      "sha256": "2f0e81ee0bdda87788dcb3430da6ce409e50db5c3fdddebd71a155b207f89271"
+    },
+    {
+      "id": "updates-reserve-candidate-exact-retry",
+      "sha256": "4ebd8aaa97b875dcd53f289fa3db4b4933ddc5d56e6b4fab30763a01c8f0279b"
+    },
+    {
       "id": "updates-reserve-candidate-no-token",
       "sha256": "d806d774a39adbb2369dc8a20b5f705cce259998a29d0ae817f5c99e455a2f4d"
+    },
+    {
+      "id": "updates-stable-repoint-can-go-backward",
+      "sha256": "295daa58f3c49883c3fcdfa039ae7e09b0bfc6161091eec482659713f4f5fba6"
     },
     {
       "id": "updates-u1-appcast-upstream-down-no-lkg",
@@ -254,11 +314,11 @@
     },
     {
       "id": "updates-u4-promote-candidate-no-token-bad-body",
-      "sha256": "ad75d2ca7379590e4c7c6e88cbd823064dd3051090b01bee8f49aee70249b771"
+      "sha256": "faaa18d864712736577c369aceba557569c7af13806d580ec53706112e9e6a57"
     },
     {
       "id": "updates-u4-releases-no-key-bad-body",
-      "sha256": "21730f1df838a49e99078d450982a645f0ed3f3f412463fbbb66b37bd43f63c3"
+      "sha256": "92ad12f71dbcfb8735b161ce0c3f1f88bd3c72a9fa1df8f21dd8aa911d0016c4"
     },
     {
       "id": "updates-u5-promote-rewrites-lkg",

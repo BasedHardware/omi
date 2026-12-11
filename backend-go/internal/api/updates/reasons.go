@@ -5,6 +5,9 @@ import "github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 // The unit's reasons: one per way a request ends without the thing it asked for. The wire is
 // Python's; the reason is what makes each branch countable.
 const (
+	ReasonRegistryConflict apix.Reason = "registry_conflict"
+	ReasonManifestNotFound apix.Reason = "manifest_not_found"
+	ReasonEvidenceRejected apix.Reason = "evidence_rejected"
 	// ReasonDeviceUnknown: the device model is not one this service updates.
 	ReasonDeviceUnknown apix.Reason = "device_unknown"
 	// ReasonCurrentVersionUnparseable: the device's own version could not be read, so nothing
@@ -45,7 +48,7 @@ func Reasons() []apix.Reason {
 		ReasonDeviceUnknown, ReasonCurrentVersionUnparseable, ReasonTargetVersionUnparseable, ReasonNoReleases,
 		ReasonNoCandidate, ReasonVersionNotFound, ReasonAssetMissing, ReasonAssetURLMissing, ReasonNoLiveRelease,
 		ReasonNoInstaller, ReasonNoFeed, ReasonPreviewNotFound, ReasonReleasesUnavailable, ReasonStoreUnavailable,
-		ReasonCacheClearFailed,
+		ReasonCacheClearFailed, ReasonRegistryConflict, ReasonManifestNotFound, ReasonEvidenceRejected,
 	}
 }
 

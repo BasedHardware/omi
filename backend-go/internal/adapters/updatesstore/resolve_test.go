@@ -111,20 +111,56 @@ func TestACachedPointerOlderThanOneThisProcessReadIsReadAgainNotServed(t *testin
 	call := apitest.CallForTest(t, "")
 	s := &store{}
 	pointers := resolver(t, b, s)
-	moved := pointerFor(older(t), 9)
-	s.set(&moved, nil)
-	if got := pointers.Resolve(context.Background(), call, rules.Beta); got.Release.Pointer.Generation != 9 {
-		t.Fatalf("first read: %+v", got)
-	}
-	// A reader that lost the race with the move writes the previous release back to the cache.
 	stale := pointerFor(manifest(t, nil), 8)
-	if err := b.pointers.Remember(context.Background(), live{}, stale, nil); err != nil {
+	if err := b.pointers.Remember(t.Context(), live{}, stale, nil); err != nil {
 		t.Fatal(err)
 	}
+	stalePayload, found, err := b.redis.Get(t.Context(), b.key(betaPath))
+	if err != nil || !found {
+		t.Fatalf("initial cache read: found=%t, err=%v", found, err)
+	}
+	moved := pointerFor(older(t), 9)
+	s.set(&moved, nil)
+	if _, err := b.redis.Do(t.Context(), "DEL", b.key(betaPath)); err != nil {
+		t.Fatal(err)
+	}
+	if got := pointers.Resolve(t.Context(), call, rules.Beta); got.Release.Pointer.Generation != 9 {
+		t.Fatalf("first read: %+v", got)
+	}
+	// A legacy writer can still replace both Redis copies directly during mixed serving.
+	for _, path := range []string{betaPath, betaPath + ":lkg"} {
+		if _, err := b.redis.Do(t.Context(), "SET", b.key(path), stalePayload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.set(nil, errors.New("store down"))
+	if got := pointers.Resolve(t.Context(), call, rules.Beta); got.Found {
+		t.Fatalf("served a pointer below the observed generation: %+v", got)
+	}
+	s.set(&moved, nil)
 	reads := s.reads
 	got := pointers.Resolve(context.Background(), call, rules.Beta)
 	if !got.Found || got.Source != rules.SourcePointer || got.Release.Pointer.ReleaseID != "v0.11.299+11299-macos" || s.reads != reads+1 {
 		t.Errorf("after a stale cache write: %+v, %d store reads; the release the channel left must not be served", got, s.reads-reads)
+	}
+}
+
+func TestLateGoCacheWriterCannotReplaceEitherNewerCopy(t *testing.T) {
+	b := newBench(t)
+	old := pointerFor(manifest(t, nil), 8)
+	current := pointerFor(older(t), 9)
+	for _, release := range []rules.PointerRelease{current, old} {
+		if err := b.pointers.Remember(t.Context(), live{}, release, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, found := b.pointers.Live(t.Context(), live{}, rules.MacOS, rules.Beta)
+	if !found || got.Pointer.ReleaseID != current.Pointer.ReleaseID {
+		t.Fatalf("live pointer after late write: %+v", got.Pointer)
+	}
+	got, _, _, found = b.pointers.LastGood(t.Context(), live{}, rules.MacOS, rules.Beta)
+	if !found || got.Pointer.ReleaseID != current.Pointer.ReleaseID {
+		t.Fatalf("last-good pointer after late write: %+v", got.Pointer)
 	}
 }
 
@@ -155,11 +191,17 @@ func TestACommittedMoveReplacesBothCachedCopiesAndRaisesTheFloor(t *testing.T) {
 	}
 }
 
+type unusedRegistry struct {
+	updates.Registry
+	updates.BetaRegistry
+	updates.Evidence
+}
+
 func TestTheUnitServesFirmwareThroughTheRealCacheAndSaysAskAgainWhenItCannot(t *testing.T) {
 	b := newBench(t)
 	s := &store{}
 	unit, err := updates.Unit(updates.Ports{
-		Releases: b.lists, Pointers: resolver(t, b, s), Previews: noPreviews{}, Policies: noPolicy{}, Notices: noNotice{},
+		Registry: unusedRegistry{}, Beta: unusedRegistry{}, Evidence: unusedRegistry{}, Releases: b.lists, Pointers: resolver(t, b, s), Previews: noPreviews{}, Policies: noPolicy{}, Notices: noNotice{},
 		Clock: fixed, Mode: updates.PointersPrimary,
 	})
 	if err != nil {

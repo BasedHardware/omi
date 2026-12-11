@@ -23,7 +23,7 @@ import (
 // The oracle: every case in parity/corpus/gateway was driven through the real Python gateway
 // (llm_gateway.main:app, on the Firestore emulator, its real OpenAI-compatible provider
 // class pointed at a loopback stub) by
-// backend/testing/go_port_vectors/gateway_http/record_python.py. This test drives the same
+// backend-go/parity/go_port_vectors/gateway_http/record_python.py. This test drives the same
 // cases through the Go unit and compares status, body bytes, protocol headers, provider
 // calls, ledger attempts, rollups, claim states and stored results.
 //
@@ -32,7 +32,7 @@ import (
 // provider, one attempt).
 
 const (
-	recordedPath = "../../../backend/testing/go_port_vectors/gateway_http/recorded/python_recorded.json"
+	recordedPath = "../../parity/go_port_vectors/gateway_http/recorded/python_recorded.json"
 	corpusDir    = "../../parity/corpus/gateway"
 )
 
