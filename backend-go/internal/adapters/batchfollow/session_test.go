@@ -1,6 +1,7 @@
 package batchfollow
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -83,18 +84,23 @@ func TestSummaryDispatchRequiresConfirmedWake(t *testing.T) {
 	row.ID = "second"
 	check(session.SummaryAccepted, false)
 	ref := db.Raw.Collection(outboxCollection).Doc(digest(row.UID + "\x00" + row.ConversationID))
-	doc, err := ref.Get(ctx)
+	snap, err := ref.Get(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	active := snap.Data()
 	for _, flag := range []string{"age_gate_parked", "dormant"} {
-		data := doc.Data()
+		data := maps.Clone(active)
 		data[flag] = true
 		if _, err := ref.Set(ctx, data); err != nil {
 			t.Fatal(err)
 		}
 		check(session.SummaryDeferred, false)
 	}
+	if _, err := ref.Set(ctx, document{"go_session_summary": row.ID, "dormant": true, "summary_seen": true}); err != nil {
+		t.Fatal(err)
+	}
+	check(session.SummaryAlreadyAccepted, false)
 	if calls.Load() != 3 {
 		t.Fatalf("dispatch attempts: %d", calls.Load())
 	}
@@ -123,5 +129,47 @@ func TestReopenedSummaryClearsExpiry(t *testing.T) {
 	data := snap.Data()
 	if data["go_session_summary"] != row.ID || data["dormant"] != false || data["expires_at"] != nil {
 		t.Fatalf("reopened summary still dormant or expiring: %v", data)
+	}
+}
+
+func TestSummaryReopensPythonSettlement(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	row := session.Session{UID: "python", ID: "next", ConversationID: "cid"}
+	if _, err := db.Raw.Doc("users/python/conversations/cid").Set(ctx, document{"language": "en"}); err != nil {
+		t.Fatal(err)
+	}
+	ref := db.Raw.Collection(outboxCollection).Doc(digest(row.UID + "\x00" + row.ConversationID))
+	if _, err := ref.Set(ctx, document{
+		"dormant": true, "due_at": nil, "dispatch": nil, "summary_seen": true,
+		"expires_at": now.Add(30 * 24 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client, err := cloudtasks.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const handler = "https://example.org/v2/sync-jobs/run"
+	out := SessionOutbox{Docs: db.Store, Tasks: &NamedTasks{Client: client, Project: "test", Location: "region"}}
+	out.Policy.Default = Dispatch{Queue: "queue", Handler: handler, Audience: handler, InvokerSA: "tasks@example.org"}
+	got, err := out.EnqueueSession(ctx, queue.AdmittingForTest(t, row.UID), row, now)
+	if err != nil || got != session.SummaryAccepted || calls.Load() != 1 {
+		t.Fatalf("dispatch: %v calls=%d err=%v", got, calls.Load(), err)
+	}
+	snap, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := snap.Data()
+	if data["go_session_summary"] != row.ID || data["dormant"] != false || data["expires_at"] != nil {
+		t.Fatalf("reopened: %v", data)
 	}
 }

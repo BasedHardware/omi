@@ -46,16 +46,21 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	token := digest("session\x00" + row.ID + "\x00" + rowID)[:32]
 	var task *EnrichmentTask
 	attempts := 0
-	var replay bool
+	var replay, settled bool
 	err = s.Docs.Fenced(ctx, a, row.UID, func(tx *docstore.Tx) error {
 		task = nil
-		replay = false
+		replay, settled = false, false
 		attempts++
 		current, old, readErr := s.summaryInputs(tx, conversation, ref, row.ID)
 		if readErr != nil {
 			return readErr
 		}
 		replay = old["go_session_summary"] == row.ID
+		// The consumer can finish before the SQL acceptance receipt commits.
+		if replay && old["dormant"] == true && old["summary_seen"] == true {
+			settled = true
+			return nil
+		}
 		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, token, now)
 		if patchErr != nil {
 			return patchErr
@@ -71,6 +76,9 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	}
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return session.SummaryDeferred, session.ErrDeleted
+	}
+	if err == nil && settled {
+		return session.SummaryAlreadyAccepted, nil
 	}
 	if err != nil || task == nil {
 		return session.SummaryDeferred, err
@@ -94,9 +102,9 @@ func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, t
 }
 
 func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
-	// Only a different session can reopen a dormant obligation and clear its TTL.
+	// Python settles without a Go session ID. Only a matching session is a replay.
 	previous := field[string](old, "go_session_summary")
-	keepDormant := previous == "" || previous == row.ID || old["finalization_owner_parked"] == true
+	keepDormant := previous == row.ID || old["finalization_owner_parked"] == true
 	if outboxParked(old) || (old["dormant"] == true && keepDormant) {
 		return document{}, nil
 	}

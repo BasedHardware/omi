@@ -62,8 +62,61 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 			}
 			check(tc.result, tc.terminal)
 			if !tc.terminal {
+				now = now.Add(summaryBackoff)
 				check(summaryResult{session.SummaryAccepted, nil}, true)
 			}
 		})
+	}
+}
+
+func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,last_chunk_at)
+		SELECT 'owner',i::text,i::text,1,2,1,1,now()+i*interval '1 second' FROM generate_series(1,33) i`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(time.Hour)
+	targets := func(at time.Time) []PublicationTarget {
+		t.Helper()
+		rows, err := s.SummaryTargets(ctx, at, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	summarize := func(id string, d session.SummaryDisposition) {
+		t.Helper()
+		if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+			return s.Summarize(ctx, sc.Admitting(), id, now, summaryResult{disposition: d})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := targets(now)
+	if len(first) != 32 {
+		t.Fatalf("first batch: %v", first)
+	}
+	for i, row := range first {
+		d := session.SummaryDeferred
+		if i%2 == 1 {
+			d = session.SummaryUnconfigured
+		}
+		summarize(row.ID, d)
+	}
+	if rows := targets(now); len(rows) != 1 || rows[0].ID != "33" {
+		t.Fatalf("next batch: %v", rows)
+	}
+	if rows := targets(now.Add(summaryBackoff)); len(rows) != 32 || rows[0].ID != "33" {
+		t.Fatalf("late poll: %v", rows)
+	}
+	summarize("33", session.SummaryAccepted)
+	var marked int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE summary_at IS NOT NULL AND session_id='33'`).Scan(&marked); err != nil || marked != 1 {
+		t.Fatalf("marked=%d err=%v", marked, err)
+	}
+	if rows := targets(now.Add(summaryBackoff)); len(rows) != 32 {
+		t.Fatalf("retries: %v", rows)
 	}
 }
