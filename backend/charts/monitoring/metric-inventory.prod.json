@@ -2513,11 +2513,12 @@
         "omi_batch_pipeline_vendor_in_flight",
         "omi_batch_pipeline_vendor_in_flight_limit",
         "omi_log_exception_events_total",
+        "omi_batch_leader_lease_total",
         "omi_scan_loop_rows_total",
         "omi_scan_loop_last_pass_timestamp_seconds",
         "omi_scan_loop_last_progress_timestamp_seconds"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving)."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml."
     }
   }
 }

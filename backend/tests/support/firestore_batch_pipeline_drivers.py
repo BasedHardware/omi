@@ -193,6 +193,15 @@ def entries():
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         DriverEntry(
+            'utils.batch_pipeline.claimable_ready.due_rows',
+            domains={'namespace': namespaces},
+            neutrals={
+                'now': (2000000000.0, 'availability cutoff only'),
+                'transaction': (None, 'read-only snapshot binding only'),
+                'timeout': (10, 'RPC deadline only'),
+            },
+        ),
+        DriverEntry(
             'utils.batch_pipeline.live_ready.sample_live_ready',
             domains={'namespace': namespaces},
             neutrals={'now': (2000000000.0, 'fixed sample clock; query cutoffs only')},

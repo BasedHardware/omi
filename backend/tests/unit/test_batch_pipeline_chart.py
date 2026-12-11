@@ -1606,3 +1606,15 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
         'worker.goComputeEnabled=1,worker.goComputeUrl=https://workerd-intake.internal.omi.me',
     )
     assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
+
+
+def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    hpas = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'HorizontalPodAutoscaler')
+    assert 'synthetic-worker' in hpas
+    for name, hpa in hpas.items():
+        metrics = [m['external']['metric']['name'] for m in hpa['spec']['metrics'] if 'external' in m]
+        assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
+        if name == 'synthetic-worker':
+            assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']

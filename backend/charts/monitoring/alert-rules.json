@@ -38560,7 +38560,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"})",
+          "expr": "(1801 * max by (loop) (absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"artifact_cleanup\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"staging_reaper\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_lease_recovery\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_retry_recovery\"}[30m])) and on () (max_over_time(omi_batch_leader_lease_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",role=\"upload_coalescing_scan\",outcome=\"attempt\"}[10m]) and on (instance) max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m])) and on () max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m] offset 30m)) or on (loop) (time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"}))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -38659,12 +38659,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A bounded scan loop that exports its last-pass time has not completed a pass for 30 minutes",
-      "threshold": "time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds) > 1800, for 5m",
-      "user_impact": "The loop's work is not being attempted at all; what it owns (overflow, cleanup, redrives) accumulates.",
-      "scope": "gmp-cloud-run: loops exporting the SCA-7909 last-pass gauge. A loop whose every exporter is gone drops out of the query (the series goes stale) and does not fire; this catches a live process whose loop stopped.",
-      "verification": "Not backtested: the gauge is new (SCA-7909). Check the scheduler or maintenance tick that drives the loop, and the service's recent deploys. 1800 s assumes each loop passes at least every 10 minutes; a slower loop needs its own threshold before promotion.",
-      "safe_next_action": "Restore the loop's driver (scheduler job, maintenance tick, leader lease). Do not mute.",
+      "summary": "A bounded scan has a stale pass timestamp or an expected Integration scan has stopped reporting",
+      "threshold": "Last pass age > 1800s or no samples for an expected Integration loop for 30m, pending 5m. The missing branch returns 1801 to signal absence.",
+      "user_impact": "Cleanup or recovery may be falling behind. Missing telemetry can also mean a scrape failure.",
+      "scope": "Existing pass gauges across the project. Missing samples are checked per loop only for artifact cleanup, staging reaping, lease recovery and retry recovery on backend-integration.",
+      "verification": "Check event=scan_loop_pass by loop, Integration revision and GMP scrape health. Verify the serving supervisor and its maintenance lease before treating silence as a stalled worker.",
+      "safe_next_action": "Restore the failed scrape or loop driver. Check intentional pauses and deployment status first.",
       "dashboard_url": "https://monitor.omi.me/d/5be48038-a72b-4938-99ed-7a8747655294",
       "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
     },

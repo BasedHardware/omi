@@ -653,6 +653,11 @@ for method in ('legacy', 'script_aware'):
         WORD_FLOOR_COMPLETIONS.labels(method, floor)
 
 MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model calls', ['kind'])
+# The first explicit open of a v3 conversation (first_open.py), by its age since it ended.
+FIRST_OPEN_AGES = ('lt1h', '1to24h', '1to7d', 'gt7d')
+FIRST_OPENS = Counter('omi_conversations_v3_first_opens_total', 'v3 conversations opened for the first time', ['age'])
+for age in FIRST_OPEN_AGES:
+    FIRST_OPENS.labels(age)
 # visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
 # kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
 # that is not ready for an outline, where main shows a placeholder instead.
