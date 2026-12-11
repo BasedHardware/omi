@@ -794,6 +794,22 @@ def test_universal_list_cursor_round_trip_binds_archive_pending_device_and_dual_
     assert exc_info.value.reason == "include_pending_processing_mismatch"
 
 
+@pytest.mark.parametrize('cursor', ['uml.é.signature', 'uml.payload.é'])
+def test_universal_list_cursor_rejects_non_ascii_segments(cursor):
+    with pytest.raises(UniversalListCursorError) as exc_info:
+        decode_universal_list_cursor(
+            cursor,
+            uid='uid-a',
+            include_archive=False,
+            include_pending_processing=False,
+            device_scope='explicit',
+            client_device_id=None,
+            secret=b'test-cursor-secret',
+        )
+
+    assert exc_info.value.reason == 'malformed_cursor'
+
+
 def test_read_canonical_scan_page_snapshot_id_mismatch_and_lineage(monkeypatch):
     import os
 

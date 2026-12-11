@@ -368,6 +368,24 @@ def test_ledger_history_route_signs_and_consumes_keyset_cursor(monkeypatch):
     }
 
 
+@pytest.mark.parametrize('cursor', ['umh.é.signature', 'umh.payload.é'])
+def test_ledger_history_rejects_non_ascii_cursor_before_fetch(cursor):
+    from fastapi import HTTPException
+
+    mem_mod = _load_memories_router()
+    service = MagicMock()
+    with (
+        patch.object(mem_mod, 'MemoryService', return_value=service),
+        patch.object(mem_mod, 'cursor_secret', return_value=b'test-history-secret'),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        mem_mod.get_ledger_history(response=MagicMock(), request=None, limit=50, offset=0, cursor=cursor, uid='uid-1')
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == 'invalid_or_stale_cursor:malformed_cursor'
+    service.read_ledger_history_page.assert_not_called()
+
+
 def test_update_memory_read_status_persists_through_service():
     mem_mod = _load_memories_router()
     service = MagicMock()
