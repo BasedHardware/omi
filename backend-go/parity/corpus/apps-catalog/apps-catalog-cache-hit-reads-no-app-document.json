@@ -1,96 +1,158 @@
 {
- "schema": "parity-case/v1",
- "unit": "apps-catalog",
- "id": "apps-catalog-cache-hit-reads-no-app-document",
- "rules": [
-  "cache.shared",
-  "visibility.public"
- ],
- "given": {
-  "clock": "2026-12-10T21:00:00Z",
-  "id_seed": 7,
-  "firestore": {
-   "account_deletions/uid-test-leaving": {
-    "fields": {
-     "wipe_status": {
-      "stringValue": "wipe_in_progress"
-     }
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/uid-test-leaving": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "wipe_in_progress"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "apps:app-paid:money_made": "3.0",
+      "apps:app-paid:usage_count": "9",
+      "apps:app-public-chat:money_made": "12.5",
+      "apps:app-public-chat:usage_count": "300",
+      "cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI=": "[{\"id\": \"app-public-chat\", \"name\": \"Slack Notes\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"Chat with your notes\", \"image\": \"https://img.example.test/app-public-chat.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}, {\"id\": \"app-public-summary\", \"name\": \"Budget Summary\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"financial\", \"author\": \"Test Author\", \"description\": \"Summaries for slack budgets\", \"image\": \"https://img.example.test/app-public-summary.png\", \"capabilities\": [\"memories\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}, {\"id\": \"app-public-notify\", \"name\": \"Nudge\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-public-notify\", \"image\": \"https://img.example.test/app-public-notify.png\", \"capabilities\": [\"proactive_notification\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"proactive_notification\": {\"scopes\": [\"user_name\", \"user_chat\"]}}, {\"id\": \"app-public-integration\", \"name\": \"Slackbot\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-public-integration\", \"image\": \"https://img.example.test/app-public-integration.png\", \"capabilities\": [\"external_integration\", \"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"external_integration\": {\"triggers_on\": \"memory_creation\", \"webhook_url\": \"https://hook.example.test/in\", \"auth_steps\": [{\"name\": \"Sign in\", \"url\": \"https://app.example.test/auth\"}], \"app_home_url\": \"https://app.example.test\", \"actions\": [{\"action\": \"create_facts\"}]}}, {\"id\": \"app-popular\", \"name\": \"Trivia\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"entertainment-and-fun\", \"author\": \"Test Author\", \"description\": \"About app-popular\", \"image\": \"https://img.example.test/app-popular.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"is_popular\": true}, {\"id\": \"app-persona\", \"name\": \"Slack Persona\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-persona\", \"image\": \"https://img.example.test/app-persona.png\", \"capabilities\": [\"persona\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}, {\"id\": \"app-disabled\", \"name\": \"Broken\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-disabled\", \"image\": \"https://img.example.test/app-disabled.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"disabled\": true, \"disabled_reason\": \"webhook failing\"}, {\"id\": \"app-paid\", \"name\": \"Premium\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-paid\", \"image\": \"https://img.example.test/app-paid.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"is_paid\": true, \"price\": 4.99, \"payment_plan\": \"monthly_recurring\", \"payment_link\": \"https://buy.example.test/paid\"}, {\"id\": \"app-deleting-creator\", \"name\": \"Leaving\", \"uid\": \"uid-test-leaving\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-deleting-creator\", \"image\": \"https://img.example.test/app-deleting-creator.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}]",
+      "plugins:app-paid:installs": "-3",
+      "plugins:app-popular:installs": "900",
+      "plugins:app-popular:reviews": "{\"uid-test-r1\": {\"score\": 2, \"review\": \"Meh\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}}",
+      "plugins:app-public-chat:installs": "120",
+      "plugins:app-public-chat:reviews": "{\"uid-test-r1\": {\"score\": 5, \"review\": \"Great\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}, \"uid-test-other\": {\"score\": 4, \"review\": \"\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-other\"}, \"uid-test-r2\": {\"score\": 3.5, \"review\": \"Fine\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r2\"}}",
+      "plugins:app-public-integration:installs": "300",
+      "plugins:app-public-summary:installs": "40",
+      "users:uid-test-other:paid_apps:app-paid": "app-paid"
     }
-   }
   },
-  "redis": {
-   "plugins:app-public-chat:installs": {
-    "string": "120"
-   },
-   "plugins:app-public-summary:installs": {
-    "string": "40"
-   },
-   "plugins:app-public-integration:installs": {
-    "string": "300"
-   },
-   "plugins:app-popular:installs": {
-    "string": "900"
-   },
-   "plugins:app-paid:installs": {
-    "string": "-3"
-   },
-   "plugins:app-public-chat:reviews": {
-    "string": "{\"uid-test-r1\": {\"score\": 5, \"review\": \"Great\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}, \"uid-test-other\": {\"score\": 4, \"review\": \"\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-other\"}, \"uid-test-r2\": {\"score\": 3.5, \"review\": \"Fine\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r2\"}}"
-   },
-   "plugins:app-popular:reviews": {
-    "string": "{\"uid-test-r1\": {\"score\": 2, \"review\": \"Meh\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}}"
-   },
-   "users:uid-test-owner:enabled_plugins": {
-    "set": [
-     "app-public-chat",
-     "app-private-owner"
-    ]
-   },
-   "users:uid-test-other:enabled_plugins": {
-    "set": [
-     "app-public-chat",
-     "app-persona",
-     "app-mcp-private"
-    ]
-   },
-   "apps:app-public-chat:money_made": {
-    "string": "12.5"
-   },
-   "apps:app-public-chat:usage_count": {
-    "string": "300"
-   },
-   "apps:app-paid:money_made": {
-    "string": "3.0"
-   },
-   "apps:app-paid:usage_count": {
-    "string": "9"
-   },
-   "users:uid-test-other:paid_apps:app-paid": {
-    "string": "app-paid"
-   },
-   "cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI=": {
-    "string": "[{\"id\": \"app-public-chat\", \"name\": \"Slack Notes\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"Chat with your notes\", \"image\": \"https://img.example.test/app-public-chat.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}, {\"id\": \"app-public-summary\", \"name\": \"Budget Summary\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"financial\", \"author\": \"Test Author\", \"description\": \"Summaries for slack budgets\", \"image\": \"https://img.example.test/app-public-summary.png\", \"capabilities\": [\"memories\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}, {\"id\": \"app-public-notify\", \"name\": \"Nudge\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-public-notify\", \"image\": \"https://img.example.test/app-public-notify.png\", \"capabilities\": [\"proactive_notification\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"proactive_notification\": {\"scopes\": [\"user_name\", \"user_chat\"]}}, {\"id\": \"app-public-integration\", \"name\": \"Slackbot\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-public-integration\", \"image\": \"https://img.example.test/app-public-integration.png\", \"capabilities\": [\"external_integration\", \"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"external_integration\": {\"triggers_on\": \"memory_creation\", \"webhook_url\": \"https://hook.example.test/in\", \"auth_steps\": [{\"name\": \"Sign in\", \"url\": \"https://app.example.test/auth\"}], \"app_home_url\": \"https://app.example.test\", \"actions\": [{\"action\": \"create_facts\"}]}}, {\"id\": \"app-popular\", \"name\": \"Trivia\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"entertainment-and-fun\", \"author\": \"Test Author\", \"description\": \"About app-popular\", \"image\": \"https://img.example.test/app-popular.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"is_popular\": true}, {\"id\": \"app-persona\", \"name\": \"Slack Persona\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-persona\", \"image\": \"https://img.example.test/app-persona.png\", \"capabilities\": [\"persona\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}, {\"id\": \"app-disabled\", \"name\": \"Broken\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-disabled\", \"image\": \"https://img.example.test/app-disabled.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"disabled\": true, \"disabled_reason\": \"webhook failing\"}, {\"id\": \"app-paid\", \"name\": \"Premium\", \"uid\": \"uid-test-owner\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-paid\", \"image\": \"https://img.example.test/app-paid.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false, \"is_paid\": true, \"price\": 4.99, \"payment_plan\": \"monthly_recurring\", \"payment_link\": \"https://buy.example.test/paid\"}, {\"id\": \"app-deleting-creator\", \"name\": \"Leaving\", \"uid\": \"uid-test-leaving\", \"private\": false, \"approved\": true, \"status\": \"approved\", \"category\": \"other\", \"author\": \"Test Author\", \"description\": \"About app-deleting-creator\", \"image\": \"https://img.example.test/app-deleting-creator.png\", \"capabilities\": [\"chat\"], \"created_at\": \"2026-12-01 10:00:00+00:00\", \"deleted\": false}]"
-   }
+  "id": "apps-catalog-cache-hit-reads-no-app-document",
+  "normalize": [],
+  "python": {
+    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "recorder": "port-goldens/1"
   },
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v2/apps",
-  "query": [
-   [
-    "capability",
-    "chat"
-   ]
+  "rules": [
+    "cache.shared",
+    "visibility.public"
   ],
-  "headers": []
- },
- "then": null,
- "normalize": [
-  "set-order"
- ],
- "expect_go": null,
- "python": null
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "capability": {
+        "id": "chat",
+        "title": "Chat Assistants"
+      },
+      "category": null,
+      "data": [
+        {
+          "approved": true,
+          "author": "Test Author",
+          "capabilities": [
+            "chat"
+          ],
+          "category": "entertainment-and-fun",
+          "description": "About app-popular",
+          "enabled": false,
+          "external_integration": null,
+          "id": "app-popular",
+          "image": "https://img.example.test/app-popular.png",
+          "installs": 900,
+          "is_paid": false,
+          "name": "Trivia",
+          "price": 0.0,
+          "private": false,
+          "rating_avg": 0.0,
+          "rating_count": 0,
+          "status": "approved"
+        },
+        {
+          "approved": true,
+          "author": "Test Author",
+          "capabilities": [
+            "chat"
+          ],
+          "category": "other",
+          "description": "Chat with your notes",
+          "enabled": false,
+          "external_integration": null,
+          "id": "app-public-chat",
+          "image": "https://img.example.test/app-public-chat.png",
+          "installs": 120,
+          "is_paid": false,
+          "name": "Slack Notes",
+          "price": 0.0,
+          "private": false,
+          "rating_avg": 0.0,
+          "rating_count": 0,
+          "status": "approved"
+        },
+        {
+          "approved": true,
+          "author": "Test Author",
+          "capabilities": [
+            "chat"
+          ],
+          "category": "other",
+          "description": "About app-paid",
+          "enabled": false,
+          "external_integration": null,
+          "id": "app-paid",
+          "image": "https://img.example.test/app-paid.png",
+          "installs": 0,
+          "is_paid": true,
+          "name": "Premium",
+          "price": 4.99,
+          "private": false,
+          "rating_avg": 0.0,
+          "rating_count": 0,
+          "status": "approved"
+        }
+      ],
+      "groups": [],
+      "meta": null,
+      "pagination": {
+        "count": 3,
+        "hasNext": false,
+        "hasPrevious": false,
+        "limit": 20,
+        "links": {
+          "next": null,
+          "previous": null
+        },
+        "offset": 0,
+        "total": 3
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/apps",
+    "query": [
+      [
+        "capability",
+        "chat"
+      ]
+    ]
+  }
 }

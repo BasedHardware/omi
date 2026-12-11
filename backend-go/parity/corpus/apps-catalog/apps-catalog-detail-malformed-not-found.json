@@ -6,7 +6,7 @@
   "model.build"
  ],
  "given": {
-  "clock": "2026-12-10T21:00:00Z",
+  "clock": "2026-12-20T21:00:00Z",
   "id_seed": 7,
   "firestore": {
    "plugins_data/app-public-chat": {
@@ -914,27 +914,13 @@
    }
   },
   "redis": {
-   "plugins:app-public-chat:installs": {
-    "string": "120"
-   },
-   "plugins:app-public-summary:installs": {
-    "string": "40"
-   },
-   "plugins:app-public-integration:installs": {
-    "string": "300"
-   },
-   "plugins:app-popular:installs": {
-    "string": "900"
-   },
-   "plugins:app-paid:installs": {
-    "string": "-3"
-   },
-   "plugins:app-public-chat:reviews": {
-    "string": "{\"uid-test-r1\": {\"score\": 5, \"review\": \"Great\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}, \"uid-test-other\": {\"score\": 4, \"review\": \"\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-other\"}, \"uid-test-r2\": {\"score\": 3.5, \"review\": \"Fine\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r2\"}}"
-   },
-   "plugins:app-popular:reviews": {
-    "string": "{\"uid-test-r1\": {\"score\": 2, \"review\": \"Meh\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}}"
-   },
+   "plugins:app-public-chat:installs": "120",
+   "plugins:app-public-summary:installs": "40",
+   "plugins:app-public-integration:installs": "300",
+   "plugins:app-popular:installs": "900",
+   "plugins:app-paid:installs": "-3",
+   "plugins:app-public-chat:reviews": "{\"uid-test-r1\": {\"score\": 5, \"review\": \"Great\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}, \"uid-test-other\": {\"score\": 4, \"review\": \"\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-other\"}, \"uid-test-r2\": {\"score\": 3.5, \"review\": \"Fine\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r2\"}}",
+   "plugins:app-popular:reviews": "{\"uid-test-r1\": {\"score\": 2, \"review\": \"Meh\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}}",
    "users:uid-test-owner:enabled_plugins": {
     "set": [
      "app-public-chat",
@@ -948,21 +934,11 @@
      "app-mcp-private"
     ]
    },
-   "apps:app-public-chat:money_made": {
-    "string": "12.5"
-   },
-   "apps:app-public-chat:usage_count": {
-    "string": "300"
-   },
-   "apps:app-paid:money_made": {
-    "string": "3.0"
-   },
-   "apps:app-paid:usage_count": {
-    "string": "9"
-   },
-   "users:uid-test-other:paid_apps:app-paid": {
-    "string": "app-paid"
-   }
+   "apps:app-public-chat:money_made": "12.5",
+   "apps:app-public-chat:usage_count": "300",
+   "apps:app-paid:money_made": "3.0",
+   "apps:app-paid:usage_count": "9",
+   "users:uid-test-other:paid_apps:app-paid": "app-paid"
   },
   "objects": {},
   "providers": [],
@@ -975,7 +951,7 @@
   "headers": [
    [
     "authorization",
-    "Bearer <test admin key>uid-test-owner"
+    "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
    ]
   ]
  },

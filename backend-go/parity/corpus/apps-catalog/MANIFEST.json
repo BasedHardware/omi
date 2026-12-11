@@ -1,0 +1,177 @@
+{
+  "cases": [
+    {
+      "id": "apps-catalog-approved-apps-basic",
+      "sha256": "ed4feeb11054729acd99551db5d298c4ba434d125c2f847bde75c07b7c0ee04f"
+    },
+    {
+      "id": "apps-catalog-approved-apps-include-reviews",
+      "sha256": "4cff7201905f7c1fd0857bca338d4170441d397cbab01548e123a73f055724a9"
+    },
+    {
+      "id": "apps-catalog-approved-apps-play-build-keeps-links-by-default",
+      "sha256": "9ab65a37ab7a5a6d1d79722f495ecd55b349e2edb8a76f773ad9797f95c7fb30"
+    },
+    {
+      "id": "apps-catalog-cache-hit-reads-no-app-document",
+      "sha256": "3f4b40d1eaf5e93e0489c96c7ec5ad0c7e1b974f94631c7c9300db40ba338708"
+    },
+    {
+      "id": "apps-catalog-capabilities",
+      "sha256": "80a171a9e9fe263aa212f3130b8f20912ee85e43c9ff163a2ee2f7700049acce"
+    },
+    {
+      "id": "apps-catalog-categories",
+      "sha256": "32b68a9914cfaa512abe7801a2270f421572a74bc7f86bbc01a1cd6e20fff73c"
+    },
+    {
+      "id": "apps-catalog-detail-approved-private-as-tester-forbidden",
+      "sha256": "1dbd791effe0c0ab155946842a383934ba8f772ad9c53d22e30ec1448fd39b17"
+    },
+    {
+      "id": "apps-catalog-detail-granted-pending-as-tester-not-found",
+      "sha256": "0bec01e3da956a5af9f79cafb98efc1d707d638e3ca28319b15aa8a339b76111"
+    },
+    {
+      "id": "apps-catalog-detail-mcp-private-as-tester-not-found",
+      "sha256": "833010a87c607e37e81b3f7c2b0141c2def7fb796a4c11b0786885bab69e9555"
+    },
+    {
+      "id": "apps-catalog-enabled-none",
+      "sha256": "2b0e4a76f2cc2d59309ae8024f3b7f37b53c1f50c927106560a7b5793a912bc0"
+    },
+    {
+      "id": "apps-catalog-grouped-chat",
+      "sha256": "5738583020a0211113caeb5fca6dc6e323e1c9af1b0f31bf840fc5cb8fa6b6de"
+    },
+    {
+      "id": "apps-catalog-grouped-memories-without-reviews",
+      "sha256": "988a7cb974d36fce8f5dfa27d62bc59584faa04f4d1a3d9b871c37ee05818f7a"
+    },
+    {
+      "id": "apps-catalog-grouped-unknown-capability",
+      "sha256": "4debd94bc0aa946d3e86cc816ebe4c1fa63d7df2855c1898fff2fbb8303549df"
+    },
+    {
+      "id": "apps-catalog-notification-scopes",
+      "sha256": "594218ade350a1e3e277e4d8e418f70955f415490bc7de1837ca3f46e3accef2"
+    },
+    {
+      "id": "apps-catalog-payment-plans",
+      "sha256": "4e2c169d3af896d4b78cdcf744ca39a3277c7b3bed7ac248b9f4252cb50c6a3c"
+    },
+    {
+      "id": "apps-catalog-plans",
+      "sha256": "52d73342f303b26dd8beceb5151d27e81c02badc3053a629843c9816a8a4cf3b"
+    },
+    {
+      "id": "apps-catalog-reviews-none",
+      "sha256": "158b14bc0b3c6d000041ab4e6916d0bad128aa498c23387e9ff509ea1c0945c0"
+    },
+    {
+      "id": "apps-catalog-reviews-of-unknown-app",
+      "sha256": "bab6614b78c9059bfc258d81bde2d1713215590c19bffc578adb3473845027ad"
+    },
+    {
+      "id": "apps-catalog-reviews-with-text-only",
+      "sha256": "9594a3455e5964ba3314f572296433b4c65d4c7fbee129321363b4047f1d7fd3"
+    },
+    {
+      "id": "apps-catalog-search-installed-nothing-enabled",
+      "sha256": "cdcf28af0ff819b94c888e60916f45555093412c6ce7ac0d861cc6a3b569dcac"
+    },
+    {
+      "id": "apps-catalog-tester-check-true",
+      "sha256": "5b0e963ac9e7a2fe54781da22d2163b6bc6b695e641b5c786bf87d9313d2e539"
+    },
+    {
+      "id": "apps-catalog-user-list-new-user",
+      "sha256": "c6c7f1b43f03d15ddd03143e8e9099cb7b6b8cfcf7ccff2dc5f968bd89798208"
+    },
+    {
+      "id": "apps-catalog-user-list-tester-sees-granted-pending",
+      "sha256": "5c0705fa36cd20e26d7822324bc38f5d1beffddfa75bf504a755dedd985216b4"
+    },
+    {
+      "id": "apps-catalog-user-list-without-credentials",
+      "sha256": "ea49b8083e7490e2e753f9b199d0b764f95b33490b0e884074ccc5d25aa72d5b"
+    },
+    {
+      "id": "apps-catalog-v2-capability-chat",
+      "sha256": "0769e795f03cc662980f732175969a58167abcd4ad911cad0e39d0d28d085957"
+    },
+    {
+      "id": "apps-catalog-v2-capability-notification",
+      "sha256": "5debbe3dd2818f89e91c79ebe7dc85571a655852782022e78e11b23f7028c472"
+    },
+    {
+      "id": "apps-catalog-v2-capability-popular",
+      "sha256": "95fa34d450438a752c5e02ba5b6743f1fd169e9fd34d38e6f6205c81d0c6d5e5"
+    },
+    {
+      "id": "apps-catalog-v2-capability-unknown-title",
+      "sha256": "34b9a10b492ebca0858fa843c5668d6d797dfa1756bc16652ca4ca7025f21416"
+    },
+    {
+      "id": "apps-catalog-v2-capability-wins-over-category",
+      "sha256": "4048f0571767ee61cf5ee718a9ab9615654f19e0c3e4fb91eef33565fa3da061"
+    },
+    {
+      "id": "apps-catalog-v2-category-financial-links",
+      "sha256": "8f756858cf19d382235c6ad9a5301c539d8acc9526774b58830d9cbf3159e926"
+    },
+    {
+      "id": "apps-catalog-v2-category-unknown-title",
+      "sha256": "804713c4e8298316b66a180acada9e34c4ff140b197b986f5e71205ef1411d64"
+    },
+    {
+      "id": "apps-catalog-v2-empty-catalog",
+      "sha256": "d96c5b561c39fe80eeab8d2a7eeb3db31205f8354ace4e52410921fbad6ecca8"
+    },
+    {
+      "id": "apps-catalog-v2-groups-basic",
+      "sha256": "0f58ffb5e6c3a0358d5035b028f14ea9bd282607798776c8a2dbfdc383d76083"
+    },
+    {
+      "id": "apps-catalog-v2-groups-include-reviews",
+      "sha256": "3199da9bc025c1f0a944a4d7b5130d1aa9d23a813ae046a4cbab274e44673453"
+    },
+    {
+      "id": "apps-catalog-v2-include-reviews-not-a-bool",
+      "sha256": "a29d72d92eecaab4bef816fa735361fced556f773cf8631a673069966f201f58"
+    },
+    {
+      "id": "apps-catalog-v2-limit-too-large",
+      "sha256": "46a4442a9f61ac15d4f408e0132b2988b9904cde68e4619abf6223b8e4ce2fa9"
+    },
+    {
+      "id": "apps-catalog-v2-offset-negative",
+      "sha256": "004ede3c4d8e2d00907cc9512b96ffd4beba7ad8e445ceab8f712105d28460c7"
+    },
+    {
+      "id": "apps-catalog-v2-page-offset-limit",
+      "sha256": "6846dceb78a6f8f928c130175a7ffe3619629bfc428f9e53ca641e358fb906c4"
+    },
+    {
+      "id": "apps-catalog-v2-page-past-the-end",
+      "sha256": "3629fb5ce86728484e449143984a4d11f8c074f4071fababa67a4a11e929319b"
+    },
+    {
+      "id": "apps-catalog-v2-two-bad-parameters",
+      "sha256": "a59439e1135f0bff5c1301524a4d0f0b8cd29dc1afb27db9a4e1b08f7793ab02"
+    }
+  ],
+  "python": {
+    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/apps.py": "b42268c428ed170a0a9a81ba55052c10a142d902ce805bc395af2d9172277ac1",
+    "backend/database/cache.py": "fb58498a1956b86a8be7388c31bad28eaf60b87f83366283772fda7b7b3f8189",
+    "backend/models/app.py": "f754494d33c0cc55d302e9407f8f6cb98a094319396a307c4002ee4ee3fc7304",
+    "backend/routers/apps.py": "7dcf98eb4fe02371311f3eb68d576e160cdbf3399528d36fe43a6b3f997c3d12",
+    "backend/utils/apps.py": "a34a7b5b639eaaf71b3a4dca0ebefb721c8bc01340c9dbbc8f86c730c4762a00"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "apps-catalog"
+}

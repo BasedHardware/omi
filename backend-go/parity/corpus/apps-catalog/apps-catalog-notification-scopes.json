@@ -1,27 +1,62 @@
 {
- "schema": "parity-case/v1",
- "unit": "apps-catalog",
- "id": "apps-catalog-notification-scopes",
- "rules": [
-  "static"
- ],
- "given": {
-  "clock": "2026-12-10T21:00:00Z",
-  "id_seed": 7,
-  "firestore": {},
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/app/proactive-notification-scopes",
-  "query": [],
-  "headers": []
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "apps-catalog-notification-scopes",
+  "normalize": [],
+  "python": {
+    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "static"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "id": "user_name",
+        "title": "User Name"
+      },
+      {
+        "id": "user_facts",
+        "title": "User Memories"
+      },
+      {
+        "id": "user_context",
+        "title": "User Conversations"
+      },
+      {
+        "id": "user_chat",
+        "title": "User Chat"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/app/proactive-notification-scopes",
+    "query": []
+  }
 }

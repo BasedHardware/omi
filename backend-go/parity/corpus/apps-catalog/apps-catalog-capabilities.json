@@ -1,27 +1,135 @@
 {
- "schema": "parity-case/v1",
- "unit": "apps-catalog",
- "id": "apps-catalog-capabilities",
- "rules": [
-  "static"
- ],
- "given": {
-  "clock": "2026-12-10T21:00:00Z",
-  "id_seed": 7,
-  "firestore": {},
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/app-capabilities",
-  "query": [],
-  "headers": []
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "apps-catalog-capabilities",
+  "normalize": [],
+  "python": {
+    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "static"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "actions": [],
+        "id": "chat",
+        "scopes": [],
+        "title": "Chat",
+        "triggers": []
+      },
+      {
+        "actions": [],
+        "id": "memories",
+        "scopes": [],
+        "title": "Conversations",
+        "triggers": []
+      },
+      {
+        "actions": [
+          {
+            "description": "Extend user conversations by making a POST request to the OMI System.",
+            "doc_url": "https://docs.omi.me/doc/developer/apps/Import",
+            "id": "create_conversation",
+            "title": "Create conversations"
+          },
+          {
+            "description": "Create new memories for the user through the OMI System.",
+            "doc_url": "https://docs.omi.me/doc/developer/apps/Import",
+            "id": "create_facts",
+            "title": "Create memories"
+          },
+          {
+            "description": "Access and read all user conversations through the OMI System. This gives the app access to all conversation history.",
+            "doc_url": "https://docs.omi.me/doc/developer/apps/Import",
+            "id": "read_conversations",
+            "title": "Read conversations"
+          },
+          {
+            "description": "Access and read all user memories through the OMI System. This gives the app access to all stored memories.",
+            "doc_url": "https://docs.omi.me/doc/developer/apps/Import",
+            "id": "read_memories",
+            "title": "Read memories"
+          },
+          {
+            "description": "Access and read all user tasks (to-dos) through the OMI System. This gives the app access to all stored tasks.",
+            "doc_url": "https://docs.omi.me/doc/developer/apps/Import",
+            "id": "read_tasks",
+            "title": "Read tasks"
+          }
+        ],
+        "id": "external_integration",
+        "scopes": [],
+        "title": "External Integration",
+        "triggers": [
+          {
+            "id": "audio_bytes",
+            "title": "Audio Bytes"
+          },
+          {
+            "id": "memory_creation",
+            "title": "Conversation Creation"
+          },
+          {
+            "id": "transcript_processed",
+            "title": "Transcript Processed"
+          }
+        ]
+      },
+      {
+        "actions": [],
+        "id": "proactive_notification",
+        "scopes": [
+          {
+            "id": "user_name",
+            "title": "User Name"
+          },
+          {
+            "id": "user_facts",
+            "title": "User Facts"
+          },
+          {
+            "id": "user_context",
+            "title": "User Conversations"
+          },
+          {
+            "id": "user_chat",
+            "title": "User Chat"
+          }
+        ],
+        "title": "Notification",
+        "triggers": []
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/app-capabilities",
+    "query": []
+  }
 }
