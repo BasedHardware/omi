@@ -100,11 +100,13 @@ var registered = map[string]unitFactory{
 	"conversations-write": mountConversationsWrite,
 	"edge":                mountEdge,
 	"folders":             mountFolders,
+	"goals":               mountGoals,
 	"memories":            mountMemories,
 	"phone-calls":         mountPhoneCalls,
 	"pilot":               mountPilot,
 	"telemetry":           mountTelemetry,
 	"updates":             mountUpdates,
+	"user-notifications":  mountUserNotifications,
 	"users":               mountUsers,
 }
 

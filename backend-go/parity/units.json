@@ -24,7 +24,9 @@
       ],
       "recoverable": true,
       "routes": [],
-      "rules": []
+      "rules": [
+        "D1"
+      ]
     },
     "apps-catalog": {
       "case_floor": 40,
@@ -108,7 +110,10 @@
           "path": "/v2/apps/search"
         }
       ],
-      "rules": []
+      "rules": [
+        "A3",
+        "A4"
+      ]
     },
     "authsession": {
       "case_floor": 30,
@@ -184,7 +189,12 @@
       ],
       "recoverable": true,
       "routes": [],
-      "rules": []
+      "rules": [
+        "D1",
+        "CW-2",
+        "CW-5",
+        "CW-10"
+      ]
     },
     "edge": {
       "case_floor": 20,
@@ -279,7 +289,9 @@
           "path": "/v3/memories/{memory_id}/use"
         }
       ],
-      "rules": []
+      "rules": [
+        "E4"
+      ]
     },
     "folders": {
       "case_floor": 25,
@@ -301,7 +313,10 @@
       ],
       "recoverable": true,
       "routes": [],
-      "rules": []
+      "rules": [
+        "D1",
+        "F2"
+      ]
     },
     "gateway": {
       "case_floor": 30,
@@ -328,6 +343,112 @@
       ],
       "routes": [],
       "rules": []
+    },
+    "goals": {
+      "case_floor": 25,
+      "go_paths": [
+        "internal/api/goals/**",
+        "internal/adapters/goalstore/**",
+        "cmd/apid/mount_goals.go",
+        "docs/ports/goals/**",
+        "parity/corpus/goals/**",
+        "cmd/parityd/unit_goals.go"
+      ],
+      "kind": "http",
+      "lane": "gp-25-goals",
+      "python_sources": [
+        "backend/database/action_items.py",
+        "backend/database/goals.py",
+        "backend/database/workstreams.py",
+        "backend/models/goal.py",
+        "backend/routers/goals.py",
+        "backend/routers/scores.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/daily-score"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/goals"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals/all"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/goals/canonical"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals/canonical/list"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/goals/{goal_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals/{goal_id}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/goals/{goal_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals/{goal_id}/detail"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/goals/{goal_id}/focus"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/goals/{goal_id}/focus"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals/{goal_id}/history"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/goals/{goal_id}/lifecycle"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/goals/{goal_id}/progress"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals/{goal_id}/progress-events"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/goals/{goal_id}/progress-events"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/scores"
+        }
+      ],
+      "rules": [
+        "goals.read",
+        "goals.create",
+        "goals.focus",
+        "goals.lifecycle",
+        "goals.detail",
+        "goals.progress",
+        "goals.patch",
+        "goals.scores"
+      ]
     },
     "memories": {
       "case_floor": 40,
@@ -378,7 +499,10 @@
       ],
       "recoverable": true,
       "routes": [],
-      "rules": []
+      "rules": [
+        "D1",
+        "D5"
+      ]
     },
     "pilot": {
       "case_floor": 12,
@@ -537,7 +661,13 @@
           "path": "/v1/telemetry/home-rows"
         }
       ],
-      "rules": []
+      "rules": [
+        "T3",
+        "T10",
+        "T11",
+        "T12",
+        "T14"
+      ]
     },
     "updates": {
       "case_floor": 30,
@@ -565,7 +695,75 @@
       ],
       "recoverable": false,
       "routes": [],
-      "rules": []
+      "rules": [
+        "U1",
+        "U2",
+        "U4",
+        "U10"
+      ]
+    },
+    "user-notifications": {
+      "case_floor": 19,
+      "go_paths": [
+        "internal/api/usernotifications/**",
+        "internal/adapters/usernotificationstore/**",
+        "cmd/apid/mount_usernotifications.go",
+        "docs/ports/user-notifications/**",
+        "parity/corpus/user-notifications/**",
+        "cmd/parityd/unit_user-notifications.go"
+      ],
+      "kind": "http",
+      "lane": "gp-29-user-notifications",
+      "python_sources": [
+        "backend/database/notifications.py",
+        "backend/database/users.py",
+        "backend/models/other.py",
+        "backend/models/time_zone_admission.py",
+        "backend/routers/notifications.py",
+        "backend/routers/users.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/users/daily-summary-settings"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/daily-summary-settings"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/users/fcm-token"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/mentor-notification-settings"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/mentor-notification-settings"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/notification-settings"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/notification-settings"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/users/time-zone"
+        }
+      ],
+      "rules": [
+        "user-notifications.fcm-token",
+        "user-notifications.time-zone",
+        "user-notifications.notification-settings",
+        "user-notifications.mentor-notification-settings",
+        "user-notifications.daily-summary-settings"
+      ]
     },
     "users": {
       "case_floor": 40,

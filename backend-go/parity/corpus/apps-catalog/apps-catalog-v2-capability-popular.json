@@ -926,8 +926,13 @@
       "users:uid-test-other:paid_apps:app-paid": "app-paid"
     }
   },
+  "go_only_headers": {
+    "x-omi-catalog-age": "0"
+  },
   "id": "apps-catalog-v2-capability-popular",
-  "normalize": [],
+  "normalize": [
+    "set-order"
+  ],
   "python": {
     "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
     "recorder": "port-goldens/1"
@@ -937,6 +942,9 @@
     "sections"
   ],
   "schema": "parity-case/v1",
+  "set_order_paths": [
+    "/body/data/*/capabilities"
+  ],
   "then": {
     "body": {
       "capability": {

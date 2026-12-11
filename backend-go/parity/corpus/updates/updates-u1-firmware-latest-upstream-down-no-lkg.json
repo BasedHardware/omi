@@ -1,5 +1,30 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": "Release information is temporarily unavailable"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "github.releases",
+        "method": "GET",
+        "path": "/repos/BasedHardware/omi/releases"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json",
+      "retry-after": "60"
+    },
+    "status": 503
+  },
   "given": {
     "clock": "2026-12-13T21:00:00Z",
     "faults": [],

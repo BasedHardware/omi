@@ -227,7 +227,8 @@
   },
   "rules": [
     "action-items.update",
-    "action-items.fence"
+    "action-items.fence",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

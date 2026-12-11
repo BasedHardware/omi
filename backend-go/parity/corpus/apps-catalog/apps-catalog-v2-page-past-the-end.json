@@ -926,6 +926,9 @@
       "users:uid-test-other:paid_apps:app-paid": "app-paid"
     }
   },
+  "go_only_headers": {
+    "x-omi-catalog-age": "0"
+  },
   "id": "apps-catalog-v2-page-past-the-end",
   "normalize": [],
   "python": {

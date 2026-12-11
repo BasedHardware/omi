@@ -25,7 +25,8 @@
   },
   "rules": [
     "action-items.create",
-    "action-items.fence"
+    "action-items.fence",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

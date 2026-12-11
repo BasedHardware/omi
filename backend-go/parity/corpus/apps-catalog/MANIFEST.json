@@ -2,19 +2,19 @@
   "cases": [
     {
       "id": "apps-catalog-approved-apps-basic",
-      "sha256": "ed4feeb11054729acd99551db5d298c4ba434d125c2f847bde75c07b7c0ee04f"
+      "sha256": "f89cb659bb0ec9b7975fa6ea3ad9f1f1399b501d4305a207b1ddca3a52478562"
     },
     {
       "id": "apps-catalog-approved-apps-include-reviews",
-      "sha256": "4cff7201905f7c1fd0857bca338d4170441d397cbab01548e123a73f055724a9"
+      "sha256": "7fffea7364c0828f442b1b18234d0b3ca9cd3c1788241dafb1f92eff16ce1cac"
     },
     {
       "id": "apps-catalog-approved-apps-play-build-keeps-links-by-default",
-      "sha256": "9ab65a37ab7a5a6d1d79722f495ecd55b349e2edb8a76f773ad9797f95c7fb30"
+      "sha256": "9b558d9976b924d580d35511a53c4fa9b079ab244b47deb72f430ea91ca02cb6"
     },
     {
       "id": "apps-catalog-cache-hit-reads-no-app-document",
-      "sha256": "3f4b40d1eaf5e93e0489c96c7ec5ad0c7e1b974f94631c7c9300db40ba338708"
+      "sha256": "f746b5b86d0ad93ea430d01dbf164d1be3a4afaf9299c5d273320c80806b2ab1"
     },
     {
       "id": "apps-catalog-capabilities",
@@ -42,15 +42,15 @@
     },
     {
       "id": "apps-catalog-grouped-chat",
-      "sha256": "5738583020a0211113caeb5fca6dc6e323e1c9af1b0f31bf840fc5cb8fa6b6de"
+      "sha256": "c4ab266b5770a4d07808c79af33fdef1c35b088d75e1dd4dee1ddf4d02f1aebb"
     },
     {
       "id": "apps-catalog-grouped-memories-without-reviews",
-      "sha256": "988a7cb974d36fce8f5dfa27d62bc59584faa04f4d1a3d9b871c37ee05818f7a"
+      "sha256": "d40a40dcd0fb1732aafa6050109f0322da8075791e7d3c2e5cc2cadbbe1dd818"
     },
     {
       "id": "apps-catalog-grouped-unknown-capability",
-      "sha256": "4debd94bc0aa946d3e86cc816ebe4c1fa63d7df2855c1898fff2fbb8303549df"
+      "sha256": "51e24eec5dcd525e29d268cc1d291d381d6d5e74877700f6d67b65db12573e76"
     },
     {
       "id": "apps-catalog-notification-scopes",
@@ -86,11 +86,11 @@
     },
     {
       "id": "apps-catalog-user-list-new-user",
-      "sha256": "c6c7f1b43f03d15ddd03143e8e9099cb7b6b8cfcf7ccff2dc5f968bd89798208"
+      "sha256": "2d2f3a344e4dee5fbb36e3f90eab9a02e9c61e30fceead483eac199a8f636e9e"
     },
     {
       "id": "apps-catalog-user-list-tester-sees-granted-pending",
-      "sha256": "5c0705fa36cd20e26d7822324bc38f5d1beffddfa75bf504a755dedd985216b4"
+      "sha256": "d0d144269f83b78182a67695c04e1c1151bfd9fad75cbcb47628a6cf9ff090fe"
     },
     {
       "id": "apps-catalog-user-list-without-credentials",
@@ -98,43 +98,43 @@
     },
     {
       "id": "apps-catalog-v2-capability-chat",
-      "sha256": "0769e795f03cc662980f732175969a58167abcd4ad911cad0e39d0d28d085957"
+      "sha256": "5a6c17df16a15112787fa4878cf38282259033f3e13bc6a03a270405e7c22426"
     },
     {
       "id": "apps-catalog-v2-capability-notification",
-      "sha256": "5debbe3dd2818f89e91c79ebe7dc85571a655852782022e78e11b23f7028c472"
+      "sha256": "2156703c3b4aa4a8f8021c9bde60fa0a137f5def9f20fc47a85bc6c8841dc53f"
     },
     {
       "id": "apps-catalog-v2-capability-popular",
-      "sha256": "95fa34d450438a752c5e02ba5b6743f1fd169e9fd34d38e6f6205c81d0c6d5e5"
+      "sha256": "08bf7a6e32e180e1020c943d4605f5dad3b73c283dcbf2c156ec956fea33ef41"
     },
     {
       "id": "apps-catalog-v2-capability-unknown-title",
-      "sha256": "34b9a10b492ebca0858fa843c5668d6d797dfa1756bc16652ca4ca7025f21416"
+      "sha256": "bd3ccacd1d5cd56910dba5975d9a0f6e8ff6250e7761ac2d337f22cd19cd6782"
     },
     {
       "id": "apps-catalog-v2-capability-wins-over-category",
-      "sha256": "4048f0571767ee61cf5ee718a9ab9615654f19e0c3e4fb91eef33565fa3da061"
+      "sha256": "10d65a0d56057f55bdfb55278fc519428a705c6d8e1f134048b2ea1a23629c37"
     },
     {
       "id": "apps-catalog-v2-category-financial-links",
-      "sha256": "8f756858cf19d382235c6ad9a5301c539d8acc9526774b58830d9cbf3159e926"
+      "sha256": "f4af9add3e41315e5aa2af6abdef83ec33b89ab38bc7eae5f98105983ca700b8"
     },
     {
       "id": "apps-catalog-v2-category-unknown-title",
-      "sha256": "804713c4e8298316b66a180acada9e34c4ff140b197b986f5e71205ef1411d64"
+      "sha256": "75588b6caa98a7c515531931f55c4a93a15f471f4bf0ab79085ff325748a4928"
     },
     {
       "id": "apps-catalog-v2-empty-catalog",
-      "sha256": "d96c5b561c39fe80eeab8d2a7eeb3db31205f8354ace4e52410921fbad6ecca8"
+      "sha256": "502c79ffd6df12594a4aa7e88879de02e7006764d791badf8fba5d94f6b1472a"
     },
     {
       "id": "apps-catalog-v2-groups-basic",
-      "sha256": "0f58ffb5e6c3a0358d5035b028f14ea9bd282607798776c8a2dbfdc383d76083"
+      "sha256": "5a9c7e8298e08c867b71a74e0979033ff635919a1f542bf15f12511c6854320b"
     },
     {
       "id": "apps-catalog-v2-groups-include-reviews",
-      "sha256": "3199da9bc025c1f0a944a4d7b5130d1aa9d23a813ae046a4cbab274e44673453"
+      "sha256": "3483d6f8d53d472977c132b662bd7175665f2ed478803dfe349f5e95fdd609d4"
     },
     {
       "id": "apps-catalog-v2-include-reviews-not-a-bool",
@@ -150,11 +150,11 @@
     },
     {
       "id": "apps-catalog-v2-page-offset-limit",
-      "sha256": "6846dceb78a6f8f928c130175a7ffe3619629bfc428f9e53ca641e358fb906c4"
+      "sha256": "f532bb29cef3fd8878b51535ffa9dcd3dc8ec5f44b24abb3f663c4dee2e9786f"
     },
     {
       "id": "apps-catalog-v2-page-past-the-end",
-      "sha256": "3629fb5ce86728484e449143984a4d11f8c074f4071fababa67a4a11e929319b"
+      "sha256": "16601d81866293a7701c786fe97173eae6bbfcc2528355216ad06833dee292a7"
     },
     {
       "id": "apps-catalog-v2-two-bad-parameters",

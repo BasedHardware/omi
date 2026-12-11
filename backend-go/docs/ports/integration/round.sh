@@ -141,10 +141,11 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
 }
 
 finish() {
-    local name head unit merged routes cases departures base requests answered open tmp
+    local name head unit merged routes cases departures base requests answered open tmp merges
+    routes=$(cd "$go_dir" && go run ./cmd/apid -print-routes)
+    merges=$(git log --first-parent --format=%s --grep='^merge(go-port): lane/' HEAD)
     tmp=$(mktemp "${TMPDIR:-/tmp}/round-seen.XXXXXX")
     grep '^#' "$here/seen.tsv" >"$tmp"
-    routes=$( (cd "$go_dir" && go run ./cmd/apid -print-routes 2>/dev/null) || true)
     {
         cat "$here/README.head.md"
         echo
@@ -156,9 +157,11 @@ finish() {
             merged="not merged"
             if [[ -n $head ]]; then
                 printf '%s\t%s\n' "$name" "$head" >>"$tmp"
-                # The newest head of this lane that a round merged, from the merge subjects.
-                base=$(git log --first-parent --format=%s HEAD |
-                    sed -n "s|^merge(go-port): lane/$name at \([0-9a-f]*\).*|\1|p" | head -n 1)
+                if git merge-base --is-ancestor "$head" HEAD; then
+                    base=$head
+                else
+                    base=$(awk -v prefix="merge(go-port): lane/$name at " 'index($0, prefix) == 1 { print $4; exit }' <<<"$merges")
+                fi
                 if [[ -n $base ]]; then
                     merged="\`${base:0:11}\`"
                 fi
@@ -166,7 +169,7 @@ finish() {
                     merged="(this branch)"
                 fi
             fi
-            cases=$( (find "$go_dir/parity/corpus/$unit" -name '*.json' 2>/dev/null || true) | wc -l | tr -d ' ')
+            cases=$( (find "$go_dir/parity/corpus/$unit" -name '*.json' ! -name MANIFEST.json ! -name openapi.json 2>/dev/null || true) | wc -l | tr -d ' ')
             departures=$( (grep -l '"expect_go": *[^n ]' "$go_dir/parity/corpus/$unit"/*.json 2>/dev/null || true) | wc -l | tr -d ' ')
             open=""
             for requests in "$go_dir/docs/ports/$unit/requests"/*.md; do

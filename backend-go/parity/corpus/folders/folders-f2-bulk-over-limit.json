@@ -1,5 +1,33 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": [
+        {
+          "input": null,
+          "loc": [
+            "body",
+            "conversation_ids"
+          ],
+          "msg": "",
+          "type": "too_long"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_gate_reads": 1,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
   "given": {
     "clock": "2024-12-10T21:38:49Z",
     "faults": [],

@@ -226,15 +226,15 @@
     },
     {
       "id": "updates-u1-appcast-upstream-down-no-lkg",
-      "sha256": "d97e16626d67bc68c02a73753e566b2307b541b5784bb354694a57cf69caa7b8"
+      "sha256": "55d516b806bfc07a9850d4616d2cd74f88b6f811fc788ab8abc1213d6c0644f2"
     },
     {
       "id": "updates-u1-firmware-latest-upstream-down-no-lkg",
-      "sha256": "c128020c9b66edb4dd92a6955362c18341000ea752e0eb47e918387909bd8023"
+      "sha256": "a29b5e686efb4b60649f35ab0b974cc0c1449ea04c5ae622dec6d7460e80ba6b"
     },
     {
       "id": "updates-u10-appcast-pointer-without-published-at",
-      "sha256": "ca14ac7957276b423ef4f3591d4782c82a68ce377f966eda8a81e070b9d0abbe"
+      "sha256": "f1c054b8e838c197ce158112d8e7f51017062145171fd32e8f2586e903be275d"
     },
     {
       "id": "updates-u11-platform-trailing-newline",
@@ -242,7 +242,7 @@
     },
     {
       "id": "updates-u2-firmware-non-list-page-not-cached",
-      "sha256": "8e0a326127185b510dc98dedf222b4cf5f026d0b6ea9fe119c30b4ec6bc94c12"
+      "sha256": "c45b9c313b73fc210ab05d3eb815348a01cf4dc24c7e2b3c6796d8f4280efff2"
     },
     {
       "id": "updates-u2-firmware-page2-fails-serves-lkg",
@@ -250,7 +250,7 @@
     },
     {
       "id": "updates-u4-clear-cache-missing-header",
-      "sha256": "46283120734f08fe2a0c2e32c3e4ef8874806ab6d93b6b587f5d7177d88b4cc8"
+      "sha256": "ed04750a5f47c1afd430d7eeb31d0b52be8173050f1bfaa2361968db73e1cb09"
     },
     {
       "id": "updates-u4-promote-candidate-no-token-bad-body",

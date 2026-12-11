@@ -102,19 +102,19 @@
     },
     {
       "id": "action-items-d1-batch-delete-deleting-owner",
-      "sha256": "83dce9be3565396ed2fd62d47fe5836b6efa6848689d5a712eb519bc294b0d8b"
+      "sha256": "bba371352c588e1834c84dbb185e5bd68794414ab80d81a359eabfed027ef554"
     },
     {
       "id": "action-items-d1-batch-update-deleting-owner",
-      "sha256": "4bcf6b502dc95b21155dae13555f92bdb78b4c4df4a8296ffffdbc1239728e4c"
+      "sha256": "bbdb2022cbe6c596c5bf6f5538ddf7571adf53e86a2d0807408e8329e1a832c4"
     },
     {
       "id": "action-items-d1-create-deleting-owner",
-      "sha256": "38c15f10a46fe489c754d9c9c974f9fc362274492efd67cec5156efac7921577"
+      "sha256": "7fc5a32c33b59e800b363528c4154c1fbe8dff9b0e2dcd95e38078fd1e12877a"
     },
     {
       "id": "action-items-d1-update-deleting-owner",
-      "sha256": "bae9f8e0be904fd0c594d940b432a327b2b9ab93fa4d6e29fd04bf34f24e488c"
+      "sha256": "9630b8bd1fdd2b70efbb67f34dc2bebed92efe6d9a37b409c68a26c76e62b39b"
     },
     {
       "id": "action-items-d2-create-effects-after-quiesce",
