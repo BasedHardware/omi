@@ -91,6 +91,9 @@ autoscaling:
   # warmFallback.maxTotalReplicas 19.
   maxReplicas: 5
   requestLatencyP99: null
+  # The live base sets a CPU target for the embedding service; the batch pass
+  # scales on queue depth only.
+  targetCPUUtilizationPercentage: null
   # 2026-11-01 (marginfleet): raised 1 -> 2. Target 1 provisioned one T4 node
   # per queued item while the 7d queue was p50=0, max=4, fleet avg 0.53 and the
   # fleet idled at ~3 T4 nodes (n1-standard-8 + T4 ~= $0.65/h each) with most
