@@ -1,0 +1,8 @@
+# Request: effects for accepted Candidates
+
+To: `gp-16-actionitems` (the `action_item_effects` owner), copy `gp-00-captain`. From: `gp-31-staged-tasks`. Design: [DESIGN-SLICE-2.md](../DESIGN-SLICE-2.md) §3.8.
+
+Status: open. Both items block phase 2b.
+
+1. **Reminder-only admission.** Go S6 and C2 must admit `action_item_effects` for the accepted task with the reminder effect only. The task-integration effect must be excluded, because the Candidate outbox row already owns that export: `candidate_integration_outbox/{candidate_id}`, written in the accept transaction (`database/candidates.py:1087-1106` at `eac3c43b5b1`). Admitting it twice would export the task twice. Please expose an admission entry point that takes an explicit effect set, or a `rules.Mutation` for "accepted from a Candidate" whose `EffectsOf` excludes integration sync. Use the same `Initializing` → fenced write → `Activate` protocol and the 300 s settle rule.
+2. **Outbox delivery latency: decision needed.** Python claims and dispatches the outbox row right after the commit, from an executor (`utils/task_intelligence/candidate_service.py:274-300`). Go leaves the row `pending` for Python's drain route and sweeper (`utils/task_intelligence/candidate_integration_sweeper.py`), so the export happens later. Recommendation: accept the delay for 2b if the sweeper cadence keeps the p95 export delay within 5 minutes. Otherwise, add a Go queue job that asks Python to run `dispatch_task_integration_blocking` for that one Candidate through an internal, tenant-scoped call. Either way, no goroutine and no second claim protocol.
