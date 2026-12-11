@@ -438,6 +438,7 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
+    "D1",
     "folders.conversations"
   ],
   "schema": "parity-case/v1",

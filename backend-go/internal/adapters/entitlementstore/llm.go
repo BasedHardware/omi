@@ -167,5 +167,7 @@ func usageError(err error) error {
 		return err
 	}
 	return &apix.Error{Status: http.StatusInternalServerError, Reason: entitlements.ReasonUsageUnavailable,
-		Detail: "Internal Server Error"}
+		Raw:    []byte(http.StatusText(http.StatusInternalServerError)),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+	}
 }

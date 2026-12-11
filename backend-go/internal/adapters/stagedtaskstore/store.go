@@ -4,7 +4,6 @@ package stagedtaskstore
 import (
 	"context"
 	"path"
-	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
@@ -33,11 +32,7 @@ func (s *Store) read(ctx context.Context, call apix.Call, fn func(*docstore.Tx, 
 		if _, err := tx.Get(control, &data); err != nil {
 			return err
 		}
-		generation, ok := data["account_generation"].(int64)
-		if !ok {
-			generation = 0
-		}
-		return fn(tx, parent, max(0, generation))
+		return fn(tx, parent, controlGeneration(data))
 	})
 }
 
@@ -48,35 +43,6 @@ func (s *Store) Control(ctx context.Context, call apix.Call) (generation int64, 
 		return nil
 	})
 	return generation, err
-}
-
-func candidateFields() []string {
-	return []string{
-		"subject_kind", "proposed_action", "task_id", "task_change", "workstream_proposal",
-		"capture_confidence", "ownership_confidence", "goal_id", "workstream_id", "evidence_refs",
-		"source_surface", "compatibility", "reminder_origin", "creation_receipt", "candidate_id",
-		"status", "account_generation", "idempotency_key", "resolution_reason", "result_task_id",
-		"result_workstream_id", "created_at", "resolved_at", "expires_at",
-	}
-}
-
-func candidateDocument(row map[string]any, generation int64) stagedtasks.Document {
-	id, hasID := row["candidate_id"].(string)
-	created, hasCreated := row["created_at"].(time.Time)
-	if !hasID || !hasCreated || id == "" || row["account_generation"] != generation || created.IsZero() {
-		return nil
-	}
-	status, hasStatus := row["status"].(string)
-	if !hasStatus || status == "" {
-		row["status"] = "pending"
-	} else if !slices.Contains([]string{"pending", "accepted", "rejected", "expired"}, status) {
-		return nil
-	}
-	document := make(stagedtasks.Document)
-	for _, field := range candidateFields() {
-		document[field] = row[field]
-	}
-	return document
 }
 
 // Candidate returns the current-generation row, or nil when it is absent.
@@ -97,7 +63,7 @@ func (s *Store) Candidate(ctx context.Context, call apix.Call, id string) (row s
 
 func candidateScan(generation int64) docstore.GroupScan {
 	return docstore.GroupScan{
-		Collection: "candidates", Fields: candidateFields(),
+		Collection: "candidates", FullDocument: true,
 		Filters: []docstore.Filter{{Field: "account_generation", Operator: "==", Value: generation}},
 		Orders:  []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
 	}

@@ -28,10 +28,15 @@ func TestOwnAppsReturnsEveryAppTheViewerCreatedAndNoOneElses(t *testing.T) {
 	private := b.app("a-private", func(f map[string]any) { f["uid"], f["private"], f["approved"] = viewer, true, false })
 	public := b.app("b-public", func(f map[string]any) { f["uid"] = viewer })
 	b.app("c-foreign", func(f map[string]any) { f["private"] = true })
-	b.app("d-malformed", func(f map[string]any) { f["uid"] = viewer; delete(f, "category") })
+	pending := b.app("d-pending", func(f map[string]any) { f["uid"], f["approved"] = viewer, false })
+	b.app("e-malformed", func(f map[string]any) { f["uid"] = viewer; delete(f, "category") })
 	apps, err := b.store.OwnApps(t.Context(), b.call(viewer))
-	if err != nil || !slices.Equal(appIDs(apps), []string{private, public}) {
+	if err != nil || !slices.Equal(appIDs(apps), []string{private, public, pending}) {
 		t.Fatalf("own apps = %v, %v", appIDs(apps), err)
+	}
+	unlisted, err := b.store.OwnUnlistedApps(t.Context(), b.call(viewer))
+	if err != nil || !slices.Equal(appIDs(unlisted), []string{private, pending}) {
+		t.Fatalf("unlisted own apps = %v, %v", appIDs(unlisted), err)
 	}
 	if _, err := b.store.OwnApps(t.Context(), b.call("")); err == nil {
 		t.Fatal("a call with no tenant owns nothing and is refused")
@@ -138,11 +143,49 @@ func TestSignalsReadCountersReviewsAndCachedUsage(t *testing.T) {
 	if err != nil || usage != (appscatalog.Usage{MoneyMade: 12.5, Count: 300}) {
 		t.Fatalf("usage = %+v, %v", usage, err)
 	}
-	if _, err = b.store.Usage(t.Context(), call, none); !errors.Is(err, appscatalog.ErrUsageUncounted) {
-		t.Fatalf("an uncached counter is not counted yet: %v", err)
+	if usage, err = b.store.Usage(t.Context(), call, none); err != nil || usage != (appscatalog.Usage{}) {
+		t.Fatalf("uncached empty history = %+v, %v", usage, err)
 	}
 	if empty, emptyErr := b.store.Installs(t.Context(), call, nil); emptyErr != nil || len(empty) != 0 {
 		t.Fatalf("no ids reads nothing: %v, %v", empty, emptyErr)
+	}
+}
+
+func TestUsageRefreshesOnlyMissingCounters(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	app := b.id("usage")
+	countKey := "apps:" + app + ":usage_count"
+	moneyKey := "apps:" + app + ":money_made"
+	t.Cleanup(func() { b.do("DEL", countKey, moneyKey) })
+	for id, kind := range []string{
+		"memory_created_external_integration",
+		"memory_created_prompt",
+		"chat_message_sent",
+		"transcript_processed_external_integration",
+	} {
+		b.put("plugins", app, map[string]any{"type": kind}, "usage_history", strconv.Itoa(id))
+	}
+
+	b.do("SET", countKey, "99")
+	call := b.call(b.uid("viewer"))
+	usage, err := b.store.Usage(t.Context(), call, app)
+	if err != nil || usage != (appscatalog.Usage{MoneyMade: 0.03, Count: 99}) {
+		t.Fatalf("money cache miss = %+v, %v", usage, err)
+	}
+
+	if money := b.do("GET", moneyKey).Str; money != "0.03" {
+		t.Fatalf("refreshed Redis money = %q", money)
+	}
+
+	b.do("SET", moneyKey, "12.50")
+	b.do("DEL", countKey)
+	usage, err = b.store.Usage(t.Context(), call, app)
+	if err != nil || usage != (appscatalog.Usage{MoneyMade: 12.5, Count: 4}) {
+		t.Fatalf("usage cache miss = %+v, %v", usage, err)
+	}
+	if count := b.do("GET", countKey).Str; count != "4" {
+		t.Fatalf("refreshed Redis count = %q", count)
 	}
 }
 

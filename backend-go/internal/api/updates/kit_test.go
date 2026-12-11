@@ -20,6 +20,9 @@ var now = time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)
 // world is everything outside the unit, as the ports see it. It holds values and counts
 // calls; it decides nothing.
 type world struct {
+	updates.Registry
+	updates.BetaRegistry
+	updates.Evidence
 	lists       map[updates.Feed][]rules.Release
 	unavailable map[updates.Feed]bool
 	listErr     error
@@ -105,7 +108,7 @@ func (w *world) unit(t *testing.T) apix.Unit {
 		mode = updates.PointersPrimary
 	}
 	unit, err := updates.Unit(updates.Ports{
-		Releases: w, Pointers: w, Previews: w, Policies: w, Notices: w.notices(), Clock: clock.Fixed{T: now}, Mode: mode,
+		Registry: w, Beta: w, Evidence: w, Releases: w, Pointers: w, Previews: w, Policies: w, Notices: w.notices(), Clock: clock.Fixed{T: now}, Mode: mode,
 	})
 	if err != nil {
 		t.Fatal(err)

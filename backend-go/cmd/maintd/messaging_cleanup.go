@@ -92,10 +92,7 @@ func runMessagingCleanup(ctx context.Context, d deps) error {
 	if readyErr := jobs.Ready(ctx); readyErr != nil {
 		return failed(reasonMigrations, readyErr)
 	}
-	// CLEANUP-NOTE: NotYet stands in for docstore's unowned writes (see
-	// docs/ports/scheduled-jobs/requests/docstore-unowned-writes.md). With it, a run that
-	// meets an identity or inbox row to delete fails closed. Replace it with the store.
-	adapter := messagingstore.Store{Docs: docs, Unowned: messagingstore.NotYet{}}
+	adapter := messagingstore.Store{Docs: docs}
 	service, err := messagingmaint.New(jobs, adapter, d.clock, cfg.policy)
 	if err != nil {
 		return failed(reasonConfiguration, err)

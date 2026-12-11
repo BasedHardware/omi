@@ -4,6 +4,20 @@ To: `gp-00-captain`. From: `gp-28-account-lifecycle`. Blocks: every `apid` route
 tenant principal: every class except `AuthNone`, `AuthInternalOIDC` and `AuthAdminKey`
 (`backend-go/internal/platform/apix/admit.go:54`; `docs/ports/README.md` "Before any user route serves", G1).
 
+## Decision (rev 3)
+
+The Pipeline goal owner selected **option 1, evidence-off** (`SCA-8321`, comment `01a263c4-bb66-76d5-9477-7e19ad9917e6`,
+2026-12-11T06:22Z): fail-closed `apid` startup refusal for every tenant-principal auth class when `ACCOUNT_CUTOVER_ENFORCEMENT` is
+not off. The posted config snapshot (item (i)) supports the flag-off premise. Still open:
+
+- **Item (ii), the one budgeted non-legacy cutover-state aggregation**, completes the evidence packet. It is authorized separately:
+  the read budget (one aggregation query) is stated on the tracking issue before the run, and the readback posts the count, the UTC
+  read time and the GCP tier used. This lane has no production access and does not run it.
+- **DESIGN §7 case 19 stays the serving gate** for every tenant-principal auth class: no route of such a class serves from `apid`
+  until the startup-refusal test passes for each class.
+
+Option 2 is not selected. It stays below as the specification if G1 is reopened.
+
 ## What
 
 Python runs `enforce_account_cutover_http_access` inside every `get_current_user_uid*`, after the deletion gate
@@ -14,7 +28,7 @@ Python runs `enforce_account_cutover_http_access` inside every `get_current_user
 `AccountCutoverCoordinator.begin` defaults to `data_plane='cell'`, which skips the cohort check
 (`backend/utils/account_cutover/coordinator.py:195-202`), so operator-run cell cutovers can create `migrating`/`migrated` records.
 
-## Ask (pick one; the recommendation is 1)
+## Ask (option 1 selected; option 2 kept for the record)
 
 1. **Evidence-off.** Someone with read access files, on the tracking issue:
    - (i) the rendered `ACCOUNT_CUTOVER_ENFORCEMENT` value for every revision serving Python user, dev API, MCP or MCP OAuth routes;

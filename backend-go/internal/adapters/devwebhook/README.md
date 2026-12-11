@@ -32,4 +32,4 @@ Known differences, at the edges: Python bounds connect (2 s), write and read (30
 separately; this adapter bounds connect at 2 s and the whole request at 30 s. A response
 body over 64 KiB carries no `message`. A Redis failure while counting a failure reports "no
 disable" without Python's non-Lua fallback (which exists for fakeredis). Notifications go to
-the `Notifier` port; `cmd/pushd` has no FCM adapter yet, so `serve` stays refused.
+the `Notifier` port, which `cmd/pushd` fills with [`pushdfcm`](../pushdfcm/README.md) under `PUSHD_FCM=live`.

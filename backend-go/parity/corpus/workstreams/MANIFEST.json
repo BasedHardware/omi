@@ -1,0 +1,258 @@
+{
+  "cases": [
+    {
+      "id": "workstreams-artifact-create-invalid",
+      "sha256": "d333d88c67ac0e0032eb5b9d0102d85091895696e8dee90fd5e4ccdf3c6c026e"
+    },
+    {
+      "id": "workstreams-artifact-create-missing-evidence",
+      "sha256": "69753d1d2be0220867ad6d74e23052a35b9a9f49f709f3dd508d33f3641e1902"
+    },
+    {
+      "id": "workstreams-artifact-create-next-version",
+      "sha256": "de459c2fa07958740d944a034cb2a8a18d7abefffd9b1eeee6d6b5ca360dd87e"
+    },
+    {
+      "id": "workstreams-artifact-create-replay",
+      "sha256": "038424c66bace05df96976b5f321783757b43f12578dbb12261e122b325bd675"
+    },
+    {
+      "id": "workstreams-artifact-create-wrong-predecessor",
+      "sha256": "ffb0ee403457b1d9595bb83a41e72e2bf997a860344661a8bf18d6aec58d569a"
+    },
+    {
+      "id": "workstreams-artifact-create",
+      "sha256": "768196d7026c687c4805a5da704ad9e5c621a15035848121619d7137b908b386"
+    },
+    {
+      "id": "workstreams-artifact-list-limit",
+      "sha256": "6b270d5cdac09ed748b36156dbdbbeca773c8c24f795a110163b8ad0f9415812"
+    },
+    {
+      "id": "workstreams-artifact-list-skips-invalid-version",
+      "sha256": "6a0a41a3ca3951773bd3ecd70718fd83f4cd4104a9b71e868644910d41b506b6"
+    },
+    {
+      "id": "workstreams-artifact-status-conflict",
+      "sha256": "d5daa1b3a01c16f5a4de0fb30beb7d1137c26feef355e9b4a6c110ee62a808c6"
+    },
+    {
+      "id": "workstreams-artifact-status-invalid",
+      "sha256": "ab9f2351fb3a2c6845f8b2c88eae2d99414a94cf73e001686cf52309383fabbb"
+    },
+    {
+      "id": "workstreams-artifact-status-noop",
+      "sha256": "f7a037e9b3b6d257ed60aa639002a8d69e5aa5bd19f9861d55ced5a4557f9884"
+    },
+    {
+      "id": "workstreams-artifact-status-transition",
+      "sha256": "5f4698d01d4c14c5357ec82453e1a31ec8cc7ee46d7d54b48e47fb57753bf5a8"
+    },
+    {
+      "id": "workstreams-attention-dismiss-existing",
+      "sha256": "14db063f4679844a34ee92edbca216014e3ee00e3c421f3fff891f4dfeb9301d"
+    },
+    {
+      "id": "workstreams-attention-dismiss-missing",
+      "sha256": "4d1a8e6017a57cb5f64866b4dc4224a6c908b0b1f10b6abadc620f6ee67d4fdb"
+    },
+    {
+      "id": "workstreams-attention-list-empty",
+      "sha256": "2867bdef7280cdef9cb5350b075cdbaecbccbca7bc288432d34305622b90c761"
+    },
+    {
+      "id": "workstreams-attention-list-failed-retry-repair",
+      "sha256": "ddc9bd7c2a2487c86f8f23fab293939f8eba6bb92e2a5d9afa945a4129b38608"
+    },
+    {
+      "id": "workstreams-attention-list",
+      "sha256": "2a3598f595efeded4ef7fd8226f70478dcb15d9882eae190a1e2cce37fb88d73"
+    },
+    {
+      "id": "workstreams-attention-seen-all",
+      "sha256": "f4f871134ee218e6784a555cdb50780a3027f597fe58af7f53f503358f9ed746"
+    },
+    {
+      "id": "workstreams-attention-seen-empty",
+      "sha256": "9f8dcd4f8c996ea94bedc73cbcd944a8fba594f3d6c44bd15840d2b348ebefba"
+    },
+    {
+      "id": "workstreams-attention-seen-explicit",
+      "sha256": "23067ad8005eab2add8ca31e057fabc0e0d502b8b01f701d30ca4e2de350e121"
+    },
+    {
+      "id": "workstreams-attention-seen-invalid",
+      "sha256": "2d49902fe6f51ff560cc22e4c98ee0374628b941135eacbeaacf9e51ef4ef0cd"
+    },
+    {
+      "id": "workstreams-checkpoint-advance",
+      "sha256": "7c45f0d58928bfca1e79020bd1241b3cabc361ffb7e9a6cf5120e482f177ee9d"
+    },
+    {
+      "id": "workstreams-checkpoint-ahead-of-journal",
+      "sha256": "641f2e10a1ffb9fb43df63d87b6ba8b542dc4319523c4423938b75de2f70e017"
+    },
+    {
+      "id": "workstreams-checkpoint-create",
+      "sha256": "7a4019a5e4fa6eab2b8498b95f52b828fe81c79683dc25d44d6831a3a3578435"
+    },
+    {
+      "id": "workstreams-checkpoint-list-initial-sequence",
+      "sha256": "08319e7661144c89850a09dc87b7d4cdd252a98122b44f75fc09e6633a89861f"
+    },
+    {
+      "id": "workstreams-checkpoint-list",
+      "sha256": "88258cb1d8f1b743a4df655b239f4757b317d1027b6dd52ca131b2153c90534a"
+    },
+    {
+      "id": "workstreams-checkpoint-noop",
+      "sha256": "c582b3403e0297d23d15145a020839f72bcdfcc888738053359440a7e2aa8322"
+    },
+    {
+      "id": "workstreams-checkpoint-receipt-conflict",
+      "sha256": "c76c3bcffd936c3195cc30599f5af5257dd9703f590c186acf72e0341cabab40"
+    },
+    {
+      "id": "workstreams-checkpoint-receipt-replay",
+      "sha256": "6851cb0d0f7d54cd5e80d0bebee2484167a547a94413109a40ed09b7c22b3986"
+    },
+    {
+      "id": "workstreams-checkpoint-rewind",
+      "sha256": "1e1bb5f356e01e634bcc63659f637f8cc6de4e940449520e27294936c1172842"
+    },
+    {
+      "id": "workstreams-checkpoint-runtime-mismatch",
+      "sha256": "edc65075f622a153b976e713bb86b3e7d37eb15d1ea266fcbeded450e8fdbf15"
+    },
+    {
+      "id": "workstreams-checkpoint-unauthenticated",
+      "sha256": "813e7bfcc0a7051d50a417c98871bacb2681c493ac271d5ef648f0631ca3b86b"
+    },
+    {
+      "id": "workstreams-event-append-evidence-at-zero",
+      "sha256": "7b22a09a0d36b788d03fe804e0a0a2571d058028f799973917312353bc2e0c56"
+    },
+    {
+      "id": "workstreams-event-append",
+      "sha256": "14fe512fb2d66a8670722035d608b59ba846e4869ad51de808a40bee8a9a777b"
+    },
+    {
+      "id": "workstreams-event-invalid-body",
+      "sha256": "4da1e6e76922ef81090ef66ddff84ec4cd8fd74d78628f8ec421f62e18d0be8e"
+    },
+    {
+      "id": "workstreams-event-invalid-evidence",
+      "sha256": "43d7606a930959eb28bbb083e0d20c26a44009b7c19f4a24f788aec29831e4c4"
+    },
+    {
+      "id": "workstreams-event-invalid-generation",
+      "sha256": "0f5f9814becb40135e9d066d292e643159514a264cb8abc52516929f2a227e98"
+    },
+    {
+      "id": "workstreams-event-list-cursor",
+      "sha256": "fd80040f383ce75f0f5db95cc000a1b7b2e574b905d08b54d8560624ea3b0e83"
+    },
+    {
+      "id": "workstreams-event-list-invalid",
+      "sha256": "4355f4f55875b378335629e0ce61e4c6a5bb97b30e0e951ed96e1e0020b27599"
+    },
+    {
+      "id": "workstreams-event-list-maximum-limit",
+      "sha256": "5a5026c293255e83182b81cb40e2fa54ca085fb149ab92321b58349a2e00f579"
+    },
+    {
+      "id": "workstreams-event-missing-generation",
+      "sha256": "5a01bc8650269a7b438bb2ef346c339120444986ef4e3d2d4edd6d55b5b692f7"
+    },
+    {
+      "id": "workstreams-event-missing-idempotency",
+      "sha256": "9b2c37160590bbcc36d1a8166327d071772ae038d3527ba32b23bd07d162db96"
+    },
+    {
+      "id": "workstreams-event-missing-parent",
+      "sha256": "e0edce4e3480fba4eec89e54dc51cfc2e8cb27b1c272e00778f4b415881ad1fe"
+    },
+    {
+      "id": "workstreams-event-replay-conflict",
+      "sha256": "fcf1af5302f440cddd05bf4be3f8141f5ba27113b70def84a6c38035066ee820"
+    },
+    {
+      "id": "workstreams-event-replay",
+      "sha256": "4786f8f6c83b42347db2b4ecab05f29e2cfc162bc2a7e500e46636b7e012ded8"
+    },
+    {
+      "id": "workstreams-event-stale-generation",
+      "sha256": "64e20bf6ebc872c5970f1c8eae50629a5b54b937f2ba1312707e5ec1db641aa8"
+    },
+    {
+      "id": "workstreams-focus-create-account-deleting",
+      "sha256": "355c4aa5a45af75847bb2aab6bb0d0a19a6f5465a7344824288739545c59b361"
+    },
+    {
+      "id": "workstreams-focus-create-distracted",
+      "sha256": "846b554764177edf4aaf93356c0fdf37d9ec3a68f81b029b25243c32c7729d68"
+    },
+    {
+      "id": "workstreams-focus-create-invalid",
+      "sha256": "258e48a6866b4a71e14000a645a5ccd2f19dc77908645a86965a7c9caf4b57f5"
+    },
+    {
+      "id": "workstreams-focus-create-unauthenticated",
+      "sha256": "018a924d249bb28b8792b21ea3a45899de29c85f20b0aaa4cb0e746d03895c59"
+    },
+    {
+      "id": "workstreams-focus-create",
+      "sha256": "26e62ca77b768fdcc5f0dab7696220e0d3d98ea183886598ab7292f2dcf890b9"
+    },
+    {
+      "id": "workstreams-focus-delete-existing",
+      "sha256": "82424e216a273721f017f70ccbde83b682d55dd7eb58705d1ba3aa589526d79b"
+    },
+    {
+      "id": "workstreams-focus-delete-isolated",
+      "sha256": "f024f40b50b2dedac6070e373e79ed494386a284946d733692f46b0b43c042f7"
+    },
+    {
+      "id": "workstreams-focus-delete-missing",
+      "sha256": "3cc81a4861635233a1dec44ba865574ae1fe4800a27747a96e33cbfa6f34d232"
+    },
+    {
+      "id": "workstreams-focus-list-date-format",
+      "sha256": "0f1e983b511b079367e540b7b34419347ddd999bf8b06d74905bb165501abdb7"
+    },
+    {
+      "id": "workstreams-focus-list-day-offset",
+      "sha256": "51b6c2cf3176ebcdd258c0b514735c77e9b5bf058e48811519d78fb4add644b8"
+    },
+    {
+      "id": "workstreams-focus-list-limit-invalid",
+      "sha256": "533a739eabff24f589a9b2e580b3143f08235c8346f530d4f184e7bf8cea1b01"
+    },
+    {
+      "id": "workstreams-focus-stats-empty",
+      "sha256": "5097471f6586f6fa1bfcb6a729cc8a6c7f64a4e4256b18268a4b953df989d2f0"
+    },
+    {
+      "id": "workstreams-focus-stats-invalid-day",
+      "sha256": "f8ad9a25937d5f85de81b69007a8b8fa560301c76197cde80cb85054730240ce"
+    },
+    {
+      "id": "workstreams-focus-stats-populated",
+      "sha256": "1f5ec47e8c1b3099b1ec1008d76f3ff5a5d92a38b566e3be854554a060042609"
+    }
+  ],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/focus_sessions.py": "35f8f2369fc0ba34f9d0bf45fa3871444ca5ae1e9d8ced3a4ecf33e05b4cb1f0",
+    "backend/database/processing_attention.py": "480d18588c34b48e9c2235ef6748dcf8cade24d1eb912e69bf0bb3c432548e92",
+    "backend/database/workstreams.py": "de263735ea0a405df5fe1de63cbfef0e843720270a262cb79ead66688c6614e3",
+    "backend/routers/focus_sessions.py": "1d6ef90cc686895f06bba40a40ef3f8b24695df0877ef3a49615b77d9330e300",
+    "backend/routers/pending_work.py": "d0707ad72f088b8a7ea2b9714e21ccbbd38a918365dc474e67352187fc56813d",
+    "backend/routers/workstreams.py": "d9d8a273fef2f9b088cf9bf66e9bb9384034c11c407607219fc60698caf89b90"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "workstreams"
+}

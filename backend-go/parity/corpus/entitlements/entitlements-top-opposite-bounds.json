@@ -1,0 +1,96 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "entitlements-top-opposite-bounds",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "entitlements.top-features"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "ge": 1
+          },
+          "input": "0",
+          "loc": [
+            "query",
+            "days"
+          ],
+          "msg": "Input should be greater than or equal to 1",
+          "type": "greater_than_equal"
+        },
+        {
+          "ctx": {
+            "le": 10
+          },
+          "input": "11",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be less than or equal to 10",
+          "type": "less_than_equal"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/llm-usage/top-features",
+    "query": [
+      [
+        "days",
+        "0"
+      ],
+      [
+        "limit",
+        "11"
+      ]
+    ]
+  }
+}

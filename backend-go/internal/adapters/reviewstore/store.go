@@ -3,8 +3,10 @@ package reviewstore
 
 import (
 	"context"
-	"errors"
+	"math"
 	"path"
+	"strconv"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -52,21 +54,31 @@ func (s *Store) Projects(ctx context.Context, call apix.Call) ([]review.Entity, 
 			return err
 		}
 		for _, row := range rows {
-			status := row.Fields["status"]
-			raw, present := row.Fields["account_generation"]
-			value, integer := raw.(int64)
-			if status == "deleted" || status == "cancelled" || (present && !integer) || value != generation {
+			if !matchesGeneration(row.Fields, generation) {
+				continue
+			}
+			switch row.Fields["status"] {
+			case "deleted", "cancelled":
 				continue
 			}
 			title, ok := row.Fields["title"].(string)
 			if !ok {
-				return errors.New("invalid stored project title")
+				return review.MalformedProjection()
 			}
 			result = append(result, review.Entity{ID: path.Base(row.Path), Type: "project", Name: title})
 		}
 		return nil
 	})
 	return result, readErr
+}
+
+func matchesGeneration(fields map[string]any, generation int64) bool {
+	raw, present := fields["account_generation"]
+	if !present {
+		return generation == 0
+	}
+	value, numeric := numericGeneration(raw)
+	return numeric && value == generation
 }
 
 // Python falls back to the default control if persisted fields fail validation.
@@ -85,8 +97,35 @@ func accountGeneration(state map[string]any) int64 {
 			return 0
 		}
 	}
-	if generation, ok := state["account_generation"].(int64); ok {
-		return max(0, generation)
+	raw := state["account_generation"]
+	if text, ok := raw.(string); ok {
+		value, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		if err == nil {
+			return max(0, value)
+		}
+		return 0
 	}
-	return 0
+	generation, valid := numericGeneration(raw)
+	if !valid {
+		return 0
+	}
+	return generation
+}
+
+// Python compares integral doubles and booleans to the integer workflow generation.
+func numericGeneration(raw any) (int64, bool) {
+	switch value := raw.(type) {
+	case int64:
+		return value, value >= 0
+	case float64:
+		if value >= 0 && value < float64(math.MaxInt64) && math.Trunc(value) == value {
+			return int64(value), true
+		}
+	case bool:
+		if value {
+			return 1, true
+		}
+		return 0, true
+	}
+	return 0, false
 }

@@ -1,0 +1,194 @@
+{
+  "cases": [
+    {
+      "id": "goals-active-list",
+      "sha256": "efb7711e11d62f16936ea20e18196a8498a3199e813e8ccbda7df3181a0fbfb3"
+    },
+    {
+      "id": "goals-aggregate",
+      "sha256": "378adec08cd82a9a29b4b9f84bad63d41c32e12bff8bdea4b67bc319546729df"
+    },
+    {
+      "id": "goals-append-evidence-reference",
+      "sha256": "127bb0ce28195a2033517544b4c7eb990a59a06b1c8921d064126355f8bf3016"
+    },
+    {
+      "id": "goals-append-evidence",
+      "sha256": "7e3e05d77b51ad8a3358b96397412a860106e4a28ff68d77b5cbe9e3f67add31"
+    },
+    {
+      "id": "goals-append-metric",
+      "sha256": "fb892eef1c6893dc3f8100fbd1b1d5a62b372b68aa5a5e9aed010cbec202822d"
+    },
+    {
+      "id": "goals-append-missing-metric",
+      "sha256": "b8eca2de4522e73136ccbe45ef99e90aee1966f42cec5623151f346218b50d47"
+    },
+    {
+      "id": "goals-append-replay-conflict",
+      "sha256": "2e137b05244a4507a6cfdc4c84c0028e6d9131487701e0666b14f18abb7c0259"
+    },
+    {
+      "id": "goals-append-replay",
+      "sha256": "734addb6c83b891e8cfe81be5997be47c06b00481ce2a92e809296a405c04231"
+    },
+    {
+      "id": "goals-bad-date-format",
+      "sha256": "0c1703905f009c0901b65104a83f9ac3611c721fb7b15d84e2e5c725138d7661"
+    },
+    {
+      "id": "goals-bad-date",
+      "sha256": "7761412bdd5646ae27d562100d24d57296b45e7ca6dc7aec0e7ba86b67d117e8"
+    },
+    {
+      "id": "goals-canonical-create-bounded-metric",
+      "sha256": "9ce2c68be5eb62f6d1b5ef1f71a53b1215e72ae2bdf050fe74ce99bacc39f374"
+    },
+    {
+      "id": "goals-canonical-create",
+      "sha256": "2184df800cef00135284d46703c03543ef69ad67adc34c05e6c66b1ea957c04a"
+    },
+    {
+      "id": "goals-canonical-list-ended",
+      "sha256": "3d1a2de6d7851f93e0455e9c5e676dfae0d01a4331a0b6106412c4ecf7f04026"
+    },
+    {
+      "id": "goals-canonical-stale",
+      "sha256": "87174f45f1cc42044670a7af77ea219b968f7673eae1cf2f359d118f8d9cb1e7"
+    },
+    {
+      "id": "goals-create-deletion-fence",
+      "sha256": "05a125df1d3b5552ee921f5a79e6fcff8a7ae8bda7d4d0baf6ca883df016d782"
+    },
+    {
+      "id": "goals-create-missing-generation",
+      "sha256": "5f89092aa52d6cf43eb2b87ace90e145ce40ac306e90b6463b352def0ecd39c8"
+    },
+    {
+      "id": "goals-current-empty",
+      "sha256": "fc337471c3e92b8a22462988483e08a2e53e41bee25e845e06ce4bd4fcebcd71"
+    },
+    {
+      "id": "goals-current-focused",
+      "sha256": "659286ac6144f891865da7e26bddbf8167778e04bc60a1b7de8fbfbad422da57"
+    },
+    {
+      "id": "goals-current-no-auth",
+      "sha256": "f5c149a49c93e00a775c02f398ac91fb9bbff4ecfd6d7826ab6c600e97154e23"
+    },
+    {
+      "id": "goals-daily",
+      "sha256": "4c650aaad25cc10e0882c31f5b1efd190a581ceb0abe6c4b5ed85ea25e7ad44e"
+    },
+    {
+      "id": "goals-detach",
+      "sha256": "8293f8969b340c6331d26789ae7209b18dd014cc9344073848b9fe98cc7e4277"
+    },
+    {
+      "id": "goals-detail-active-thread",
+      "sha256": "fe991d9c99db87a25208672f5bb96dce4c06bfb51dcf721d8f4eb534d45e89f7"
+    },
+    {
+      "id": "goals-detail",
+      "sha256": "e8d51f1bc0f325f68ece409d660e56aa77d392d7d17e9521cdd3a13535f446a9"
+    },
+    {
+      "id": "goals-event-limit-invalid",
+      "sha256": "8fb74bbac80e2fa3bcbb692e5561f8a5cff310be06c6673830c4ef462fb37e50"
+    },
+    {
+      "id": "goals-event-list",
+      "sha256": "9b49cd905b4d7daf9ad22c4d8a213596eb1ac3e56c1cb21bd11f48c3bb420646"
+    },
+    {
+      "id": "goals-focus-free-rank",
+      "sha256": "2e7bc71a4b466ef5ea2bb9e37b365cfa3ef755195ad0045c1428195f940b66ad"
+    },
+    {
+      "id": "goals-focus-full",
+      "sha256": "1c529170aa818cd29e69d5aa8e6fd0ab657911bb02e87af6558b70014c4698fc"
+    },
+    {
+      "id": "goals-focus-occupied",
+      "sha256": "5d5e83a01c61d4251d432617c9e73caf11154e2e666972b7c6ee66c84da2f6df"
+    },
+    {
+      "id": "goals-focus-replacement",
+      "sha256": "a5286a7f84df6a9ae551c1018d5656ecd81608fe74f965f004f91aa64c230190"
+    },
+    {
+      "id": "goals-get-legacy",
+      "sha256": "c6799007f61b79abc25b05d4acf444546af7441f383f630bca4b79ad2baf05a7"
+    },
+    {
+      "id": "goals-get-missing",
+      "sha256": "f2ad6ac26bc16f0bd9874ff1bbac28c29855abefed0078c58376bb2ccca910c2"
+    },
+    {
+      "id": "goals-history",
+      "sha256": "5f13bf9b50258191aa3f2dc51ca175d31e6739edda883c99cdf14d7ec73ed142"
+    },
+    {
+      "id": "goals-legacy-create",
+      "sha256": "ddca3f753a0f006be8fbc05c54e35868cc4319e69f7db67d2d18c3efad7ce017"
+    },
+    {
+      "id": "goals-legacy-delete",
+      "sha256": "5dbc0d036c54980464ed19d1b5c0b1fc25b255dd180a7ab0e500dff28e61be52"
+    },
+    {
+      "id": "goals-legacy-progress",
+      "sha256": "2ad8a90a1757733874ec67668ce91b8a5c9b0ccc6bc9d05d1b1efff32f0cc473"
+    },
+    {
+      "id": "goals-lifecycle-retain",
+      "sha256": "95a402280071a0888e5fc495356993cddcaabe6ed7bcb41242809e684211db8f"
+    },
+    {
+      "id": "goals-patch-clear",
+      "sha256": "ad20659410b65479d45d34312c95d6526948e5e80a93cd6412c0182c02a9a7cd"
+    },
+    {
+      "id": "goals-patch-empty",
+      "sha256": "d8a157f3afb1b4eccd6dbd11956f5986d90c94c5a1c54d296f1ddc9dc3dd7590"
+    },
+    {
+      "id": "goals-patch-metadata",
+      "sha256": "c335732bd8bff880bca762c5527e28026f3c19955762c5f7494df33ba38278d7"
+    },
+    {
+      "id": "goals-patch-missing-goal",
+      "sha256": "a749c170757d9460a58624c1d688338e77d68fad308b141934a4e72fd093c4a6"
+    },
+    {
+      "id": "goals-read-deletion-fence",
+      "sha256": "2e6a5eab96ec465b19f7a80e1eb575ab9c3123f3621031c73f2128a28fc3dcb8"
+    },
+    {
+      "id": "goals-scores-empty",
+      "sha256": "9c1a97a22526aa13b14cc4cc751c240b3dfb0878e154a3c94a0c65095f7574c5"
+    },
+    {
+      "id": "goals-scores-overall-tab",
+      "sha256": "9e3c8fe29e94cd3a4fc34650e3ca8b68a070bc215d704a623b010a5e43f19100"
+    },
+    {
+      "id": "goals-unfocus",
+      "sha256": "f1f3928264cf8322d99c3c75c5897c9ffbdbee35a9f5a01efd65e952c6fc5fe4"
+    }
+  ],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_items.py": "e3e3edb545f7e1f8e112c6ed93acffd93bf8c9eb6bc1c56971d90df09f36d233",
+    "backend/database/goals.py": "36c431ad26768619672e7f4234b47695a2f658d8e8b949546dd490bea14430c0",
+    "backend/database/workstreams.py": "de263735ea0a405df5fe1de63cbfef0e843720270a262cb79ead66688c6614e3",
+    "backend/models/goal.py": "94419715eed251f646b5cc85e45ef0b11cb982c4e78e7e06e6aaee39ac4e86fa",
+    "backend/routers/goals.py": "8782cd199d1e101490e40d3eae077c097006e1ef3e8665c8a318074a17fe33b0",
+    "backend/routers/scores.py": "68ec979286fe9d4ed8f4e7d422243c0163f0a71a8e06ce72ee1d93dbc5331782"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "goals"
+}

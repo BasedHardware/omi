@@ -34,6 +34,7 @@ type parityCase struct {
 	Given  struct {
 		Clock     string                     `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
+		Redis     map[string]string          `json:"redis"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -52,18 +53,19 @@ func goStatus() map[int][]string {
 		200: {
 			"plain-owner-get", "enhanced-owner-get", "get-legacy-row", "get-string-timestamps", "get-full-row", "list-default",
 			"list-completed-true", "list-completed-false", "list-limit-offset-has-more", "list-conversation-filter",
-			"list-created-range", "list-due-range", "list-locked-description-truncated", "list-skips-malformed-row",
+			"list-created-range", "list-due-range", "list-cached-nonmatching-etag", "list-etag-with-unicode", "list-locked-description-truncated", "list-skips-malformed-row",
 			"list-stale-windows-client-served", "ids-all", "ids-completed-false", "pending-sync", "create-minimal",
 			"d2-create-effects-after-quiesce", "create-with-due-instant", "d7-create-retry-embeds-once",
 			"create-same-title-no-key-is-second-task", "create-source-conversation-visible", "batch-create-two",
-			"batch-create-empty", "update-description-trimmed", "update-complete-via-status", "update-clear-due",
+			"batch-create-empty", "update-description-trimmed", "update-complete-via-status", "update-clear-due", "update-due-instant",
 			"update-unchanged-is-noop", "toggle-complete", "toggle-reopen", "toggle-already-complete-keeps-first-time",
 			"d2-toggle-shared-completion-notifies-once", "batch-delete-basic", "batch-delete-missing-ids-reported",
-			"reorder-basic", "reorder-missing-and-noop", "sync-batch-mixed", "sync-batch-empty", "sync-batch-clears-due",
-			"conversation-items", "conversation-count", "conversation-count-empty", "conversation-delete",
+			"reorder-basic", "reorder-integer-string", "reorder-missing-and-noop", "sync-batch-mixed", "sync-batch-empty", "sync-batch-clears-due",
+			"conversation-items", "conversation-count", "conversation-count-empty",
 		},
 		204: {"d2-delete-effects-after-quiesce"},
-		400: {"list-backwards-range"},
+		304: {"list-cached-matching-etag"},
+		400: {"list-backwards-range", "list-backwards-due-range"},
 		402: {
 			"get-locked", "update-locked", "delete-locked", "batch-delete-locked-refused",
 			"conversation-items-locked-conversation", "share-locked-item",
@@ -236,9 +238,7 @@ func (a api) route(method, path string) (apix.Route, map[string]string, bool) {
 	return best, bestValues, bestValues != nil
 }
 
-// The harness that records Python and compares is not on the integration branch yet. Until
-// it is, this runs the Go half of every case: the stored documents on the emulator, the
-// request through the unit's handler and the real store, and the status the port expects.
+// Exercise the action-items handlers directly, with the same fixtures as parityd.
 func TestTheGoHalfOfEveryCorpusCaseAnswersWithItsExpectedStatus(t *testing.T) {
 	t.Parallel()
 	a := serve(t, options{})
@@ -250,6 +250,12 @@ func TestTheGoHalfOfEveryCorpusCaseAnswersWithItsExpectedStatus(t *testing.T) {
 	}
 	for _, c := range loadCorpus(t) {
 		uid := redistest.Unique(t, "uid-test-")
+		for key, value := range c.Given.Redis {
+			key = strings.ReplaceAll(key, corpusUID, uid)
+			if err := a.redis.SetEX(t.Context(), key, value, time.Minute); err != nil {
+				t.Fatalf("%s: seed Redis: %v", c.ID, err)
+			}
+		}
 		for path, raw := range c.Given.Firestore {
 			var document struct {
 				Fields map[string]json.RawMessage `json:"fields"`

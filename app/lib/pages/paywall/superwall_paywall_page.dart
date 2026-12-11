@@ -4,81 +4,97 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-/// The onboarding paywall's `superwall` arm: Superwall renders the paywall (its editor, templates
-/// and its own experiments decide what it looks like), and every button that moves money opens the
-/// shipped Stripe checkout, exactly as today's trial paywall does: same session, same 7-day trial
-/// that the server grants only to a first-time subscriber, same webhook that grants and revokes Pro.
+/// A paywall served by Superwall (its editor, campaigns and experiments decide what it looks like),
+/// embedded in this route. Its buy buttons are Superwall Purchase actions on the custom store
+/// products `omi_pro_yearly` / `omi_pro_monthly`; the SDK hands each purchase to this page, which
+/// opens the shipped Stripe checkout over the paywall (same session, same 7-day trial the server
+/// grants only to a first-time subscriber, same webhook that grants and revokes Pro) and answers
+/// with its outcome, so Superwall counts the conversion and closes the paywall.
 ///
-/// The paywall is embedded in this route, so the checkout opens over it and a reader who backs out
-/// is back on it. Pops `true` when a plan was bought (or restored), `false` otherwise. When
-/// Superwall cannot show a paywall in time, the reader gets today's trial paywall in its place.
+/// Pops `true` when a plan was bought or restored, `false` when the reader closed it, and
+/// [notShown] when Superwall had no paywall to show in time: the opener then shows today's paywall.
 class SuperwallPaywallPage extends StatefulWidget {
   const SuperwallPaywallPage({
     super.key,
     required this.source,
+    this.placement,
     this.offer,
+    this.onPresented,
     this.onOfferPresented,
     this.checkout,
+    this.restore,
     this.paywall,
-    this.fallback,
-    this.checkoutAbandoned,
+    this.prepare,
+    this.decline,
     this.loadTimeout = const Duration(seconds: 8),
   });
 
+  /// The route's result when Superwall showed nothing (skipped, holdout, no audience match, error,
+  /// not ready, timeout).
+  static const notShown = 'superwall_not_shown';
+
   final String source;
 
+  /// The Superwall placement; by default the one for [source].
+  final String? placement;
+
   /// Test seam: the catalog offer whose prices the paywall shows and sells. Without it the page
-  /// loads the catalog and configures Superwall itself, behind its spinner.
+  /// loads the catalog and readies Superwall itself, behind its spinner.
   final PaywallOffer? offer;
+
+  /// The Superwall paywall is on screen.
+  final VoidCallback? onPresented;
 
   final VoidCallback? onOfferPresented;
 
   /// Test seam: replaces [PaywallCheckout.start].
   final Future<PaywallCheckoutOutcome> Function(BuildContext context, PaywallPrice price, String tierId)? checkout;
 
+  /// Test seam: replaces [UsageProvider.restorePurchases].
+  final Future<RestoreOutcome> Function()? restore;
+
   /// Test seam: replaces Superwall's platform view. It reports through the same callbacks.
   final Widget Function(SuperwallPaywallCallbacks callbacks)? paywall;
 
-  /// Test seam: replaces [SuperwallService.checkoutAbandoned] for the yearly checkout.
-  final Future<void> Function({required VoidCallback onClosed})? checkoutAbandoned;
+  /// Test seam: replaces [SuperwallSession.readyForPaywall].
+  final Future<bool> Function(BuildContext context)? prepare;
 
-  /// Test seam: replaces today's trial page as the fallback.
-  final WidgetBuilder? fallback;
+  /// Test seam: replaces [showDecline] for the yearly checkout the reader left.
+  final Future<bool> Function(BuildContext context, String source)? decline;
 
-  /// How long the paywall may load before today's paywall replaces it.
+  /// How long the paywall may load before the opener's own paywall replaces it.
   final Duration loadTimeout;
 
-  /// The values the paywall's text reads (`{{ params.omi_yearly_price }}` and so on), sent as
-  /// placement params and user attributes. Prices always come from our catalog, never typed
-  /// into the Superwall editor.
-  static Map<String, Object?> attributesFor(PaywallOffer offer) {
-    final yearly = offer.yearly;
-    final monthly = offer.monthly;
-    return {
-      'omi_trial_days': TrialPaywallPage.trialDays,
-      'omi_currency': (yearly ?? monthly)?.currency,
-      'omi_yearly_price': yearly?.formatted,
-      'omi_yearly_per_month': yearly?.formattedPerMonth,
-      'omi_monthly_price': monthly?.formatted,
-      'omi_yearly_saving_percent': offer.yearlySavingPercent,
-    };
+  /// The reader left the yearly checkout without buying: the `omi_checkout_abandoned` campaign may
+  /// show a decline paywall (today's paywall offers monthly at this moment). True when a plan was
+  /// bought on it. Shows nothing, at once, when the campaign has no paywall for this reader.
+  static Future<bool> showDecline(BuildContext context, String source) async {
+    const placement = SuperwallService.checkoutAbandonedPlacement;
+    if (!await SuperwallService.wouldPresent(placement, {'source': source, 'interval': 'year'})) return false;
+    if (!context.mounted) return false;
+    final result = await routeToPage(context, SuperwallPaywallPage(source: source, placement: placement));
+    return result == true;
   }
 
   @override
   State<SuperwallPaywallPage> createState() => _SuperwallPaywallPageState();
 }
+
+/// How an embedded paywall finished.
+enum SuperwallPaywallFinish { purchased, restored, declined }
 
 /// What the embedded paywall reports back to the page.
 class SuperwallPaywallCallbacks {
@@ -92,88 +108,89 @@ class SuperwallPaywallCallbacks {
   /// The paywall is on screen; the ids of Superwall's experiment and variant, 0 when none.
   final void Function(int experimentId, int variantId) onPresent;
 
-  /// The reader closed it with Superwall's own close button.
-  final VoidCallback onFinished;
+  /// Superwall closed the paywall: after a purchase or restore it counted, or on its close button.
+  final void Function(SuperwallPaywallFinish finish) onFinished;
   final VoidCallback onSkip;
   final VoidCallback onError;
 }
 
-enum _Phase { loading, presented, fallback }
-
-class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
-  _Phase _phase = _Phase.loading;
+class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements SuperwallPurchaseHandler {
+  bool _presented = false;
   bool _busy = false;
   bool _closed = false;
-  bool _declinePresented = false;
   PaywallOffer? _offer;
   int _experimentId = 0;
   int _variantId = 0;
   Timer? _loadTimer;
+  Timer? _boughtTimer;
+
+  String get _placement => widget.placement ?? SuperwallService.placementFor(widget.source);
 
   @override
   void initState() {
     super.initState();
-    // Same pacing as today's trial page: this placement is the account's latest paywall.
-    PaywallPacing.markShown();
-    SuperwallPaywallActions.attach(_onAction);
-    _loadTimer = Timer(widget.loadTimeout, () => _fallback(SuperwallPaywallFallbackReason.timeout));
-    final offer = widget.offer;
-    if (offer != null) {
-      _offer = offer;
-    } else {
-      unawaited(_prepare());
-    }
+    SuperwallPurchases.attach(this);
+    SuperwallPaywallActions.attach(_onBuyAction);
+    _loadTimer = Timer(widget.loadTimeout, () => _notShown(SuperwallPaywallFallbackReason.timeout));
+    unawaited(_prepare());
   }
 
-  /// The catalog offer, and Superwall configured for this account with its prices. Today's
-  /// paywall takes the slot when either is not ready.
+  /// The catalog offer, and Superwall ready for this account with its prices. The opener's own
+  /// paywall takes over when either is missing.
   Future<void> _prepare() async {
+    // After this frame: loading the catalog notifies listeners, which a build in progress refuses.
+    await null;
+    if (!mounted) return;
     final usage = context.read<UsageProvider>();
-    if (PaywallOffer.fromCatalog(usage.availablePlans) == null) {
+    var offer = widget.offer ?? PaywallOffer.fromCatalog(usage.availablePlans);
+    if (offer == null) {
       try {
         await usage.loadAvailablePlans().timeout(const Duration(seconds: 4));
       } catch (_) {} // omi-ux-allow: silent-catch -- no catalog means today's paywall, counted as a not_ready fallback
+      offer = PaywallOffer.fromCatalog(usage.availablePlans);
     }
-    final offer = PaywallOffer.fromCatalog(usage.availablePlans);
-    final ready = offer != null &&
-        await SuperwallService.prepare(SharedPreferencesUtil().uid, SuperwallPaywallPage.attributesFor(offer));
-    if (!mounted || _phase != _Phase.loading) return;
-    if (!ready) return _fallback(SuperwallPaywallFallbackReason.notReady);
+    if (!mounted) return;
+    final ready = offer != null && await (widget.prepare ?? SuperwallSession.readyForPaywall)(context);
+    if (!mounted || _presented || _closed) return;
+    if (!ready) return _notShown(SuperwallPaywallFallbackReason.notReady);
     setState(() => _offer = offer);
   }
 
   @override
   void dispose() {
     _loadTimer?.cancel();
-    SuperwallPaywallActions.detach(_onAction);
+    _boughtTimer?.cancel();
+    SuperwallPurchases.detach(this);
+    SuperwallPaywallActions.detach(_onBuyAction);
     super.dispose();
   }
 
-  void _presented(int experimentId, int variantId) {
-    if (!mounted || _phase != _Phase.loading) return;
+  void _onPresent(int experimentId, int variantId) {
+    if (!mounted || _presented || _closed) return;
     _loadTimer?.cancel();
     setState(() {
-      _phase = _Phase.presented;
+      _presented = true;
       _experimentId = experimentId;
       _variantId = variantId;
     });
+    // Same pacing as today's paywalls: this is the account's latest one.
+    PaywallPacing.markShown();
     const TypedEvents().emit(SuperwallPaywallShown(experimentId: experimentId, variantId: variantId));
+    widget.onPresented?.call();
     widget.onOfferPresented?.call();
   }
 
-  void _fallback(SuperwallPaywallFallbackReason reason) {
-    if (!mounted || _phase != _Phase.loading) return;
+  void _notShown(SuperwallPaywallFallbackReason reason) {
+    if (!mounted || _presented || _closed) return;
     _loadTimer?.cancel();
     const TypedEvents().emit(SuperwallPaywallFallback(reason: reason));
-    // Today's paywall takes the slot; its own close and purchase pop this route.
-    SuperwallPaywallActions.detach(_onAction);
-    setState(() => _phase = _Phase.fallback);
+    _pop(SuperwallPaywallPage.notShown);
   }
 
-  void _close(bool bought) {
+  void _pop(Object result) {
     if (_closed || !mounted) return;
     _closed = true;
-    Navigator.of(context).pop(bought);
+    Navigator.of(context).pop(result);
   }
 
   void _emitAction(SuperwallPaywallActionAction action, SuperwallPaywallActionOutcome outcome) {
@@ -185,56 +202,43 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
     ));
   }
 
-  void _onAction(String name) {
-    if (_closed || _phase == _Phase.fallback || _offer == null) return;
-    switch (name) {
-      case SuperwallPaywallActions.buyYearly:
-        unawaited(_buy(yearly: true));
-      case SuperwallPaywallActions.buyMonthly:
-        unawaited(_buy(yearly: false));
-      case SuperwallPaywallActions.restore:
-        unawaited(_restore());
-      case SuperwallPaywallActions.close:
-        if (_busy) return;
-        // Closing the decline paywall keeps the reader on this one, as today's monthly offer does.
-        if (_declinePresented) {
-          unawaited(_dismissDecline());
-          return;
-        }
-        _emitAction(SuperwallPaywallActionAction.close, SuperwallPaywallActionOutcome.none);
-        PlatformManager.instance.analytics.upgradeModalDismissed();
-        _close(false);
-    }
+  void _onFinished(SuperwallPaywallFinish finish) {
+    if (finish != SuperwallPaywallFinish.declined) return _pop(true);
+    if (_busy) return;
+    _emitAction(SuperwallPaywallActionAction.close, SuperwallPaywallActionOutcome.none);
+    PlatformManager.instance.analytics.upgradeModalDismissed();
+    _pop(false);
   }
 
-  /// A decline paywall that Superwall presented over the app closes before checkout opens: the
-  /// checkout is a page in this app and would otherwise sit under it.
-  Future<void> _dismissDecline() async {
-    if (!_declinePresented) return;
-    _declinePresented = false;
-    await SuperwallService.dismissPresented();
+  /// An Android paywall's custom buy action ([SuperwallPaywallActions]): the same checkout, and
+  /// the page closes itself because no SDK purchase is waiting for the outcome.
+  void _onBuyAction(bool yearly) {
+    unawaited(() async {
+      if (await buy(yearly: yearly) != SuperwallPurchaseOutcome.purchased) return;
+      await SuperwallService.setPaid(true);
+      _pop(true);
+    }());
   }
 
-  Future<void> _buy({required bool yearly}) async {
-    if (_busy || _closed) return;
-    final offer = _offer!;
+  @override
+  Future<SuperwallPurchaseOutcome> buy({required bool yearly}) async {
+    final offer = _offer;
+    if (_busy || _closed || !_presented || offer == null) return SuperwallPurchaseOutcome.failed;
     final price = yearly ? offer.yearly : offer.monthly;
     final action = yearly ? SuperwallPaywallActionAction.buyYearly : SuperwallPaywallActionAction.buyMonthly;
     if (price == null) {
       _emitAction(action, SuperwallPaywallActionOutcome.failed);
-      return;
+      return SuperwallPurchaseOutcome.failed;
     }
     // Never open a checkout that would charge at once under a free-trial button.
     if (context.read<UsageProvider>().subscription?.trialEligible != true) {
       _emitAction(action, SuperwallPaywallActionOutcome.failed);
       OmiFeedback.error(context, context.l10n.couldNotProcessSubscription);
-      return;
+      return SuperwallPurchaseOutcome.failed;
     }
     setState(() => _busy = true);
     PaywallCheckoutOutcome outcome;
     try {
-      await _dismissDecline();
-      if (!mounted) return;
       final start = widget.checkout ??
           (BuildContext context, PaywallPrice price, String tierId) => PaywallCheckout.start(
                 context,
@@ -258,49 +262,53 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
           PaywallCheckoutOutcome.pending => SuperwallPaywallActionOutcome.pending,
           PaywallCheckoutOutcome.alreadyPaid => SuperwallPaywallActionOutcome.alreadyPaid,
         });
-    if (!mounted) return;
     switch (outcome) {
       case PaywallCheckoutOutcome.purchased:
-        _close(true);
+        // Superwall closes the paywall once it has counted the purchase; this is only the net
+        // under a finish that never arrives.
+        _boughtTimer = Timer(const Duration(seconds: 4), () => _pop(true));
+        return SuperwallPurchaseOutcome.purchased;
       case PaywallCheckoutOutcome.alreadyPaid:
-        _close(false);
-      case PaywallCheckoutOutcome.cancelled when yearly:
-        // Today's paywall offers monthly at this moment; here a Superwall campaign decides.
-        _declinePresented = true;
-        final abandoned = widget.checkoutAbandoned ??
-            ({required VoidCallback onClosed}) => SuperwallService.checkoutAbandoned('year', onClosed: onClosed);
-        await abandoned(onClosed: () => _declinePresented = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _pop(false));
+        return SuperwallPurchaseOutcome.cancelled;
       case PaywallCheckoutOutcome.cancelled:
+        if (yearly && _placement != SuperwallService.checkoutAbandonedPlacement) unawaited(_offerDecline());
+        return SuperwallPurchaseOutcome.cancelled;
       case PaywallCheckoutOutcome.failed:
+        return SuperwallPurchaseOutcome.failed;
       case PaywallCheckoutOutcome.pending:
-        break;
+        return SuperwallPurchaseOutcome.pending;
     }
   }
 
-  Future<void> _restore() async {
-    if (_busy || _closed) return;
+  Future<void> _offerDecline() async {
+    if (!mounted || _closed) return;
+    final bought = await (widget.decline ?? SuperwallPaywallPage.showDecline)(context, widget.source);
+    if (bought) _pop(true);
+  }
+
+  @override
+  Future<SuperwallRestoreOutcome> restore() async {
+    if (_busy || _closed || !_presented) return SuperwallRestoreOutcome.failed;
     setState(() => _busy = true);
     RestoreOutcome outcome;
     try {
-      await _dismissDecline();
-      if (!mounted) return;
-      outcome = await context.read<UsageProvider>().restorePurchases();
+      outcome = await (widget.restore ?? context.read<UsageProvider>().restorePurchases)();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (!mounted) return;
-    final l10n = context.l10n;
     switch (outcome) {
       case RestoreOutcome.paid:
         _emitAction(SuperwallPaywallActionAction.restore, SuperwallPaywallActionOutcome.purchased);
-        OmiFeedback.confirm(context, l10n.unlimitedPlan);
-        _close(true);
+        if (mounted) OmiFeedback.confirm(context, context.l10n.unlimitedPlan);
+        _boughtTimer = Timer(const Duration(seconds: 4), () => _pop(true));
+        return SuperwallRestoreOutcome.paid;
       case RestoreOutcome.free:
         _emitAction(SuperwallPaywallActionAction.restore, SuperwallPaywallActionOutcome.none);
-        OmiFeedback.info(context, l10n.freePlan);
+        return SuperwallRestoreOutcome.free;
       case RestoreOutcome.failed:
         _emitAction(SuperwallPaywallActionAction.restore, SuperwallPaywallActionOutcome.failed);
-        OmiFeedback.error(context, l10n.restorePurchasesFailed);
+        return SuperwallRestoreOutcome.failed;
     }
   }
 
@@ -308,11 +316,11 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
     final custom = widget.paywall;
     if (custom != null) return custom(callbacks);
     return sw.PaywallView(
-      placement: SuperwallService.onboardingPlacement,
+      placement: _placement,
       params: {
         'source': widget.source,
-        for (final entry in SuperwallPaywallPage.attributesFor(_offer!).entries)
-          if (entry.value != null) entry.key: entry.value!,
+        if (_placement == SuperwallService.checkoutAbandonedPlacement) 'interval': 'year',
+        ...SuperwallSession.priceAttributes(_offer!),
       },
       onPresent: (info) => unawaited(() async {
         final experimentId = info.experiment?.id ?? '';
@@ -327,8 +335,12 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
         callbacks.onPresent(int.tryParse(experimentId) ?? 0, int.tryParse(variantId) ?? 0);
       }()),
       onFinished: (info, result, shouldDismiss) {
-        // Purchases never run through Superwall; any finish is the reader closing it.
-        if (shouldDismiss) callbacks.onFinished();
+        if (!shouldDismiss) return;
+        callbacks.onFinished(switch (result) {
+          sw.PurchasedPaywallResult() => SuperwallPaywallFinish.purchased,
+          sw.RestoredPaywallResult() => SuperwallPaywallFinish.restored,
+          sw.DeclinedPaywallResult() => SuperwallPaywallFinish.declined,
+        });
       },
       onSkip: (_) => callbacks.onSkip(),
       onError: (_) => callbacks.onError(),
@@ -337,20 +349,11 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_phase == _Phase.fallback) {
-      return widget.fallback?.call(context) ??
-          TrialPaywallPage(source: widget.source, onOfferPresented: widget.onOfferPresented);
-    }
     final callbacks = SuperwallPaywallCallbacks(
-      onPresent: _presented,
-      onFinished: () {
-        if (_busy) return;
-        _emitAction(SuperwallPaywallActionAction.close, SuperwallPaywallActionOutcome.none);
-        PlatformManager.instance.analytics.upgradeModalDismissed();
-        _close(false);
-      },
-      onSkip: () => _fallback(SuperwallPaywallFallbackReason.skipped),
-      onError: () => _fallback(SuperwallPaywallFallbackReason.error),
+      onPresent: _onPresent,
+      onFinished: _onFinished,
+      onSkip: () => _notShown(SuperwallPaywallFallbackReason.skipped),
+      onError: () => _notShown(SuperwallPaywallFallbackReason.error),
     );
     return PopScope(
       canPop: !_busy,
@@ -360,7 +363,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> {
           fit: StackFit.expand,
           children: [
             if (_offer != null) _embedded(callbacks),
-            if (_phase == _Phase.loading || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
+            if (!_presented || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
           ],
         ),
       ),

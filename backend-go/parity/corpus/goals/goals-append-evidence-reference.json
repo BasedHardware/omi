@@ -1,0 +1,202 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/Los_Angeles"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-append-evidence-reference",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.progress",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2026-01-02T03:04:05Z",
+      "event_id": "gpe_10ad7eac16454afcebf10edc84d3f682",
+      "evidence_refs": [
+        {
+          "device_id": null,
+          "end_seconds": 12.5,
+          "excerpt_hash": "b50fc68b7db0df2fdbed70e9fee9bfeaef64e7f7e130cb8f35e58afb7e9ed550",
+          "id": "conversation-1",
+          "kind": "conversation",
+          "scope": "canonical",
+          "start_seconds": 5.0,
+          "transcript_segment_ids": [
+            "segment-1"
+          ],
+          "version": null
+        }
+      ],
+      "goal_id": "g1",
+      "kind": "evidence",
+      "metric": null,
+      "sequence": 1,
+      "summary": "Read the first chapter"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "latest_progress_sequence": {
+            "integerValue": "1"
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g1/events/gpe_10ad7eac16454afcebf10edc84d3f682": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "event_id": {
+            "stringValue": "gpe_10ad7eac16454afcebf10edc84d3f682"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "end_seconds": {
+                        "doubleValue": 12.5
+                      },
+                      "excerpt_hash": {
+                        "stringValue": "b50fc68b7db0df2fdbed70e9fee9bfeaef64e7f7e130cb8f35e58afb7e9ed550"
+                      },
+                      "id": {
+                        "stringValue": "conversation-1"
+                      },
+                      "kind": {
+                        "stringValue": "conversation"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      },
+                      "start_seconds": {
+                        "doubleValue": 5.0
+                      },
+                      "transcript_segment_ids": {
+                        "arrayValue": {
+                          "values": [
+                            {
+                              "stringValue": "segment-1"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "goal_id": {
+            "stringValue": "g1"
+          },
+          "kind": {
+            "stringValue": "evidence"
+          },
+          "sequence": {
+            "integerValue": "1"
+          },
+          "summary": {
+            "stringValue": "Read the first chapter"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ],
+      [
+        "Idempotency-Key",
+        "fixture-key"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "evidence_refs": [
+        {
+          "end_seconds": 12.5,
+          "excerpt_hash": "b50fc68b7db0df2fdbed70e9fee9bfeaef64e7f7e130cb8f35e58afb7e9ed550",
+          "id": "conversation-1",
+          "kind": "conversation",
+          "scope": "canonical",
+          "start_seconds": 5.0,
+          "transcript_segment_ids": [
+            "segment-1"
+          ]
+        }
+      ],
+      "kind": "evidence",
+      "summary": "Read the first chapter"
+    },
+    "method": "POST",
+    "path": "/v1/goals/g1/progress-events",
+    "query": []
+  }
+}

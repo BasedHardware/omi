@@ -2,7 +2,7 @@
 
 DESIGN: One Go resolver of the valid plan, read-only and fenced. It serves the `phonecalls.Entitlements` port and the billing GETs that need no payment-provider call. Slice 1 has no Stripe or Play I/O and no writes. `GET /v1/users/me/subscription` and every write in this unit stay on Python until their own slice.
 
-Python reference: `origin/main` `a09850cd62db753029556299a53e7c46a9582b2a`, which contains #28056 (`5ad6a890fb9`). Integration base: `origin/go-port/integration` `cb8d679e2d48898016d15ca0f98250a8a696b72d`. Citations without a directory are under `backend/`. Production configuration, traffic and data were not read.
+Python reference: `origin/main` `a09850cd62db753029556299a53e7c46a9582b2a`, which contains #28056 (`5ad6a890fb9`). Integration base: Round 10 `86d97bfbbd99c5d43514f67e66ce273cb5971fe8`. The Slice 1 reader files match the reference by Git diff. Round 10 predates the #28056 webhook writer, so the plan tests seed the resulting rows. Citations without a directory are under `backend/`.
 
 SECURITY-FINDING: count=0
 
@@ -158,8 +158,8 @@ Reads count Firestore document reads in Python's business logic, excluding auth.
 | Route | Python reads | Python writes on the request | External | Go reads | Go writes |
 | --- | --- | --- | --- | --- | --- |
 | R1, R2 | 0 | 0 | 0 | 0 | 0 |
-| R3 | 2 × D, where D = llm_usage docs ≥ cutoff (≤ 366 each pass; non-date ids also counted) | 0 | 0 | marker + ID scan + document reads (D3) | 0 |
-| R4 | D | 0 | 0 | marker + ID scan + document reads (D3) | 0 |
+| R3 | 2 × D, where D = llm_usage docs ≥ cutoff (non-date ids also counted) | 0 | 0 | marker + D in one full-document scan (D3) | 0 |
+| R4 | D | 0 | 0 | marker + D in one full-document scan | 0 |
 | R5 | **all** llm_usage docs (unbounded) | 0 | 0 | marker + all (same set; cost noted in Open questions) | 0 |
 | R6 | user time zone (0–1) + period query (today: hours of day; monthly: ≤ 31 days/744 h; all_time: full history) | 0 | 0 | marker + same | 0 |
 | R7 | ladder state + user (subscription, byok; memoized) + monthly chat usage | 0 (`provision=False`) | 0 | marker + same | 0 |
@@ -207,8 +207,8 @@ The route runs under a `ListReadBudget` (≤ 24 s; `utils/billing_reads.py:21-27
 
 - **D1 No write on GET.** P1, R7, R8 and the allowance read in R9 never provision a default subscription or migrate `free`. Python returns the same in-memory default it would have written, so the response is identical; only the write disappears. Python readers keep their own provisioning until R12 moves. Oracle cases: `ent-plan-missing-subscription` and `ent-budget-choice-missing-subscription` compare the response and assert Go wrote nothing.
 - **D2 No `subscription_cache` reads.** Go reads Firestore each time, so it is never staler than Python and is fresher by up to 60 s. Cost: one user read per resolve (measured in Cost). Oracle: `ent-plan-cache-stale` seeds a Redis envelope that disagrees with Firestore and expects the Firestore answer.
-- **D3 One snapshot for R3.** Go derives the ranking from the same summary. The current Firestore scanner requires a field mask. R3 and R4 scan document IDs after the cutoff and read each row in the same transaction, including a direct read of the inclusive cutoff. A full-document transactional range scan would remove the extra reads. R6 also derives its total and history from one fenced snapshot.
-- **D4 Catalog only for limits.** R2 and R7 use the catalog chat limit. Before routing R2, verify that the served `FREE_CHAT_QUESTIONS_PER_MONTH` is unset or equals the catalog value. Before routing R7, obtain the same values-file evidence for all applicable legacy chat overlays.
+- **D3 One snapshot for R3.** Go derives the ranking from the same summary. R3 and R4 use Round 10's full-document transactional scan with an inclusive key bound. R6 also derives its total and history from one fenced snapshot. On equal token totals, the ranking preserves the first document that introduced each feature. Within one document, Go uses lexical feature order. The Round 10 draft fixture produced a different order in Python in eight recordings. [Ranking request](requests/same-document-ranking-ties.md)
+- **D4 Catalog only for limits.** R2 and R7 use the catalog chat limit. The supplied `ro-prod` observation at `2026-12-11T06:21Z` found `FREE_CHAT_QUESTIONS_PER_MONTH` unset on `backend-p118351b-61730`. This covers R2 and the Basic chat overlay for R7 on that revision. Before routing R7, obtain the same evidence for its other applicable overlays.
 - **D5 Fenced writes.** R9, R10 and R11 run in `docstore.Fenced`; Python's do not.
 
 ## Slices
@@ -242,7 +242,7 @@ The route runs under a `ListReadBudget` (≤ 24 s; `utils/billing_reads.py:21-27
 ## Cost
 
 - Each fenced store transaction adds one deletion-marker read.
-- R3 and R4 carry the ID scan cost in D3 until the shared scanner supports full documents.
+- D1 in the HTTP corpus allows only the metered transaction marker read. The malformed total-cost case uses this allowance because Go reads six documents and Python reads five.
 - P1 and R7 lose the Python cache hit (D2). The upper bound is one user read per request, where Python's hit costs 1 Redis EVAL.
 
 Metrics: `omi_api_requests_total` and `omi_api_request_seconds` per route, plus Firestore reads per request. Measure Firestore reads per R3 request after the shared scanner change. One full-document range pass replaces two in Python.

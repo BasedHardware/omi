@@ -1,0 +1,63 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-checkpoint-runtime-mismatch",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.checkpoints"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "runtime_id path and body must match"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "checkpoint"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "context_summary": "Synthetic continuation",
+      "last_event_sequence": 3,
+      "runtime_id": "runtime"
+    },
+    "method": "PUT",
+    "path": "/v1/workstreams/thread/checkpoints/other",
+    "query": []
+  }
+}

@@ -15,7 +15,7 @@ import (
 )
 
 // The vector files under testdata/vectors are written by
-// backend/testing/go_port_vectors/gateway_policy/generate_vectors.py, which calls the
+// backend-go/parity/go_port_vectors/gateway_policy/generate_vectors.py, which calls the
 // serving Python functions. Each test below feeds the inputs to the Go rule and compares
 // the whole output with what Python returned.
 

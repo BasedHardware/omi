@@ -39,9 +39,6 @@ func (u unit) authorize(ctx context.Context, call apix.Call, req authorizeReques
 		Provider: provider, Redirect: target, Challenge: challenge,
 		FlowID: rules.FlowID(req.state, req.stated), CreatedAt: u.p.Clock.Now(),
 	}
-	if code, accepted := u.p.Referrals.Accept(req.cookie); accepted {
-		binding.Referral = code
-	}
 	session, err := NewSession(binding, req.state, req.stated)
 	if err != nil {
 		return redirect{}, err

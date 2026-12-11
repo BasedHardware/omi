@@ -153,6 +153,12 @@ func (s *Service) Check(ctx context.Context, call apix.Call, sent string) (Check
 // refuses the record, the caller id Twilio now holds has no owner, so it is released.
 func (s *Service) complete(ctx context.Context, call apix.Call, phone string) (Checked, error) {
 	callerID, verified, err := s.ports.Provider.CallerID(ctx, call, phone)
+	if errors.Is(err, ErrProviderUnavailable) {
+		return Checked{}, &apix.Error{
+			Status: statusInternal, Reason: ReasonProviderUnavailable, Detail: detailInternal,
+			Raw: []byte(detailInternal), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+		}
+	}
 	if err != nil {
 		return Checked{}, refused(err)
 	}

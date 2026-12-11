@@ -1,0 +1,35 @@
+{
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner": {
+        "fields": {}
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-settings-disable",
+  "normalize": [],
+  "rules": [
+    "screenshots-settings"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "json": {
+      "meeting_note_screenshots_enabled": false
+    },
+    "method": "PATCH",
+    "path": "/v1/screen-frame-egress/settings",
+    "query": []
+  }
+}

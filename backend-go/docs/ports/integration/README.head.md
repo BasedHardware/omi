@@ -19,8 +19,8 @@ route with a tenant principal takes traffic.
 | Gate | Python | State |
 | --- | --- | --- |
 | G1 account cutover | `backend/utils/other/endpoints.py:246-261` | apid refuses tenant-capable routes at startup when enforcement is on. [Production evidence pending](integration/answers/account-lifecycle-cutover-fence-evidence.md). |
-| G2 directory plane resolution | `backend/utils/other/endpoints.py:57-68` | not ported; production state unread |
-| G3 BYOK enrolment validation | `backend/utils/other/endpoints.py:398` | not ported; production state unread |
+| G2 directory plane resolution | `backend/utils/other/endpoints.py:57-68` | apid refuses startup unless `DIRECTORY_ROUTING_MODE` is unset or `off`; production state unread |
+| G3 BYOK enrolment validation | `backend/utils/other/endpoints.py:401` | not ported; production state unread |
 
 ## Routes that wait on something nobody has ported
 
@@ -31,7 +31,6 @@ be in. It takes no traffic until the named piece exists.
 | --- | --- | --- |
 | `GET /v2/desktop/update-policy` | a reader of the flag store rule `maintenance_notice` ([answer](integration/answers/updates-flagstore-notice.md)) | serves the policy with no notice overlay, which equals Python only while the rule is off |
 | `GET /v1/announcements/pending`, `POST /v1/announcements/{announcement_id}/dismiss` | the same reader ([answer](integration/answers/telemetry-omi-flags-port.md)) | treat the rule as off for everyone |
-| `GET /v1/folders/{folder_id}/conversations`, `PATCH /v1/conversations/{conversation_id}/folder` | the conversations unit ([answer](integration/answers/folders-conversation-views.md)) | answer `500` with reason `views_unported` and write nothing |
 
 ## Round 9 parity
 
@@ -60,6 +59,13 @@ parityd now registers 19 API fixtures, including workstreams, entitlements,
 user-content, staged-tasks and review. Their apid routes are draft mounts.
 The new fixture inputs need oracle recording or refreshed evidence before
 they can support a traffic decision.
+
+## Round 11 integration
+
+The folders factory uses the conversation views adapter. Workstream PATCH stays
+outside the parity registry pending the association-index refresh. See the
+[Round 11 record](integration/rounds/2026-12-11-round-11.md) for the merged heads
+and replay counts.
 
 ## Units
 

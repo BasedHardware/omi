@@ -99,7 +99,7 @@ func (u *unit) clientRoutes() []apix.Route {
 
 // userRoutes are routes 8 to 12: feedback, CSAT and the unsubscribe link.
 func (u *unit) userRoutes() []apix.Route {
-	feedback := userPolicy(apix.DomainConversations, smallBody, "X-App-Platform", "X-App-Version", "X-App-Build")
+	feedback := userPolicy(apix.DomainConversations, smallBody, "X-App-Platform", "X-App-Version", "X-App-Build", "X-Device-Id-Hash")
 	feedback.RateLimit = apix.RateLimit{
 		Name: "memories:modify", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
 	}
@@ -111,7 +111,7 @@ func (u *unit) userRoutes() []apix.Route {
 	return []apix.Route{
 		{
 			Method: "POST", Pattern: "/v1/mobile/feedback", Policy: feedback,
-			Handle: apix.Typed(u.decodeFeedback, u.submitFeedback, encodeFeedback),
+			Handle: u.feedbackHandler(),
 		},
 		{
 			Method: "GET", Pattern: "/v1/csat/config", Policy: userPolicy(apix.DomainUserProfile, apix.BodyNone),

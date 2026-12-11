@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -274,6 +275,9 @@ func AdvancePreview(current StoredPreviewPointer, m PreviewManifest, expected *i
 	}
 	if current.Exists && textOf(current.SourceSHA) == m.SourceSHA {
 		return PreviewPointer{}, false, nil
+	}
+	if generation == math.MaxInt64 {
+		return PreviewPointer{}, false, refuse(RefusalGeneration, "generation_exhausted")
 	}
 	return PreviewPointer{Slug: m.Slug, SourceSHA: m.SourceSHA, Generation: generation + 1, UpdatedAt: now}, true, nil
 }

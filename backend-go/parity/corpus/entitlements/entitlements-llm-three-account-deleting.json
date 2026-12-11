@@ -1,0 +1,265 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/uid-test-entitlements": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "wiping"
+          }
+        }
+      },
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-07": {
+        "fields": {
+          "before_cutoff": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "input_tokens": {
+                        "integerValue": "900"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-08": {
+        "fields": {
+          "f": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-09": {
+        "fields": {
+          "e": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-10": {
+        "fields": {
+          "d": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-11": {
+        "fields": {
+          "c": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-12": {
+        "fields": {
+          "b": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-13": {
+        "fields": {
+          "a": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/z-not-a-date": {
+        "fields": {
+          "late_feature": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "input_tokens": {
+                        "integerValue": "5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "entitlements-llm-three-account-deleting",
+  "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "entitlements.top-features",
+    "entitlements.deletion-fence"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "wiping"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/llm-usage/top-features",
+    "query": [
+      [
+        "days",
+        "7"
+      ]
+    ]
+  }
+}

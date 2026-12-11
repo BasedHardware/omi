@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -39,7 +40,7 @@ func TestNoWriteCommitsAfterTheDeletionMarkerDoes(t *testing.T) {
 		group.Go(func() {
 			id := fmt.Sprintf("row%d", i)
 			for n := 0; ; n++ {
-				_, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{id}, nil, bump)
+				_, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{id}, actionitems.MutationOptions{}, bump)
 				if n == 0 {
 					started <- struct{}{}
 				}
@@ -98,7 +99,7 @@ func TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem(t *testing.T) {
 		id := fmt.Sprintf("row%02d", i)
 		group.Go(func() {
 			for {
-				_, err := a.store.Mutate(t.Context(), a.call, rules.MutationUpdate, []string{id}, nil, retire)
+				_, err := a.store.Mutate(t.Context(), a.call, rules.MutationUpdate, []string{id}, actionitems.MutationOptions{}, retire)
 				if !errors.Is(err, actionitemstore.ErrContention) {
 					if err != nil {
 						t.Errorf("retire %s: %v", id, err)
@@ -164,7 +165,7 @@ func TestCompleteRacingDeleteLeavesNoDocumentAndNoError(t *testing.T) {
 		id := fmt.Sprintf("row%02d", i)
 		group.Go(func() {
 			for {
-				_, completed[i] = b.store.Mutate(t.Context(), b.call, rules.MutationToggle, []string{id}, nil, complete)
+				_, completed[i] = b.store.Mutate(t.Context(), b.call, rules.MutationToggle, []string{id}, actionitems.MutationOptions{}, complete)
 				if !errors.Is(completed[i], actionitemstore.ErrContention) {
 					return
 				}

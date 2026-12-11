@@ -56,9 +56,6 @@ func ParsePins(raw string) ([]Pin, bool) {
 			break
 		}
 	}
-	if len(pins) == 0 {
-		return nil, false
-	}
 	sort.SliceStable(pins, func(i, j int) bool {
 		if pins[i].Lat != pins[j].Lat {
 			return pins[i].Lat < pins[j].Lat

@@ -1,5 +1,44 @@
 # Conversation read oracle
 
+## Round 11
+
+Base `f310f4d4638fcf73928501fa81200e942e4993c4`. The archive
+count and hidden-noise walks use one empty-collection tombstone probe
+per Firestore snapshot for multi-row scans. If the collection has any
+markers, the walk checks each candidate by document ID. The emulator
+test covers both paths and refusal during account deletion.
+
+The pinned replay reproduced two read-cost overruns and zero response
+or effect differences. The archive case now takes six reads, down from
+eight, against Python's four. The private-share case takes three against
+Python's one. The [Captain request](requests/round-11-read-cost.md)
+specifies the two budgets and the corresponding HTTP outcomes.
+
+The Python recorder added a detail with an explicit note emoji and a
+diagnostic transcript with out-of-order and tied provider timestamps.
+Both cases pass against the Go draft.
+
+| Check | Result |
+| --- | --- |
+| Reverse-order Python re-record | 53 cases and manifest reproduced byte-for-byte |
+| Go replay | 51/53, score 0.96, all 53 executed, 0 errors, 0 unexplained differences, 2 cost overruns, 0 uncovered rules |
+| Comparator self-test | 227 detected, 0 missed |
+| Official Go mutation run | Baseline gate stopped replay on the two cost failures |
+| Diagnostic Go mutation replay | 16/20 detected (80%, up from 14/20), zero must-kill survivors, seed 1 |
+| Build, vet, architecture, lint | Passed, 0 lint issues |
+| Postgres, Firestore and Redis race tests | 11 packages passed, including the conversation views, folders, and conversation writes |
+| H9 replay | Folders 65/65, conversations write 52/52 |
+| Lanecheck against Round 11 | 0 violations |
+
+The diagnostic replay ran the frozen runner's compiled overlays and
+credited only new differences or increases above the unmutated Go
+read measurements on the two known budget failures. The provider
+case detected the unstable tie order. The detail case detected the
+lost emoji field.
+
+Replay measured 2026-12-11 at 08:38 UTC with Python `02637f6a4fba`
+and harness `150508ba082e`.
+
 ## Pass 4
 
 Round 6 base `ca5edc7eeac4`. List and folder pages use the projected

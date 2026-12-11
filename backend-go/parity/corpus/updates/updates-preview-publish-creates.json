@@ -1,0 +1,147 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-13T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-preview-publish-creates",
+  "normalize": [],
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "preview-key",
+    "preview"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "manifest": {
+        "app_name": "Omi Preview (new-onboarding)",
+        "backend_url": null,
+        "built_at": "2026-12-01T10:00:00Z",
+        "bundle_id": "com.omi.preview.p04a26d265d",
+        "dmg_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "dmg_url": "https://storage.googleapis.com/omi_macos_updates/previews/new-onboarding/abababababababababababababababababababab/Omi-Preview.dmg",
+        "notarization": "stapled",
+        "notes": "Try the <new> \"flow\" & report",
+        "signer": "Developer ID Application: Example (TEAMID)",
+        "slug": "new-onboarding",
+        "source_sha": "abababababababababababababababababababab",
+        "url_scheme": "omi-preview-p04a26d265d"
+      },
+      "pointer": {
+        "generation": 1,
+        "slug": "new-onboarding",
+        "source_sha": "abababababababababababababababababababab",
+        "updated_at": "2026-12-13T21:00:00+00:00"
+      },
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "desktop_preview_manifests/new-onboarding:abababababababababababababababababababab": {
+        "fields": {
+          "app_name": {
+            "stringValue": "Omi Preview (new-onboarding)"
+          },
+          "backend_url": {
+            "nullValue": null
+          },
+          "built_at": {
+            "stringValue": "2026-12-01T10:00:00Z"
+          },
+          "bundle_id": {
+            "stringValue": "com.omi.preview.p04a26d265d"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-13T21:00:00Z"
+          },
+          "dmg_sha256": {
+            "stringValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "dmg_url": {
+            "stringValue": "https://storage.googleapis.com/omi_macos_updates/previews/new-onboarding/abababababababababababababababababababab/Omi-Preview.dmg"
+          },
+          "notarization": {
+            "stringValue": "stapled"
+          },
+          "notes": {
+            "stringValue": "Try the <new> \"flow\" & report"
+          },
+          "signer": {
+            "stringValue": "Developer ID Application: Example (TEAMID)"
+          },
+          "slug": {
+            "stringValue": "new-onboarding"
+          },
+          "source_sha": {
+            "stringValue": "abababababababababababababababababababab"
+          },
+          "url_scheme": {
+            "stringValue": "omi-preview-p04a26d265d"
+          }
+        }
+      },
+      "desktop_preview_pointers/new-onboarding": {
+        "fields": {
+          "generation": {
+            "integerValue": "1"
+          },
+          "slug": {
+            "stringValue": "new-onboarding"
+          },
+          "source_sha": {
+            "stringValue": "abababababababababababababababababababab"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-13T21:00:00Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 201
+  },
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-preview-publish-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "app_name": "Omi Preview (new-onboarding)",
+      "backend_url": null,
+      "built_at": "2026-12-01T10:00:00Z",
+      "bundle_id": "com.omi.preview.p04a26d265d",
+      "dmg_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "dmg_url": "https://storage.googleapis.com/omi_macos_updates/previews/new-onboarding/abababababababababababababababababababab/Omi-Preview.dmg",
+      "notarization": "stapled",
+      "notes": "Try the <new> \"flow\" & report",
+      "signer": "Developer ID Application: Example (TEAMID)",
+      "slug": "new-onboarding",
+      "source_sha": "abababababababababababababababababababab",
+      "url_scheme": "omi-preview-p04a26d265d"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/previews/publish",
+    "query": []
+  }
+}
