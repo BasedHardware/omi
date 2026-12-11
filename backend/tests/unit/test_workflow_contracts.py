@@ -422,6 +422,18 @@ def test_every_rest_inventory_runs_when_the_app_client_spec_changes(selector_and
     assert inventories <= set(selected)
     assert selected != all_tests
 
+    # The spec alone is not enough: each inventory also declares the client tree it reads.
+    specs = {'docs/api-reference/app-client-openapi.json', 'backend/docs/api/dream-openapi.json'}
+    for inventory in inventories:
+        trees = {
+            source
+            for contract in selector.load_workflow_contracts()
+            if inventory in (contract.get('tests') or [])
+            for source in contract.get('sources') or []
+            if source not in specs
+        }
+        assert trees, f'{inventory} has no workflow contract for its client call-site tree'
+
 
 def test_registered_deployment_workflows_have_exact_discovered_tests(selector_and_all_tests):
     selector, all_tests = selector_and_all_tests
