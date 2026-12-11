@@ -58,6 +58,7 @@ const LABELS: Record<string, string> = {
   plus: "Omi Plus",
   operator: "Operator",
   architect: "Omi Architect",
+  system: "System",
 };
 type Component = (typeof COMPONENTS)[number];
 export interface CostRow {
@@ -255,9 +256,9 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
         revenueValid && !problem
           ? snapshot.revenue.find((r) => r.plan === plan)
           : undefined;
-      const free = plan === "basic";
-      const mrr = free && !problem ? 0 : revenue?.mrr_usd ?? null;
-      const subs = free && !problem ? 0 : revenue?.paying_subs ?? null;
+      const nonRevenue = plan === "basic" || plan === "system";
+      const mrr = nonRevenue && !problem ? 0 : revenue?.mrr_usd ?? null;
+      const subs = nonRevenue && !problem ? 0 : revenue?.paying_subs ?? null;
       const cost = monthly("fully_loaded") + monthly("stt_vendor_low");
       const highCost = monthly("fully_loaded") + monthly("stt_vendor_high");
       return {
@@ -289,7 +290,9 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
         activeUsersPerDay: hasCost ? round(userDays / 7) : null,
         unitBasis:
           problem ||
-          (free
+          (plan === "system"
+            ? "System: no paid subscribers"
+            : plan === "basic"
             ? "Free: no paid subscribers"
             : !revenue
             ? "Revenue/subscriber mapping unavailable"
@@ -300,7 +303,7 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
           problem ||
           (!hasCost
             ? "Cost unavailable"
-            : !free && !revenue
+            : !nonRevenue && !revenue
             ? "Revenue unavailable"
             : "Includes estimated STT"),
       };

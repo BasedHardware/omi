@@ -14668,6 +14668,16 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годишно: $monthly/мес. през първата година';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Плаща се годишно: $price за първата година, след това $yearly на година';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Същият план, плащане веднъж годишно';
 
   @override
@@ -14679,10 +14689,23 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Първа година';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес., $price годишно';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Дължимо днес';
 
   @override
   String get yearlySwitchRenews => 'Подновяване';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Включва кредит за остатъка от този месец.';
@@ -15646,6 +15669,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Поръчката е направена. Проверете имейла си за потвърждението.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активиране на предплатен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тук могат да се активират само изцяло предплатени кодове.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override
@@ -16080,7 +16109,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeLockedSubtitle => 'Запазено безопасно · отключете, за да прочетете';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Запазено безопасно, докато лимитът ви се възстанови';
+  String get homeLockedSubtitleNoPlans => 'Съхранени сигурно · надградете за обработка';
 
   @override
   String get homeTakingLonger => 'Отнема повече време от обичайното';
@@ -16485,6 +16514,18 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Изчаква обработка';
+
+  @override
+  String get heldAudioWaitingStatus => 'Изчаква обработка';
+
+  @override
+  String get heldAudioKeptNotice => 'Запазено на телефона ви. Сървърите ни го пазят 60 дни.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Надградете, за да се обработи сега';
+
+  @override
   String get cloudHeldAudioBody =>
       'Обработката сега използва минутите за този месец, като започва с най-новите записи.';
 
@@ -16508,16 +16549,8 @@ class AppLocalizationsBg extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Няма нищо в изчакване за обработка';
 
   @override
-  String get onTheWayCloudHeldTitle => 'В изчакване на подновяването на минутите ви';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Ще бъде обработен безплатно след подновяване на минутите ви на $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Ще бъде обработен безплатно след $date';
   }
 
   @override
@@ -17208,4 +17241,16 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Проверка на API ключа';
+
+  @override
+  String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
+
+  @override
+  String get capturePhoneWarm => 'Телефонът е топъл, пауза';
 }

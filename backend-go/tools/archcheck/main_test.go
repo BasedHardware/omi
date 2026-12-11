@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +64,7 @@ type Scope struct{}
 // clean is a small module that follows every rule: a family the checker has never heard of,
 // with a port, a rules package, an adapter and a binary.
 func clean() map[string]string {
-	return map[string]string{
+	files := map[string]string{
 		"internal/queue/queue.go":               queueStub,
 		"internal/queue/queue_test.go":          "package queue\n\nimport \"testing\"\n\nfunc TestQueue(t *testing.T) {}\n",
 		"internal/queue/README.md":              "# queue\n\n`TestQueue`\n",
@@ -104,6 +105,77 @@ type Admitter interface {
 			"/internal/billing\"\n)\n\nfunc main() {}\n",
 		"internal/queue/migrations/001_queue.sql": "SELECT 1;\n",
 	}
+	maps.Copy(files, cleanStream())
+	return files
+}
+
+// cleanStream is a stream family the checker has never heard of: a root package that owns
+// its session token, a subpackage whose port takes that token, a rules package, and an
+// adapter that implements a port.
+func cleanStream() map[string]string {
+	return map[string]string{
+		"internal/stream/relay/session.go": `package relay
+
+import (
+	"context"
+
+	"` + module + `/internal/platform/clock"
+)
+
+var _ = clock.Now
+
+// Session proves a call runs for one live socket session.
+type Session struct{ id uint64 }
+
+type pump struct{ current Session }
+
+func (p pump) ID() uint64 { return p.current.id }
+
+type Upstream interface {
+	Dial(ctx context.Context, s *Session, query string) error
+	Label() string
+}
+`,
+		"internal/stream/relay/relay_test.go": testFile("relay", "Relay"),
+		"internal/stream/relay/README.md":     "# relay\n\n`TestRelay`\n",
+		"internal/stream/relay/wire/wire.go": `package wire
+
+import (
+	"context"
+
+	"` + module + `/internal/stream/relay"
+)
+
+type Sink interface {
+	Send(ctx context.Context, s relay.Session, batch []byte) error
+}
+`,
+		"internal/stream/relay/wire/wire_test.go":   testFile("wire", "Wire"),
+		"internal/stream/relay/rules/rules.go":      "package rules\n\nimport \"time\"\n\nfunc Due(t time.Time) time.Time { return t }\n",
+		"internal/stream/relay/rules/rules_test.go": testFile("rules", "StreamRules"),
+		"internal/adapters/socket/socket.go": `package socket
+
+import (
+	"context"
+
+	"` + module + `/internal/stream/relay"
+)
+
+type Dialer struct{ addr string }
+
+func (d Dialer) Dial(ctx context.Context, s *relay.Session, query string) error { return ctx.Err() }
+
+func (d Dialer) Label() string { return d.addr }
+
+var _ relay.Upstream = Dialer{}
+`,
+		"internal/adapters/socket/socket_test.go": testFile("socket", "Socket"),
+		"internal/adapters/socket/README.md":      "# socket\n\n`TestSocket`\n",
+	}
+}
+
+func testFile(pkg, name string) string {
+	return "package " + pkg + "\n\nimport \"testing\"\n\nfunc Test" + name + "(t *testing.T) {}\n"
 }
 
 func TestAModuleThatFollowsEveryRuleHasNoProblems(t *testing.T) {
@@ -234,6 +306,8 @@ func TestOnlyTheShadowAdapterAndBinaryMayUseTheDocstoreReader(t *testing.T) {
 		"var _ *docs.Reader\nvar _ = docs.OpenReader\n"
 	files["internal/adapters/pythonbatch/reader.go"] = "package pythonbatch" + reader
 	files["cmd/batchshadowd/main.go"] = "package main" + reader
+	files["internal/adapters/pushdsettings/reader.go"] = "package pushdsettings" + reader
+	files["cmd/pushd/main.go"] = "package main" + reader
 	files["internal/adapters/stripe/reader.go"] = "package stripe" + reader
 	files["cmd/workerd/reader.go"] = "package main" + reader
 	files["cmd/workerd/reader_test.go"] = "package main\nimport . \"" + module + "/internal/platform/docstore\"\n"
@@ -245,7 +319,8 @@ func TestOnlyTheShadowAdapterAndBinaryMayUseTheDocstoreReader(t *testing.T) {
 	expect(t, found, "cmd/workerd/reader_test.go", "dot import of docstore")
 	for _, problem := range found {
 		if strings.Contains(problem, "may use docstore.") &&
-			(strings.HasPrefix(problem, "internal/adapters/pythonbatch/") || strings.HasPrefix(problem, "cmd/batchshadowd/")) {
+			(strings.HasPrefix(problem, "internal/adapters/pythonbatch/") || strings.HasPrefix(problem, "cmd/batchshadowd/") ||
+				strings.HasPrefix(problem, "internal/adapters/pushdsettings/") || strings.HasPrefix(problem, "cmd/pushd/")) {
 			t.Errorf("a shadow reader user was reported: %s", problem)
 		}
 	}

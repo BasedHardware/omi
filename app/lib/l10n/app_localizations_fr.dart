@@ -14740,6 +14740,16 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Annuel : $monthly/mois la première année';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturé annuellement : $price la première année, puis $yearly par an';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Le même forfait, payé une fois par an';
 
   @override
@@ -14751,10 +14761,23 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Première année';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mois, $price par an';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'À payer aujourd\'hui';
 
   @override
   String get yearlySwitchRenews => 'Renouvellement';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date à $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclut un crédit pour le reste de ce mois.';
@@ -15727,6 +15750,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Commande passée. Consultez vos e-mails pour la confirmation.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Utiliser un code prépayé';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Seuls les codes entièrement prépayés peuvent être utilisés ici.';
+
+  @override
   String get prepaidCodeEntry => 'Vous avez un code ?';
 
   @override
@@ -16164,7 +16193,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservée en sécurité · déverrouiller pour lire';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Conservée en sécurité jusqu\'à la réinitialisation de votre quota';
+  String get homeLockedSubtitleNoPlans => 'Conservés en sécurité · passez à une offre supérieure pour les traiter';
 
   @override
   String get homeTakingLonger => 'Prend plus de temps que d\'habitude';
@@ -16570,6 +16599,18 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'En attente de traitement';
+
+  @override
+  String get heldAudioWaitingStatus => 'En attente de traitement';
+
+  @override
+  String get heldAudioKeptNotice => 'Enregistré sur votre téléphone. Nos serveurs le conservent 60 jours.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Mettre à niveau pour traiter maintenant';
+
+  @override
   String get cloudHeldAudioBody =>
       'Traiter maintenant utilise les minutes de ce mois-ci, en commençant par les plus récents.';
 
@@ -16593,16 +16634,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Rien n’attend d’être traité';
 
   @override
-  String get onTheWayCloudHeldTitle => 'En attente du renouvellement de vos minutes';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Traité gratuitement après le renouvellement de vos minutes le $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Traité gratuitement après le $date';
   }
 
   @override
@@ -17306,4 +17339,16 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Vérifier la clé API';
+
+  @override
+  String get captureSttAudioRefused => 'Partie de l\'audio non transcrite';
+
+  @override
+  String get capturePhoneWarm => 'Téléphone chaud, en pause';
 }

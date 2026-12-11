@@ -14692,6 +14692,16 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mes el primer any';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anualment: $price el primer any, després $yearly l\'any';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'El mateix pla, un sol pagament l\'any';
 
   @override
@@ -14703,10 +14713,23 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primer any';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes, $price anual';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar avui';
 
   @override
   String get yearlySwitchRenews => 'Es renova';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date per $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclou crèdit per a la resta d\'aquest mes.';
@@ -15673,6 +15696,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda feta. Consulta el correu per veure la confirmació.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Bescanvia un codi de prepagament';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí només es poden bescanviar codis pagats íntegrament per avançat.';
+
+  @override
   String get prepaidCodeEntry => 'Tens un codi?';
 
   @override
@@ -16107,7 +16136,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitle => 'Desada amb seguretat · desbloquegeu per llegir';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Desada amb seguretat fins que es restableixi el vostre límit';
+  String get homeLockedSubtitleNoPlans => 'Desades amb seguretat · milloreu el pla per processar-les';
 
   @override
   String get homeTakingLonger => 'Està trigant més del normal';
@@ -16510,6 +16539,18 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Pendent de processar';
+
+  @override
+  String get heldAudioWaitingStatus => 'Pendent de processar';
+
+  @override
+  String get heldAudioKeptNotice => 'Desat al vostre telèfon. Els nostres servidors el conserven durant 60 dies.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Actualitzeu per processar-ho ara';
+
+  @override
   String get cloudHeldAudioBody =>
       'Processar ara fa servir els minuts d\'aquest mes, començant per les gravacions més recents.';
 
@@ -16533,16 +16574,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Esperant que es renovin els teus minuts';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Es processarà gratis després que es renovin els teus minuts el $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Es processarà gratis després del $date';
   }
 
   @override
@@ -17240,4 +17273,16 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Comproveu la clau API';
+
+  @override
+  String get captureSttAudioRefused => 'Part de l\'àudio sense transcriure';
+
+  @override
+  String get capturePhoneWarm => 'Telèfon calent, en pausa';
 }

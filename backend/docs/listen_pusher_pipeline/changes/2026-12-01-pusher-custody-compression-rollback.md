@@ -14,5 +14,5 @@ timed representation calls, ten verified FLAC outcomes, positive committed
 FLAC archive-byte growth, and clean latency and integrity guards. If a rollback
 guard trips, restore `false` through the audited config path with custody enabled.
 
-[Pipeline contract](../../listen_pusher_pipeline.mdx#durable-audio-outbox-default-on) ·
+[Pipeline contract](../audio-custody-and-playback.md#durable-audio-outbox-default-on) ·
 [Canary and rollback runbook](../../runbooks/audio-durable-outbox.md)

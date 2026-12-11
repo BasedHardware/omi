@@ -1,6 +1,6 @@
 # Terminal acknowledgement for user-managed sync anchors
 
-Related contract: [terminal batch assignment supersession](../../listen_pusher_pipeline.mdx#terminal-batch-assignment-supersession). Related change: [PR #26342](https://github.com/BasedHardware/omi/pull/26342).
+Related contract: [terminal batch assignment supersession](../batch-pipeline.md#terminal-batch-assignment-supersession). Related change: [PR #26342](https://github.com/BasedHardware/omi/pull/26342).
 
 ## What changed and why
 

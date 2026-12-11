@@ -1,0 +1,218 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func TestNativeRecordGateIsClosedValuedInConfigAndPreflight(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		raw       string
+		set, want bool
+		valid     bool
+	}{
+		{"", false, false, true}, {"", true, false, true}, {"off", true, false, true}, {"on", true, true, true},
+		{"true", true, false, false}, {"ON", true, false, false}, {"1", true, false, false}, {" on", true, false, false},
+	} {
+		got, err := parseNativeRecord(tc.raw, tc.set)
+		if got != tc.want || (err == nil) != tc.valid {
+			t.Errorf("parse %q (set %v) = %v, %v", tc.raw, tc.set, got, err)
+		}
+	}
+	cfg, err := readConfig(envLookup(fixtureEnv()), false)
+	if err != nil || cfg.nativeRecord {
+		t.Fatalf("default must be off: %v %v", cfg.nativeRecord, err)
+	}
+	env := fixtureEnv()
+	env[nativeRecordEnv] = "on"
+	if cfg, err = readConfig(envLookup(env), false); err != nil || !cfg.nativeRecord {
+		t.Fatalf("on: %v %v", cfg.nativeRecord, err)
+	}
+	env[nativeRecordEnv] = "enabled-SECRET"
+	if _, err = readConfig(envLookup(env), false); err == nil || !strings.Contains(err.Error(), nativeRecordEnv) ||
+		strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("startup must refuse an invalid gate without echoing it: %v", err)
+	}
+	fake := &fakeProbes{}
+	report, out, err := runFakePreflight(t, env, fake)
+	want := []checkResult{{checkConfig, statusFailed, causeInvalid}}
+	if err == nil || report.Verdict != verdictFail || len(report.Checks) != 1 || report.Checks[0] != want[0] ||
+		len(fake.calls) != 0 || strings.Contains(out, "SECRET") {
+		t.Fatalf("preflight must fail the gate before any probe: %+v %v", report, err)
+	}
+}
+
+// memoryObjects stages admitted audio in memory for intake tests.
+type memoryObjects struct {
+	mu      sync.Mutex
+	objects map[session.IdempotencyKey][]byte
+}
+
+func (m *memoryObjects) Stage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, error) {
+	if err := a.Err(); err != nil {
+		return session.ObjectRef{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.objects == nil {
+		m.objects = map[session.IdempotencyKey][]byte{}
+	}
+	m.objects[key] = bytes.Clone(audio)
+	return session.ObjectRef{URI: "gs://memory/" + string(key), Generation: 1}, nil
+}
+
+func (m *memoryObjects) Open(_ context.Context, _ queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return bytes.Clone(m.objects[key]), nil
+}
+
+func (m *memoryObjects) Delete(_ context.Context, _ queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.objects, key)
+	return nil
+}
+
+// speechSessionWAV is seconds of mono PCM16 at 16 kHz with one audible sample.
+func speechSessionWAV(seconds int) []byte {
+	data := make([]byte, seconds*32000)
+	binary.LittleEndian.PutUint16(data[2:], 4000)
+	var wav bytes.Buffer
+	wav.WriteString("RIFF")
+	put := func(n uint32) { wav.Write(binary.LittleEndian.AppendUint32(nil, n)) }
+	put(uint32(36 + len(data)))
+	wav.WriteString("WAVEfmt ")
+	put(16)
+	put(0x00010001)
+	put(16000)
+	put(32000)
+	put(0x00100002)
+	wav.WriteString("data")
+	put(uint32(len(data)))
+	wav.Write(data)
+	return wav.Bytes()
+}
+
+type recordBench struct {
+	t       *testing.T
+	store   *sessionstore.Store
+	privacy sessionprivacy.Store
+	pool    *pgxpool.Pool
+	queue   *queue.Store
+	edge    sessionHTTP
+}
+
+func openRecordBench(t *testing.T, enabled bool) recordBench {
+	t.Helper()
+	store, privacy, pool, q := openSessionHTTPTestStores(t)
+	edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.Admit, nativeRecord: enabled,
+		intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}}
+	return recordBench{t: t, store: store, privacy: privacy, pool: pool, queue: q, edge: edge}
+}
+
+func (b recordBench) post(uid string, wire sessionAdmissionWire) int {
+	b.t.Helper()
+	body, err := json.Marshal(wire)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	b.edge.admit(response, httptest.NewRequestWithContext(b.t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: uid})
+	return response.Code
+}
+
+func (b recordBench) count(query string) int {
+	b.t.Helper()
+	var n int
+	if err := b.pool.QueryRow(b.t.Context(), query).Scan(&n); err != nil {
+		b.t.Fatal(err)
+	}
+	return n
+}
+
+const recordCapture = 1700000400
+
+func recordAdmission(audio []byte, record sessionRecordWire) sessionAdmissionWire {
+	return sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh", sessionRecordWire: record,
+		Chunks: []sessionAudioWire{{Bytes: audio, Capture: recordCapture, Route: session.GPU,
+			Meta: session.Metadata{EngineEpoch: 1, ConversationID: "recording"}}}}
+}
+
+func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *testing.T) {
+	off := openRecordBench(t, false)
+	audio := speechSessionWAV(1)
+	ranges := []session.RecordRange{{Start: recordCapture, End: recordCapture + 60, Revision: 1}}
+	finish := &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: recordCapture + 60}
+	external := func(capture float64, record sessionRecordWire) sessionAdmissionWire {
+		return sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh", sessionRecordWire: record,
+			Chunks: []sessionAudioWire{{Bytes: silentSessionWAV(), Capture: capture, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}}}
+	}
+	if code := off.post("owner", external(100, sessionRecordWire{})); code != http.StatusOK {
+		t.Fatalf("external upload while off = %d", code)
+	}
+	if code := off.post("owner", external(200, sessionRecordWire{Kind: session.ExternalUpload})); code != http.StatusOK {
+		t.Fatalf("explicit external upload while off = %d", code)
+	}
+	for name, tc := range map[string]struct {
+		wire sessionAdmissionWire
+		want int
+	}{
+		"native record":              {recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges, Finish: finish}), http.StatusForbidden},
+		"WAL":                        {recordAdmission(audio, sessionRecordWire{Kind: session.WAL, RecordRanges: ranges}), http.StatusForbidden},
+		"unknown kind":               {recordAdmission(audio, sessionRecordWire{Kind: "phone", RecordRanges: ranges}), http.StatusUnprocessableEntity},
+		"external with ranges":       {external(300, sessionRecordWire{RecordRanges: ranges}), http.StatusUnprocessableEntity},
+		"external with a Finish":     {external(300, sessionRecordWire{Finish: finish}), http.StatusUnprocessableEntity},
+		"native without ranges":      {recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord}), http.StatusUnprocessableEntity},
+		"WAL with a Finish":          {recordAdmission(audio, sessionRecordWire{Kind: session.WAL, RecordRanges: ranges, Finish: finish}), http.StatusUnprocessableEntity},
+		"Finish of an unknown seal":  {recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges, Finish: &session.Finish{JobID: "job", Revision: 1, UploadRevision: 2, SealedAt: 9}}), http.StatusUnprocessableEntity},
+		"incomplete Finish identity": {recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges, Finish: &session.Finish{Revision: 1, UploadRevision: 1, SealedAt: 9}}), http.StatusUnprocessableEntity},
+	} {
+		if code := off.post("owner", tc.wire); code != tc.want {
+			t.Errorf("%s while off = %d, want %d", name, code, tc.want)
+		}
+	}
+	if n := off.count(`SELECT count(*) FROM session_chunks WHERE kind<>'external_upload'`); n != 0 {
+		t.Fatalf("a refused admission wrote %d record chunks", n)
+	}
+	if n := off.count(`SELECT count(*) FROM session_chunks`); n != 2 {
+		t.Fatalf("external uploads admitted %d chunks, want 2", n)
+	}
+
+	on := openRecordBench(t, true)
+	untargeted := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges})
+	untargeted.Chunks[0].Meta.ConversationID = ""
+	untrusted := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges})
+	untrusted.Chunks[0].Meta.UntrustedCapture = true
+	outside := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord,
+		RecordRanges: []session.RecordRange{{Start: 1, End: 2, Revision: 1}}})
+	for name, wire := range map[string]sessionAdmissionWire{
+		"native without a target": untargeted, "native with an untrusted capture": untrusted, "chunk outside the seal": outside,
+		"native without ranges": recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord}),
+		// Matches #27907 sessionstore contract: all-silent record uploads bind no session and are refused with 422.
+		"native all silent": recordAdmission(silentSessionWAV(), sessionRecordWire{Kind: session.NativeRecord, RecordRanges: ranges, Finish: finish}),
+		"WAL with a Finish": recordAdmission(audio, sessionRecordWire{Kind: session.WAL, RecordRanges: ranges, Finish: finish}),
+	} {
+		if code := on.post("owner", wire); code != http.StatusUnprocessableEntity {
+			t.Errorf("%s while on = %d, want 422", name, code)
+		}
+	}
+	if n := on.count(`SELECT count(*) FROM session_chunks`); n != 0 {
+		t.Fatalf("malformed record admissions wrote %d chunks", n)
+	}
+}
