@@ -1,104 +1,171 @@
 {
- "schema": "parity-case/v1",
- "unit": "phone-calls",
- "id": "phone-calls-check-claim-without-zone",
- "rules": [
-  "phone-calls.check",
-  "phone-calls.claim"
- ],
- "given": {
-  "clock": "2025-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1": {
-    "fields": {
-     "subscription": {
-      "mapValue": {
-       "fields": {
-        "plan": {
-         "stringValue": "unlimited"
-        },
-        "status": {
-         "stringValue": "active"
-        },
-        "current_period_end": {
-         "integerValue": "1767994729"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": {
+        "fields": {
+          "created_at": {
+            "stringValue": "2025-12-10T21:37:49"
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          }
         }
-       }
-      }
-     }
-    }
-   },
-   "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": {
-    "fields": {
-     "uid": {
-      "stringValue": "uid-test-1"
-     },
-     "phone_number_hash": {
-      "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
-     },
-     "created_at": {
-      "stringValue": "2025-12-10T21:37:49"
-     }
-    }
-   }
-  },
-  "redis": {},
-  "objects": {},
-  "providers": [
-   {
-    "lane": "twilio.caller-id.read",
-    "match": {
-     "method": "GET",
-     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
-     "query": {
-       "PhoneNumber": "+15550100001"
+      },
+      "users/uid-test-1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1767994729"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
+        }
       }
     },
-    "respond": {
-     "status": 200,
-     "json": {
-      "end": 0,
-      "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
-      "next_page_uri": null,
-      "outgoing_caller_ids": [
-       {
-        "account_sid": "ACtest00000000000000000000000000",
-        "date_created": "Thu, 10 Dec 2025 21:30:00 +0000",
-        "date_updated": "Thu, 10 Dec 2025 21:30:00 +0000",
-        "friendly_name": "+15550100001",
-        "phone_number": "+15550100001",
-        "sid": "PNtest00000000000000000000000001",
-        "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
-       }
-      ],
-      "page": 0,
-      "page_size": 50,
-      "previous_page_uri": null,
-      "start": 0,
-      "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
-     }
-    }
-   }
+    "id_seed": 7,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "twilio.caller-id.read",
+        "match": {
+          "method": "GET",
+          "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
+          "query_contains": {
+            "PhoneNumber": "+15550100001"
+          }
+        },
+        "respond": {
+          "json": {
+            "end": 0,
+            "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
+            "next_page_uri": null,
+            "outgoing_caller_ids": [
+              {
+                "account_sid": "ACtest00000000000000000000000000",
+                "date_created": "Thu, 10 Dec 2025 21:30:00 +0000",
+                "date_updated": "Thu, 10 Dec 2025 21:30:00 +0000",
+                "friendly_name": "+15550100001",
+                "phone_number": "+15550100001",
+                "sid": "PNtest00000000000000000000000001",
+                "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
+              }
+            ],
+            "page": 0,
+            "page_size": 50,
+            "previous_page_uri": null,
+            "start": 0,
+            "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "phone-calls-check-claim-without-zone",
+  "normalize": [
+    "generated-id"
   ],
-  "faults": []
- },
- "when": {
-  "method": "POST",
-  "path": "/v1/phone/numbers/verify/check",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
-   ]
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "phone-calls.check",
+    "phone-calls.claim",
+    "D1"
   ],
-  "json": {
-   "phone_number": "+15550100001"
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "phone_number_id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "verified": true
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 10,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "twilio.caller-id.read",
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "twilio.caller-id.read",
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      }
+    ],
+    "firestore_after": {
+      "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": null,
+      "users/uid-test-1/phone_numbers/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "enhanced"
+          },
+          "friendly_name": {
+            "stringValue": "+15550100001"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "RokDN3AMgfHFSXzDtiZJ8f2a9fs94bHP27wxDAMHvMmGdfmjQwyBFw=="
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          },
+          "twilio_sid": {
+            "stringValue": "PNtest00000000000000000000000001"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-10T21:38:49+00:00"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "phone_number": "+15550100001"
+    },
+    "method": "POST",
+    "path": "/v1/phone/numbers/verify/check",
+    "query": []
   }
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
 }

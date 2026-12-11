@@ -81,7 +81,8 @@
   },
   "rules": [
     "phone-calls.remove",
-    "phone-calls.tenant"
+    "phone-calls.tenant",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

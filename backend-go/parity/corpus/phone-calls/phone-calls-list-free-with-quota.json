@@ -82,7 +82,8 @@
   },
   "rules": [
     "phone-calls.access",
-    "phone-calls.list"
+    "phone-calls.list",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {
