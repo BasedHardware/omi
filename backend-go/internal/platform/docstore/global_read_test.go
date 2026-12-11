@@ -148,3 +148,122 @@ func with(scan docstore.GroupScan, change func(*docstore.GroupScan)) docstore.Gr
 	change(&scan)
 	return scan
 }
+
+func TestScanGlobalChildrenPagesACollectionUnderANonTenantDocument(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for id, fields := range map[string]map[string]any{
+		"t1": {"topic": "one", "count": 3, "secret": "x"},
+		"t2": {"topic": "two", "count": 9, "secret": "x"},
+		"t3": {"topic": "three", "count": 3, "secret": "x"},
+	} {
+		if _, err := b.Raw.Doc("trends/c1/topics/"+id).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another category's topics, and a tenant's collection of the same name, are not read.
+	if _, err := b.Raw.Doc("trends/c2/topics/z").Set(t.Context(), map[string]any{"topic": "other", "count": 50}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Raw.Doc("users/uid-test-1/topics/z").Set(t.Context(), map[string]any{"topic": "private", "count": 60}); err != nil {
+		t.Fatal(err)
+	}
+	b.Mark(t, "uid-test-1", map[string]any{"wipe_status": "pending"})
+	parent := ref(t, "trends", "c1")
+	scan := docstore.GroupScan{
+		Collection: "topics",
+		Orders:     []docstore.ScanOrder{{Field: "count", Descending: true}},
+		Fields:     []string{"topic", "count"},
+		Limit:      2,
+	}
+	first, err := b.Store.ScanGlobalChildren(t.Context(), parent, scan)
+	if err != nil || len(first) != 2 || first[0].Path != "trends/c1/topics/t2" || first[1].Path != "trends/c1/topics/t1" {
+		t.Fatalf("first page (ties ordered by path): %+v %v", first, err)
+	}
+	if _, leaked := first[0].Fields["secret"]; leaked || first[0].Fields["topic"] != "two" {
+		t.Fatalf("a page holds only the projected fields: %+v", first[0].Fields)
+	}
+	scan.After, scan.AfterPath = []any{first[1].Fields["count"]}, first[1].Path
+	second, err := b.Store.ScanGlobalChildren(t.Context(), parent, scan)
+	if err != nil || len(second) != 1 || second[0].Path != "trends/c1/topics/t3" {
+		t.Fatalf("second page: %+v %v", second, err)
+	}
+	ok := docstore.GroupScan{Collection: "topics", Fields: []string{"topic"}, Limit: 10}
+	for name, refused := range map[string]struct {
+		parent docstore.Ref
+		scan   docstore.GroupScan
+	}{
+		"a user as the parent":             {ref(t, "users", "uid-test-1"), ok},
+		"a document under a user":          {ref(t, "users", "uid-test-1", "folders", "f1"), ok},
+		"a deletion marker as the parent":  {ref(t, docstore.MarkerCollection, "uid-test-1"), ok},
+		"the zero reference":               {docstore.Ref{}, ok},
+		"a collection path":                {parent, with(ok, func(s *docstore.GroupScan) { s.Collection = "topics/t1/votes" })},
+		"a dotted collection":              {parent, with(ok, func(s *docstore.GroupScan) { s.Collection = ".." })},
+		"no projection":                    {parent, docstore.GroupScan{Collection: "topics", Limit: 10}},
+		"no limit":                         {parent, docstore.GroupScan{Collection: "topics", Fields: []string{"topic"}}},
+		"a limit over 500":                 {parent, with(ok, func(s *docstore.GroupScan) { s.Limit = 501 })},
+		"a cursor in another category":     {parent, with(ok, func(s *docstore.GroupScan) { s.AfterPath = "trends/c2/topics/z" })},
+		"a cursor in a tenant":             {parent, with(ok, func(s *docstore.GroupScan) { s.AfterPath = "users/uid-test-1/topics/z" })},
+		"cursor values with no path":       {parent, with(ok, func(s *docstore.GroupScan) { s.After = []any{1} })},
+		"cursor values without any orders": {parent, with(ok, func(s *docstore.GroupScan) { s.After, s.AfterPath = []any{1}, "trends/c1/topics/t1" })},
+	} {
+		rows, err := b.Store.ScanGlobalChildren(t.Context(), refused.parent, refused.scan)
+		if !errors.Is(err, docstore.ErrPath) || rows != nil {
+			t.Errorf("%s: rows=%v err=%v, want ErrPath and nothing read", name, rows, err)
+		}
+	}
+}
+
+func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for id, kind := range map[string]string{"h1": "chat", "h2": "memory", "h3": "chat", "h4": "external"} {
+		if _, err := b.Raw.Doc("plugins/app-1/usage_history/"+id).Set(t.Context(), map[string]any{"type": kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another app's history, and a tenant's collection of the same name, are never counted.
+	if _, err := b.Raw.Doc("plugins/app-2/usage_history/z").Set(t.Context(), map[string]any{"type": "chat"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Raw.Doc("users/uid-test-1/usage_history/z").Set(t.Context(), map[string]any{"type": "chat"}); err != nil {
+		t.Fatal(err)
+	}
+	b.Mark(t, "uid-test-1", map[string]any{"wipe_status": "pending"})
+	parent := ref(t, "plugins", "app-1")
+	chat := docstore.Filter{Field: "type", Operator: "==", Value: "chat"}
+	for name, tc := range map[string]struct {
+		parent     docstore.Ref
+		collection string
+		filters    []docstore.Filter
+		want       int64
+	}{
+		"every entry":         {parent, "usage_history", nil, 4},
+		"one type":            {parent, "usage_history", []docstore.Filter{chat}, 2},
+		"a type nobody has":   {parent, "usage_history", []docstore.Filter{{Field: "type", Operator: "==", Value: "none"}}, 0},
+		"an absent parent":    {ref(t, "plugins", "app-9"), "usage_history", nil, 0},
+		"an empty collection": {parent, "nothing-here", nil, 0},
+	} {
+		got, err := b.Store.CountGlobalChildren(t.Context(), tc.parent, tc.collection, tc.filters...)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: counted %d (%v), want %d", name, got, err, tc.want)
+		}
+	}
+	for name, tc := range map[string]struct {
+		parent     docstore.Ref
+		collection string
+	}{
+		"a user as the parent":            {ref(t, "users", "uid-test-1"), "usage_history"},
+		"a document under a user":         {ref(t, "users", "uid-test-1", "folders", "f1"), "usage_history"},
+		"a deletion marker as the parent": {ref(t, docstore.MarkerCollection, "uid-test-1"), "x"},
+		"the zero reference":              {docstore.Ref{}, "usage_history"},
+		"no collection":                   {parent, ""},
+		"a collection path":               {parent, "usage_history/h1/more"},
+		"a dotted collection":             {parent, ".."},
+	} {
+		got, err := b.Store.CountGlobalChildren(t.Context(), tc.parent, tc.collection)
+		if !errors.Is(err, docstore.ErrPath) || got != 0 {
+			t.Errorf("%s: counted %d err=%v, want ErrPath and nothing counted", name, got, err)
+		}
+	}
+}
