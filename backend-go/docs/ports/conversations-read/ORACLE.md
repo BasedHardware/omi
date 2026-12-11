@@ -1,5 +1,28 @@
 # Conversation read oracle
 
+## Pass 3
+
+Round 5 base `3f7f2769fede`. Legacy owner detail now renders stored
+`processing` and `in_progress` rows with no transcript, batch owner or
+deferred enrichment. The emulator tests cover both states and keep batch
+projection outside this slice.
+
+| Check | Result |
+| --- | --- |
+| Build, vet, architecture, lint | Passed, 0 lint issues |
+| Conversation API and adapter race tests | Passed with local Postgres, Firestore and Redis |
+| Lanecheck | 0 violations against Round 5 |
+| Go replay | 38/51, score 0.75, 12 cost overruns, 1 detail projection failure |
+| Comparator self-test | 213 detected, 0 missed |
+| Mutation run | Baseline below 1.00 |
+
+List needs the storage owner's fenced scan to return the snapshot update
+time along with the projected fields. Count remains on Python while the
+storage owner works out a visibility-safe aggregate. Shared reads still
+exceed the recorded budget. Protected detail still needs an agreed
+metadata projection for unreadable transcripts. See the
+[Round 5 storage answer](../integration/answers/conversations-read-pass-2-integration.md).
+
 ## Pass 2
 
 Python `02637f6a4fba` recorded 51 cases on the Firestore emulator.
