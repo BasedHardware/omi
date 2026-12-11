@@ -24,9 +24,16 @@ type pythonFixtureResult struct {
 	SettingMatches *bool `json:"setting_matches"`
 }
 
+const pythonRedisParityEnv = "OMI_DEVWEBHOOK_PYTHON_REDIS_PARITY"
+
 // TestPythonRedisKeyParityForBothWebhookTypes exercises the checked-in Python enum and Redis
-// helpers against the same real Redis server the Go adapter uses. Run with scripts/with-redis.sh.
+// helpers against the same real Redis server the Go adapter uses. Opt in with
+// OMI_DEVWEBHOOK_PYTHON_REDIS_PARITY=1 and run with scripts/with-redis.sh.
 func TestPythonRedisKeyParityForBothWebhookTypes(t *testing.T) {
+	if os.Getenv(pythonRedisParityEnv) != "1" {
+		t.Skipf("set %s=1 to run the CPython/Redis parity fixture", pythonRedisParityEnv)
+	}
+
 	addr := os.Getenv(redistest.AddrEnv)
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
