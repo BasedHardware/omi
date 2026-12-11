@@ -1,0 +1,38 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-promote-beta-through-generic-route-refused",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "pointer-transition"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "channel": "beta",
+      "expected_generation": 0,
+      "platform": "macos",
+      "release_id": "v0.11.250+11250-macos"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/channels/promote",
+    "query": []
+  }
+}

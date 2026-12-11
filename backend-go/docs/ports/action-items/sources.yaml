@@ -1,0 +1,41 @@
+# Exact repo-relative Python paths the action-items unit ports, for the port-drift hook.
+# Read at origin/main e9e08bd04a0. A change to one of these means the Go unit and its
+# corpus must be re-checked against Python.
+unit: action-items
+python_commit: e9e08bd04a0830f85bf77a0f7e02686989cde551
+sources:
+  - backend/routers/action_items.py
+  - backend/database/action_items.py             # also a source of the finalization family: it writes the same collection
+  - backend/database/action_item_codec.py
+  - backend/database/action_item_fence.py
+  - backend/database/action_item_versions.py
+  - backend/database/action_items_cache.py
+  - backend/database/ports/action_items.py
+  - backend/models/action_item.py
+  - backend/utils/action_items_list_guard.py
+  - backend/utils/other/list_budget.py
+  - backend/utils/share_links.py
+  - backend/config/action_item_reminder_triggers.py
+  - backend/utils/task_intelligence/task_source_validation.py
+  - backend/utils/retrieval/tool_services/action_items.py
+# Read to decide, not ported here. A change to one of these can change this unit's behaviour.
+depends_on:
+  - backend/database/redis_db.py                 # task_share:{token} record and acceptance set
+  - backend/utils/rate_limit_config.py           # action_items:list and action_items:list_hot_client
+  - backend/route_policy_manifest.yaml           # the one manifest entry (conversation count)
+  - backend/utils/other/endpoints.py             # get_current_user_uid, the deletion gate, the rate-limit dependency
+  - backend/utils/conversations/layer.py         # read_product: a recording is "not found"
+  - backend/utils/task_intelligence/task_links.py  # goal/workstream validation (Links port, no adapter)
+  - backend/database/firestore_transaction_retry.py  # contention exhaustion -> 503
+  - backend/config/firestore_read_levers.py      # action_items_page, action_items_ttl120 (not ported: default off)
+  - backend/utils/users.py                       # display name fallback "Someone"
+  # Derived effects the action_item_effects job must reproduce (worker side, not built):
+  - backend/database/vector_db.py
+  - backend/utils/notifications.py
+  - backend/utils/task_sync.py
+  - backend/database/dream_dirty.py
+  - backend/database/proactivity.py
+# Shared fixtures read unchanged by the rules tests.
+fixtures:
+  - contracts/parity/wire_action_item.json
+  - contracts/parity/task_due_buckets.json

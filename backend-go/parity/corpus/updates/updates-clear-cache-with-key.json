@@ -1,0 +1,38 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A6bGtn": "[]",
+      "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A=": "[]",
+      "cache:ZGVza3RvcF91cGRhdGVfcG9pbnRlcjptYWNvczpzdGFibGU6bGtn": "{}",
+      "cache:ZGVza3RvcF91cGRhdGVfcG9pbnRlcjptYWNvczpzdGFibGU=": "{}"
+    }
+  },
+  "id": "updates-clear-cache-with-key",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "admin-key",
+    "clear-cache"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v2/desktop/clear-cache",
+    "query": []
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "pilot-list-empty",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "pilot.list.capability-headers",
+    "pilot.list.empty"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "x-omi-memory-canonical-lifecycle-exposed": "true",
+      "x-omi-memory-default-delete-supported": "true",
+      "x-omi-memory-device-scope-supported": "true"
+    },
+    "status": 200
+  },
+  "unit": "pilot",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories",
+    "query": []
+  }
+}

@@ -1,0 +1,50 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "get-string-timestamps",
+ "rules": [
+  "action-items.get",
+  "action-items.normalize"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {
+   "users/uid-test-1/action_items/ai-s": {
+    "fields": {
+     "description": {
+      "stringValue": "String times"
+     },
+     "completed": {
+      "booleanValue": true
+     },
+     "created_at": {
+      "stringValue": "2026-01-02T03:04:05"
+     },
+     "due_at": {
+      "stringValue": "2026-02-03T04:05:06.120000+02:00"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/action-items/ai-s",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

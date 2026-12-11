@@ -1,0 +1,6 @@
+{
+  "code": 21450,
+  "message": "synthetic: the number is verified or being validated",
+  "more_info": "https://www.twilio.com/docs/errors/21450",
+  "status": 400
+}

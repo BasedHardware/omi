@@ -1,0 +1,33 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A6bGtn": "[]",
+      "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A=": "[]",
+      "cache:ZGVza3RvcF91cGRhdGVfcG9pbnRlcjptYWNvczpzdGFibGU6bGtn": "{}",
+      "cache:ZGVza3RvcF91cGRhdGVfcG9pbnRlcjptYWNvczpzdGFibGU=": "{}"
+    }
+  },
+  "id": "updates-u4-clear-cache-missing-header",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "U4",
+    "admin-key"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "POST",
+    "path": "/v2/desktop/clear-cache",
+    "query": []
+  }
+}

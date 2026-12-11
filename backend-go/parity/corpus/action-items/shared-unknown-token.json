@@ -1,0 +1,27 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "shared-unknown-token",
+ "rules": [
+  "action-items.shared"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {},
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/action-items/shared/tok-synthetic-unknown",
+  "query": [],
+  "headers": []
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

@@ -175,6 +175,15 @@ linters:
       # documentation ones: it is replaced by the real family, not grown. See README.md.
       - path: (^|/)(internal/conformance|cmd/jobd)/
         linters: [funlen, gocognit, revive, containedctx, errname, gocritic, unparam, interfacebloat]
+      # Twilio signs its callbacks with HMAC-SHA1; a receiver that checks the signature has
+      # to compute the same one. One file, one finding (the import), nothing else of gosec's.
+      - path: (^|/)internal/adapters/twilio/signature\.go$
+        text: "G505"
+        linters: [gosec]
+      # Preserve PostHog rollout cohorts with the same SHA-1 bucket as Python.
+      - path: (^|/)internal/api/edge/hash\.go$
+        text: "G401|G505"
+        linters: [gosec]
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

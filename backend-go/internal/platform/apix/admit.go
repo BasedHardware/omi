@@ -1,0 +1,170 @@
+package apix
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
+)
+
+// admit runs the three steps between the body and the handler: authentication, the
+// account-deletion gate, the rate limit. It returns the refusal, or nil to proceed.
+func (x *exchange) admit(ctx context.Context) *reply {
+	if refusal := x.authenticate(ctx); refusal != nil {
+		return refusal
+	}
+	if refusal := x.gate(ctx); refusal != nil {
+		return refusal
+	}
+	return x.limit(ctx)
+}
+
+// authenticate tries the route's mechanisms in order. The first that accepts wins; when
+// none does, the first mechanism's refusal is the response.
+func (x *exchange) authenticate(ctx context.Context) *reply {
+	in := x.authInput()
+	var first *reply
+	for _, class := range x.m.route.Policy.Auth {
+		principal, refused := x.verify(ctx, class, in)
+		if refused == nil {
+			principal.Class = class
+			if class.Kind() == KindTenant && principal.Tenant == "" {
+				// A user mechanism that accepted without naming the user is a broken
+				// authenticator. Refuse rather than serve a request with no owner.
+				broken := fromRules(rules.Internal(string(ReasonUnknown)))
+				return &broken
+			}
+			x.principal, x.authed = principal, true
+			return nil
+		}
+		if first == nil {
+			r := fromError(refused, nil)
+			first = &r
+		}
+	}
+	return first
+}
+
+func (x *exchange) verify(ctx context.Context, class AuthClass, in Input) (Principal, *Error) {
+	switch class {
+	case AuthNone:
+		return Principal{}, nil
+	case AuthSignedToken:
+		return x.m.route.Verify(in, x.start)
+	case AuthFirebaseUser, AuthAdminKeyUID, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth, AuthAdminKey,
+		AuthInternalOIDC, AuthSupportCaller:
+		return x.s.auth[class].Authenticate(ctx, class, in)
+	}
+	return Principal{}, errorFrom(rules.Internal(string(ReasonUnknown)))
+}
+
+// authInput is an authenticator's view: every header and no body. Identifying the caller
+// must not depend on, or act on, what the request asks for.
+func (x *exchange) authInput() Input {
+	return Input{
+		Path:   x.r.PathValue,
+		Query:  func(name string) []string { return x.r.URL.Query()[name] },
+		Header: x.r.Header.Get,
+	}
+}
+
+// gate refuses a tenant whose deletion marker blocks access. An unreadable marker refuses
+// too: it is never read as "no deletion".
+func (x *exchange) gate(ctx context.Context) *reply {
+	if x.principal.Tenant == "" || x.m.route.Policy.Deletion != GateEnforced {
+		return nil
+	}
+	marker, err := x.s.gate.Status(ctx, x.principal.Tenant)
+	if err != nil {
+		unavailable := fromRules(rules.GateUnavailable())
+		return &unavailable
+	}
+	decision := rules.Gate(marker.Exists, marker.Status)
+	if !decision.Blocked {
+		return nil
+	}
+	refused := fromRules(rules.GateRefused(decision))
+	return &refused
+}
+
+// limit spends one slot of the route's rate policy.
+func (x *exchange) limit(ctx context.Context) *reply {
+	limit := x.m.route.Policy.RateLimit
+	if limit.Name == rules.NoLimitName || limit.Subject == SubjectCustom {
+		return nil
+	}
+	key := x.limitKey(limit.Subject)
+	if key == "" {
+		missing := fromRules(rules.SubjectMissing(string(limit.Subject)))
+		return &missing
+	}
+	count, err := x.s.limits.Take(ctx, limit, key)
+	if err != nil {
+		if limit.Outage == OutageAllow {
+			x.s.metrics.fallback.WithLabelValues(x.m.unit, fallbackOutage).Inc()
+			return nil
+		}
+		unavailable := fromRules(rules.LimiterUnavailable())
+		return &unavailable
+	}
+	decision := rules.Decide(count.Current, count.TTLSeconds, count.Max)
+	if decision.Allowed {
+		return nil
+	}
+	if count.Shadow {
+		x.s.metrics.fallback.WithLabelValues(x.m.unit, fallbackShadow).Inc()
+		return nil
+	}
+	limited := fromRules(rules.RateLimited(decision.RetryAfter, count.Max))
+	return &limited
+}
+
+func (x *exchange) limitKey(subject RateSubject) string {
+	switch subject {
+	case SubjectUID:
+		return x.principal.Tenant
+	case SubjectAPIKey, SubjectAppKey:
+		return x.principal.RateKey
+	case SubjectIP:
+		return rules.ClientAddress(x.r.RemoteAddr, x.r.Header.Values("X-Forwarded-For"), x.s.cfg.TrustedProxyHops)
+	case SubjectCustom, SubjectNone:
+	}
+	return ""
+}
+
+// stream writes a streamed response. Its headers go out first; from then on the status
+// cannot change, so a failure is recorded in the reason alone.
+func (x *exchange) stream(request context.Context, out Output, status int, reason Reason) {
+	header := x.w.Header()
+	for name, value := range out.Header {
+		header.Set(name, value)
+	}
+	x.status, x.reason, x.committed = status, reason, true
+	x.w.WriteHeader(status)
+
+	ctx, cancel := context.WithTimeout(request, x.s.cfg.StreamMax)
+	defer cancel()
+	x.connectionDeadline(ctx, 0)
+	controller := http.NewResponseController(x.w)
+	writer := streamWriter{w: x.w, flush: controller.Flush}
+	var err error
+	if out.StreamWithCall != nil {
+		call := newCall(ctx, x.s.stoppedErr, x.principal, x.m.identity, x.r.Header.Get("Idempotency-Key"), x.requestID)
+		err = out.StreamWithCall(ctx, call, writer)
+	} else {
+		err = out.Stream(ctx, writer)
+	}
+	if err == nil {
+		return
+	}
+	ended := x.classify(ctx, err)
+	x.reason, x.undeclared = ended.reason, ended.undeclared
+}
+
+type streamWriter struct {
+	w     http.ResponseWriter
+	flush func() error
+}
+
+func (s streamWriter) Write(p []byte) (int, error) { return s.w.Write(p) }
+func (s streamWriter) Flush() error                { return s.flush() }

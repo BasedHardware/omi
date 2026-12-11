@@ -1,0 +1,172 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "trends/cat-ceo-best": {
+        "fields": {
+          "category": {
+            "stringValue": "ceo"
+          },
+          "created_at": {
+            "timestampValue": "2024-05-01T12:00:00.250000Z"
+          },
+          "id": {
+            "stringValue": "cat-ceo-best"
+          },
+          "type": {
+            "stringValue": "best"
+          }
+        }
+      },
+      "trends/cat-ceo-best/topics/t1": {
+        "fields": {
+          "id": {
+            "stringValue": "t1"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memory-test-0"
+                }
+              ]
+            }
+          },
+          "topic": {
+            "stringValue": "Tim Cook"
+          }
+        }
+      },
+      "trends/cat-ceo-best/topics/t2": {
+        "fields": {
+          "id": {
+            "stringValue": "t2"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memory-test-0"
+                },
+                {
+                  "stringValue": "memory-test-1"
+                },
+                {
+                  "stringValue": "memory-test-2"
+                }
+              ]
+            }
+          },
+          "topic": {
+            "stringValue": "Sam Altman"
+          }
+        }
+      },
+      "trends/cat-ceo-best/topics/t3": {
+        "fields": {
+          "id": {
+            "stringValue": "t3"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memory-test-0"
+                },
+                {
+                  "stringValue": "memory-test-1"
+                },
+                {
+                  "stringValue": "memory-test-2"
+                },
+                {
+                  "stringValue": "memory-test-3"
+                },
+                {
+                  "stringValue": "memory-test-4"
+                },
+                {
+                  "stringValue": "memory-test-5"
+                },
+                {
+                  "stringValue": "memory-test-6"
+                },
+                {
+                  "stringValue": "memory-test-7"
+                },
+                {
+                  "stringValue": "memory-test-8"
+                }
+              ]
+            }
+          },
+          "topic": {
+            "stringValue": "Not A Listed Person"
+          }
+        }
+      },
+      "trends/cat-ceo-best/topics/t4": {
+        "fields": {
+          "id": {
+            "stringValue": "t4"
+          },
+          "topic": {
+            "stringValue": "Lisa Su"
+          }
+        }
+      },
+      "trends/cat-company-worst": {
+        "fields": {
+          "category": {
+            "stringValue": "company"
+          },
+          "created_at": {
+            "timestampValue": "2024-05-01T12:00:00.250000Z"
+          },
+          "id": {
+            "stringValue": "cat-company-worst"
+          },
+          "type": {
+            "stringValue": "worst"
+          }
+        }
+      },
+      "trends/cat-sports": {
+        "fields": {
+          "category": {
+            "stringValue": "sports"
+          },
+          "created_at": {
+            "timestampValue": "2024-05-01T12:00:00.250000Z"
+          },
+          "id": {
+            "stringValue": "cat-sports"
+          },
+          "type": {
+            "stringValue": "best"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-trends-populated",
+  "normalize": [],
+  "rules": [
+    "edge.trends.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/trends",
+    "query": []
+  }
+}

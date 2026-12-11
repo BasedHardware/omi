@@ -1,0 +1,11 @@
+{
+ "canonical": "[{\"messages\":[{\"content\":\"synthetic prompt\",\"role\":\"user\"}],\"model\":\"omi:auto:conv-structure\"},\"omi_managed\",{}]",
+ "document_id": "bdb53d401768cf538dc9375014e4fac86d34f9f08ac42320f0e7ba3a3037593a",
+ "fingerprint": "e090d8b4899a47c2bd1d0c45381b6e0540bd6d7c018e669e93278b88a1987f49",
+ "key_version": "2cc8465a622e773bbf2d9cd22964de40",
+ "nonce_hex": "000102030405060708090a0b",
+ "owner": "uid-test-1",
+ "plaintext_hex": "00c87b226964223a2263686174636d706c5f66616b65227d",
+ "sealed_hex": "000102030405060708090a0b96f41af6d49dfadfb85f742a76aba0234f087ba874e927449e7e83eaffa039ed4f3a579e55561318",
+ "secret": "synthetic-idempotency-secret-0123456789abcdef"
+}

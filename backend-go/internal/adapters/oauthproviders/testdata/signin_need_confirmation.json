@@ -1,0 +1,1 @@
+{"federatedId": "https://accounts.google.com/000000000000000000002", "providerId": "google.com", "emailVerified": false, "localId": "uid-test-other-owner", "needConfirmation": true, "verifiedProvider": ["password"], "kind": "identitytoolkit#VerifyAssertionResponse"}

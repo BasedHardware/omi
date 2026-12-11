@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "comparator": [
+    {"id": "drop-write", "expect": "missing", "what": "Remove one document the case wrote from the observation: a draft that skipped a write."},
+    {"id": "add-write", "expect": "extra", "what": "Add a document the case did not write: a draft that wrote something Python does not."},
+    {"id": "duplicate-paid-effect", "expect": "effect_duplicated", "what": "Repeat one outbound call: a draft that paid a provider twice."},
+    {"id": "reorder-effects", "expect": "effect_order", "what": "Swap two different outbound calls: a draft that calls providers in another order."},
+    {"id": "change-status", "expect": "status", "what": "Answer with another HTTP status."},
+    {"id": "missing-to-null", "expect": "extra", "what": "Write null where Python writes no field at all. Absent and null are different values."},
+    {"id": "double-read-count", "expect": "cost_reads", "what": "Double the Firestore reads: a draft that reads every document twice."},
+    {"id": "remove-fence-refusal", "expect": "status", "what": "Turn a refusal that wrote nothing into a success that wrote: a draft that lost its deletion fence. Applies to cases whose rule ids name a fence."}
+  ],
+  "code": {
+    "note": "tools/mutate finds sites from syntax alone (it imports nothing from the module), so a must-kill class is recognised by the two markers below. Messages for people (errors.New, fmt.Errorf, panic, log calls), struct tags and imports are never mutated. A mutant whose package no longer compiles is discarded.",
+    "max_mutants": 20,
+    "kill_threshold": 0.8,
+    "operators": [
+      {"id": "negate-condition", "must_kill": false, "what": "Negate the condition of an if statement."},
+      {"id": "swap-comparison", "must_kill": false, "what": "Replace a comparison operator with its opposite or its neighbour (< with <=, == with !=)."},
+      {"id": "change-constant", "must_kill": false, "what": "Change an integer or string constant."},
+      {"id": "delete-port-call", "must_kill": true, "what": "Delete a statement that calls a method on a transaction parameter or on a value that is handed the request context (a port, an adapter): a call that can leave the process. Must-kill class deleted-fenced-write: the statement holds a write on a *docstore.Tx parameter (Create, Set, Merge, Update, UpdateAtVersion, Delete, IncrementCounters)."},
+      {"id": "duplicate-port-call", "must_kill": true, "what": "Repeat a statement that holds such a call. Must-kill class duplicated-paid-call: the statement holds a call to Operation(step), the identity the contract requires of every paid or external call."}
+    ]
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "config": {
+      "GOOGLE_MAPS_API_KEY": "test-maps-key"
+    },
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "maps.static",
+        "match": {
+          "path": "/maps/api/staticmap"
+        },
+        "respond": {
+          "json": {
+            "error": "quota"
+          },
+          "status": 403
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "edge-static-map-provider-error",
+  "normalize": [],
+  "rules": [
+    "edge.map.provider"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/static-map",
+    "query": [
+      [
+        "pins",
+        "37.7749,-122.4194"
+      ],
+      [
+        "width",
+        "64"
+      ],
+      [
+        "height",
+        "64"
+      ]
+    ]
+  }
+}

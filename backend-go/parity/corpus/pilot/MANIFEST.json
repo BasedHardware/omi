@@ -1,0 +1,114 @@
+{
+  "cases": [
+    {
+      "id": "pilot-create-account-pending-deletion",
+      "sha256": "de82366b5441fc60132f2510673ff9d343b48dca36c872e7087319df852eff45"
+    },
+    {
+      "id": "pilot-create-missing-content",
+      "sha256": "d8313a7c3addc6543bd789aba2d4275870f86bb9efc0d967ecfdff4627444fbc"
+    },
+    {
+      "id": "pilot-create-no-authorization",
+      "sha256": "264f4a44b30b91f471b4225d496a34d3c2fea46a1de418f48d62a7f6dad96685"
+    },
+    {
+      "id": "pilot-create-registers-client-device-before-validation",
+      "sha256": "60dd6f6e9375b6ed28a74f30b215da5bbb2b5df6b2d08684f49e0a394db03c68"
+    },
+    {
+      "id": "pilot-list-account-deletion-cancelled",
+      "sha256": "c14fe0a7a4ecd1339b9418e6caef10244cb60d36dc6eb025beace9007eeaf9e2"
+    },
+    {
+      "id": "pilot-list-account-malformed-marker",
+      "sha256": "19eaba953cfc7e77bff9a36aca2e13ba8441885192dc79f1d84f480681cc0974"
+    },
+    {
+      "id": "pilot-list-account-pending-deletion",
+      "sha256": "fd1995bea1a0e77f64b7761d226c446208fcf27fd837d1b52d4fa0ab0fde9351"
+    },
+    {
+      "id": "pilot-list-cursor-malformed",
+      "sha256": "823feb0f2d931e332634188cf242c04f1e704af157d46025be83a69447ad12af"
+    },
+    {
+      "id": "pilot-list-cursor-with-offset",
+      "sha256": "affe9e20a14afec540b3c33b3dcc0242d6b37923fc4549205257be5a7474cb82"
+    },
+    {
+      "id": "pilot-list-device-write-throttled",
+      "sha256": "493169e3744b9ebc042ed3d67e4c90ac386cc5251b82ed94f0344cb1bef4ed00"
+    },
+    {
+      "id": "pilot-list-empty",
+      "sha256": "97ccd0688bf375e1b45bba9ea5d3b1fb038fac7edc087ff2f3308073869b5ee1"
+    },
+    {
+      "id": "pilot-list-historical-row",
+      "sha256": "6cd4a1bcd9489a8917776de1ca9cad71a56416524d46dce46a0d81dd0f9c8d3f"
+    },
+    {
+      "id": "pilot-list-limit-clamped",
+      "sha256": "d32d5d656575e88ed60d8c777070d8f386fbbc1785851cb06ca5f28852457b3a"
+    },
+    {
+      "id": "pilot-list-limit-not-a-number",
+      "sha256": "84f4d532aba3885c48590fc605b4a4580d3e3e0aafb55bc203e7c1573b389c44"
+    },
+    {
+      "id": "pilot-list-limit-one",
+      "sha256": "94b6c70ca14a73ff90a170d84c3280746fa3c6da59f50657cf3cec54f28dac77"
+    },
+    {
+      "id": "pilot-list-malformed-authorization",
+      "sha256": "2547ca6a182502d11577a5d54a941b98def805a71f38a1cc85ef47400d425f3e"
+    },
+    {
+      "id": "pilot-list-newest-first",
+      "sha256": "3ab90af0147fdd14f2794dd4ebaba5f1109c57949710a01c1772cfa91b90e344"
+    },
+    {
+      "id": "pilot-list-no-authorization",
+      "sha256": "a2c60ee3c4bc6f9aaed69ef9b1e2e840ee5dbf296e08a484beea340b29748de1"
+    },
+    {
+      "id": "pilot-list-offset-one",
+      "sha256": "91e56b41f6689a2109595ae75e1d141bbbbbc7d2116ca92c929bcd4055b42c94"
+    },
+    {
+      "id": "pilot-list-other-tenant-hidden",
+      "sha256": "47762897c1b0278f50ad2a59f3979a1ddcda836eceb1695c4d68279aff7f12fb"
+    },
+    {
+      "id": "pilot-list-registers-client-device",
+      "sha256": "6391ff02f3fb52682d3376eb91b49e5a80e6485c24af7d43d807ce251f78b335"
+    },
+    {
+      "id": "pilot-list-registration-preserves-signup",
+      "sha256": "7b73b939a97c37fc2515e3be52e2014708af60a4949f75142633fc8e335aa7c2"
+    },
+    {
+      "id": "pilot-list-scope-current-without-device",
+      "sha256": "cbefa3959b45aa57f97bd50c26a7365b3e09da6e5e5e26cc9042a2af1e409e7a"
+    },
+    {
+      "id": "pilot-list-scope-explicit-without-device",
+      "sha256": "ddf1a69ddb7bc4fcb8c8fc73eec4c349dbd8886701199a8bc31b96eb0e448ab0"
+    },
+    {
+      "id": "pilot-list-scope-unknown",
+      "sha256": "1f192651b40ffaf1bbba288862e9da9ce4c8b247476541435ec1f26c6e966e4c"
+    }
+  ],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/memories.py": "bf9147cfa09395b966fb5fd2518a4fa1581eb8563dba4efad890abcbaa0697cd",
+    "backend/routers/memories.py": "51564f26837f7ac34a29bb7917a201f05a61bb0372112a71c63a1f6733d724b4"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "pilot"
+}

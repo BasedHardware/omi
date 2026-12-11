@@ -340,3 +340,113 @@ batch:
   - backend/utils/sync/record_token_lease.py
   - backend/utils/sync/recovery_source.py
   - backend/utils/sync/source_reuse_decode.py
+gateway:
+  - backend/llm_gateway/main.py
+  - backend/llm_gateway/gateway/auth.py
+  - backend/llm_gateway/routers/health.py
+  - backend/llm_gateway/routers/metrics.py
+  - backend/llm_gateway/routers/embeddings.py
+  - backend/llm_gateway/routers/openai_compatible.py
+  - backend/llm_gateway/gateway/idempotency.py
+  - backend/llm_gateway/gateway/idempotency_store.py
+  - backend/llm_gateway/idempotency_request.py
+  - backend/llm_gateway/gateway/executor.py
+  - backend/llm_gateway/gateway/providers.py
+  - backend/llm_gateway/gateway/accounting.py
+  - backend/llm_gateway/gateway/accounting_sink.py
+  - backend/database/llm_gateway_accounting.py
+  - backend/llm_gateway/gateway/sse.py
+  - backend/llm_gateway/gateway/errors.py
+  - backend/llm_gateway/gateway/request_context.py
+edge:
+  - backend/config/proactivity_v2.py
+  - backend/database/omi_flags.py
+  - backend/database/trends.py
+  - backend/models/proactivity.py
+  - backend/models/trend.py
+  - backend/routers/metrics.py
+  - backend/routers/omi_flags.py
+  - backend/routers/other.py
+  - backend/routers/proactivity.py
+  - backend/routers/retired_app_client_contracts.py
+  - backend/routers/static_map.py
+  - backend/routers/trends.py
+  - backend/utils/omi_flags.py
+  - backend/utils/static_map.py
+updates:
+  - backend/routers/firmware.py
+  - backend/routers/updates.py
+  - backend/utils/github_releases.py
+  - backend/utils/desktop_update_resolver.py
+  - backend/utils/beta_breakglass_evidence.py
+  - backend/utils/beta_candidate_evidence.py
+  - backend/config/app_channel.py
+  - backend/database/desktop_update_channels.py
+  - backend/database/desktop_update_policy.py
+  - backend/database/desktop_previews.py
+  - backend/database/desktop_beta_breakglass.py
+  - backend/desktop_release_manifest.py
+  - backend/desktop_download_page.py
+telemetry:
+  - backend/config/client_telemetry.py
+  - backend/config/fleet_telemetry.py
+  - backend/database/announcements.py
+  - backend/database/client_telemetry.py
+  - backend/database/client_telemetry_ops.py
+  - backend/database/csat.py
+  - backend/database/device_signals.py
+  - backend/database/feedback.py
+  - backend/database/redis_db.py
+  - backend/models/announcement.py
+  - backend/models/feedback.py
+  - backend/routers/announcements.py
+  - backend/routers/client_telemetry.py
+  - backend/routers/csat.py
+  - backend/routers/email_preferences.py
+  - backend/routers/fleet_telemetry.py
+  - backend/routers/mobile_feedback.py
+  - backend/utils/client_telemetry_metrics.py
+  - backend/utils/email/lifecycle.py
+  - backend/utils/home_rows_metric.py
+  - backend/utils/maintenance_notice.py
+  - backend/utils/observability/fleet.py
+  - backend/utils/product_metrics.py
+authsession:
+  - backend/routers/auth.py
+  - backend/database/redis_db.py
+  - backend/utils/http_client.py
+action-items:
+  - backend/routers/action_items.py
+  - backend/database/action_items.py
+  - backend/database/action_item_codec.py
+  - backend/database/action_item_fence.py
+  - backend/database/action_item_versions.py
+  - backend/database/action_items_cache.py
+  - backend/database/ports/action_items.py
+  - backend/models/action_item.py
+  - backend/utils/action_items_list_guard.py
+  - backend/utils/other/list_budget.py
+  - backend/utils/share_links.py
+  - backend/config/action_item_reminder_triggers.py
+  - backend/utils/task_intelligence/task_source_validation.py
+  - backend/utils/retrieval/tool_services/action_items.py
+apps-catalog:
+  - backend/routers/apps.py
+  - backend/utils/apps.py
+  - backend/database/apps.py
+  - backend/models/app.py
+  - backend/database/cache.py
+scheduled-jobs:
+  - backend/utils/messaging/maintenance.py
+folders:
+  - backend/routers/folders.py
+  - backend/database/folders.py
+  - backend/database/ports/folders.py
+  - backend/models/folder.py
+phone-calls:
+  - backend/routers/phone_calls.py
+  - backend/database/phone_calls.py
+  - backend/database/phone_call_usage.py
+  - backend/database/phone_call_config.py
+  - backend/utils/phone_calls.py
+  - backend/utils/twilio_service.py

@@ -1,0 +1,27 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "apps-catalog",
+ "id": "apps-catalog-categories",
+ "rules": [
+  "static"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:00:00Z",
+  "id_seed": 7,
+  "firestore": {},
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/app-categories",
+  "query": [],
+  "headers": []
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

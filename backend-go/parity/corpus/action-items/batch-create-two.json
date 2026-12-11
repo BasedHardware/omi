@@ -1,0 +1,42 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "batch-create-two",
+ "rules": [
+  "action-items.batch-create"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {},
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/action-items/batch",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": [
+   {
+    "description": "A"
+   },
+   {
+    "description": "B",
+    "completed": true,
+    "due_at": "2026-12-24T08:00:00Z"
+   }
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
