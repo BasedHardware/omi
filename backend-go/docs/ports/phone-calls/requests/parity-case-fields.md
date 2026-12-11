@@ -24,5 +24,5 @@ Also needed on the Python side for the recording to be the handler's own answer:
 - The Twilio SDK must be pointed at the provider stub. The case rows assume one HTTP request
   per SDK call; whether the SDK retries was not checked.
 - With the clock frozen, `POST /v1/phone/token` is reproducible on both sides: the JWT's
-  `jti`, `iat` and `exp` come from the clock. The successful cases await
-  [recorder-side token redaction](token-recording.md) before they can be checked in.
+  `jti`, `iat` and `exp` come from the clock. Round 12 records the successful cases with
+  [recorder-side token redaction](token-recording.md).

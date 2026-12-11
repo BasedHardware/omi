@@ -1,37 +1,18 @@
 {
-  "expect_go": null,
   "given": {
     "clock": "2025-12-10T21:38:49Z",
     "faults": [],
     "firestore": {
-      "phone_call_config/default": {
-        "fields": {
-          "free_plan": {
-            "mapValue": {
-              "fields": {
-                "allowed_countries": {
-                  "arrayValue": {
-                    "values": []
-                  }
-                },
-                "max_duration_seconds": {
-                  "integerValue": "120"
-                },
-                "monthly_call_limit": {
-                  "integerValue": "3"
-                }
-              }
-            }
-          }
-        }
-      },
       "users/uid-test-1": {
         "fields": {
           "subscription": {
             "mapValue": {
               "fields": {
+                "current_period_end": {
+                  "integerValue": "1767994729"
+                },
                 "plan": {
-                  "stringValue": "basic"
+                  "stringValue": "unlimited"
                 },
                 "status": {
                   "stringValue": "active"
@@ -70,19 +51,56 @@
     "id_seed": 7,
     "objects": {},
     "providers": [],
-    "redis": {
-      "phone_call_usage:uid-test-1:2025-12": "2"
-    }
+    "redis": {}
   },
-  "id": "phone-calls-token-free-with-quota",
-  "normalize": [],
+  "id": "phone-calls-token-basic",
+  "normalize": [
+    "access-token-digest"
+  ],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
-    "phone-calls.access",
     "phone-calls.token",
     "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "access_token": {
+        "claim_keys": [
+          "exp",
+          "grants",
+          "iss",
+          "jti",
+          "nbf",
+          "sub"
+        ],
+        "header_keys": [
+          "alg",
+          "cty",
+          "typ"
+        ],
+        "sha256": "40794a183ff98f15dae263662b0b9018c705a48ccb4dc6cedf28281031079135"
+      },
+      "identity": "uid-test-1",
+      "ttl": 3600
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "phone-calls",
   "when": {
     "headers": [
