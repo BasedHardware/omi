@@ -56,11 +56,11 @@ adapter := messagingstore.Store{Docs: docs, Unowned: unowned{docs}}
 type unowned struct{ docs *docstore.Store }
 
 func (u unowned) InTree(ctx context.Context, root docstore.Ref, fn func(messagingstore.Tree) error) error {
-    return u.docs.InTree(ctx, alive{}, root, func(t *docstore.Tree) error { return fn(t) })
+    return u.docs.InTree(ctx, root, func(t *docstore.Tree) error { return fn(t) })
 }
 ```
 
-and `NotYet`, its test and the `CLEANUP-NOTE`s are deleted.
+and `NotYet`, its test and the `CLEANUP-NOTE`s are deleted. The captain's answer (`docs/ports/integration/answers/scheduled-jobs-docstore-unowned-writes.md` on `go-port/integration`, read at `518c37903b4`) accepts the request in shape, not yet built, and says the method will take no `live` argument, which is what the snippet above assumes.
 
 ## 4. Observability at cutover
 

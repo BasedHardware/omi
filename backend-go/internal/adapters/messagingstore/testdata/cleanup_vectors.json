@@ -1,6 +1,6 @@
 {
   "format": "messaging-cleanup-vectors/v1",
-  "python_commit": null,
+  "python_commit": "e9e08bd04a0830f85bf77a0f7e02686989cde551",
   "note": "given and when are authored; then is written only by record_python.py from MessagingStore.cleanup on the Firestore emulator; expect_go is set only by the captain.",
   "vectors": [
     {
@@ -11,7 +11,15 @@
       "now": "2026-12-10T21:17:00Z",
       "retention_days": 30,
       "given": [],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
       "expect_go": null
     },
     {
@@ -49,7 +57,17 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 1,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -87,7 +105,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_link_proofs/proof-test-1",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-1"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -167,7 +197,15 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
       "expect_go": null
     },
     {
@@ -216,7 +254,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbound_chat_heads/chat-test",
+          "channel_identities/identity-test-1/inbox/row-test-pending"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -268,7 +318,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -320,7 +382,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -377,7 +451,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "channel_identities/identity-test-1/inbox/row-test-running"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -414,7 +500,18 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -500,7 +597,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 2,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-after-cutoff",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -599,7 +708,22 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-done-no-time",
+          "channel_identities/identity-test-1/inbox/row-test-expired",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "channel_identities/identity-test-1/inbox/row-test-running",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -678,7 +802,20 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 1,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "inbox/row-test-root",
+          "users/uid-test-a",
+          "users/uid-test-a/inbox/row-test-foreign"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -726,7 +863,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "users/uid-test-a",
+          "users/uid-test-b",
+          "users/uid-test-b/channel_waitlist/imessage"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -825,7 +974,20 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 1,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked",
+          "channel_identities/identity-test-linked/inbox/row-test-new",
+          "channel_identities/identity-test-new",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -923,7 +1085,22 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked",
+          "channel_identities/identity-test-linked/inbox/row-test-new",
+          "channel_identities/identity-test-linked/inbox/row-test-old",
+          "channel_identities/identity-test-new",
+          "channel_identities/identity-test-old",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -976,7 +1153,15 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
       "expect_go": null
     },
     {
@@ -1184,7 +1369,25 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 1,
+          "identities": 1,
+          "inbox": 1,
+          "waitlist": 1
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked",
+          "channel_identities/identity-test-linked/inbox/row-test-new",
+          "channel_identities/identity-test-recent",
+          "channel_identities/identity-test-recent/inbox/row-test-pending",
+          "channel_link_proofs/proof-test-live",
+          "users/uid-test-a",
+          "users/uid-test-b",
+          "users/uid-test-b/channel_link_proofs/proof-test-live",
+          "users/uid-test-b/channel_waitlist/imessage"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1250,7 +1453,16 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "error": "ValueError",
+        "survivors": [
+          "channel_identities/identity-test-old",
+          "channel_link_proofs/proof-test-1",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "users/uid-test-a/channel_waitlist/imessage"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1316,7 +1528,16 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "error": "ValueError",
+        "survivors": [
+          "channel_identities/identity-test-old",
+          "channel_link_proofs/proof-test-1",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "users/uid-test-a/channel_waitlist/imessage"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1358,7 +1579,17 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-29"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1400,7 +1631,17 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-6"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1436,7 +1677,15 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 2,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
       "expect_go": null
     },
     {
@@ -1507,7 +1756,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 2,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-a",
+          "users/uid-test-b"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1562,7 +1823,19 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 2
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-a",
+          "users/uid-test-b"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1618,7 +1891,18 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 1,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-b"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1680,7 +1964,16 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "error": "KeyError",
+        "survivors": [
+          "channel_link_proofs/proof-test-a",
+          "channel_link_proofs/proof-test-nouid",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-a",
+          "users/uid-test-a/channel_waitlist/imessage"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1768,7 +2061,21 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked-1",
+          "channel_identities/identity-test-linked-2",
+          "channel_identities/identity-test-silent",
+          "channel_identities/identity-test-silent/inbox/row-test-pending",
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     },
     {
@@ -1823,7 +2130,17 @@
           }
         }
       ],
-      "then": null,
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 3
+        },
+        "survivors": [
+          "users/uid-test-a"
+        ]
+      },
       "expect_go": null
     }
   ]

@@ -12,6 +12,12 @@ Run from backend-go, with the backend's own interpreter:
         internal/adapters/messagingstore/testdata/record_python.py --backend ../backend --commit "$(git rev-parse HEAD)"
 
 It refuses anything but a loopback emulator, and it never edits `given` or `expect_go`.
+
+Every vector is seeded before the backend is imported. Importing it installs hooks on the
+Firestore classes that write bookkeeping documents whenever a user document is set
+(database/_client.py); seeded after the import, those would be recorded as survivors of a
+cleanup that never touched them. The cleanup itself runs with the hooks installed, as it
+does in production.
 """
 
 import argparse
@@ -53,15 +59,25 @@ def survivors(client):
     return sorted(found)
 
 
-def record(vector, firestore, credentials, store_type, maintenance):
+def clock(vector):
     now = datetime.fromisoformat(vector['now'].replace('Z', '+00:00')).astimezone(timezone.utc)
-    entry = vector.get('entry')
     days = vector.get('retention_days', 30)
-    cutoff = now - timedelta(days=days)
+    return now, days, now - timedelta(days=days)
+
+
+def seeded(vector, firestore, credentials):
+    """Open the vector's own project and write its given documents."""
+    now, _, cutoff = clock(vector)
     client = firestore.Client(project='demo-mmvec-' + uuid.uuid4().hex[:12], credentials=credentials)
+    for document in vector['given']:
+        client.document(document['path']).set(decode(document['fields'], now, cutoff))
+    return client
+
+
+def record(vector, client, store_type, maintenance):
+    now, days, _ = clock(vector)
+    entry = vector.get('entry')
     try:
-        for document in vector['given']:
-            client.document(document['path']).set(decode(document['fields'], now, cutoff))
         store = store_type(firestore_client=client)
         result = {}
         try:
@@ -127,15 +143,16 @@ def main():
     from google.auth.credentials import AnonymousCredentials
     from google.cloud import firestore
 
+    data = json.loads(VECTORS.read_text())
+    chosen = [vector for vector in data['vectors'] if not args.only or vector['id'] == args.only]
+    clients = [seeded(vector, firestore, AnonymousCredentials()) for vector in chosen]
+
     from database.messaging import MessagingStore
     from utils.messaging import maintenance
 
-    data = json.loads(VECTORS.read_text())
     recorded = 0
-    for vector in data['vectors']:
-        if args.only and vector['id'] != args.only:
-            continue
-        vector['then'] = record(vector, firestore, AnonymousCredentials(), MessagingStore, maintenance)
+    for vector, client in zip(chosen, clients):
+        vector['then'] = record(vector, client, MessagingStore, maintenance)
         recorded += 1
         print(f"recorded {vector['id']}: {vector['then'].get('counts') or vector['then'].get('error')}")
     data['python_commit'] = args.commit
