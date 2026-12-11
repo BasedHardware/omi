@@ -48,10 +48,84 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `MAX_ATTEMPTS` | 5 | 1–1000000 claims |
 | `DETERMINISTIC_MAX_ATTEMPTS` | 4 | 1–1000000 attempts |
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
+| `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
+
+## Session BYOK funding
+
+The session edge's owner proof is `base64(uid):expiry[:funding]`, signed with
+`GO_BATCH_SESSION_EDGE_KEY`. Only an admission carries funding, and only
+`platform` or `byok` is accepted. Funding is read from the signed proof and
+stamped into each chunk's metadata. A request body that names funding is
+refused with 422, and a retried chunk keeps its first decision.
+
+BYOK is a funding exemption only, matching Python's batch route (David, 10-19:
+"sync pre-recorded STT has never used a BYOK key"). Python validates the
+owner's keys before it signs `byok`. No customer key reaches workerd, Postgres
+or a vendor call; Modulate, Soniox and the GPU use managed credentials as they
+do for platform chunks. A BYOK chunk is never held by platform entitlement
+(no allowance deadline, claimable and authorizable while the tenant is held),
+and is not added to `owner_usage`. Its own `paid` and `speech_seconds` remain on
+the chunk row as cost evidence. GPU leases label it `funding: byok`.
+
+| Rule | Test |
+| --- | --- |
+| Only a signed admission proof carries funding; unknown or malformed values are 401, and the kill switch makes BYOK 403 | `TestSessionOwnerProofBindsMethodAndPath`, `TestSessionBYOKKillSwitchParsesClosedValues` |
+| Funding comes from the proof, never the body, and a retry keeps the first decision | `TestSessionAdmissionStampsFundingFromProofOnly` |
+| GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
+| BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
+| Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
+
+## Preflight
+
+Run `workerd preflight` with the deployment's environment and service account before
+starting a new rollout step. It validates the same configuration as the worker. It then
+runs read-only probes, each bounded to 15 seconds and 45 seconds overall, for every surface
+the environment turns on. It writes one JSON report to stdout. The report has a `verdict`
+(`pass`, `fail` or `unverified`) and one entry per check with a `status` (`ok`, `failed`,
+`unverified` or `skipped`) and a closed `cause`. It never prints tokens, keys, key lengths,
+DSNs, bucket objects or remote error text. The exit status is zero only for `pass`.
+
+| Check | Runs when | Probe |
+| --- | --- | --- |
+| `config` | always | `readConfig`, the same validation as serving |
+| `postgres_queue_schema` | always | Queue migration checksums, as `/ready` |
+| `postgres_session_schema` | `GO_BATCH_SESSION_EDGE_KEY` set | Session log and privacy schema readiness |
+| `gcp_credentials` | erase, session, or no `FIRESTORE_EMULATOR_HOST` | Mints one ADC (Workload Identity) token and discards it |
+| `firestore_erase_marker` | `ERASE_PORT` set | Reads `account_deletions/workerd-preflight-probe` in `ERASE_FIRESTORE_PROJECT`/`ERASE_FIRESTORE_DATABASE` |
+| `firestore_session_marker` | session | The same read in `FIRESTORE_PROJECT`/`FIRESTORE_DATABASE_ID` |
+| `gcs_session_staging` | session | Lists at most one name under the staging prefix and tests object create, get, delete and list permissions |
+| `cloud_tasks_summary_queue` | session and summary dispatch set | `testIamPermissions` for `cloudtasks.tasks.create` |
+| `vendor_modulate_key`, `vendor_soniox_key` | session | Presence only |
+| `tls_erase_keypair`, `tls_intake_keypair` | `ERASE_PORT` / `INTAKE_PORT` set | Loads the key pair and checks the validity window |
+
+Every session check fails `invalid` before any remote call when the session runtime would
+refuse its own configuration (`sessionWiringValid`: edge key of at least 32 bytes, staging
+bucket and namespace, `GO_BATCH_COMPUTE_AUDIENCE` and `GO_BATCH_COMPUTE_SUBJECT`).
+
+`permission_denied` means the identity lacks a role. `permission_or_not_found` is the
+summary queue answering with no permissions: Cloud Tasks reports a missing queue that way
+(200, never 404), and the enqueue-only identity cannot call `queues.get` to tell the two
+apart, so check the queue name first. `missing_credentials` means no usable identity, such
+as a missing Workload Identity binding. `unverified` is a timeout, a dropped connection, a
+Postgres server shutting down or restarting, or a transient remote fault, and says nothing
+about the wiring. These probes never run from
+`/ready`, so a Firestore, GCS or Cloud Tasks blip cannot take workers out of rotation.
+
+| Rule | Test |
+| --- | --- |
+| Preflight probes only the surfaces the environment turns on | `TestPreflightSkipsSurfacesTheEnvironmentLeavesOff`, `TestPreflightProbesEveryConfiguredSurface` |
+| Session checks apply the session runtime's own predicate before any remote call | `TestPreflightAppliesTheSessionRuntimePredicate` |
+| Failures map to closed causes and exit nonzero; transient faults are `unverified` | `TestPreflightReportsClosedCausesAndExitsNonzero`, `TestClassifyProbeSeparatesTransientFromWiringFaults`, `TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses` |
+| Each probe is bounded even when a client ignores its context | `TestPreflightBoundsEachProbe` |
+| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightFailsMissingVendorKeyWithoutReadingIt`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
+| Storage and Cloud Tasks probes are read-only | `TestStagingProbeIsReadOnlyAndNeedsObjectPermissions`, `TestSummaryQueueProbeOnlyTestsPermissions`, `TestPreflightMarkerReadWritesNothing` |
+| Schema probes follow real migrations | `TestPreflightSchemaProbesFollowRealMigrations` |
+
+## Rules
 
 | Rule | Test |
 | --- | --- |
@@ -77,6 +151,35 @@ registry still requires the complete set of serving ports.
 | Default-off composition and explicit config | `TestWorkerdFinalizationGatewayIsOptIn` |
 | F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
+
+## Native recording sessions
+
+`GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.
+Startup and `workerd preflight` refuse any other value. While it is off, the
+session admission route admits external uploads exactly as before and answers
+403 to a well-formed `native_record` or `wal` admission. Malformed record
+evidence is 422 whatever the setting: an unknown `kind`, `record_ranges` or
+`finish` on an external upload, a record kind without ranges, a `finish` on a
+kind other than `native_record` or naming no listed seal, or a native chunk
+without a trusted conversation target.
+
+When it is on, admission passes `kind`, `record_ranges` and `finish` to the
+session log. A `native_record` session binds the recording conversation it
+names and replaces each settled chunk's span through
+`batchconv.ReplaceRecord`; other kinds publish on the existing session path.
+A finished, drained recording publishes without the debounce, and a promotion
+pass records its Finish once the published revision covers every chunk, so it
+summarizes without the idle wait. A replacement that needs a rollover writes
+nothing, leaves the revision unpublished and is parked for ten minutes
+(`omi_go_batch_session_steps_total{phase="publish",outcome="handoff"}`).
+
+| Rule | Test |
+| --- | --- |
+| Default off; closed values at startup and in preflight | `TestNativeRecordGateIsClosedValuedInConfigAndPreflight` |
+| Record kinds refused while off; external uploads unchanged; malformed evidence is 422 | `TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads` |
+| Admission, settlement, replacement without the debounce, one promotion | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce` |
+| A newer Finish or a reseal reopens promotion; an older one is ignored | `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` |
+| A rollover writes nothing and is parked | `TestNativeRecordRolloverParksWithoutAnyWrite` |
 
 ## Ordinary sync finalization status
 

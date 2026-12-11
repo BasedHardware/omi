@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from google.api_core.exceptions import Aborted
 
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from utils.other.account_gate_http import (
@@ -350,6 +351,37 @@ def test_person_delete_route_maps_destructive_gate_to_409(person_delete_route, e
     assert response.status_code == 409
     assert response.json() == {"detail": "account_gate_busy"}
     assert response.headers["Retry-After"] == "2"
+    writes.delete_person.assert_called_once_with("uid", "person-1")
+    writes.delete_user_person_speech_samples.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        Aborted("cross-transaction contention"),
+        ValueError("Failed to commit transaction in 5 attempts."),
+    ],
+)
+def test_person_delete_route_maps_firestore_contention_to_409(person_delete_route, error):
+    client, writes = person_delete_route
+    writes.delete_person.side_effect = error
+
+    response = client.delete("/v1/users/people/person-1")
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "account_gate_busy"}
+    assert response.headers["Retry-After"] == "2"
+    writes.delete_person.assert_called_once_with("uid", "person-1")
+    writes.delete_user_person_speech_samples.assert_not_called()
+
+
+def test_person_delete_route_keeps_unrelated_value_error_as_500(person_delete_route):
+    client, writes = person_delete_route
+    writes.delete_person.side_effect = ValueError("person record is malformed")
+
+    response = client.delete("/v1/users/people/person-1")
+
+    assert response.status_code == 500
     writes.delete_person.assert_called_once_with("uid", "person-1")
     writes.delete_user_person_speech_samples.assert_not_called()
 

@@ -19,7 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Aborted, NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -33,6 +33,7 @@ from database import (
     people as people_db,
     users as users_db,
 )
+from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
@@ -123,6 +124,7 @@ from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapsho
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_by_id
 from database.fsr_read_cache import fresh_cache_reads
+from utils.served_cancel_flag import with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
     resolve_transcription_allowance,
@@ -673,8 +675,7 @@ def get_store_recording_permission(uid: str = Depends(auth.get_current_user_uid)
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    set_user_store_recording_permission(uid, False)
-    delete_all_conversation_recordings(uid)
+    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
     return {'status': 'ok'}
 
 
@@ -823,6 +824,12 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
         delete_person(uid, person_id)
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         raise account_gate_busy_http_exception() from error
+    except Aborted as error:
+        raise account_gate_busy_http_exception() from error
+    except ValueError as error:
+        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
+            raise account_gate_busy_http_exception() from error
+        raise
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -1244,12 +1251,14 @@ def get_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid
 
 
 @router.post('/v1/users/training-data-opt-in', tags=['v1'], response_model=UserStatusResponse)
-def set_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid)):
-    """Opt-in for training data program. User's request will be reviewed."""
+def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = Depends(auth.get_current_user_uid)):
+    """Opt-in for training data program. User's request will be reviewed.
+
+    Private cloud sync is only turned on when the client passes enable_cloud_sync=true after the user agreed to it.
+    """
     set_user_training_data_opt_in(uid, 'pending_review')
 
-    # Check if private cloud sync is enabled, if not, enable it
-    if not get_user_private_cloud_sync_enabled(uid):
+    if enable_cloud_sync and not get_user_private_cloud_sync_enabled(uid):
         set_user_private_cloud_sync_enabled(uid, True)
 
     # Send notification to user
@@ -1834,6 +1843,7 @@ async def _user_subscription_response(
     # Grandfather is read from the true plan before the label is remapped for
     # clients whose enum predates `plus`/`unlimited_v2` (see wire_plan_for_client).
     desktop_grandfather_until = neo_grandfather_until(subscription)
+    subscription = with_served_cancel_flag(subscription)
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 
     return UserSubscriptionResponse(
@@ -2009,13 +2019,13 @@ def update_daily_summary_settings(data: DailySummarySettingsUpdate, uid: str = D
     Note: Hour is stored as local time. The system determines when to send
     based on the user's timezone and will send the summary at the correct local time
     """
+    if data.hour is not None and not (0 <= data.hour <= 23):
+        raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
+
     if data.enabled is not None:
         notification_db.set_daily_summary_enabled(uid, data.enabled)
 
     if data.hour is not None:
-        if not (0 <= data.hour <= 23):
-            raise HTTPException(status_code=400, detail="Hour must be between 0 and 23")
-
         try:
             notification_db.set_daily_summary_hour_local(uid, data.hour)
         except ValueError as e:

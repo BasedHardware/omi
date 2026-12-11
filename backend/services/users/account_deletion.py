@@ -6,6 +6,8 @@ from database.directory.wipe import purge_owner_planes
 from database.messaging import MessagingStore
 
 import asyncio
+from collections import Counter as Tally
+from contextlib import ExitStack
 import logging
 from threading import Event
 import time
@@ -18,6 +20,7 @@ from database import speaker_evidence_verification, vector_db
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
+    account_wipe_gate,
     acquire_destructive_operation,
     assert_account_deletion_permitted,
     assert_destructive_gate_still_ours,
@@ -32,6 +35,7 @@ from database import account_deletion_marker as deletion_marker_db
 from database import account_deletion_policy
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
 from database import go_queue_erase as go_erase_db
+from database.guarded_scan import GuardedScan
 from database import users as users_db
 from database import processing_backlog as processing_backlog_db
 from database.action_items import get_action_item_ids
@@ -422,6 +426,7 @@ def background_wipe_user_data(
     deletion_gate_acquired = False
     preserve_erase_gate = False
     marker_args = (True,) if erase_claim is not None else ()
+    wipe_gate_scope = ExitStack()
 
     def heartbeat() -> None:
         if lease_lost is not None and lease_lost.is_set():
@@ -440,6 +445,8 @@ def background_wipe_user_data(
             token=deletion_gate_token,
         )
         deletion_gate_acquired = True
+        # Journal erasure inside the wipe reuses this gate instead of colliding with it.
+        wipe_gate_scope.enter_context(account_wipe_gate(uid, deletion_gate_token))
         # Transition to ``running`` so the reconciler can distinguish a
         # genuinely orphaned ``pending`` marker (queued but never started)
         # from a wipe that is actively executing. Without this, a slow wipe
@@ -679,6 +686,8 @@ def background_wipe_user_data(
             },
         )
         return True
+    finally:
+        wipe_gate_scope.close()
 
 
 def enqueue_deletion_wipe(uid: str, wipe_job_id: str):
@@ -945,6 +954,12 @@ def restore_account_deletion(uid: str) -> dict[str, Any]:
     }
 
 
+# Guards and exports the reconciler's per-record handling (SCA-7909). The candidates are chosen by
+# ``users_db.get_pending_deletion_wipes``, which shares its budget fairly across statuses; the loop name is
+# ``users_db.DELETION_RECONCILE_LOOP``, the kill-switch name for that selection.
+DELETION_RECONCILE_SCAN = GuardedScan('account_deletion_reconcile', page_size=100, max_pages=1)
+
+
 def _report_grace_actions_failure(uid: str, record: dict, error: Exception) -> None:
     """Every failed grace admission retry is loud: alertable log plus deletion telemetry with attempts and age.
 
@@ -984,6 +999,90 @@ def _report_grace_actions_failure(uid: str, record: dict, error: Exception) -> N
         logger.error('delete_account grace failure persist failed for %s: %s', uid, sanitize(str(persist_error)))
 
 
+def _reconcile_deletion_record(record: dict, tally: Tally) -> bool:
+    """Run one reconciler candidate; True when it moved (wipe re-enqueued, or grace actions completed)."""
+    uid = record.get('uid')
+    if uid is not None and not isinstance(uid, str):
+        tally['skipped'] += 1
+        return False
+    if not uid:
+        tally['skipped'] += 1
+        return False
+    if record.get('wipe_status') == 'pending_deletion':
+        if record.get('grace_actions_complete') is not True:
+            job_id = record.get('wipe_job_id')
+            if not isinstance(job_id, str) or not job_id:
+                tally['skipped'] += 1
+                return False
+            try:
+                _run_immediate_deletion_steps(uid)
+                actions_completed = deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, job_id)
+            except Exception as error:
+                _report_grace_actions_failure(uid, record, error)
+                tally['skipped'] += 1
+                return False
+            if actions_completed is not True:
+                tally['skipped'] += 1
+                return False
+        due_at = _deletion_due_at(record.get('wipe_due_at'))
+        if due_at is None or due_at > datetime.now(timezone.utc):
+            tally['skipped'] += 1
+            # Completing the immediate actions moved the marker out of the actions lane.
+            return record.get('grace_actions_complete') is not True
+    # ``deleting_auth`` is a legacy durable intent from the former
+    # two-transaction admission path. The worker now owns Firebase Auth
+    # deletion, so a stale legacy intent is safe to claim even when the
+    # Auth user still exists.
+    if record.get('wipe_status') == 'deleting_auth':
+        logger.info(f'delete_account reconciliation recovering legacy deleting_auth intent for {uid}')
+    # Atomically claim the wipe to prevent concurrent re-enqueueing by
+    # multiple workers. If the claim fails, another worker owns it.
+    try:
+        claimed_uid = users_db.claim_deletion_wipe(uid)
+    except Exception as e:
+        logger.error(f'delete_account reconciliation claim failed for {uid}: {sanitize(str(e))}')
+        tally['skipped'] += 1
+        return False
+    if claimed_uid is None:
+        tally['skipped'] += 1
+        return False
+    if record.get('wipe_status') == 'running':
+        _emit_deletion_telemetry(
+            uid,
+            ACCOUNT_DELETION_WIPE_FAILED,
+            {'failed_operations': ['stale_running_wipe'], 'retry_count': 0, 'terminal': False},
+        )
+    wipe_job_id = record.get('wipe_job_id')
+    if not isinstance(wipe_job_id, str) or not wipe_job_id:
+        try:
+            wipe_job_id = users_db.ensure_deletion_wipe_job_id(uid)
+        except Exception as e:
+            logger.error(f'delete_account reconciliation job-id recovery failed for {uid}: {sanitize(str(e))}')
+            _mark_wipe_failed_after_enqueue_error(uid, e)
+            tally['skipped'] += 1
+            return False
+    if not isinstance(wipe_job_id, str) or not wipe_job_id:
+        error = RuntimeError('deletion-wipe job id missing after recovery')
+        logger.error(f'delete_account reconciliation cannot dispatch {uid}: {error}')
+        _mark_wipe_failed_after_enqueue_error(uid, error)
+        tally['skipped'] += 1
+        return False
+    try:
+        # Reconciliation re-dispatches; it never executes. Calling the
+        # mode-aware helper here made any inline process - a local run
+        # against prod data - the wipe executor for every account it could
+        # claim, which is how wipes ran outside the OIDC handler entirely.
+        enqueue_account_deletion_wipe(wipe_job_id)
+    except Exception as e:
+        logger.error(f'delete_account reconciliation enqueue failed for {uid}: {sanitize(str(e))}')
+        _mark_wipe_failed_after_enqueue_error(uid, e)
+        tally['skipped'] += 1
+        return False
+    tally['requeued'] += 1
+    logger.info(f'delete_account reconciliation re-enqueued wipe for {uid}')
+    return True
+
+
 def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     """Retry incomplete grace admission actions and re-enqueue due wipes.
 
@@ -999,96 +1098,26 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     re-enqueueing, so concurrent workers or overlapping scheduler runs cannot
     double-enqueue the same wipe.
 
-    Returns a summary dict with counts of re-enqueued and skipped wipes.
+    Returns a summary dict with counts of re-enqueued and skipped wipes (a record whose handling raised is
+    skipped and also counted in ``row_errors``). Each pass exports the ``account_deletion_reconcile`` scan
+    metrics and one ``event=scan_loop_pass`` line.
     """
-    requeued = 0
-    skipped = 0
     try:
         pending = users_db.get_pending_deletion_wipes(limit=limit)
     except Exception as e:
         logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
         return {'requeued': 0, 'skipped': 0, 'error': 1}
 
-    for record in pending:
-        uid = record.get('uid')
-        if uid is not None and not isinstance(uid, str):
-            skipped += 1
-            continue
-        if not uid:
-            skipped += 1
-            continue
-        if record.get('wipe_status') == 'pending_deletion':
-            if record.get('grace_actions_complete') is not True:
-                job_id = record.get('wipe_job_id')
-                if not isinstance(job_id, str) or not job_id:
-                    skipped += 1
-                    continue
-                try:
-                    _run_immediate_deletion_steps(uid)
-                    actions_completed = deletion_grace_db.mark_user_deletion_grace_actions_complete(uid, job_id)
-                except Exception as error:
-                    _report_grace_actions_failure(uid, record, error)
-                    skipped += 1
-                    continue
-                if actions_completed is not True:
-                    skipped += 1
-                    continue
-            due_at = _deletion_due_at(record.get('wipe_due_at'))
-            if due_at is None or due_at > datetime.now(timezone.utc):
-                skipped += 1
-                continue
-        # ``deleting_auth`` is a legacy durable intent from the former
-        # two-transaction admission path. The worker now owns Firebase Auth
-        # deletion, so a stale legacy intent is safe to claim even when the
-        # Auth user still exists.
-        if record.get('wipe_status') == 'deleting_auth':
-            logger.info(f'delete_account reconciliation recovering legacy deleting_auth intent for {uid}')
-        # Atomically claim the wipe to prevent concurrent re-enqueueing by
-        # multiple workers. If the claim fails, another worker owns it.
-        try:
-            claimed_uid = users_db.claim_deletion_wipe(uid)
-        except Exception as e:
-            logger.error(f'delete_account reconciliation claim failed for {uid}: {sanitize(str(e))}')
-            skipped += 1
-            continue
-        if claimed_uid is None:
-            skipped += 1
-            continue
-        if record.get('wipe_status') == 'running':
-            _emit_deletion_telemetry(
-                uid,
-                ACCOUNT_DELETION_WIPE_FAILED,
-                {'failed_operations': ['stale_running_wipe'], 'retry_count': 0, 'terminal': False},
-            )
-        wipe_job_id = record.get('wipe_job_id')
-        if not isinstance(wipe_job_id, str) or not wipe_job_id:
-            try:
-                wipe_job_id = users_db.ensure_deletion_wipe_job_id(uid)
-            except Exception as e:
-                logger.error(f'delete_account reconciliation job-id recovery failed for {uid}: {sanitize(str(e))}')
-                _mark_wipe_failed_after_enqueue_error(uid, e)
-                skipped += 1
-                continue
-        if not isinstance(wipe_job_id, str) or not wipe_job_id:
-            error = RuntimeError('deletion-wipe job id missing after recovery')
-            logger.error(f'delete_account reconciliation cannot dispatch {uid}: {error}')
-            _mark_wipe_failed_after_enqueue_error(uid, error)
-            skipped += 1
-            continue
-        try:
-            # Reconciliation re-dispatches; it never executes. Calling the
-            # mode-aware helper here made any inline process - a local run
-            # against prod data - the wipe executor for every account it could
-            # claim, which is how wipes ran outside the OIDC handler entirely.
-            enqueue_account_deletion_wipe(wipe_job_id)
-        except Exception as e:
-            logger.error(f'delete_account reconciliation enqueue failed for {uid}: {sanitize(str(e))}')
-            _mark_wipe_failed_after_enqueue_error(uid, e)
-            skipped += 1
-            continue
-        requeued += 1
-        logger.info(f'delete_account reconciliation re-enqueued wipe for {uid}')
-
+    tally: Tally = Tally()
+    # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
+    scan = DELETION_RECONCILE_SCAN.run_rows(
+        pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
+    )
+    requeued = tally['requeued']
+    skipped = tally['skipped'] + scan.error
     if requeued:
         logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
-    return {'requeued': requeued, 'skipped': skipped}
+    summary = {'requeued': requeued, 'skipped': skipped}
+    if scan.error:
+        summary['row_errors'] = scan.error
+    return summary

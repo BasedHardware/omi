@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
 /// One discovery descriptor Apple's accessory picker offers, and the device type it maps back to.
@@ -311,6 +312,17 @@ class AccessoryEvent {
 
 typedef AccessoryInvoke = Future<Object?> Function(String method, [Object? arguments]);
 
+/// Receives one `accessory_setup` breadcrumb for the debug log (`omi_debug_YYYYMMDD.log`).
+typedef AccessoryDebugLog = void Function(Map<String, Object?> fields);
+
+void _writeAccessoryDebugLog(Map<String, Object?> fields) {
+  try {
+    unawaited(DebugLogManager.logEvent('accessory_setup', fields).catchError((Object _) {}));
+  } catch (_) {
+    // Diagnostics never affect pairing.
+  }
+}
+
 /// Apple's AccessorySetupKit for every BLE device the app pairs, iOS 18+ (native:
 /// `ios/Runner/Ble/OmiAccessorySetupPlugin.swift`).
 ///
@@ -319,10 +331,11 @@ typedef AccessoryInvoke = Future<Object?> Function(String method, [Object? argum
 /// app → Accessories. [isActive] is then true and pairing connects the picked device by its
 /// identifier instead of scanning. Android and iOS 17 and older report false and keep the scan list.
 class AccessorySetup {
-  AccessorySetup({bool? isIOS, AccessoryInvoke? invoke, MethodChannel? channel})
+  AccessorySetup({bool? isIOS, AccessoryInvoke? invoke, MethodChannel? channel, AccessoryDebugLog? debugLog})
       : _isIOS = isIOS ?? (!kIsWeb && Platform.isIOS),
         _channel = channel ?? (invoke == null ? const MethodChannel('com.omi/accessory_setup') : null),
-        _invokeOverride = invoke;
+        _invokeOverride = invoke,
+        _debugLog = debugLog ?? _writeAccessoryDebugLog;
 
   static AccessorySetup _instance = AccessorySetup();
   static AccessorySetup get instance => _instance;
@@ -333,6 +346,7 @@ class AccessorySetup {
   final bool _isIOS;
   final MethodChannel? _channel;
   final AccessoryInvoke? _invokeOverride;
+  final AccessoryDebugLog _debugLog;
   final StreamController<AccessoryEvent> _events = StreamController<AccessoryEvent>.broadcast();
   bool? _active;
   Future<bool>? _activeFuture;
@@ -342,6 +356,16 @@ class AccessorySetup {
 
   /// The cached answer of [isActive], or null before it resolved.
   bool? get isActiveSync => _isIOS ? _active : false;
+
+  /// Mirrors a session breadcrumb into the debug log. Only counts, booleans and the bounded codes of
+  /// [AccessoryPick.analyticsProperties] go in: never an identifier or a device name.
+  void _breadcrumb(Map<String, Object?> fields) {
+    try {
+      _debugLog(fields);
+    } catch (_) {
+      // Diagnostics never affect pairing.
+    }
+  }
 
   Future<Object?> _invoke(String method, [Object? arguments]) {
     final override = _invokeOverride;
@@ -457,18 +481,22 @@ class AccessorySetup {
     try {
       final status = await _invoke('status');
       final accessories = status is Map ? status['accessories'] : null;
-      if (accessories is! List) return const [];
+      if (accessories is! List) {
+        _breadcrumb({'action': 'status', 'active': status is Map && status['active'] == true, 'accessories': 0});
+        return const [];
+      }
+      final active = status is Map && status['active'] == true;
+      bool? savedAuthorized;
       // An inactive session or a failed status call cannot establish a mismatch.
-      if (status is Map && status['active'] == true && savedBluetoothId != null && savedBluetoothId.isNotEmpty) {
+      if (active && savedBluetoothId != null && savedBluetoothId.isNotEmpty) {
         final savedId = savedBluetoothId.toUpperCase();
-        onSavedAuthorization?.call(
-          accessories.any(
-            (accessory) =>
-                accessory is Map &&
-                accessory['state'] == 'authorized' &&
-                (accessory['bluetoothId'] is String && (accessory['bluetoothId'] as String).toUpperCase() == savedId),
-          ),
+        savedAuthorized = accessories.any(
+          (accessory) =>
+              accessory is Map &&
+              accessory['state'] == 'authorized' &&
+              (accessory['bluetoothId'] is String && (accessory['bluetoothId'] as String).toUpperCase() == savedId),
         );
+        onSavedAuthorization?.call(savedAuthorized);
       }
       final devices = <BtDevice>[];
       final seen = <String>{};
@@ -478,9 +506,17 @@ class AccessorySetup {
         final device = pick.device;
         if (device != null && seen.add(device.id)) devices.add(device);
       }
+      _breadcrumb({
+        'action': 'status',
+        'active': active,
+        'accessories': accessories.length,
+        'authorized_count': devices.length,
+        if (savedAuthorized != null) 'saved_authorized': savedAuthorized,
+      });
       return devices;
     } catch (e) {
       Logger.debug('AccessorySetup.status failed: $e');
+      _breadcrumb({'action': 'status', 'error': 'channel_error'});
       return const [];
     }
   }
@@ -511,15 +547,24 @@ class AccessorySetup {
   /// Every matching device in normal Bluetooth range is offered, not only the one touching the phone.
   Future<AccessoryPick> pick({List<String>? preferKnownExcluding}) async {
     if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'unsupported');
+    AccessoryPick result;
     try {
-      final result = await _invoke('pick', {
+      final native = await _invoke('pick', {
         if (preferKnownExcluding != null) 'preferKnownExcluding': preferKnownExcluding,
       });
-      return AccessoryPick.fromNative(result is Map ? result : null);
+      result = AccessoryPick.fromNative(native is Map ? native : null);
     } catch (e) {
       Logger.debug('AccessorySetup.pick failed: $e');
-      return const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'channel_error');
+      result = const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'channel_error');
     }
+    // A plain pick (no exclude list) never hands back a device already set up for this app: iOS hides
+    // those from the sheet, so `has_exclude: false` with set-up devices around reads as that trap.
+    _breadcrumb({
+      'action': 'pick',
+      'has_exclude': preferKnownExcluding != null,
+      ...result.analyticsProperties,
+    });
+    return result;
   }
 
   /// Removes a device from the app's accessories (Forget Device). False when it was not one, or on
@@ -528,12 +573,53 @@ class AccessorySetup {
     if (bluetoothId.isEmpty || !await isActive()) return false;
     try {
       final result = await _invoke('remove', {'bluetoothId': bluetoothId});
-      return result is Map && result['removed'] == true;
+      final removed = result is Map && result['removed'] == true;
+      _breadcrumb({
+        'action': 'remove',
+        'removed': removed,
+        'found': result is Map && result['found'] == true,
+        if (result is Map && result['error'] is String) 'error': _boundedNativeError(result['error'] as String),
+      });
+      return removed;
     } catch (e) {
       Logger.debug('AccessorySetup.remove failed: $e');
+      _breadcrumb({'action': 'remove', 'removed': false, 'error': 'channel_error'});
       return false;
     }
   }
+
+  /// Account deletion only (never Sign Out, which keeps the phone's devices): gives every device set
+  /// up for this app back to the system and clears the native pairing memory a new account on this
+  /// phone must not inherit: the saved-reconnect targets and manual-disconnect blocks
+  /// (`OmiSavedReconnectIntent`) and the migration store (`omi_ask_known_peripherals`,
+  /// `omi_ask_migration_declines`). Without it Apple's picker hides the deleted account's devices
+  /// from the next account and never lists them.
+  ///
+  /// Best effort: the native stores are cleared on every iOS version, the accessories only on iOS 18+.
+  /// Returns how many accessories were removed; 0 off iOS or when the call failed.
+  Future<int> removeAll() async {
+    if (!_isIOS) return 0;
+    try {
+      final result = await _invoke('removeAll');
+      final map = result is Map ? result : const {};
+      int count(String key) => map[key] is num ? (map[key] as num).toInt() : 0;
+      _breadcrumb({
+        'action': 'remove_all',
+        'found': count('found'),
+        'removed': count('removed'),
+        'failed': count('failed'),
+        'reconnect_targets': count('reconnectTargets'),
+      });
+      return count('removed');
+    } catch (e) {
+      Logger.debug('AccessorySetup.removeAll failed: ${e.runtimeType}');
+      _breadcrumb({'action': 'remove_all', 'error': 'channel_error'});
+      return 0;
+    }
+  }
+
+  static final _nativeError = RegExp(r'^[A-Za-z]{1,40}Domain:-?[0-9]{1,10}$');
+  static String _boundedNativeError(String error) => _nativeError.hasMatch(error) ? error : 'native_error';
 }
 
 int _pickerClosedThisSession = 0;

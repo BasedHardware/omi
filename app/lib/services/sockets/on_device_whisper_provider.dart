@@ -8,6 +8,8 @@ import 'package:whisper_flutter_new/whisper_flutter_new.dart';
 
 import 'package:omi/models/stt_result.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
+import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/wals/backlog_pacing.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/audio/whisper_pcm.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
@@ -19,11 +21,44 @@ class OnDeviceWhisperProvider implements ISttProvider {
   final String modelPath;
   final String language;
   final bool? onDeviceOverflowEnabled;
+  final PhonePowerSource _power;
+
+  /// whisper.cpp's own default. The pinned plugin asks for 6, which on an eight-core phone spills
+  /// onto the efficiency cores and keeps every core busy for the whole recording.
+  static const decodeThreads = 4;
+
+  /// Used once the platform reports light or moderate thermal pressure.
+  static const warmDecodeThreads = 2;
+
+  /// How long polling keeps the audio before asking a hot phone again.
+  static const hotRetryAfter = Duration(seconds: 60);
+
+  /// Consecutive calls a hot phone may defer (about three minutes at [hotRetryAfter]). After that
+  /// the provider decodes on [warmDecodeThreads] even while hot, until the phone cools: heat alone
+  /// must never fill the polling buffer to its cap, where the oldest audio is dropped (INV-CAP-1).
+  static const defaultMaxHotDeferrals = 3;
+
+  /// Null defers for as long as the phone is hot. Only for audio nobody is owed, such as the
+  /// live preview window.
+  final int? maxHotDeferrals;
+  int _hotDeferrals = 0;
+
   Whisper? _whisper;
   bool _isInitialized = false;
   final OnDeviceTranscriptQualityGate _qualityGate = OnDeviceTranscriptQualityGate();
 
-  OnDeviceWhisperProvider({required this.modelPath, this.language = 'en', this.onDeviceOverflowEnabled});
+  OnDeviceWhisperProvider({
+    required this.modelPath,
+    this.language = 'en',
+    this.onDeviceOverflowEnabled,
+    this.maxHotDeferrals = defaultMaxHotDeferrals,
+    PhonePowerSource power = const NativePhonePowerSource(),
+  }) : _power = power;
+
+  /// Decoder threads for the phone's thermal state; an unknown state decodes at the default.
+  @visibleForTesting
+  static int threadsFor(PhoneThermalLevel? thermal) =>
+      thermal == PhoneThermalLevel.fair ? warmDecodeThreads : decodeThreads;
 
   Future<void> _ensureInitialized() async {
     if (_isInitialized) return;
@@ -66,10 +101,16 @@ class OnDeviceWhisperProvider implements ISttProvider {
   }
 
   @visibleForTesting
-  TranscribeRequest buildTranscribeRequest(String audioPath, {String? language, bool wordTimestamps = false}) {
+  TranscribeRequest buildTranscribeRequest(
+    String audioPath, {
+    String? language,
+    bool wordTimestamps = false,
+    int threads = decodeThreads,
+  }) {
     final effectiveLanguage = language ?? this.language;
     return TranscribeRequest(
       audio: audioPath,
+      threads: threads,
       // Empty string lets whisper.cpp auto-detect; used for the 'multi' setting.
       language: effectiveLanguage == 'multi' ? '' : effectiveLanguage,
       isTranslate: false,
@@ -138,12 +179,27 @@ class OnDeviceWhisperProvider implements ISttProvider {
     double audioOffsetSeconds = 0,
     String? language,
   }) async {
+    // Decoding is the hottest thing this app does on Android. Once the OS is throttling for heat,
+    // stop adding to it: polling keeps this audio and asks again after [hotRetryAfter]. The wait
+    // is bounded; a phone that stays hot gets the slow decode instead of an ever-growing buffer.
+    final thermal = (await _power.read()).thermal;
+    final hot = thermal == PhoneThermalLevel.serious;
+    final limit = maxHotDeferrals;
+    if (!hot) {
+      _hotDeferrals = 0;
+    } else if (limit == null || _hotDeferrals < limit) {
+      _hotDeferrals++;
+      CustomSttLogService.instance.warning('OnDeviceWhisper', 'Phone is hot; transcription waits ($_hotDeferrals)');
+      throw const SttProviderFailure(SttFailureKind.retryable, SttProviderFailure.phoneHotReason,
+          retryAfter: hotRetryAfter);
+    }
+    final threads = hot ? warmDecodeThreads : threadsFor(thermal);
     final normalized = WhisperPcm.normalize(audioData);
     final segments = <SttSegment>[];
     final text = <String>[];
     var offset = audioOffsetSeconds;
     for (final chunk in boundedAudioChunks(normalized.wav)) {
-      final result = await transcribeChunk(chunk, audioOffsetSeconds: offset, language: language);
+      final result = await transcribeChunk(chunk, audioOffsetSeconds: offset, language: language, threads: threads);
       if (result != null) {
         segments.addAll(result.segments);
         if (result.rawText?.isNotEmpty == true) text.add(result.rawText!);
@@ -159,6 +215,7 @@ class OnDeviceWhisperProvider implements ISttProvider {
     Uint8List audioData, {
     double audioOffsetSeconds = 0,
     String? language,
+    int threads = decodeThreads,
   }) async {
     try {
       final enhanced = onDeviceOverflowEnabled ?? await OnDeviceOverflowGate.read();
@@ -172,7 +229,12 @@ class OnDeviceWhisperProvider implements ISttProvider {
       await tempFile.writeAsBytes(audioData);
 
       try {
-        final req = buildTranscribeRequest(tempFile.path, language: language, wordTimestamps: enhanced);
+        final req = buildTranscribeRequest(
+          tempFile.path,
+          language: language,
+          wordTimestamps: enhanced,
+          threads: threads,
+        );
 
         final res = await _whisper!.transcribe(transcribeRequest: req);
 
@@ -239,5 +301,6 @@ class OnDeviceWhisperProvider implements ISttProvider {
   void dispose() {
     _whisper = null;
     _isInitialized = false;
+    _hotDeferrals = 0;
   }
 }

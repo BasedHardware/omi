@@ -13,6 +13,7 @@ from routers import payment
 
 MONTH = 'price_unlimited_month_fixture'
 YEAR = 'price_unlimited_year_fixture'
+OPERATOR_MONTH = 'price_operator_month_fixture'
 
 
 def price(pid, amount, interval):
@@ -33,7 +34,12 @@ def price(pid, amount, interval):
 def case(monkeypatch):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', MONTH)
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', YEAR)
-    prices = {MONTH: price(MONTH, 2999, 'month'), YEAR: price(YEAR, 26991, 'year')}
+    monkeypatch.setenv('STRIPE_OPERATOR_MONTHLY_PRICE_ID', OPERATOR_MONTH)
+    prices = {
+        MONTH: price(MONTH, 2999, 'month'),
+        YEAR: price(YEAR, 26991, 'year'),
+        OPERATOR_MONTH: price(OPERATOR_MONTH, 9999, 'month'),
+    }
     now = int(time.time())
     state = {}
     calls = []
@@ -99,6 +105,10 @@ def case(monkeypatch):
     ]:
         monkeypatch.setattr(owner, name, Mock())
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
+    monkeypatch.setattr(payment.omi_flags, 'snapshot', lambda: payment.omi_flags.Snapshot(version=1, rules={}))
+    arms = {}
+    monkeypatch.setattr(payment.omi_flags, 'resolve', lambda key, uid: None)
+    monkeypatch.setattr(payment.users_db, 'get_onboarding_paywall_test_arms', lambda uid: arms)
     app = FastAPI()
     app.include_router(payment.router)
     app.dependency_overrides[payment.auth.get_current_user_uid] = lambda: 'fixture'
@@ -112,11 +122,17 @@ def case(monkeypatch):
         schedule_create=schedule_create,
         schedule_modify=schedule_modify,
         now=now,
+        arms=arms,
+        monkeypatch=monkeypatch,
     )
 
 
-def change(case, price_id, **body):
-    return case['client'].post('/v1/payments/upgrade-subscription', json={'price_id': price_id, **body})
+def change(case, price_id, *, platform=None, **body):
+    return case['client'].post(
+        '/v1/payments/upgrade-subscription',
+        headers={'X-App-Platform': platform} if platform is not None else {},
+        json={'price_id': price_id, **body},
+    )
 
 
 @pytest.mark.parametrize('current, target', [(YEAR, MONTH), (MONTH, YEAR)])
@@ -197,3 +213,49 @@ def test_paid_interval_change_still_schedules_for_period_end(case, trial_end):
     assert [phase['items'][0]['price'] for phase in phases] == [MONTH, YEAR]
     assert response.json()['schedule_id'] == 'sched_new'
     case['write'].assert_not_called()
+
+
+def _yearly_only(case, enabled=True):
+    case['arms']['trial_terms'] = {'arm': 'yearly_only'}
+    case['monkeypatch'].setattr(
+        payment.omi_flags,
+        'resolve',
+        lambda key, uid: payment.omi_flags.Resolved(enabled=enabled) if key == 'paywall-trial-yearly-only' else None,
+    )
+
+
+@pytest.mark.parametrize('target', [MONTH, OPERATOR_MONTH])
+@pytest.mark.parametrize('platform, expected_status', [('android', 400), ('ios', 200), (None, 200)])
+def test_monthly_trial_plan_change_honors_platform_before_any_stripe_mutation(case, target, platform, expected_status):
+    case['set_sub'](YEAR)
+    _yearly_only(case)
+    case['monkeypatch'].setenv('NEW_BUYER_SINGLE_PLAN_ENABLED', 'false')
+    rule = payment.omi_flags.FlagRule.from_doc(
+        payment.omi_flags.SUPERWALL_PAYWALL_FLAG_KEY, {'active': True, 'rollout_percentage': 100, 'platforms': ['ios']}
+    )
+    case['monkeypatch'].setattr(
+        payment.omi_flags, 'snapshot', lambda: payment.omi_flags.Snapshot(version=1, rules={rule.key: rule})
+    )
+
+    response = change(case, target, platform=platform)
+
+    assert response.status_code == expected_status, response.text
+    if expected_status == 400:
+        assert response.json()['detail'] == 'trial_unavailable'
+        assert case['calls'] == []
+    else:
+        case['modify'].assert_called_once()
+
+
+def test_yearly_only_reader_keeps_the_trial_moving_onto_yearly(case):
+    case['set_sub'](MONTH)
+    _yearly_only(case)
+
+    assert change(case, YEAR).status_code == 200
+
+
+def test_yearly_only_switch_is_allowed_again_once_the_rule_is_off(case):
+    case['set_sub'](YEAR)
+    _yearly_only(case, enabled=False)
+
+    assert change(case, MONTH).status_code == 200

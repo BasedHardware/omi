@@ -9,6 +9,8 @@ from typing import Any, Optional, cast, Sequence, Mapping
 from config.llm_spend import topic_deterministic_short_enabled
 from config.output_language import episode_output_language_pinned
 from config.refactor_modes import serving_for
+from utils.llm.byok_errors import CONVERSATION_TOPIC_TAG
+from utils.llm.gateway_error_contract import BYOK_INVALID_KEY_FAILURE_CLASS, is_gemini_byok_invalid_key_error
 from utils.llm.output_language import language_preference, normalize_language
 from utils.llm.notes_language_inputs import in_profile_segments
 from utils.llm.notes_short_clip import NOTES_MIN_WORDS
@@ -38,6 +40,10 @@ DETERMINISTIC_ANSWERS = Counter(
 class ConversationTopic(BaseModel):
     emoji: str = Field(description="One emoji that captures the topic", default="")
     title: str = Field(description="Short title, at most 5 words", default="")
+
+
+class ConversationTopicByokInvalidKeyError(Exception):
+    """The caller's provider account rejected the key used to generate the topic."""
 
 
 _CONVERSATION_TOPIC_PROMPT = """Summarize this conversation as a topic.
@@ -100,13 +106,20 @@ def generate_conversation_topic(
         if language_pin_enabled:
             prompt = f'Write all output in {output_language}. Keep names and quoted words verbatim.\n\n' + prompt
         with track_usage(uid, Features.CONVERSATION_STRUCTURE):
-            response = get_llm('conv_structure').invoke(prompt)
+            response = get_llm('conv_structure').invoke(prompt, config={'tags': [CONVERSATION_TOPIC_TAG]})
         try:
             parsed = parser.parse(cast(str, cast(Any, response).content))
         except Exception as e:
             logger.error("Error parsing conversation topic: %s", type(e).__name__)
             return None
-    except Exception:
+    except Exception as error:
+        if is_gemini_byok_invalid_key_error(error):
+            logger.warning(
+                'byok provider failure is user account state, not a server fault: byok=true '
+                'failure_class=%s provider=gemini route=conversation_topic',
+                BYOK_INVALID_KEY_FAILURE_CLASS,
+            )
+            raise ConversationTopicByokInvalidKeyError() from None
         logger.exception("Error generating conversation topic for uid=%s", uid)
         return None
 

@@ -1,0 +1,289 @@
+"""Serving compositions against real loopback transactions and generation-pinned encrypted files."""
+
+import base64
+import json
+import os
+import time
+from dataclasses import asdict
+from uuid import uuid4
+
+import pytest
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
+
+from database.pendant_journal_erasure import erase_owner
+from database.pendant_journal_page import IntakeDenied
+from utils.batch_pipeline import pendant_journal_service as service
+from utils.batch_pipeline import pendant_journal_worker as worker
+from utils.batch_pipeline.pendant_journal_wire import Source, encode, manifest
+from utils.other.local_storage import LocalStorageClient
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'), reason='requires loopback Firestore'
+)
+
+
+@pytest.fixture
+def serving(monkeypatch, tmp_path):
+    from utils.other import storage
+
+    project = os.environ['GOOGLE_CLOUD_PROJECT']
+    assert project.startswith('demo-')
+    client = firestore.Client(project=project, credentials=AnonymousCredentials())
+    bucket = LocalStorageClient(tmp_path).bucket('demo-raw')
+    uid = 'fixture-' + uuid4().hex
+    client.collection('users').document(uid).set(
+        {
+            'private_cloud_sync_enabled': True,
+            'data_protection_level': 'enhanced',
+            'store_recording_permission': True,
+            'subscription': {'plan': 'unlimited', 'status': 'active', 'current_period_end': int(time.time()) + 86400},
+        }
+    )
+    from utils.other import local_storage
+
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'demo-batch')
+    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: LocalStorageClient(tmp_path))
+    import config.batch_pipeline_pendant_journal as journal_config
+
+    monkeypatch.setattr(journal_config, 'ENROLLMENT_UNLOCKED', True)
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr(service, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
+    yield uid, Source('ab' * 32, uuid4().hex), client, bucket
+    client.close()
+
+
+def message(source, gen, start=0):
+    extent, raw = encode(source, start, (b'\xf8\xff\xfe',) * 50)
+    return {
+        'version': 1,
+        'operation': 'put',
+        'epoch': source.epoch,
+        'device': source.device,
+        'generation': gen,
+        'leaves': [{**asdict(extent), 'body': base64.b64encode(raw).decode()}],
+        'manifest': manifest(source, (extent,)),
+    }
+
+
+@pytest.mark.asyncio
+async def test_registered_replay_worker_and_generation_erase(serving, monkeypatch):
+    uid, source, client, bucket = serving
+    receipt = service.capability(uid, source)
+    assert receipt == service.capability(uid, source)
+    assert receipt['release'] is False
+    data = json.dumps(message(source, receipt['generation'])).encode()
+    answer = service.dispatch(uid, data, 'socket')
+    assert answer['leaves'][0]['state'] == 'stored'
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '0')
+    with pytest.raises(IntakeDenied):
+        service.capability(uid, source)
+    assert service.capability(uid)['replay']
+    # Disabling enrollment also holds the already-registered epoch; the phone keeps its copy.
+    with pytest.raises(IntakeDenied, match='enrollment disabled'):
+        service.dispatch(uid, data, 'upload')
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
+    assert service.dispatch(uid, data, 'upload') == answer
+    queue = client.collection('pendant_journal_dispatch_dev')
+    [pending] = [entry for entry in queue.stream() if entry.get('uid') == uid]
+
+    async def admit(principal, key, work, extents, registered_at, store):
+        assert principal == uid and len(list(worker.units(source, extents, registered_at, 60))) == 1
+        store.run(lambda view: view.put('intakes', work, {'owner_id': uid}))
+        return True
+
+    await worker.process(client, 'dev', pending, bucket=bucket, submit=admit)
+    assert not pending.reference.get().exists
+    assert client.collection('batch_pipeline_test_pendant_journal_intakes').document(pending.id).get().exists
+    erase_owner(uid, client=client, bucket=bucket, revoke=True)
+    assert all(blob.download_as_bytes() == b'omi.pendant.erased.v1' for blob in bucket.list_blobs())
+    with pytest.raises(IntakeDenied):
+        service.dispatch(uid, data, 'upload')
+    client.collection('users').document(uid).update({'store_recording_permission': True})
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
+    assert service.capability(uid, source)['generation'] > receipt['generation']
+    erase_owner(uid, client=client, bucket=bucket, expected=receipt['generation'])
+    assert service.capability(uid)['replay']
+
+
+@pytest.mark.asyncio
+async def test_erase_between_archive_read_and_batch_admission(serving):
+    uid, source, client, bucket = serving
+    gen = service.capability(uid, source)['generation']
+    service.dispatch(uid, json.dumps(message(source, gen)).encode(), 'upload')
+    [pending] = [d for d in client.collection('pendant_journal_dispatch_dev').stream() if d.get('uid') == uid]
+
+    async def interrupted(principal, key, work, extents, registered_at, store):
+        erase_owner(uid, client=client, bucket=bucket, revoke=True)
+        store.run(lambda tx: tx.put('intakes', work, {'owner_id': uid}))
+        pytest.fail('stale generation was allowed to commit')
+
+    with pytest.raises(IntakeDenied):
+        await worker.process(client, 'dev', pending, bucket=bucket, submit=interrupted)
+    assert not client.collection('batch_pipeline_test_pendant_journal_intakes').document(pending.id).get().exists
+
+
+def test_delete_recordings_closes_batch_reader_and_staged_only_copy(serving, tmp_path):
+    from dataclasses import replace
+    from urllib.parse import urlsplit
+
+    from config.batch_pipeline import Priority
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from database.batch_pipeline_store import FirestoreStore
+    from utils.batch_pipeline.artifact_policy import create_artifact_store
+    from utils.batch_pipeline.contracts import WorkItem
+    from utils.batch_pipeline.retention import batch_artifact_authorize
+
+    uid, source, client, original_bucket = serving
+    gen = service.capability(uid, source)['generation']
+    store = FirestoreStore('batch_pipeline_test_pendant_journal', firestore_client=client)
+    blobs = LocalStorageClient(tmp_path)
+    artifacts = create_artifact_store(store, blobs, 'demo-batch', b'0' * 32)
+    item = WorkItem(
+        'ab' * 32, uid, 0, 'intake:pending', 1, Priority.RECENT, privacy_generation=0, journal_generation=gen
+    )
+    uri = artifacts.stage_audio(item, b'synthetic batch input')
+    address = urlsplit(uri)
+    blob = blobs.bucket('demo-batch').blob(address.path.lstrip('/'))
+    assert blob.download_as_bytes() != b'omi.pendant.erased.v1'
+    erase_owner(uid, client=client, bucket=original_bucket, revoke=True)
+    assert blob.download_as_bytes() == b'omi.pendant.erased.v1'
+    with pytest.raises(BatchPrivacyBlocked):
+        batch_artifact_authorize(store, replace(item, audio_uri=uri))
+    client.collection('users').document(uid).update({'store_recording_permission': True})
+    assert service.capability(uid, source)['generation'] > gen
+    with pytest.raises(BatchPrivacyBlocked):
+        batch_artifact_authorize(store, item)
+
+
+@pytest.mark.asyncio
+async def test_reader_defers_journal_but_never_skips_conversation_delete(serving, monkeypatch):
+    from database import _client
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from database.pendant_journal_erasure import revoke_journal_recordings
+    from database.pendant_journal_intake import erasure_queue, owners
+
+    uid, source, client, bucket = serving
+    generation = service.capability(uid, source)['generation']
+    data = json.dumps(message(source, generation)).encode()
+    service.dispatch(uid, data, 'socket')
+    owner = privacy_owner_key(uid)
+    root = owners(client, 'dev').document(owner)
+    root.update({'readers': {'fixture-reader': time.time() + 45}})
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    conversation = bucket.blob(uid + '/conversation.wav')
+    conversation.upload_from_string(b'synthetic conversation')
+    marker = erasure_queue(client, 'dev').document(owner)
+
+    def purge_legacy(principal):
+        assert principal == uid
+        assert client.collection('users').document(uid).get().get('store_recording_permission') is False
+        assert marker.get().get('generation') == generation
+        conversation.delete()
+
+    revoke_journal_recordings(uid, delete_recordings=purge_legacy)
+    assert not conversation.exists()
+    assert root.get().get('state') == 'draining'
+    assert marker.get().exists
+    root.update({'readers': {}})
+    marker.update({'available': 0})
+    await worker.sweep(client=client, bucket=bucket)
+    assert root.get().get('state') == 'erased'
+    assert not marker.get().exists
+
+
+@pytest.mark.parametrize('committed', [False, True], ids=['before-commit', 'lost-commit-reply'])
+def test_begin_erasure_failure_preserves_legacy_purge_and_requires_retry(serving, monkeypatch, committed):
+    from database import _client, pendant_journal_erasure as erasure, users
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from database.pendant_journal_intake import erasure_queue, owners
+
+    uid, source, client, bucket = serving
+    generation = service.capability(uid, source)['generation']
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(users, 'db', client)
+    owner = privacy_owner_key(uid)
+    marker = erasure_queue(client, 'dev').document(owner)
+    root = owners(client, 'dev').document(owner)
+    conversation = bucket.blob(uid + '/conversation.wav')
+    conversation.upload_from_string(b'synthetic conversation')
+    begin = erasure._begin_erasure
+
+    def interrupted(*args, **kwargs):
+        if committed:
+            begin(*args, **kwargs)
+        raise TimeoutError('journal transaction unavailable')
+
+    def purge_legacy(principal):
+        assert principal == uid
+        assert client.collection('users').document(uid).get().get('store_recording_permission') is False
+        if conversation.exists():
+            conversation.delete()
+
+    with monkeypatch.context() as failure:
+        failure.setattr(erasure, '_begin_erasure', interrupted)
+        with pytest.raises(TimeoutError, match='journal transaction unavailable'):
+            erasure.revoke_journal_recordings(uid, delete_recordings=purge_legacy)
+    assert not conversation.exists()
+    assert marker.get().exists is committed
+    with pytest.raises(IntakeDenied):
+        service.capability(uid, source)
+    erasure.revoke_journal_recordings(uid, delete_recordings=purge_legacy)
+    assert root.get().get('generation') == generation + 1
+    assert root.get().get('state') == 'erased'
+    assert not marker.get().exists
+
+
+def test_transports_distinguish_rate_limits_and_privacy_refusals():
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.batch_pipeline.pendant_journal_routes import routes
+
+    async def refuse(uid, body):
+        if body == b'rate':
+            raise HTTPException(429, headers={'Retry-After': '17'})
+        raise BatchPrivacyBlocked('account_deleted')
+
+    http, ws = routes(refuse, authenticate_http=lambda: 'fixture', authenticate_socket=lambda: 'fixture')
+    app = FastAPI()
+    app.include_router(http)
+    app.include_router(ws)
+    with TestClient(app) as client:
+        limit = client.post('/v1/pendant-journal', content=b'rate')
+        assert limit.status_code == 429 and limit.headers['Retry-After'] == '17'
+        held = client.post('/v1/pendant-journal', content=b'privacy')
+        assert held.status_code == 409 and held.json()['status'] == 'held'
+        with client.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as sock:
+            sock.send_bytes(b'privacy')
+            assert sock.receive_json()['status'] == 'held'
+
+
+def test_owner_who_enters_the_go_cohort_after_enrolling_is_held_over_http_and_websocket(serving, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from utils.batch_pipeline.pendant_journal_routes import routes
+
+    uid, source, client, bucket = serving
+    gen = service.capability(uid, source)['generation']  # enrolled outside the Go cohort
+    data = json.dumps(message(source, gen)).encode()
+    assert service.dispatch(uid, data, 'upload')['leaves'][0]['state'] == 'stored'
+
+    async def dispatch(owner, body):
+        return service.dispatch(owner, body, 'upload')
+
+    http, socket = routes(dispatch, authenticate_http=lambda: uid, authenticate_socket=lambda: uid)
+    app = FastAPI()
+    app.include_router(http)
+    app.include_router(socket)
+    web = TestClient(app)
+    monkeypatch.setattr(service, 'session_cohort_contains', lambda owner: owner == uid)  # enters Go later
+    reply = web.post('/v1/pendant-journal', content=data)
+    assert (reply.status_code, reply.json()) == (409, {'version': 1, 'status': 'held'})
+    with web.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as ws:
+        ws.send_bytes(data)
+        assert ws.receive_json() == {'version': 1, 'status': 'held'}

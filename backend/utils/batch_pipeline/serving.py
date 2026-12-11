@@ -26,14 +26,14 @@ from config.batch_pipeline import (
     serving_metrics_min_refresh_seconds,
     serving_projection_sweep_enabled,
     serving_tick_seconds,
-    projection_pump_enabled,
-    projection_pump_sweep_pages,
-    projection_pump_tick_seconds,
+    scan_parking_enabled,
 )
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from database.batch_custody_lane import observe_stock_pass
+from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
 from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
@@ -45,6 +45,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, sy
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
+    ARTIFACT_CLEANUP,
     QUEUE_METRICS,
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
@@ -57,7 +58,7 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
-from utils.batch_pipeline.retention import cleanup_completed_artifacts
+from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
 from utils.sync import reprocess
 
@@ -99,6 +100,7 @@ class Serving:
         leader=None,
         legacy_metrics_leader=None,
         outbox=None,
+        cleanup_leader=None,
     ):
         self.store = store
         self.metrics = metrics
@@ -116,6 +118,8 @@ class Serving:
         # A non-serving legacy /metrics process still runs idempotent maintenance,
         # but must not hold the lease used by the serving supervisor.
         self.legacy_metrics_leader = legacy_metrics_leader
+        # Strict lease for artifact cleanup (SCA-8001): its pace is fleet-wide, so exactly one deleter.
+        self.cleanup_leader = cleanup_leader
         # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
         # where the last periodic pass held the maintenance lease (see ``reconcile``).
         self.recent_lead = projection_followup_recent.RecentLead()
@@ -168,7 +172,9 @@ class Serving:
         releases that unit and its content's ready siblings past the head wait
         (the unit itself also past the catch-up depth hold). Returns the rows committed."""
         release = (
-            self.merge.release_set(recovered) if recovered is not None and recovered_merge_release_enabled() else None
+            list(self.merge.release_set(recovered))
+            if recovered is not None and recovered_merge_release_enabled()
+            else None
         )
         committed = 0
         for _ in range(100):
@@ -375,6 +381,8 @@ class Serving:
         # A failed request needs no in-memory callback to be rediscovered.
         try:
             self.drain_owner(owner_id, recovered=recovered)
+            if recovered is not None:
+                self.unpark_recovered(recovered)
             if self.projector and owner_chain_projection_enabled():
                 return self.projector.project_owner(owner_id, recovered=recovered)
         except Exception as error:
@@ -382,6 +390,23 @@ class Serving:
                 'event=batch_projection action=owner_chain outcome=retry exception_type=%s', error_type(error)
             )
         return []
+
+    def unpark_recovered(self, recovered: str) -> int:
+        """Quarantine settle is a dependency event: the recovered unit and its content's parked rows
+        return to their pages now instead of after their parking timer (BATCH_SCAN_PARKING)."""
+        if self.projector is None or not scan_parking_enabled():
+            return 0
+        try:
+            changed = unpark(self.projector.store, self.merge.release_set(recovered), time.time())
+        except Exception as error:
+            # A missed unpark costs at most one parking timer; the recovery itself goes on.
+            count_parking('event', 'error')
+            logging.getLogger(__name__).warning(
+                'event=batch_scan_parking action=unpark outcome=error exception_type=%s', type(error).__name__
+            )
+            return 0
+        count_parking('event', 'unparked', changed)
+        return changed
 
     def reconcile(
         self,
@@ -585,10 +610,19 @@ class Serving:
             else:
                 self.metrics.delivered_share.deactivate()
         if self.cleanup:
-            try:
-                if self.reap_staging:
+            # Separate failures: a reaper error must never skip artifact cleanup (SCA-7909).
+            if self.reap_staging:
+                try:
                     self.reap_staging(self.store, datetime.now(timezone.utc))
-                self.cleanup(self.store, datetime.now(timezone.utc))
+                except Exception as error:
+                    logging.getLogger(__name__).error(
+                        'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
+                    )
+            try:
+                if self.cleanup_leader is None:
+                    self.cleanup(self.store, datetime.now(timezone.utc))
+                elif self.cleanup_leader.acquire():
+                    self.cleanup(self.store, datetime.now(timezone.utc), lease=self.cleanup_leader)
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_cleanup outcome=retry exception_type=%s', type(error).__name__
@@ -708,6 +742,9 @@ def _serving_for_stage(stage: str) -> Serving:
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
         leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
         legacy_metrics_leader=LeaderLease(store, SERVING_LEGACY_METRICS, ttl_seconds=60),
+        # A cleanup pass's deletes end before this lease can lapse, and a new holder takes it only after it
+        # lapses, so two passes never overlap (retention.CLEANUP_LEASE_MARGIN_SECONDS).
+        cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=CLEANUP_LEASE_TTL_SECONDS),
     )
 
 
@@ -817,60 +854,20 @@ async def _supervise_held_dead_letters(stop):
 
 def start_serving_from_env():
     """Start projection consumers on the processes that own projection policy."""
-    pump_enabled = projection_pump_enabled()
     serving_enabled = os.getenv('BATCH_PIPELINE_SERVING_ENABLED', 'false').strip().lower() == 'true'
-    if not (pump_enabled or serving_enabled):
+    if not serving_enabled:
         return None
     outbox_enabled = projection_outbox_enabled()
     stop = asyncio.Event()
-
-    async def projection_pump():
-        # Dedicated instances only discover and drain owners. They never enter
-        # reconcile or either leader-leased maintenance/recovery path.
-        metrics = _metrics()
-        while not stop.is_set():
-            started = time.monotonic()
-            sweeps = owners_requested = 0
-            try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                projector = service.projector
-                if projector is None:
-                    raise RuntimeError('projection pump requires a projector')
-                for _ in range(projection_pump_sweep_pages()):
-                    await run_blocking(sync_executor, projector.sweep)
-                    sweeps += 1
-                    if projector.has_async_followups or getattr(projector, 'owes_followups', False) is True:
-                        await projector.start_followups(())
-                    if getattr(projector, 'owes_index', False) is True:
-                        projector.schedule_index_flush()
-                if projector.owes_drains:
-                    with projector.handoff:
-                        owners_requested = len(projector.drain_requests)
-                    projector.start_drains()
-            except Exception as error:
-                logging.getLogger(__name__).error(
-                    'event=batch_projection_pump outcome=retry exception_type=%s', type(error).__name__
-                )
-            else:
-                metrics.projection_pump_last_success.set(time.time())
-            finally:
-                metrics.projection_pump_last_tick.set(time.time())
-                logging.getLogger(__name__).info(
-                    'event=batch_projection_pump outcome=tick sweeps=%d owners_requested=%d elapsed_seconds=%.3f',
-                    sweeps,
-                    owners_requested,
-                    time.monotonic() - started,
-                )
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=projection_pump_tick_seconds())
-            except asyncio.TimeoutError:
-                pass
 
     async def supervise():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                await service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                # Publishes the custody rows this pass already read, by lane; reads nothing itself.
+                await observe_stock_pass(
+                    service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                )
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_serving outcome=retry exception_type=%s', type(error).__name__
@@ -991,31 +988,27 @@ def start_serving_from_env():
 
         # Owner drains hold live-target owners passively only while this loop
         # will sweep them again.
-        set_recurring_sweep('pump' if pump_enabled else 'serving')
+        set_recurring_sweep('serving')
         try:
-            if pump_enabled:
-                loops = (projection_pump(), drain_upload_holds())
-            else:
-                loops = (
-                    supervise(),
-                    _supervise_allowance_holds(stop),
-                    drain(),
-                    dispatch_recovery(),
-                    dispatch_fresh_recovery(),
-                    _supervise_held_dead_letters(stop),
-                    drain_upload_holds(),
-                    _supervise_fresh_guard(stop),
-                    _supervise_followup_recent(stop),
-                    _supervise_backlog_heartbeat(stop),
-                )
+            loops = (
+                supervise(),
+                _supervise_allowance_holds(stop),
+                drain(),
+                dispatch_recovery(),
+                dispatch_fresh_recovery(),
+                _supervise_held_dead_letters(stop),
+                drain_upload_holds(),
+                _supervise_fresh_guard(stop),
+                _supervise_followup_recent(stop),
+                _supervise_backlog_heartbeat(stop),
+            )
             if outbox_enabled:
                 loops += (supervise_projection_outbox(),)
             await asyncio.gather(*loops)
         finally:
             set_recurring_sweep(None)
 
-    supervisor_name = 'batch_projection_pump' if pump_enabled else 'batch_pipeline_serving'
-    return stop, start_background_task(run(), name=supervisor_name)
+    return stop, start_background_task(run(), name='batch_pipeline_serving')
 
 
 async def stop_serving(runtime):

@@ -380,8 +380,8 @@ concurrency, then Soniox answered 429s).
 **Production values (target until applied; 2026-12-01).** The prod overlay
 sets `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS=600` and
 `BATCH_VENDOR_HEALTH_THRESHOLDS={"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}`
-on backend-sync, backend-sync-backfill and backend-integration
-(backend-projection-pump inherits). Until that train serves, production runs
+on backend-sync, backend-sync-backfill and backend-integration.
+Until that train serves, production runs
 the code defaults: 1200 s, 16 Modulate and 6 Soniox slots. Why, limits and
 rollback:
 [change note](../listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
@@ -410,11 +410,21 @@ reads saturated from a 10-minute backlog and stops below 5 minutes.
   writes the provider route admission-time vendor starts wrote
   (`provider_reason` none or byok), bumps the owner revision and arms the
   provider-stt outbox row.
+  It also writes the merge class provider admission writes for the same
+  upload (`fresh_capture` within a day of capture, with `late_upload` past
+  ten minutes), because the ordered merge holds a provider row that is not
+  fresh. A unit that would not be fresh on the vendor route does not move
+  while that hold applies: it loses its stamp and stays on the GPU.
 - **Pacing.** At most one pass every 5 s fleet-wide (Redis token), triggered by
   every provider-stt delivery and by the `enrichment-maintenance` sweep (every
   2 min, the bootstrap). A pass reads 3 indexed queries of at most 40 rows when
   something has aged, 3 reads when nothing has, and nothing when no vendor has
-  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`.
+  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`
+  (`settled=` and `deferred=` follow). `deferred` counts privacy-blocked rows the
+  fence-exempt `defer_privacy_blocked_overflow` took out of the scan: it changes
+  `overflow_due_at` only, for `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (900 s; 0 turns
+  it and the record drainer's defer off). See
+  `docs/listen_pusher_pipeline/changes/2026-12-09-overflow-pump-privacy-defer.md`.
 - **Vendor slots.** Each vendor has a fleet-wide in-flight bound, a Redis
   sorted set `vh:v1:<service>:inflight` (600 s lease per unit). The pump takes
   the slot before its move; the provider stage takes or renews it at the mint

@@ -154,10 +154,12 @@ subscriber-affecting bug with no code review, and leave no audit trail.
   field, the `--bindings` / `--stripe-snapshot` flags, and their tests.
 - Work item **P1** (import current Stripe amounts) is **withdrawn** -- there is nothing to
   import. Work item **P2** (publication automation) is **withdrawn**.
-- `validate_stripe_price_ids()` at startup becomes the meaningful Stripe check: with amounts
+- `validate_stripe_price_ids()` becomes the meaningful Stripe check: with amounts
   live, the only thing that can break is a configured price id that does not resolve. It is
-  currently existence-only, non-fatal, and skipped in dev -- worth hardening, and that is now
-  the whole of the Stripe-side guard.
+  existence-only, non-fatal, and skipped in dev. It no longer runs at container startup
+  (2026-12-09): one `stripe.Price.retrieve` per price per booting instance exhausted the
+  shared Stripe rate limit during fleet rollouts. Harden it as an on-demand or deploy-time
+  check, never an import-time one.
 - The Q4 acceptance guard loses its price-drift half by construction and reduces to
   identity, quota, and entitlement drift, which are still real.
 

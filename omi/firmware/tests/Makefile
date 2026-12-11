@@ -17,6 +17,9 @@ test:
 	$(BUILD_DIR)/test_dock_wake
 	$(CC) $(CFLAGS) test_battery_guard.c -o $(BUILD_DIR)/test_battery_guard
 	$(BUILD_DIR)/test_battery_guard
+	$(CC) $(CFLAGS) test_battery_soc.c ../omi/src/lib/core/battery_soc.c -o $(BUILD_DIR)/test_battery_soc
+	$(BUILD_DIR)/test_battery_soc
+	TMPDIR=$(BUILD_DIR) bash ../omi/tests/battery/run.sh
 	$(CC) $(CFLAGS) test_boot_identity.c ../omi/src/boot_identity.c -o $(BUILD_DIR)/test_boot_identity
 	$(BUILD_DIR)/test_boot_identity
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_boot_identity_unsupported.c ../omi/src/boot_identity.c ../omi/src/boot_identity_zephyr.c -o $(BUILD_DIR)/test_boot_identity_unsupported

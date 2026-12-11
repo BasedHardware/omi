@@ -44,6 +44,7 @@ class ServerBatchSuppressionReason(StrEnum):
     MULTI_CHANNEL = 'multi_channel'
     PHONE_CALL = 'phone_call'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PUSHER_UNAVAILABLE = 'pusher_unavailable'
     CAPTURE_NOT_OWNED = 'capture_not_owned'
     PLATFORM_UNSELECTED = 'platform_unselected'
@@ -454,14 +455,6 @@ class StagingRetryOutcome(StrEnum):
     RETAINED = 'retained'
 
 
-class SyncDispatchFailureReason(StrEnum):
-    """Closed reasons for a sync v2 staging/dispatch refusal."""
-
-    UNKNOWN = 'unknown'
-    DISPATCH_HOLD = 'dispatch_hold'
-    STAGING_FAILED = 'staging_failed'
-
-
 class SyncCaptureTimeReason(StrEnum):
     """Disposition of one sync upload capture time against the shared window.
 
@@ -522,17 +515,13 @@ class BatchIntakeOutcome(StrEnum):
     """`omi_batch_intake_outcome_total{outcome}`: where one v2 sync upload's batch routing landed.
 
     Owner: `utils/batch_pipeline/intake_outcome.py`. `batch` is an upload batch
-    intake admitted fresh work; `heavy_excluded`/`language_excluded` are this
-    request's fresh exclusions that landed it on legacy; `not_cohort` is the
-    ramp cohort decision. An upload following a prior durable owner carries no
-    fresh decision and is not counted.
+    intake admitted fresh work. The legacy landing outcomes were deleted with
+    legacy sync transcription (plan C C11). An upload following a prior durable
+    owner carries no fresh decision and is not counted.
     """
 
     UNKNOWN = 'unknown'
     BATCH = 'batch'
-    HEAVY_EXCLUDED = 'heavy_excluded'
-    LANGUAGE_EXCLUDED = 'language_excluded'
-    NOT_COHORT = 'not_cohort'
 
 
 class AdmissionHoldReason(StrEnum):
@@ -831,6 +820,7 @@ class LocalPreviewOutcome(StrEnum):
     CUSTOM_STT = 'custom_stt'
     MULTI_CHANNEL = 'multi_channel'
     ONBOARDING = 'onboarding'
+    FIRST_RUN_VOICE = 'first_run_voice'
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
@@ -1052,6 +1042,30 @@ def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> st
     return _reason_label(family, value, enum)
 
 
+class BatchCleanupRowOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_rows_total{outcome}``: one per due artifact receipt cleanup handled (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    KEPT = 'kept'
+    HELD = 'held'
+    PARKED = 'parked'
+    DEFERRED = 'deferred'
+    RETRY = 'retry'
+    OVERFLOW = 'overflow'
+    LATE = 'late'
+    WAITING = 'waiting'
+
+
+class BatchCleanupObjectOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_objects_total{outcome}``: one per object delete cleanup attempted (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    GONE = 'gone'
+    FAILED = 'failed'
+
+
 class SummaryAutoRetryOutcome(StrEnum):
     """``omi_summary_auto_retry_total{outcome}``: one per automatic summary retry sweep row (SCA-6950)."""
 
@@ -1171,6 +1185,10 @@ class ChatResponseFailureReason(StrEnum):
     EMPTY_ANSWER = 'empty_answer'
     STREAM_FAILURE = 'stream_failure'
     PERSISTENCE_FAILURE = 'persistence_failure'
+    AGENT_TURN_BUDGET = 'agent_turn_budget'
+    AGENT_TOOL_BUDGET = 'agent_tool_budget'
+    AGENT_TOKEN_BUDGET = 'agent_token_budget'
+    TOOL_SAFETY_STOP = 'tool_safety_stop'
 
 
 class ListenNoAudioCloseReason(StrEnum):
@@ -1190,6 +1208,11 @@ _CHAT_STAGED_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
     'empty_answer': ChatResponseFailureReason.EMPTY_ANSWER,
     'provider_refusal': ChatResponseFailureReason.PROVIDER_REFUSAL,
     'stream_failure': ChatResponseFailureReason.STREAM_FAILURE,
+    'deadline': ChatResponseFailureReason.TIMEOUT,
+    'turn_budget': ChatResponseFailureReason.AGENT_TURN_BUDGET,
+    'tool_budget': ChatResponseFailureReason.AGENT_TOOL_BUDGET,
+    'token_budget': ChatResponseFailureReason.AGENT_TOKEN_BUDGET,
+    'tool_safety_stop': ChatResponseFailureReason.TOOL_SAFETY_STOP,
 }
 # Exception class names that reach callback_data['error'] as type(error).__name__.
 _CHAT_EXCEPTION_FAILURE_REASONS: dict[str, ChatResponseFailureReason] = {
@@ -1220,6 +1243,11 @@ def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
         return ChatResponseFailureReason.UNKNOWN
     if staged in _CHAT_STAGED_FAILURE_REASONS:
         return _CHAT_STAGED_FAILURE_REASONS[staged]
+    # The agent runners prefix provider exception classes before staging them.
+    if staged.startswith('provider_'):
+        error_type = exception_class_name(staged)
+        if error_type is not None:
+            return _CHAT_EXCEPTION_FAILURE_REASONS.get(error_type, ChatResponseFailureReason.PROVIDER_ERROR)
     return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
 
 
@@ -1239,8 +1267,27 @@ class BackgroundSttResumeOutcome(StrEnum):
     UNAVAILABLE = 'unavailable'
 
 
+class BatchRealtimeWebhookOutcome(StrEnum):
+    """``omi_batch_realtime_webhook_dispatch_total{outcome}``: batch-arrival realtime webhook/app dispatch (SCA-3363)."""
+
+    UNKNOWN = 'unknown'
+    DISPATCHED = 'dispatched'
+    SKIPPED_DISABLED = 'skipped_disabled'
+    SKIPPED_EMPTY = 'skipped_empty'
+    SKIPPED_LOCKED = 'skipped_locked'
+    SKIPPED_REDRIVE = 'skipped_redrive'
+    SKIPPED_LIVE_COVERED = 'skipped_live_covered'
+    SKIPPED_STALE = 'skipped_stale'
+    SKIPPED_NO_CONSUMER = 'skipped_no_consumer'
+    SKIPPED_DEDUPE = 'skipped_dedupe'
+    DROPPED_FULL = 'dropped_full'
+    ERROR = 'error'
+
+
 def exception_class_name(value: object) -> str | None:
-    """The value when it is shaped like an exception class name, else None (no message text ever passes)."""
-    if isinstance(value, str) and _EXCEPTION_CLASS_NAME.fullmatch(value):
-        return value
+    """Extract the exception class from a bare or provider-prefixed chat error."""
+    if isinstance(value, str):
+        error_type = value.removeprefix('provider_')
+        if _EXCEPTION_CLASS_NAME.fullmatch(error_type):
+            return error_type
     return None

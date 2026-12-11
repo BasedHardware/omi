@@ -11,6 +11,7 @@ from starlette.datastructures import FormData
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
 from utils.sync import capture_receipt_telemetry as receipt_telemetry
+from utils.sync import upload_response_attribution as attribution
 
 MULTIPART_MAX_PART_SIZE_ATTR = '_multipart_max_part_size'
 MULTIPART_LIMITS_ATTR = '_multipart_limits'
@@ -80,6 +81,20 @@ class MultipartMaxPartSizeRoute(APIRoute):
     def get_route_handler(self) -> Callable:
         original_route_handler = super().get_route_handler()
 
+        async def attributed_route_handler(request: Request):
+            # SCA-3376: every final POST answer on the sync upload routes is counted once,
+            # with its reason and the Firestore reads it cost. The answer itself is unchanged.
+            if request.method != 'POST' or self.path not in attribution.ROUTES or not attribution.enabled():
+                return await custom_route_handler(request)
+            observation = attribution.begin(self.path)
+            try:
+                response = await custom_route_handler(request)
+            except BaseException as error:
+                observation.finish(error)
+                raise
+            observation.finish(response)
+            return response
+
         async def custom_route_handler(request: Request):
             if self.path == '/v1/import/transcripts':
                 scheme, _, token = request.headers.get('authorization', '').partition(' ')
@@ -124,7 +139,7 @@ class MultipartMaxPartSizeRoute(APIRoute):
                 receipt_telemetry.record_final_503(response)
             return response
 
-        return custom_route_handler
+        return attributed_route_handler
 
 
 class FileSizeLimitedMultiPartParser(MultiPartParser):

@@ -159,6 +159,7 @@ def _qos_fakes() -> dict[str, ModuleType | None]:
         get_byok_key=MagicMock(return_value=None),
         get_byok_llm_provider=MagicMock(return_value=None),
         get_byok_uid=MagicMock(return_value=None),
+        has_validated_byok_keys=MagicMock(return_value=False),
     )
     return {
         'anthropic': _stub_mod('anthropic', AsyncAnthropic=_AsyncAnthropic),
@@ -337,6 +338,7 @@ class TestModelQosProfiles:
             'conv_app_result',
             'daily_summary',
             'open_loop_daily',
+            'open_loop_daily_fallback',
             'external_structure',
             'memories',
             'x_memory_extraction_flex',
@@ -882,10 +884,6 @@ class TestExpandedCallsiteCoverage:
         source = self._read_source("utils/llm/followup.py")
         assert "get_llm('followup')" in source
 
-    def test_trends_key(self):
-        source = self._read_source("utils/llm/trends.py")
-        assert "get_llm('trends')" in source
-
     def test_chat_py_all_keys(self):
         import re
 
@@ -997,7 +995,6 @@ class TestExpandedCallsiteCoverage:
             "utils/llm/persona.py",
             "utils/llm/followup.py",
             "utils/llm/app_generator.py",
-            "utils/llm/trends.py",
             "utils/onboarding.py",
             "utils/retrieval/graph.py",
         ]

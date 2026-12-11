@@ -60,13 +60,24 @@ from utils.fair_use import (
     trigger_classifier_if_needed,
 )
 from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
-from utils.listen_session_bootstrap import finalize_listen_connect_context, load_listen_connect_base
+from utils.listen_session_bootstrap import (
+    finalize_listen_connect_context,
+    load_first_run_live_words,
+    load_listen_connect_base,
+)
 from utils.listen_reconnect_budget import listen_reconnect_budget
 from utils.metrics import BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
 from utils.notifications import send_credit_limit_notification, send_silent_user_notification
 from utils.onboarding import OnboardingHandler
 from utils.observability.journeys import ClientJourneyAttempt
-from utils.observability.listen_close import CLOSE_FRAME_DRAIN_SECONDS, note_ws_close, record_listen_ws_close
+from utils.observability.listen_close import (
+    CLOSE_FRAME_DRAIN_SECONDS,
+    live_failure_source,
+    log_live_teardown_failure,
+    note_ws_close,
+    record_listen_ws_close,
+    teardown_failure_cause,
+)
 from utils.observability.listen_loop import ensure_loop_lag_probe
 from utils.observability.listen_rollout import socket_for as rollout_socket_for
 from utils.observability.live_speaker_ordinals import LiveSpeakerOrdinalTracker, record_live_speaker_ordinals
@@ -233,6 +244,7 @@ class ListenSessionRuntime:
         self.onboarding_handler: Optional[OnboardingHandler] = None
         self.onboarding_admitted = False
         self.onboarding_session_id: Optional[str] = None
+        self.first_run_live_words = False  # config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS
         self.onboarding_omi_speaker_id = OnboardingHandler.OMI_SPEAKER_ID
         self.receiver: Any = None
         self.speakers: Any = None
@@ -353,7 +365,10 @@ class ListenSessionRuntime:
             if self.state.live_transcription_failed or self.state.stt_terminal_failure or self.state.close_code == 1011
             else 'cancelled'
         )
+        was_finished = getattr(attempt, 'finished', False) is True
         attempt.finish(outcome, phase='teardown')
+        if outcome == 'failure' and not was_finished:
+            self.state.live_teardown_failure = (attempt, teardown_failure_cause(self.state))
         client_attempt = getattr(self.state, 'client_live_transcription_attempt', None)
         if client_attempt is not None and not client_attempt.finished:
             if outcome == 'failure':
@@ -608,6 +623,9 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+        self.first_run_live_words = await load_first_run_live_words(
+            request, getattr(self, 'client_device_context', None)
+        )
         policy = await initialize_session_policy(self)
         current_listen_policy.set(policy)
         current_recovery_enabled.set(policy.failover_recovery_enabled)
@@ -1045,6 +1063,10 @@ class ListenSessionRuntime:
             return
         if was_local_preview:
             restore_non_preview_path(self.receiver)
+        if getattr(self, 'first_run_live_words', False) is True:
+            # The phone-file lane takes pendant audio off this socket; the first-run voice step needs it here.
+            self.mobile_standard_batch = False
+            return
         if mobile_standard_batch_rollout_enabled():
             await warm_rollout_cohorts(self.request.uid)
         # Keep live delivery for any enabled integration; inventory errors retain live.
@@ -1286,6 +1308,7 @@ class ListenSessionRuntime:
             ordinary_close = self._ordinary_client_close(result)
             if self._supervisor_failed_transcription(result, ordinary_close=ordinary_close):
                 self.state.live_transcription_failed = True
+                self.state.live_transcription_failure_source = live_failure_source(result.reason)
             if receive_task.done() and not receive_task.cancelled():
                 receive_error = receive_task.exception()
                 if receive_error is not None:
@@ -1324,6 +1347,8 @@ class ListenSessionRuntime:
         except Exception as error:
             logger.error('Listen WebSocket operation failed type=%s', type(error).__name__)
             self.state.live_transcription_failed = True
+            if getattr(self.state, 'live_transcription_failure_source', None) is None:
+                self.state.live_transcription_failure_source = live_failure_source(operation_error=True)
         finally:
             await self._teardown()
 
@@ -1406,6 +1431,8 @@ class ListenSessionRuntime:
             await self._teardown_components()
         finally:
             record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            if (failed_attempt := getattr(self.state, 'live_teardown_failure', None)) is not None:
+                log_live_teardown_failure(self.state, *failed_attempt)
             try:
                 record_background_transport_teardown(self, ended_at=teardown_started_at)
             except Exception as error:

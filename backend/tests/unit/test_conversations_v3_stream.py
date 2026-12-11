@@ -329,7 +329,7 @@ async def test_summary_route_returns_409_before_streaming_response(monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('detail_intent', ['0', '1'])
+@pytest.mark.parametrize('detail_intent', [None, '0', '1'])
 @pytest.mark.parametrize('flex', [False, True])
 async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent, flex):
     row = {'id': 'c', 'v3_derived': True, 'v3_process_failure_reason': 'outline'}
@@ -344,16 +344,19 @@ async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, 
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(summary, 'prepare', prepare)
-    monkeypatch.setattr(
-        service, 'reconcile', lambda *a, **kw: pytest.fail('outline failure triggered on-open recovery')
-    )
+    reconcile = AsyncMock(return_value='busy')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
 
-    response = await routes.conversation_summary_stream(
-        'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': detail_intent})
-    )
+    headers = {} if detail_intent is None else {'X-Omi-Recording-Detail': detail_intent}
+    response = await routes.conversation_summary_stream('c', 'u', request=SimpleNamespace(headers=headers))
 
     assert response.status_code == 200
-    prepare.assert_awaited_once_with('u', row, promote_llm=flex and detail_intent == '1')
+    if flex and detail_intent == '1':
+        reconcile.assert_awaited_once_with('u', on_open=True, promote_llm=True, conversation_id='c')
+        prepare.assert_not_awaited()
+    else:
+        reconcile.assert_not_awaited()
+        prepare.assert_awaited_once_with('u', row, promote_llm=False)
     assert 'v3_process_pending' not in row
 
 

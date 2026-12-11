@@ -292,8 +292,9 @@ def window_of(*rows):
 
 @pytest.mark.parametrize('first, then', [('off', 'on'), ('on', 'off')])
 def test_a_finished_conversation_never_shows_one_copy_line_twice(monkeypatch, first, then):
-    """A finished conversation only gains lines. When the copy line it stored whole is later shown trimmed (or
-    the reverse, the kill switch flipped), the planner keeps the stored variant instead of adding the other."""
+    """A finished conversation never shows one copy line twice. A copy line it stored trimmed keeps that variant
+    when the kill switch turns off; one it stored whole shrinks to the trimmed variant when the switch turns on
+    (``sync_repeats.stored_segments``: a stored sync line may shrink, never grow)."""
     rows = (
         live((0.0, 6.0, LIVE_LINE)),
         copy(
@@ -307,7 +308,11 @@ def test_a_finished_conversation_never_shows_one_copy_line_twice(monkeypatch, fi
     assert len(copies) == 1
     monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, then)
     rebuilt = planner.build('synthetic', window_of(*rows), recordings, stored)
-    assert [s for s in rebuilt['transcript_segments'] if sync_repeats.is_sync(s)] == copies
+    rebuilt_copies = [s for s in rebuilt['transcript_segments'] if sync_repeats.is_sync(s)]
+    if then == 'off':
+        assert rebuilt_copies == copies
+    else:
+        assert rebuilt_copies == [dict(copies[0], text='Can you call the caterer before lunch?')]
 
 
 def test_phrases_from_two_unrelated_sentences_never_join_into_a_repeat():
@@ -387,14 +392,20 @@ def test_a_finished_conversation_keeps_its_copy_lines_across_a_switch_flip(monke
     rebuilt = planner.build('synthetic', routed[0], recordings, stored)
     before = {s['id']: s['text'] for s in stored['transcript_segments']}
     after = {s['id']: s['text'] for s in rebuilt['transcript_segments']}
-    # Every stored line keeps its stored text (the trimmed one stays trimmed), and nothing shows twice.
-    assert {sid: after[sid] for sid in before} == before
-    assert len(rebuilt['transcript_segments']) == len(after)
+    assert len(rebuilt['transcript_segments']) == len(after)  # nothing shows twice
     if then == 'off':
-        # The line that was hidden comes back, in the same conversation.
+        # Every stored line keeps its stored text (the trimmed one stays trimmed); the hidden one comes back, in
+        # the same conversation.
+        assert {sid: after[sid] for sid in before} == before
         assert set(after) - set(before) == {'copy-0'}
     else:
-        assert after == before
+        # The copy lines stored whole shrink to what the projection shows now: the covered one hides, the other
+        # keeps only the words the live capture missed. Live lines are unchanged and nothing grows.
+        assert {sid: text for sid, text in after.items() if not sid.startswith('copy')} == {
+            sid: text for sid, text in before.items() if not sid.startswith('copy')
+        }
+        assert set(after) == set(before) - {'copy-0'}
+        assert after['copy-1'] == 'Can you call the caterer before lunch?'
 
 
 def test_a_fully_hidden_copy_still_gives_the_conversation_its_audio():

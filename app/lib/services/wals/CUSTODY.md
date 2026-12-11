@@ -523,9 +523,13 @@ production admission window (`serverSyncLookbackSeconds`, mirroring
 server adopts 30–58-day orphans that the server then refuses; the row stays held
 as `outsideRecoveryWindow` and its audio is retained, so that mismatch only costs
 a refused request. Older audio
-stays on disk. Unknown, missing or foreign owners in any custody source, including legacy
-pending-file/job preferences, prevent
+stays on disk. A different account's owner in any custody source prevents
 single-owner proof; at least one index/memory row must prove the current owner.
+Rows with no recorded account (unstamped or the anonymous `legacy` marker,
+including legacy pending-file/job preferences and ownerless ring refs) are no
+evidence either way and do not block adoption (David, 2026-12-09, SCA-7373).
+A phone whose earlier account left only ownerless traces therefore adopts that
+audio into the signed-in account; this risk is accepted.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 
@@ -601,7 +605,7 @@ drain. Normal server confirmation and retention govern uploaded copies.
 
 PostHog `orphan_audio_recovery_off` is a kill switch: only true stops recovery;
 unknown/false keeps it on. This is safe to default on because adoption preserves
-all bytes, owner uncertainty retains, local-only history/choices preserve a
+all bytes, a foreign-account trace retains, local-only history/choices preserve a
 hold, and held rows cannot automatically upload. Local caps bound the backlog;
 existing server backfill pacing bounds processed-speech cost. This stage makes no storage
 reclamation or duplicate-processing outcome claim. `Orphan Audio Recovery` is
@@ -630,8 +634,12 @@ Unreadable index quarantine is custody evidence, not disposable diagnostics.
 It intentionally prevents adoption until repaired; do not prune it merely to
 make a census complete. More than 640 sources or five directories defers the
 bounded commit.
-Unknown-owner files are retained, not assigned to the current account or
+Files classified `owner_unknown` are retained, not assigned to the current account or
 surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
+Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
+decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
+it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
+frame cache, and the files stay where they are with their custody unchanged.
 
 ## Stranded orphan reclaim
 

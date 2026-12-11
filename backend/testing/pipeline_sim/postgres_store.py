@@ -150,6 +150,9 @@ class PgSimStore(SimStore):
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return self.pg.due(state, now, limit)
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        return self.pg.due_page(state, now, limit, after)
+
     def protected_retries(self, now, limit, *, after=None):
         return self.pg.protected_retries(now, limit, after=after)
 
@@ -159,8 +162,8 @@ class PgSimStore(SimStore):
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return self.pg.oldest_admissible_ready(priority, now)
 
-    def aged_ready(self, now: float, limit: int) -> list[dict]:
-        return self.pg.aged_ready(now, limit)
+    def aged_ready(self, now: float, limit: int, *, after=None) -> list[dict]:
+        return self.pg.aged_ready(now, limit, after=after)
 
     def oldest_retry(self, priority: int) -> float | None:
         return self.pg.oldest_retry(priority)

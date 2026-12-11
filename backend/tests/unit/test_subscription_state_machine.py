@@ -64,3 +64,18 @@ def test_schedule_cancel_is_copy_and_checkout_duplicate_has_no_effects():
     decision = transition(candidate, ResolvedStripeEvent('checkout.session.completed', 'sub-one', None, 100))
     assert decision.outcome == 'duplicate_checkout'
     assert decision.effects == ()
+
+
+@pytest.mark.parametrize('adopt_same', [False, True])
+def test_late_downgrade_of_the_live_paid_subscription_adopts_it_only_when_asked(adopt_same):
+    """#27851: active_paid naming the event's own subscription means the event is older than Stripe."""
+    live = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one', current_period_end=300)
+    candidate = Subscription(plan=PlanType.basic, stripe_subscription_id='sub-one')
+    event = ResolvedStripeEvent(
+        'customer.subscription.updated', 'sub-one', candidate, 100, live, True, adopt_live_same_subscription=adopt_same
+    )
+    decision = transition(None, event)
+    assert decision.adopted_active_paid is adopt_same
+    assert decision.next_state == (live if adopt_same else candidate)
+    # The late event is not churn: an adopted live state emits no billing telemetry.
+    assert ('billing_telemetry' in decision.effects) is not adopt_same
