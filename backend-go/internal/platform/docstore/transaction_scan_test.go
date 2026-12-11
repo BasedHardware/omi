@@ -215,3 +215,34 @@ func TestFencedChildScanSupportsDescendingIDsAndBoundedOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTxScanChildrenFullDocumentIncludesLowerBoundAndPages(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const prefix = "users/owner/llm_usage/"
+	for _, id := range []string{"before", "cutoff", "dynamic"} {
+		if _, err := b.Raw.Doc(prefix+id).Set(t.Context(), map[string]any{"feature_" + id: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan := docstore.GroupScan{Collection: "llm_usage", FullDocument: true, StartPath: prefix + "cutoff", Limit: 1}
+	owner := ref(t, "users", "owner")
+	err := b.Store.Fenced(t.Context(), &alive{tenant: "owner"}, "owner", func(tx *docstore.Tx) error {
+		page := scan
+		for _, id := range []string{"cutoff", "dynamic"} {
+			rows, err := tx.ScanChildren(owner, page)
+			if err != nil {
+				return err
+			}
+			if len(rows) != 1 || rows[0].Path != prefix+id || rows[0].Fields["feature_"+id] != true {
+				t.Errorf("page for %s = %#v", id, rows)
+				return nil
+			}
+			page.StartPath, page.AfterPath = "", rows[0].Path
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

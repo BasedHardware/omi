@@ -1,0 +1,48 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users/daily_summaries/recap": {
+        "fields": {
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "headline": {
+            "stringValue": "Stra\u00dfe recap"
+          },
+          "id": {
+            "stringValue": "recap"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "daily-summary:recap": "uid-test-users"
+    }
+  },
+  "id": "user-content-shared-private",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": null,
+  "rules": [
+    "user-content.recap-shared"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/daily-summaries/recap/shared",
+    "query": []
+  }
+}

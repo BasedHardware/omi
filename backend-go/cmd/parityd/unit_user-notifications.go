@@ -15,6 +15,7 @@ func mountUserNotifications(k *Kit) (Mount, error) {
 		return Mount{}, err
 	}
 	store := usernotificationstore.New(k.Docs)
-	unit := usernotifications.Unit(store, store)
+	activity := usernotificationstore.NewActivity(store, k.Redis, k.Clock, k.Log)
+	unit := usernotifications.Unit(store, store, activity)
 	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
 }

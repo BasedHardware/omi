@@ -1,0 +1,30 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "workstreams",
+  "id": "workstreams-focus-create",
+  "rules": [
+    "workstreams.focus-create"
+  ],
+  "given": {
+    "clock": "2026-12-11T18:00:00Z",
+    "id_seed": 1,
+    "firestore": {},
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/focus-sessions",
+    "query": {},
+    "headers": {
+      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+    },
+    "json": {
+      "status": "focused",
+      "app_or_site": "Editor",
+      "description": "Synthetic focus session"
+    }
+  },
+  "normalize": [],
+  "then": null
+}

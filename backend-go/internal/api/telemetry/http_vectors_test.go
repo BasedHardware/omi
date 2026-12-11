@@ -2,9 +2,14 @@ package telemetry
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
 type httpVector struct {
@@ -209,5 +214,39 @@ func TestUnsubscribeRefusesEveryTokenThatIsNotTheMintedOne(t *testing.T) {
 	}
 	if _, ok := verifyUnsubscribeToken(nil, good); ok {
 		t.Error("an empty key accepted a token")
+	}
+}
+
+func TestUnsubscribeServesVerbatimHTML(t *testing.T) {
+	t.Parallel()
+	vectors := loadHTTPVectors(t)
+	for _, v := range vectors.Cases {
+		if v.Path != "/email/unsubscribe" || v.Text == nil {
+			continue
+		}
+		t.Run(v.Name, func(t *testing.T) {
+			t.Parallel()
+			kit, err := apitest.Mount(newUnit(t, &recorder{}), apitest.Deps{
+				Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, Clock: fixedClock(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), v.Method, v.Path, http.NoBody)
+			query := req.URL.Query()
+			for name, value := range v.Query {
+				query.Set(name, value)
+			}
+			req.URL.RawQuery = query.Encode()
+			got := httptest.NewRecorder()
+			kit.Handler().ServeHTTP(got, req)
+			if got.Code != v.Status || got.Body.String() != *v.Text {
+				t.Fatalf("status and body: got %d %q, want %d %q", got.Code, got.Body.String(), v.Status, *v.Text)
+			}
+			if got.Header().Get("Content-Type") != htmlContentType ||
+				got.Header().Get("Content-Length") != strconv.Itoa(len(*v.Text)) {
+				t.Fatalf("wrong HTML response headers: %v", got.Header())
+			}
+		})
 	}
 }

@@ -182,11 +182,12 @@ func TestInternalOIDCMatchesPythonForEveryRecordedCase(t *testing.T) {
 	}
 }
 
-// A signed link is verified by the route's own rule, with every header and no body.
+// A BodyNone signed link is verified by the route's own rule with a nil body.
 func TestSignedTokenRouteIsVerifiedByItsOwnRule(t *testing.T) {
 	t.Parallel()
 	policy := userPolicy()
 	policy.Auth = []apix.AuthClass{apix.AuthSignedToken}
+	policy.MaxBodyBytes = apix.BodyNone
 	signed := route("POST", "/v1/links/{id}", policy, echo)
 	signed.Verify = func(in apix.Input, _ time.Time) (apix.Principal, *apix.Error) {
 		if in.Body != nil {
@@ -199,7 +200,7 @@ func TestSignedTokenRouteIsVerifiedByItsOwnRule(t *testing.T) {
 	}
 	b := newBench(t, unitOf(signed))
 	ok := b.do(t, request{method: "POST", path: "/v1/links/9", body: "x", headers: map[string]string{"X-Signature": "good:9"}})
-	if ok.Code != http.StatusOK || !sameBody(t, ok.Body.Bytes(), echoed{Tenant: "uid-test-link", Class: "signed_token", Body: "x", ID: "9"}) {
+	if ok.Code != http.StatusOK || !sameBody(t, ok.Body.Bytes(), echoed{Tenant: "uid-test-link", Class: "signed_token", ID: "9"}) {
 		t.Fatalf("got %d %s", ok.Code, ok.Body)
 	}
 	bad := b.do(t, request{method: "POST", path: "/v1/links/9", body: "x", headers: map[string]string{"X-Signature": "good:8"}})

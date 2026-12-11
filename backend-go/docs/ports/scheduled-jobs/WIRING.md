@@ -47,20 +47,9 @@ The job's tenant is `system:messaging-maintenance`: the cleanup spans accounts, 
 
 ## 3. `docstore`: the unowned writes
 
-`cmd/maintd/messaging_cleanup.go` wires `messagingstore.NotYet{}` for writes under `channel_identities`. With it, the proofs pass runs, then the identities pass fails closed with `messaging_cleanup_rejected` as soon as it meets an identity it should purge, the job retries per policy and ends `failed`, and the inbox and waitlist passes of that tick do not run. **This binary must not replace the Python job until [requests/docstore-unowned-writes.md](requests/docstore-unowned-writes.md) lands.** When it does:
-
-```go
-// cmd/maintd/messaging_cleanup.go
-adapter := messagingstore.Store{Docs: docs, Unowned: unowned{docs}}
-
-type unowned struct{ docs *docstore.Store }
-
-func (u unowned) InTree(ctx context.Context, root docstore.Ref, fn func(messagingstore.Tree) error) error {
-    return u.docs.InTree(ctx, root, func(t *docstore.Tree) error { return fn(t) })
-}
-```
-
-and `NotYet`, its test and the `CLEANUP-NOTE`s are deleted. The captain's answer (`docs/ports/integration/answers/scheduled-jobs-docstore-unowned-writes.md` on `go-port/integration`, read at `518c37903b4`) accepts the request in shape, not yet built, and says the method will take no `live` argument, which is what the snippet above assumes.
+`maintd` passes the Firestore store to `messagingstore`, which uses `docstore.InTree`
+for the identity purge and single-row inbox deletes. Round 10's H7 provides this
+transaction. [ORACLE.md](ORACLE.md) records the emulator checks.
 
 ## 4. Observability at cutover
 
@@ -70,8 +59,7 @@ and `NotYet`, its test and the `CLEANUP-NOTE`s are deleted. The captain's answer
 
 ## 5. Order of a cutover (for the release owner; not done here)
 
-1. Land the `docstore` request; switch `maintd` off `NotYet`; re-run this lane's tests (`ORACLE.md`).
-2. Run `maintd messaging-cleanup` in dev against the dev database with `MAINTD_MESSAGING_LIMIT=1` and read the receipt.
-3. In prod, pause the Python trigger and run the Go job from the same trigger. Never run both in the same hour: Python has no lease, and its purge does not check the mark Go relies on (DESIGN.md, MM-D3).
-4. Compare a day of receipts with the Python log counts of the previous day (DESIGN.md, "The production number that would prove it").
-5. Rollback: point the trigger back at the Python job. Both read the same Firestore rows and neither keeps private state there, so there is nothing to migrate back.
+1. Run `maintd messaging-cleanup` in dev against the dev database with `MAINTD_MESSAGING_LIMIT=1` and read the receipt.
+2. In prod, pause the Python trigger and run the Go job from the same trigger. Never run both in the same hour: Python has no lease, and its purge does not check the mark Go relies on (DESIGN.md, MM-D3).
+3. Compare a day of receipts with the Python log counts of the previous day (DESIGN.md, "The production number that would prove it").
+4. Rollback: point the trigger back at the Python job. Both read the same Firestore rows and neither keeps private state there, so there is nothing to migrate back.

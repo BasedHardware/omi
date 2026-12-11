@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -204,16 +205,16 @@ func TestMutateDecidesAgainstTheStoredRowAndWritesOnlyWhatChanged(t *testing.T) 
 		}
 		return rules.Update(current, rules.Fields{"description": "new"}, b.now), nil
 	}
-	writes, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, nil, rename)
+	writes, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, actionitems.MutationOptions{}, rename)
 	if err != nil || !writes[0].Changed || b.stored(t, "a")["description"] != "new" {
 		t.Fatalf("first update: %+v err %v stored %#v", writes, err, b.stored(t, "a"))
 	}
 	updated := b.stored(t, "a")["updated_at"]
-	writes, err = b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, nil, rename)
+	writes, err = b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, actionitems.MutationOptions{}, rename)
 	if err != nil || writes[0].Changed || b.stored(t, "a")["updated_at"] != updated {
 		t.Errorf("an unchanged patch must write nothing: %+v err %v", writes, err)
 	}
-	if _, err = b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"missing"}, nil, rename); !errors.Is(err, errMissing) {
+	if _, err = b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"missing"}, actionitems.MutationOptions{}, rename); !errors.Is(err, errMissing) {
 		t.Errorf("a refusal must reach the caller unchanged, got %v", err)
 	}
 }
@@ -236,13 +237,13 @@ func TestMutateAppliesABatchAtomicallyOrNotAtAll(t *testing.T) {
 			return rules.Update(current, rules.Fields{"sort_order": int64(9)}, b.now), nil
 		}
 	}
-	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "b"}, nil, reorder("b")); !errors.Is(err, errMissing) {
+	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "b"}, actionitems.MutationOptions{}, reorder("b")); !errors.Is(err, errMissing) {
 		t.Fatalf("err = %v", err)
 	}
 	if b.stored(t, "a")["sort_order"] != int64(0) {
 		t.Error("the first row was written although the second was refused: a batch is all or nothing")
 	}
-	writes, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "gone", "b"}, nil, reorder(""))
+	writes, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "gone", "b"}, actionitems.MutationOptions{}, reorder(""))
 	if err != nil || !writes[0].Changed || writes[1].Changed || !writes[2].Changed {
 		t.Fatalf("writes = %+v err %v", writes, err)
 	}
@@ -268,7 +269,7 @@ func TestAWriteForADeletingOwnerIsRefusedByTheStoreAndWritesNothing(t *testing.T
 			return err
 		},
 		"batch update": func() error {
-			_, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "b"}, nil, setOrder(b, 5))
+			_, err := b.store.Mutate(t.Context(), b.call, rules.MutationReorder, []string{"a", "b"}, actionitems.MutationOptions{}, setOrder(b, 5))
 			return err
 		},
 		"delete": func() error {
@@ -329,17 +330,10 @@ func TestDeleteSplitsALargeRequestIntoWholeTransactions(t *testing.T) {
 		}
 	}
 	batch.End()
-	found, err := b.store.ConversationItemIDs(t.Context(), b.call, "c1")
-	if err != nil || len(found) != 510 {
-		t.Fatalf("conversation ids = %d err %v, want 510 across two scan pages", len(found), err)
-	}
-	if err := b.store.Delete(t.Context(), b.call, rules.MutationDeleteConversation, found, nil); err != nil {
+	if err := b.store.Delete(t.Context(), b.call, rules.MutationDelete, ids, nil); err != nil {
 		t.Fatal(err)
 	}
 	if left, _, err := b.store.IDs(t.Context(), b.call, nil, actionitemstore.Budget{}); err != nil || len(left) != 0 {
 		t.Errorf("%d rows left after deleting 510, err %v", len(left), err)
-	}
-	if !slices.Equal(found[:2], ids[:2]) {
-		t.Errorf("ids not in document order: %v", found[:2])
 	}
 }

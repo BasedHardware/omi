@@ -1,0 +1,51 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users": {
+        "fields": {
+          "ai_user_profile": {
+            "mapValue": {
+              "fields": {
+                "profile_text": {
+                  "stringValue": "Synthetic profile"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-profile-patch",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": null,
+  "rules": [
+    "user-content.profile-write"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "data_sources_used": 3
+    },
+    "method": "PATCH",
+    "path": "/v1/users/ai-profile",
+    "query": []
+  }
+}

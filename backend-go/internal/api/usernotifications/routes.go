@@ -24,19 +24,18 @@ func read[T any](fn func(context.Context, apix.Call) (T, error)) apix.HandlerFun
 }
 
 // Unit binds notification settings and device registration to apix.
-func Unit(settings SettingsStore, registrationStore RegistrationStore) apix.Unit {
+func Unit(settings SettingsStore, registrationStore RegistrationStore, activity ClientActivityStore) apix.Unit {
 	get := apix.Policy{
 		Auth: []apix.AuthClass{apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
+		Headers: []string{"X-App-Platform", "X-Device-Id-Hash", "X-App-Version"},
 	}
 	body := get
 	body.MaxBodyBytes = 64 << 10
-	token := body
-	token.Headers = []string{"X-App-Platform", "X-Device-Id-Hash"}
 	const prefix = "/v1/users/"
-	return apix.Unit{Name: "user-notifications", Reasons: Reasons(), Routes: []apix.Route{
-		{Method: "POST", Pattern: prefix + "fcm-token", Policy: token, Handle: apix.Typed(decodeRegistration, func(ctx context.Context, call apix.Call, registration Registration) (answer, error) {
+	unit := apix.Unit{Name: "user-notifications", Reasons: Reasons(), Routes: []apix.Route{
+		{Method: "POST", Pattern: prefix + "fcm-token", Policy: body, Handle: apix.Typed(decodeRegistration, func(ctx context.Context, call apix.Call, registration Registration) (answer, error) {
 			accepted, err := registrationStore.Register(ctx, call, registration)
 			if err == nil && !accepted {
 				err = &apix.Error{Status: 409, Reason: reasonSuperseded, Detail: "Push token registration was superseded"}
@@ -66,6 +65,12 @@ func Unit(settings SettingsStore, registrationStore RegistrationStore) apix.Unit
 			return answer{"status": "ok", "message": nil, "depth": patch.Depth}, settings.UpdateSchedule(ctx, call, patch)
 		}, output[answer])},
 	}}
+	if activity != nil {
+		for i := range unit.Routes {
+			unit.Routes[i].Handle = withClientActivity(activity, unit.Routes[i].Handle)
+		}
+	}
+	return unit
 }
 
 // TimeZoneWriteError reports a retryable timezone persistence failure.

@@ -49,6 +49,10 @@
       "sha256": "fdb70e35ddb824b3760f71111d30523a979e403ec4b697dc01ce7f7549e88342"
     },
     {
+      "id": "edge-proactivity-outcome-braced-uuid",
+      "sha256": "b59a5954ba13470ff9061a91f0fb1ff9fd3b79b1f58088062b59d41ff913ee86"
+    },
+    {
       "id": "edge-proactivity-outcome-deleting-owner",
       "sha256": "2661b557404393896c5a25ad5b3d3b7eb4991c0a1cd803e25e5621b1d87f44a1"
     },
@@ -111,6 +115,14 @@
     {
       "id": "edge-retired-trigger-snapshot",
       "sha256": "49f31e54cfa9b25754fd5f00d0674f66ecdda6258a2473e447030bdfbee6c3e7"
+    },
+    {
+      "id": "edge-static-map-cache-hit-unsorted-pins",
+      "sha256": "5108faefee848a2bfe940735696e5f303cf77231e1bf0ff203842bf83b049454"
+    },
+    {
+      "id": "edge-static-map-invalid-theme",
+      "sha256": "e8f397a14bbf818c7c5bf2030666d224806b23787c5970c036a0a96988d81697"
     },
     {
       "id": "edge-static-map-malformed-pins",

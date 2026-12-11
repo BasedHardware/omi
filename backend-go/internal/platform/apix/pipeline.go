@@ -148,7 +148,7 @@ func (x *exchange) run(request context.Context) {
 
 	body, refusal := x.readBody(policy.MaxBodyBytes)
 	if refusal == nil {
-		refusal = x.admit(ctx)
+		refusal = x.admit(ctx, body)
 	}
 	if refusal != nil {
 		x.write(x.orInterrupted(ctx, *refusal))

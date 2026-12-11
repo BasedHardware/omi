@@ -1,0 +1,114 @@
+{
+  "given": {
+    "clock": "2026-03-08T18:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-08-04": {
+        "fields": {
+          "day": {
+            "integerValue": "8"
+          },
+          "hour": {
+            "integerValue": "4"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "100"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-08-05": {
+        "fields": {
+          "day": {
+            "integerValue": "8"
+          },
+          "hour": {
+            "integerValue": "5"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "1"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-09-03": {
+        "fields": {
+          "day": {
+            "integerValue": "9"
+          },
+          "hour": {
+            "integerValue": "3"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "2"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-09-04": {
+        "fields": {
+          "day": {
+            "integerValue": "9"
+          },
+          "hour": {
+            "integerValue": "4"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "100"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "ent-usage-dst",
+  "normalize": [],
+  "rules": [
+    "entitlements.usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/usage",
+    "query": []
+  }
+}

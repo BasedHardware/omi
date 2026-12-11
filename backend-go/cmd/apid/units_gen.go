@@ -12,10 +12,17 @@ func mounts() []mount {
 		{name: "conversations", build: mountConversations},
 		{name: "conversationwrites", build: mountConversationwrites},
 		{name: "edge", build: mountEdge},
+		{name: "entitlements", build: mountEntitlements},
+		{name: "folders", build: mountFolders},
 		{name: "goals", build: mountGoals},
 		{name: "memories", build: mountMemories},
+		{name: "phonecalls", build: mountPhonecalls},
+		{name: "review", build: mountReview},
+		{name: "stagedtasks", build: mountStagedtasks},
 		{name: "telemetry", build: mountTelemetry},
+		{name: "usercontent", build: mountUserContent},
 		{name: "usernotifications", build: mountUserNotifications},
 		{name: "users", build: mountUsers},
+		{name: "workstreams", build: mountWorkstreams},
 	}
 }

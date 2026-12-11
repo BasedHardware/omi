@@ -71,6 +71,9 @@ Read once, in `config.go`. Everything else is a unit's, read through `b.Env`.
 | `SHUTDOWN_SECONDS` | time in-flight requests get after the drain delay | `30` |
 | `APID_MAX_SERIES` | budget of request-metric series over all units | `5000` |
 | `APID_TRUSTED_PROXY_HOPS` | proxies in front that append to `X-Forwarded-For` | `0` |
+| `ACCOUNT_CUTOVER_ENFORCEMENT` | refuses startup for tenant-capable routes unless unset, empty, `off`, `0`, `false`, or `no` | unset |
+| `DIRECTORY_ROUTING_MODE` | refuses startup for any set value except `off` | unset |
+| `APID_TWILIO_WEBHOOK_URL` | exact public TwiML URL used for signature verification | phone-calls has no serving routes when unset |
 | `ADMIN_KEY` | shared key for the two admin classes, at least 16 bytes when configured | unset |
 | `ADMIN_KEY_AUTH_ENABLED` | permits the key-plus-UID form of Authorization | `true` |
 | `RATE_LIMIT_BOOST` | multiplier for non-exempt rate policies | `1` |
@@ -106,3 +109,8 @@ a good token that the token is invalid.
 | A named production database only in the production project; metrics never on the API listener; bounded numbers | `TestConfigRefusesWhatWouldServeWrongly` |
 | Each wired auth class has exactly one authenticator; the shell's own classes are not wired | `TestEveryWiredAuthClassHasOneAuthenticator` |
 | The Firebase authenticator's refusals match Python's; an undecided verifier is a retryable 503 | `TestFirebaseUserAnswersAsPythonsUserDependencyDoes` |
+
+The phone-calls draft mount also reads the Twilio account SID, auth token,
+API key SID and secret, TwiML application SID, and `ENCRYPTION_SECRET`.
+Its plan lookup uses `OMI_REFERRAL_CAMPAIGN_ENABLED` and
+`LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`, both off by default.
