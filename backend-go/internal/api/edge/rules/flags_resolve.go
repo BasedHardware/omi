@@ -159,3 +159,19 @@ func RefreshDue(sinceRedis, sinceStore time.Duration) bool {
 func StoreReadDue(sinceStore time.Duration, hinted bool, hint int64, loaded bool, held int64) bool {
 	return sinceStore >= StorePollEvery || (hinted && (!loaded || hint != held))
 }
+
+// FlagSnapshot is what the flag store adapter holds for the process: the rules of one
+// store version and how long ago the store last confirmed them.
+type FlagSnapshot struct {
+	// Configured is false when the deployment names no flag store.
+	Configured bool
+	// Loaded is false until the store has been read once.
+	Loaded  bool
+	Version int64
+	Rules   []FlagRule
+	// Age is the time since the store last answered a read for this snapshot.
+	Age time.Duration
+}
+
+// RedisCheckDue reports whether the refresh must ask Redis for the version hint.
+func RedisCheckDue(sinceRedis time.Duration) bool { return sinceRedis >= RedisCheckEvery }

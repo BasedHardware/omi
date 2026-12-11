@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -25,11 +24,8 @@ func envOf(values map[string]string) lookupEnv {
 // ledgers and invoices are units apid has never heard of.
 func ledgersMount(b *builder) (apix.Unit, error) {
 	_, _ = b.Env("LEDGERS_BUCKET")
-	limit, _ := b.Env("LEDGERS_PAGE_LIMIT")
+	_, _ = b.Env("LEDGERS_PAGE_LIMIT")
 	_, _ = b.Env("LEDGERS_BUCKET") // A key read twice is listed once.
-	if limit == "" {
-		limit = "50"
-	}
 	return apix.Unit{Name: "ledgers", Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v1/ledgers/{ledger_id}", Policy: apix.Policy{
 			Auth: []apix.AuthClass{apix.AuthAdminKeyUID, apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
@@ -64,7 +60,7 @@ func TestMountListIsFresh(t *testing.T) {
 func TestPrintEnvListsEveryKeyAUnitReads(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	list := []mount{{name: "invoices", build: invoicesMount}, {name: "ledgers", build: ledgersMount}}
 	if err := printOnly(b, list, &out, true, false); err != nil {
 		t.Fatal(err)
@@ -99,7 +95,7 @@ func sortedStrings(lines []string) bool {
 
 func TestAKeyReadAfterMountingIsTheProcessesOwn(t *testing.T) {
 	t.Parallel()
-	b := newBuilder(envOf(map[string]string{"LEDGERS_PAGE_LIMIT": "9"}), clock.System{}, quiet())
+	b := newBuilder(envOf(map[string]string{"LEDGERS_PAGE_LIMIT": "9"}), quiet())
 	if _, err := b.mountAll([]mount{{name: "ledgers", build: ledgersMount}}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +114,7 @@ func TestAKeyReadAfterMountingIsTheProcessesOwn(t *testing.T) {
 func TestPrintRoutesListsEveryMountedRouteWithItsPolicy(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	if err := printOnly(b, []mount{{name: "ledgers", build: ledgersMount}}, &out, false, true); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +135,7 @@ func TestAPrintRunNeedsNoEnvironmentAndOpensNothing(t *testing.T) {
 	if !strings.Contains(out.String(), "apid\tFIRESTORE_PROJECT\n") {
 		t.Fatalf("the process's own keys are missing:\n%s", out.String())
 	}
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	if err := printOnly(b, []mount{{name: "invoices", build: invoicesMount}}, io.Discard, true, true); err != nil {
 		t.Fatalf("a mount function saw an open dependency or failed: %v", err)
 	}
@@ -148,7 +144,7 @@ func TestAPrintRunNeedsNoEnvironmentAndOpensNothing(t *testing.T) {
 func TestAUnitThatDoesNotMountIsReportedAndTheOthersStillPrint(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	broken := func(b *builder) (apix.Unit, error) {
 		_, _ = b.Env("PAYOUTS_ACCOUNT")
 		return apix.Unit{}, errors.New("PAYOUTS_ACCOUNT is required")
@@ -168,7 +164,7 @@ func TestAUnitThatDoesNotMountIsReportedAndTheOthersStillPrint(t *testing.T) {
 
 func TestUnitsMountOnceEachUnderDistinctNames(t *testing.T) {
 	t.Parallel()
-	b := newBuilder(envOf(nil), clock.System{}, quiet())
+	b := newBuilder(envOf(nil), quiet())
 	nameless := func(*builder) (apix.Unit, error) { return apix.Unit{}, nil }
 	units, err := b.mountAll([]mount{
 		{name: "ledgers", build: ledgersMount}, {name: "ledgerscopy", build: ledgersMount}, {name: "nameless", build: nameless},
@@ -248,6 +244,8 @@ func TestConfigRefusesWhatWouldServeWrongly(t *testing.T) {
 		"a series budget of zero":            {"APID_MAX_SERIES", "0", "APID_MAX_SERIES"},
 		"too many trusted proxies":           {"APID_TRUSTED_PROXY_HOPS", "40", "APID_TRUSTED_PROXY_HOPS"},
 		"a firebase project that is not one": {"FIREBASE_PROJECT_ID", "x", "FIREBASE_PROJECT_ID"},
+		"a flag project that is not an id":   {"OMI_FLAGS_FIRESTORE_PROJECT", "Not A Project", "OMI_FLAGS_FIRESTORE_PROJECT"},
+		"a flag database with no project":    {"OMI_FLAGS_FIRESTORE_DATABASE", "omi-flags", "without OMI_FLAGS_FIRESTORE_PROJECT"},
 	} {
 		env := validEnv()
 		env[tc.key] = tc.value
@@ -265,5 +263,43 @@ func TestConfigRefusesWhatWouldServeWrongly(t *testing.T) {
 	prod["FIRESTORE_DATABASE_ID"] = "omi-uc1"
 	if cfg, err := readConfig(envOf(prod)); err != nil || cfg.firestore.Database != "omi-uc1" {
 		t.Errorf("production with its named database: %+v %v", cfg.firestore, err)
+	}
+}
+
+func TestTheFlagDatabaseIsOptionalAndNeverTheProductionDefault(t *testing.T) {
+	t.Parallel()
+	cfg, err := readConfig(envOf(validEnv()))
+	if err != nil || cfg.hasFlagStore {
+		t.Fatalf("no flag project means no flag store: %+v %v", cfg.flagStore, err)
+	}
+	env := validEnv()
+	env["OMI_FLAGS_FIRESTORE_PROJECT"] = "demo-flags-test"
+	cfg, err = readConfig(envOf(env))
+	if err != nil || !cfg.hasFlagStore || cfg.flagStore.Project != "demo-flags-test" || cfg.flagStore.Database != "" ||
+		cfg.flagStore.Emulator != "127.0.0.1:8085" {
+		t.Fatalf("a flag project with the default database, on the emulator: %+v %v", cfg.flagStore, err)
+	}
+	env["OMI_FLAGS_FIRESTORE_DATABASE"] = "omi-flags"
+	if cfg, err = readConfig(envOf(env)); err != nil || cfg.flagStore.Database != "omi-flags" {
+		t.Fatalf("a named flag database: %+v %v", cfg.flagStore, err)
+	}
+	env["OMI_FLAGS_FIRESTORE_DATABASE"] = "Not/A/Database"
+	if _, err = readConfig(envOf(env)); err == nil || !strings.Contains(err.Error(), "OMI_FLAGS_FIRESTORE_DATABASE") {
+		t.Fatalf("a flag database that is not an id: %v", err)
+	}
+	prod := validEnv()
+	delete(prod, "FIRESTORE_EMULATOR_HOST")
+	prod["FIRESTORE_PROJECT"], prod["FIRESTORE_DATABASE_ID"] = prodFirestoreProject, "omi-uc1"
+	prod["OMI_FLAGS_FIRESTORE_PROJECT"] = prodFirestoreProject
+	if _, err = readConfig(envOf(prod)); err == nil || !strings.Contains(err.Error(), "must name the flag database") {
+		t.Fatalf("the production project's default database as the flag store: %v", err)
+	}
+	prod["OMI_FLAGS_FIRESTORE_DATABASE"] = "(default)"
+	if _, err = readConfig(envOf(prod)); err == nil || !strings.Contains(err.Error(), "must name the flag database") {
+		t.Fatalf("the production default database by name: %v", err)
+	}
+	prod["OMI_FLAGS_FIRESTORE_DATABASE"] = "omi-flags"
+	if cfg, err = readConfig(envOf(prod)); err != nil || cfg.flagStore.Database != "omi-flags" {
+		t.Fatalf("production with a named flag database: %+v %v", cfg.flagStore, err)
 	}
 }

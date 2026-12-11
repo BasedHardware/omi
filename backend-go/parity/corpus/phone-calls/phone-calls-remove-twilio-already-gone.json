@@ -1,0 +1,95 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-remove-twilio-already-gone",
+ "rules": [
+  "phone-calls.remove",
+  "phone-calls.provider"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "unlimited"
+        },
+        "status": {
+         "stringValue": "active"
+        },
+        "current_period_end": {
+         "integerValue": "1799530729"
+        }
+       }
+      }
+     }
+    }
+   },
+   "users/uid-test-1/phone_numbers/number-a": {
+    "fields": {
+     "id": {
+      "stringValue": "number-a"
+     },
+     "phone_number": {
+      "stringValue": "+15550100001"
+     },
+     "friendly_name": {
+      "stringValue": "My phone"
+     },
+     "twilio_sid": {
+      "stringValue": "PNtest00000000000000000000000001"
+     },
+     "verified_at": {
+      "stringValue": "2026-12-10T20:38:49+00:00"
+     },
+     "is_primary": {
+      "booleanValue": true
+     },
+     "data_protection_level": {
+      "stringValue": "standard"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [
+   {
+    "lane": "twilio.caller-id.delete",
+    "match": {
+     "method": "DELETE",
+     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
+    },
+    "respond": {
+     "status": 404,
+     "json": {
+      "code": 20404,
+      "message": "synthetic: the requested resource was not found",
+      "more_info": "https://www.twilio.com/docs/errors/20404",
+      "status": 404
+     }
+    }
+   }
+  ],
+  "faults": []
+ },
+ "when": {
+  "method": "DELETE",
+  "path": "/v1/phone/numbers/number-a",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

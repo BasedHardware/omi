@@ -1,0 +1,31 @@
+# Exact repo-relative Python paths the updates unit ports, for the port-drift hook.
+# Read at origin/main e9e08bd04a0. A change to one of these means the Go unit, its vectors
+# (vectors/gen_vectors.py) and its corpus must be re-checked against Python.
+unit: updates
+python_commit: e9e08bd04a0830f85bf77a0f7e02686989cde551
+sources:
+  - backend/routers/firmware.py
+  - backend/routers/updates.py
+  - backend/utils/github_releases.py
+  - backend/utils/desktop_update_resolver.py
+  - backend/utils/beta_breakglass_evidence.py
+  - backend/utils/beta_candidate_evidence.py
+  - backend/config/app_channel.py
+  - backend/database/desktop_update_channels.py
+  - backend/database/desktop_update_policy.py
+  - backend/database/desktop_previews.py
+  - backend/database/desktop_beta_breakglass.py
+  - backend/desktop_release_manifest.py
+  - backend/desktop_download_page.py
+  - .github/scripts/desktop_release_manifest.py   # validate_manifest: the v1 manifest contract
+# Read to decide, not ported here. A change to one of these can change this unit's behaviour.
+depends_on:
+  - backend/utils/maintenance_notice.py        # parse_notice, overlay_desktop_policy (the policy overlay)
+  - backend/utils/admin_key.py                 # has_valid_admin_key (the shell's admin_key class)
+  - backend/database/redis_db.py               # get/set/delete_generic_cache: the "cache:" + base64 key shape
+  - backend/database/fsr_read_cache.py         # the per-process policy document cache
+  - backend/utils/other/endpoints.py           # verify_token (the newest-firmware audience)
+  - backend/app_roles.py                       # where the two routers are mounted
+  - backend/route_policy_manifest.yaml         # the 13 routes with a policy entry
+  - backend/route_policy_legacy_missing_routes.txt   # the 8 routes whose policy is first stated in Go
+  - backend/deploy/runtime_env/_base.yaml      # DESKTOP_UPDATE_POINTERS_MODE, DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE

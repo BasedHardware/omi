@@ -1,0 +1,87 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-check-already-stored-protected",
+ "rules": [
+  "phone-calls.check",
+  "phone-calls.protected"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "unlimited"
+        },
+        "status": {
+         "stringValue": "active"
+        },
+        "current_period_end": {
+         "integerValue": "1799530729"
+        }
+       }
+      }
+     },
+     "data_protection_level": {
+      "stringValue": "enhanced"
+     }
+    }
+   },
+   "users/uid-test-1/phone_numbers/number-a": {
+    "fields": {
+     "id": {
+      "stringValue": "number-a"
+     },
+     "phone_number": {
+      "stringValue": "AAECAwQFBgcICQoLOtQ/Xb9+Ou687FnCgZKBYfvjRH/VEh9G68hRRQ=="
+     },
+     "friendly_name": {
+      "stringValue": "+15550100001"
+     },
+     "twilio_sid": {
+      "stringValue": "PNtest00000000000000000000000001"
+     },
+     "verified_at": {
+      "stringValue": "2026-12-10T20:38:49+00:00"
+     },
+     "is_primary": {
+      "booleanValue": true
+     },
+     "data_protection_level": {
+      "stringValue": "enhanced"
+     },
+     "phone_number_hash": {
+      "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/numbers/verify/check",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "phone_number": "+15550100001"
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

@@ -1,0 +1,38 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-openapi-outcome-push-channel",
+  "normalize": [],
+  "rules": [
+    "edge.outcome.ack",
+    "openapi"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "json": {
+      "action": "producer_disabled",
+      "channel": "push",
+      "event_id": "00000000-0000-4000-8000-000000000001",
+      "surface": "windows"
+    },
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-from-openapi/outcomes",
+    "query": []
+  }
+}

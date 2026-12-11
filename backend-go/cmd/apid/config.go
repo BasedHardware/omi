@@ -31,8 +31,11 @@ const (
 
 // config is the process's typed configuration, read once at start-up.
 type config struct {
-	shell           apix.Config
-	firestore       docstore.Config
+	shell     apix.Config
+	firestore docstore.Config
+	// flagStore is the flag database; hasFlagStore is false when none is configured.
+	flagStore       docstore.Config
+	hasFlagStore    bool
 	redis           redisx.Config
 	firebaseProject string
 }
@@ -42,6 +45,7 @@ type config struct {
 type raw struct {
 	listen, ops                         string
 	project, database, emulator         string
+	flagProject, flagDatabase           string
 	firebaseProject                     string
 	redisHost, redisPort, redisPassword string
 	logSalt, cors                       string
@@ -56,6 +60,7 @@ func readRaw(env lookupEnv) raw {
 	return raw{
 		listen: get("APID_LISTEN_ADDR"), ops: get("APID_OPS_ADDR"),
 		project: get("FIRESTORE_PROJECT"), database: get("FIRESTORE_DATABASE_ID"), emulator: get("FIRESTORE_EMULATOR_HOST"),
+		flagProject: get("OMI_FLAGS_FIRESTORE_PROJECT"), flagDatabase: get("OMI_FLAGS_FIRESTORE_DATABASE"),
 		firebaseProject: get("FIREBASE_PROJECT_ID"),
 		redisHost:       get("REDIS_DB_HOST"), redisPort: get("REDIS_DB_PORT"), redisPassword: get("REDIS_DB_PASSWORD"),
 		logSalt: get("APID_LOG_SALT"), cors: get("CORS_ALLOWED_ORIGINS"),
@@ -91,6 +96,9 @@ func readConfig(env lookupEnv) (config, error) {
 		return config{}, err
 	}
 	if cfg.firestore, err = readFirestore(r); err != nil {
+		return config{}, err
+	}
+	if cfg.flagStore, cfg.hasFlagStore, err = readFlagStore(r); err != nil {
 		return config{}, err
 	}
 	cfg.firebaseProject = orDefault(r.firebaseProject, cfg.firestore.Project)
@@ -144,6 +152,36 @@ func readFirestore(r raw) (docstore.Config, error) {
 	}
 	cfg.Database = r.database
 	return cfg, nil
+}
+
+var databaseID = regexp.MustCompile(`^[a-z][a-z0-9-]{2,61}[a-z0-9]$`)
+
+// readFlagStore reads the flag database's address, as backend/database/omi_flags.py:50-64
+// does: no project means no flag store, no database means the default one, and the default
+// database of the production project is refused, because the flags live in a named one there.
+// It uses the same emulator as the tenant database when one is set.
+func readFlagStore(r raw) (docstore.Config, bool, error) {
+	if r.flagProject == "" {
+		if r.flagDatabase != "" {
+			return docstore.Config{}, false, errors.New("OMI_FLAGS_FIRESTORE_DATABASE is set without OMI_FLAGS_FIRESTORE_PROJECT")
+		}
+		return docstore.Config{}, false, nil
+	}
+	if !projectID.MatchString(r.flagProject) {
+		return docstore.Config{}, false, errors.New("OMI_FLAGS_FIRESTORE_PROJECT must be a Google Cloud project ID")
+	}
+	cfg := docstore.Config{Project: r.flagProject, Emulator: r.emulator}
+	if r.flagDatabase == "" || r.flagDatabase == "(default)" {
+		if r.flagProject == prodFirestoreProject && r.emulator == "" {
+			return docstore.Config{}, false, errors.New("OMI_FLAGS_FIRESTORE_DATABASE must name the flag database in based-hardware")
+		}
+		return cfg, true, nil
+	}
+	if !databaseID.MatchString(r.flagDatabase) {
+		return docstore.Config{}, false, errors.New("OMI_FLAGS_FIRESTORE_DATABASE must be a Firestore database ID")
+	}
+	cfg.Database = r.flagDatabase
+	return cfg, true, nil
 }
 
 func orDefault(value, fallback string) string {

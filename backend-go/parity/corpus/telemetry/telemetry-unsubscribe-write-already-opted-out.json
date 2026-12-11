@@ -1,0 +1,52 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {
+   "users/uid-test-owner": {
+    "fields": {
+     "email_preferences": {
+      "mapValue": {
+       "fields": {
+        "lifecycle_opted_out": {
+         "booleanValue": true
+        },
+        "lifecycle_opted_out_at": {
+         "timestampValue": "2026-11-01T00:00:00Z"
+        }
+       }
+      }
+     },
+     "name": {
+      "stringValue": "Test Owner"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-unsubscribe-write-already-opted-out",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "unsubscribe-write"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [],
+  "method": "POST",
+  "path": "/email/unsubscribe",
+  "query": [
+   [
+    "token",
+    "dWlkLXRlc3Qtb3duZXI.ZVo6zwFzKdEW7n5dDxaODUuDKQCJMFKxpBz0zPPwAHg"
+   ]
+  ]
+ }
+}

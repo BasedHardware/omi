@@ -1,0 +1,92 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {
+   "users/uid-test-owner": {
+    "fields": {
+     "email_preferences": {
+      "mapValue": {
+       "fields": {
+        "digest": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "name": {
+      "stringValue": "Test Owner"
+     }
+    }
+   },
+   "users/uid-test-owner/conversations/conv-1": {
+    "fields": {
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "prompt_commit": {
+      "stringValue": "abc123"
+     },
+     "summary_model": {
+      "stringValue": "model-x"
+     }
+    }
+   },
+   "users/uid-test-owner/recording_sessions/rec-1": {
+    "fields": {
+     "conversation_id": {
+      "stringValue": "conv-1"
+     },
+     "recording_session_id": {
+      "stringValue": "rec-1"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-feedback-recording-through-binding",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "feedback"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ],
+   [
+    "x-app-platform",
+    "iOS"
+   ],
+   [
+    "x-app-version",
+    "1.0.5+240"
+   ]
+  ],
+  "json": {
+   "comment": "cut off early",
+   "feedback_id": "fb-r1",
+   "kind": "recording_quality",
+   "reason": "recording_other",
+   "target_id": "rec-1",
+   "target_kind": "recording",
+   "value": -1
+  },
+  "method": "POST",
+  "path": "/v1/mobile/feedback",
+  "query": []
+ }
+}

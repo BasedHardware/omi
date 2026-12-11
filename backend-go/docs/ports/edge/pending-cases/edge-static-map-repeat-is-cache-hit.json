@@ -1,0 +1,53 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "config": {
+      "GOOGLE_MAPS_API_KEY": "test-maps-key"
+    },
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "staticmap:a697eda382eaf05f10b72468b46a76d16a64f0a4e47f74c391b369d1a4eba8f4": {
+        "base64": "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"
+      }
+    }
+  },
+  "id": "edge-static-map-repeat-is-cache-hit",
+  "normalize": [],
+  "note": "D7 for this unit: with the render cached there is no provider row, so a provider call is a case error on both sides.",
+  "rules": [
+    "edge.map.cache",
+    "D7"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/static-map",
+    "query": [
+      [
+        "pins",
+        "37.7749,-122.4194"
+      ],
+      [
+        "width",
+        "64"
+      ],
+      [
+        "height",
+        "64"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,98 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-token-free-with-quota",
+ "rules": [
+  "phone-calls.access",
+  "phone-calls.token"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "basic"
+        },
+        "status": {
+         "stringValue": "active"
+        }
+       }
+      }
+     }
+    }
+   },
+   "phone_call_config/default": {
+    "fields": {
+     "free_plan": {
+      "mapValue": {
+       "fields": {
+        "monthly_call_limit": {
+         "integerValue": "3"
+        },
+        "max_duration_seconds": {
+         "integerValue": "120"
+        },
+        "allowed_countries": {
+         "arrayValue": {
+          "values": []
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "users/uid-test-1/phone_numbers/number-a": {
+    "fields": {
+     "id": {
+      "stringValue": "number-a"
+     },
+     "phone_number": {
+      "stringValue": "+15550100001"
+     },
+     "friendly_name": {
+      "stringValue": "My phone"
+     },
+     "twilio_sid": {
+      "stringValue": "PNtest00000000000000000000000001"
+     },
+     "verified_at": {
+      "stringValue": "2026-12-10T20:38:49+00:00"
+     },
+     "is_primary": {
+      "booleanValue": true
+     },
+     "data_protection_level": {
+      "stringValue": "standard"
+     }
+    }
+   }
+  },
+  "redis": {
+   "phone_call_usage:uid-test-1:2026-12": "2"
+  },
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/token",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

@@ -1,0 +1,41 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-aggregates-empty-store",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "aggregates"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "x-admin-key",
+    "test-admin-key-"
+   ]
+  ],
+  "method": "GET",
+  "path": "/v1/telemetry/client/aggregates",
+  "query": [
+   [
+    "days",
+    "3"
+   ],
+   [
+    "channel",
+    "all"
+   ]
+  ]
+ }
+}

@@ -40,9 +40,14 @@ func mountLedgers(b *builder) (apix.Unit, error) {
   (`mount_ledgers.go` holds `mountLedgers`). Helpers may sit beside it.
 - `b.Env` is the only way to read configuration. Read every key before validating any, so a
   missing key does not hide the ones after it from `-print-env`.
-- `b.Docs`, `b.Redis` and `b.Queue` are nil in the print modes: pass them to adapter
-  constructors, never call them in the mount function. `b.Queue` is nil when serving too until
-  a unit declares a job kind (`docs/ports/integration/DESIGN.md`, "The queue").
+- `b.Docs`, `b.FlagDocs`, `b.Redis`, `b.Queue`, `b.Metrics` and `b.Gatherer` are nil in the
+  print modes: pass them to adapter constructors, never call them in the mount function, and
+  guard the nil before putting one in an interface field. `b.Queue` is nil when serving too
+  until a unit declares a job kind (`docs/ports/integration/DESIGN.md`, "The queue").
+- `b.FlagDocs` is the flag database (`OMI_FLAGS_FIRESTORE_PROJECT`, read by `apid`, not by a
+  unit). It is nil when serving if the deployment configures no flag store.
+- `b.Metrics` registers a unit's own series on the registry the operations listener serves;
+  `b.Gatherer` reads that registry, for a unit that serves an exposition itself.
 - A mount function does no I/O and starts nothing.
 - `units_gen.go` is generated from the mount files present
   (`go run ./tools/mountgen ./cmd/apid`). Only the integration lane commits it; a unit lane
@@ -59,6 +64,8 @@ Read once, in `config.go`. Everything else is a unit's, read through `b.Env`.
 | `FIRESTORE_PROJECT` | Google Cloud project | required |
 | `FIRESTORE_DATABASE_ID` | named database; required, and only accepted, for the production project | default database |
 | `FIRESTORE_EMULATOR_HOST` | emulator `host:port` (loopback only) | none |
+| `OMI_FLAGS_FIRESTORE_PROJECT` | project of the flag database (`builder.FlagDocs`); unset means the deployment has no flag store | none |
+| `OMI_FLAGS_FIRESTORE_DATABASE` | the flag database; required for the production project | default database |
 | `FIREBASE_PROJECT_ID` | project whose ID tokens are accepted | `FIRESTORE_PROJECT` |
 | `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD` | the Redis the Python backend uses | host required, port `6379` |
 | `APID_LOG_SALT` | keys the tenant hash in request logs; at least 16 bytes | required |
