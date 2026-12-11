@@ -19,7 +19,8 @@ Every request runs the same steps, in this order, and a route cannot rearrange t
 2. Route and method match: Starlette's 404 and 405.
 3. Clock-skew refusal (408), then the deadline is armed from `Policy.Timeout`.
 4. The body is read, at most `Policy.MaxBodyBytes` (413 beyond).
-5. Authentication: the route's `Policy.Auth` classes in order, the first that accepts wins.
+5. Authentication tries `Policy.Auth` in order and accepts the first success. Only
+   `Route.Verify` for `AuthSignedToken` receives the bounded body bytes.
 6. The account-deletion gate, for a request with a tenant on a `GateEnforced` route.
 7. The rate limit, `Policy.RateLimit`.
 8. The handler, with a `Call`.
@@ -79,7 +80,7 @@ real Python functions by `testdata/python_vectors.py`.
 | User authentication answers Python's 401s for every recorded `Authorization` header, and the `<ADMIN_KEY><uid>` form authenticates as that uid, counted `admin_impersonation`, unless turned off | `TestUserAuthMatchesPythonForEveryRecordedHeader`, `TestBearerMatchesPythonForEveryRecordedHeader`, `TestAdminImpersonationIsCountedWithItsOwnReason`, `TestAdminImpersonationCanBeTurnedOff` |
 | The admin key is compared in constant time and refused with Python's two details; a missing header is 403 (A5) | `TestAdminKeyMatchesPythonForEveryRecordedCandidate`, `TestAdminRefusedNamesTheHeaderThatWasSent`, `TestA5MissingAdminKeyIs403` |
 | Internal OIDC accepts only the configured audience and invoker, with Python's refusals | `TestInternalOIDCMatchesPythonForEveryRecordedCase`, `TestOIDCRefusalsMatchPython` |
-| A signed-link route is verified by its own `Route.Verify`; a user mechanism that names no tenant is refused; authentication sees no body (A4) | `TestSignedTokenRouteIsVerifiedByItsOwnRule`, `TestAUserAuthenticatorThatNamesNoTenantIsRefused`, `TestA4AuthenticationReceivesNoBodyAndWritesNothing` |
+| `Route.Verify` receives the bounded body for signed requests. Other authenticators receive no body (A4). User mechanisms must name a tenant. | `TestSignedFormBody`, `TestSignedTokenRouteIsVerifiedByItsOwnRule`, `TestA4AuthenticationReceivesNoBodyAndWritesNothing`, `TestAUserAuthenticatorThatNamesNoTenantIsRefused` |
 | The deletion gate answers Python's 403 for every recorded marker, and 503 when the marker cannot be read; the handler does not run | `TestGateMatchesPythonForEveryRecordedMarker`, `TestGateUnreadableMarkerIs503AndTheHandlerDoesNotRun`, `TestGateUnavailableIsPythons503`, `TestGateRules` |
 | A `GateOpen` route serves a deleting account; a request with no tenant is not gated; the gate runs before the limiter | `TestGateOpenRouteServesADeletingAccount`, `TestGateDoesNotRunForARequestWithNoTenant`, `TestGateRunsBeforeTheLimiter` |
 | `docstore.ErrOwnerDeleting` from an adapter is the gate's response for the marker as re-read; `ErrAccountErased` is 410 | `TestErrOwnerDeletingFromAnAdapterIsTheGateResponse`, `TestErrAccountErasedIs410` |
