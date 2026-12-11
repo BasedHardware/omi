@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "تمت مزامنة التقويم",
     "paywallTrialMonthlyNoTrial": "بدون فترة تجريبية مجانية",
     "paywallTrialChargedToday": "{price}، يُخصم اليوم",
-    "paywallPlanHeadline": "إليك ما تحصل عليه مع Omi Pro."
+    "paywallPlanHeadline": "إليك ما تحصل عليه مع Omi Pro.",
+    "syncPhonePending": "{duration} على هذا الهاتف بدون تفريغ نصي مؤكد",
+    "syncReviewRecordings": "مراجعة التسجيلات",
+    "syncPhoneReviewBody": "هل تريد إرسال {duration} من التسجيلات من هذا الهاتف إلى Omi للتفريغ النصي؟ سيؤدي ذلك إلى استهلاك دقائق السحابة.",
+    "syncSendToCloud": "إرسال إلى السحابة",
+    "syncKeepOnPhone": "الإبقاء على الهاتف",
+    "syncPhoneReviewFailed": "هذه التسجيلات غير متوفرة للتفريغ النصي السحابي حاليًا. يرجى المحاولة مرة أخرى لاحقاً."
 }

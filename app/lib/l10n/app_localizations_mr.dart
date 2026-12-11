@@ -17286,4 +17286,27 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Omi Pro सोबत तुम्हाला हे मिळते.';
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration या फोनवरील रेकॉर्डिंगचे ट्रान्स्क्रिप्शन अद्याप पुष्टीकृत नाही';
+  }
+
+  @override
+  String get syncReviewRecordings => 'रेकॉर्डिंग पहा';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'या फोनवरील $duration रेकॉर्डिंग ट्रान्स्क्रिप्शनसाठी Omiकडे पाठवायचे का? यामध्ये क्लाउड मिनिटे वापरल्या जातील.';
+  }
+
+  @override
+  String get syncSendToCloud => 'क्लाउडवर पाठवा';
+
+  @override
+  String get syncKeepOnPhone => 'फोनवर ठेवा';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.';
 }

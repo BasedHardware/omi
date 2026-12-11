@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Календар синхронізовано",
     "paywallTrialMonthlyNoTrial": "Без безкоштовного пробного періоду",
     "paywallTrialChargedToday": "{price}, списання сьогодні",
-    "paywallPlanHeadline": "Ось що дає Omi Pro."
+    "paywallPlanHeadline": "Ось що дає Omi Pro.",
+    "syncPhonePending": "{duration} на цьому телефоні без підтвердженої транскрипції",
+    "syncReviewRecordings": "Переглянути записи",
+    "syncPhoneReviewBody": "Надіслати {duration} записів із цього телефону до Omi для транскрипції? Це використає хмарні хвилини.",
+    "syncSendToCloud": "Надіслати в хмару",
+    "syncKeepOnPhone": "Залишити на телефоні",
+    "syncPhoneReviewFailed": "Ці записи наразі недоступні для хмарної транскрипції. Будь ласка, спробуйте пізніше."
 }

@@ -12678,5 +12678,11 @@
     "deviceCalendarSynced": "تقویم همگام‌سازی شد",
     "paywallTrialMonthlyNoTrial": "بدون دوره آزمایشی رایگان",
     "paywallTrialChargedToday": "{price}، امروز کسر می‌شود",
-    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید."
+    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید.",
+    "syncPhonePending": "{duration} روی این تلفن بدون رونویسی تأییدشده",
+    "syncReviewRecordings": "بازبینی ضبط‌ها",
+    "syncPhoneReviewBody": "آیا {duration} از ضبط‌های این تلفن برای رونویسی به Omi ارسال شود؟ این کار از دقایق ابری استفاده می‌کند.",
+    "syncSendToCloud": "ارسال به ابر",
+    "syncKeepOnPhone": "نگه‌داشتن روی تلفن",
+    "syncPhoneReviewFailed": "این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید."
 }

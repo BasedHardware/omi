@@ -12678,5 +12678,11 @@
     "deviceCalendarSynced": "நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது",
     "paywallTrialMonthlyNoTrial": "இலவச சோதனை இல்லை",
     "paywallTrialChargedToday": "{price}, இன்றே கட்டணம்",
-    "paywallPlanHeadline": "Omi Pro மூலம் நீங்கள் பெறுவது இதோ."
+    "paywallPlanHeadline": "Omi Pro மூலம் நீங்கள் பெறுவது இதோ.",
+    "syncPhonePending": "இந்த ஃபோனில் உறுதிப்படுத்தப்பட்ட டிரான்ஸ்கிரிப்ஷன் இல்லாத {duration}",
+    "syncReviewRecordings": "பதிவுகளை மதிப்பாய்வு செய்யவும்",
+    "syncPhoneReviewBody": "இந்த ஃபோனில் உள்ள {duration} பதிவுகளை டிரான்ஸ்கிரிப்ஷனுக்காக Omi-க்கு அனுப்பவா? இது க்ளவுட் நிமிடங்களைப் பயன்படுத்தும்.",
+    "syncSendToCloud": "க்ளவுட்டுக்கு அனுப்பவும்",
+    "syncKeepOnPhone": "ஃபோனில் வைத்திருக்கவும்",
+    "syncPhoneReviewFailed": "இந்தப் பதிவுகள் தற்போது க்ளவுட் டிரான்ஸ்கிரிப்ஷனுக்குக் கிடைக்கவில்லை. பின்னர் மீண்டும் முயலுங்கள்."
 }

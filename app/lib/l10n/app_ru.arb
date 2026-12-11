@@ -5207,5 +5207,11 @@
     "deviceCalendarSynced": "Календарь синхронизирован",
     "paywallTrialMonthlyNoTrial": "Без бесплатного пробного периода",
     "paywallTrialChargedToday": "{price}, списание сегодня",
-    "paywallPlanHeadline": "Вот что даёт Omi Pro."
+    "paywallPlanHeadline": "Вот что даёт Omi Pro.",
+    "syncPhonePending": "{duration} на этом телефоне без подтверждённой транскрипции",
+    "syncReviewRecordings": "Просмотреть записи",
+    "syncPhoneReviewBody": "Отправить {duration} записей с этого телефона в Omi для транскрипции? Это израсходует облачные минуты.",
+    "syncSendToCloud": "Отправить в облако",
+    "syncKeepOnPhone": "Оставить на телефоне",
+    "syncPhoneReviewFailed": "Эти записи сейчас недоступны для облачной транскрипции. Пожалуйста, попробуйте позже."
 }

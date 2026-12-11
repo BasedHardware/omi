@@ -17198,4 +17198,27 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'นี่คือสิ่งที่คุณได้รับกับ Omi Pro';
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ในโทรศัพท์นี้ที่ยังไม่ได้ยืนยันการถอดเสียง';
+  }
+
+  @override
+  String get syncReviewRecordings => 'ตรวจสอบการบันทึก';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'ส่งการบันทึก $duration จากโทรศัพท์นี้ไปให้ Omi ถอดเสียงหรือไม่ ซึ่งจะใช้นาทีคลาวด์';
+  }
+
+  @override
+  String get syncSendToCloud => 'ส่งไปยังคลาวด์';
+
+  @override
+  String get syncKeepOnPhone => 'เก็บไว้ในโทรศัพท์';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
 }

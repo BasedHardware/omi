@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "日历已同步",
     "paywallTrialMonthlyNoTrial": "无免费试用",
     "paywallTrialChargedToday": "{price}，今天扣款",
-    "paywallPlanHeadline": "Omi Pro 为你带来这些。"
+    "paywallPlanHeadline": "Omi Pro 为你带来这些。",
+    "syncPhonePending": "{duration} 在本手机上尚未确认转写",
+    "syncReviewRecordings": "查看录音",
+    "syncPhoneReviewBody": "将本手机上的 {duration} 录音发送到 Omi 进行转写？这将使用云端分钟数。",
+    "syncSendToCloud": "发送到云端",
+    "syncKeepOnPhone": "保留在手机上",
+    "syncPhoneReviewFailed": "这些录音目前无法进行云端转写。请稍后再试。"
 }

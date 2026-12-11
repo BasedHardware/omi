@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Календарът е синхронизиран",
     "paywallTrialMonthlyNoTrial": "Без безплатен пробен период",
     "paywallTrialChargedToday": "{price}, таксува се днес",
-    "paywallPlanHeadline": "Ето какво получавате с Omi Pro."
+    "paywallPlanHeadline": "Ето какво получавате с Omi Pro.",
+    "syncPhonePending": "{duration} на този телефон без потвърдена транскрипция",
+    "syncReviewRecordings": "Преглед на записите",
+    "syncPhoneReviewBody": "Искате ли да изпратите {duration} записи от този телефон към Omi за транскрипция? Това използва минути в облака.",
+    "syncSendToCloud": "Изпрати в облака",
+    "syncKeepOnPhone": "Запази на телефона",
+    "syncPhoneReviewFailed": "Тези записи в момента не са налични за транскрипция в облака. Моля, опитайте отново по-късно."
 }

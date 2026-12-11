@@ -17331,4 +17331,26 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Evo što dobivate uz Omi Pro.';
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na ovom telefonu bez potvrđene transkripcije';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Pregledaj snimke';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Poslati $duration snimaka s ovog telefona u Omi za transkripciju? Ovo troši minute u oblaku.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Pošalji u oblak';
+
+  @override
+  String get syncKeepOnPhone => 'Zadrži na telefonu';
+
+  @override
+  String get syncPhoneReviewFailed => 'Ovi snimci trenutačno nisu dostupni za transkripciju u oblaku. Pokušaj kasnije.';
 }

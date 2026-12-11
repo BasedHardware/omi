@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Agenda gesynchroniseerd",
     "paywallTrialMonthlyNoTrial": "Geen gratis proefperiode",
     "paywallTrialChargedToday": "{price}, vandaag afgeschreven",
-    "paywallPlanHeadline": "Dit krijg je met Omi Pro."
+    "paywallPlanHeadline": "Dit krijg je met Omi Pro.",
+    "syncPhonePending": "{duration} op deze telefoon zonder bevestigde transcriptie",
+    "syncReviewRecordings": "Opnames beoordelen",
+    "syncPhoneReviewBody": "Wil je {duration} aan opnames van deze telefoon naar Omi sturen voor transcriptie? Dit gebruikt cloudminuten.",
+    "syncSendToCloud": "Naar cloud verzenden",
+    "syncKeepOnPhone": "Op telefoon houden",
+    "syncPhoneReviewFailed": "Deze opnames zijn nu niet beschikbaar voor cloudtranscriptie. Probeer het later opnieuw."
 }

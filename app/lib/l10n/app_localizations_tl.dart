@@ -17430,4 +17430,27 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Ito ang makukuha mo sa Omi Pro.';
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration sa teleponong ito na walang nakumpirmang transcription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Suriin ang mga recording';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Ipadala ang $duration ng mga recording mula sa teleponong ito sa Omi para sa transcription? Gumagamit ito ng cloud minutes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Ipadala sa cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Iwanan sa telepono';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya.';
 }

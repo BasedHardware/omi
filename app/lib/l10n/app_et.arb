@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Kalender sünkronitud",
     "paywallTrialMonthlyNoTrial": "Tasuta prooviaega pole",
     "paywallTrialChargedToday": "{price}, võetakse täna",
-    "paywallPlanHeadline": "Mida Omi Pro sulle annab."
+    "paywallPlanHeadline": "Mida Omi Pro sulle annab.",
+    "syncPhonePending": "{duration} selles telefonis ilma kinnitatud transkriptsioonita",
+    "syncReviewRecordings": "Vaata salvestisi üle",
+    "syncPhoneReviewBody": "Kas saata {duration} salvestisi sellest telefonist Omile transkripteerimiseks? See kasutab pilveminuteid.",
+    "syncSendToCloud": "Saada pilve",
+    "syncKeepOnPhone": "Hoia telefonis",
+    "syncPhoneReviewFailed": "Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti."
 }

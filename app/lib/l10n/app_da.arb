@@ -5214,5 +5214,11 @@
     "deviceCalendarSynced": "Kalenderen er synkroniseret",
     "paywallTrialMonthlyNoTrial": "Ingen gratis prøveperiode",
     "paywallTrialChargedToday": "{price}, trækkes i dag",
-    "paywallPlanHeadline": "Det får du med Omi Pro."
+    "paywallPlanHeadline": "Det får du med Omi Pro.",
+    "syncPhonePending": "{duration} på denne telefon uden bekræftet transskription",
+    "syncReviewRecordings": "Gennemgå optagelser",
+    "syncPhoneReviewBody": "Send {duration} af optagelserne fra denne telefon til Omi til transskription? Dette bruger minutter i skyen.",
+    "syncSendToCloud": "Send til skyen",
+    "syncKeepOnPhone": "Behold på telefonen",
+    "syncPhoneReviewFailed": "Disse optagelser er ikke tilgængelige til transskription i skyen lige nu. Prøv venligst igen senere."
 }

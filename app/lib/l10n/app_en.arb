@@ -21509,5 +21509,41 @@
     "paywallPlanHeadline": "Here's what you get with Omi Pro.",
     "@paywallPlanHeadline": {
         "description": "Paywall headline when the selected plan has no free trial"
+    },
+    "syncPhonePending": "{duration} on this phone without confirmed transcription",
+    "@syncPhonePending": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncReviewRecordings": "Review recordings",
+    "@syncReviewRecordings": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewBody": "Send {duration} of recordings from this phone to Omi for transcription? This uses cloud minutes.",
+    "@syncPhoneReviewBody": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncSendToCloud": "Send to cloud",
+    "@syncSendToCloud": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncKeepOnPhone": "Keep on phone",
+    "@syncKeepOnPhone": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewFailed": "These recordings aren’t available for cloud transcription right now. Try again later.",
+    "@syncPhoneReviewFailed": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
     }
 }

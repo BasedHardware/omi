@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Kalendārs sinhronizēts",
     "paywallTrialMonthlyNoTrial": "Bez bezmaksas izmēģinājuma",
     "paywallTrialChargedToday": "{price}, maksa tiek iekasēta šodien",
-    "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro."
+    "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro.",
+    "syncPhonePending": "{duration} šajā telefonā bez apstiprinātas transkripcijas",
+    "syncReviewRecordings": "Pārskatīt ierakstus",
+    "syncPhoneReviewBody": "Vai nosūtīt {duration} ierakstus no šī telefona uz Omi transkribēšanai? Tiks izmantotas mākoņa minūtes.",
+    "syncSendToCloud": "Nosūtīt uz mākoni",
+    "syncKeepOnPhone": "Paturēt telefonā",
+    "syncPhoneReviewFailed": "Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk."
 }

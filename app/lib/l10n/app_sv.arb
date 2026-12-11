@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Kalendern är synkroniserad",
     "paywallTrialMonthlyNoTrial": "Ingen gratis provperiod",
     "paywallTrialChargedToday": "{price}, debiteras i dag",
-    "paywallPlanHeadline": "Det här får du med Omi Pro."
+    "paywallPlanHeadline": "Det här får du med Omi Pro.",
+    "syncPhonePending": "{duration} på den här telefonen utan bekräftad transkription",
+    "syncReviewRecordings": "Granska inspelningar",
+    "syncPhoneReviewBody": "Skicka {duration} av inspelningar från den här telefonen till Omi för transkription? Detta använder molnminuter.",
+    "syncSendToCloud": "Skicka till molnet",
+    "syncKeepOnPhone": "Behåll på telefonen",
+    "syncPhoneReviewFailed": "Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare."
 }

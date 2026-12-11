@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Kalendorius sinchronizuotas",
     "paywallTrialMonthlyNoTrial": "Be nemokamo bandomojo laikotarpio",
     "paywallTrialChargedToday": "{price}, nuskaitoma šiandien",
-    "paywallPlanHeadline": "Štai ką gaunate su Omi Pro."
+    "paywallPlanHeadline": "Štai ką gaunate su Omi Pro.",
+    "syncPhonePending": "{duration} šiame telefone be patvirtintos transkripcijos",
+    "syncReviewRecordings": "Peržiūrėti įrašus",
+    "syncPhoneReviewBody": "Siųsti {duration} įrašus iš šio telefono į Omi transkribavimui? Tai naudoja debesies minutes.",
+    "syncSendToCloud": "Siųsti į debesį",
+    "syncKeepOnPhone": "Palikti telefone",
+    "syncPhoneReviewFailed": "Šie įrašai šiuo metu neprieinami transkribavimui debesyje. Bandykite dar kartą vėliau."
 }

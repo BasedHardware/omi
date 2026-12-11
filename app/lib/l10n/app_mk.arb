@@ -12678,5 +12678,11 @@
     "deviceCalendarSynced": "Календарот е синхронизиран",
     "paywallTrialMonthlyNoTrial": "Без бесплатен пробен период",
     "paywallTrialChargedToday": "{price}, се наплаќа денес",
-    "paywallPlanHeadline": "Еве што добивате со Omi Pro."
+    "paywallPlanHeadline": "Еве што добивате со Omi Pro.",
+    "syncPhonePending": "{duration} на овој телефон без потврдена транскрипција",
+    "syncReviewRecordings": "Прегледај записи",
+    "syncPhoneReviewBody": "Да испратите {duration} записи од овој телефон на Omi за транскрипција? Ова користи минути од облакот.",
+    "syncSendToCloud": "Испрати во облак",
+    "syncKeepOnPhone": "Задржи на телефон",
+    "syncPhoneReviewFailed": "Овие записи моментално не се достапни за транскрипција во облакот. Обидете се повторно подоцна."
 }

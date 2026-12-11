@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว",
     "paywallTrialMonthlyNoTrial": "ไม่มีช่วงทดลองใช้ฟรี",
     "paywallTrialChargedToday": "{price} เรียกเก็บวันนี้",
-    "paywallPlanHeadline": "นี่คือสิ่งที่คุณได้รับกับ Omi Pro"
+    "paywallPlanHeadline": "นี่คือสิ่งที่คุณได้รับกับ Omi Pro",
+    "syncPhonePending": "{duration} ในโทรศัพท์นี้ที่ยังไม่ได้ยืนยันการถอดเสียง",
+    "syncReviewRecordings": "ตรวจสอบการบันทึก",
+    "syncPhoneReviewBody": "ส่งการบันทึก {duration} จากโทรศัพท์นี้ไปให้ Omi ถอดเสียงหรือไม่ ซึ่งจะใช้นาทีคลาวด์",
+    "syncSendToCloud": "ส่งไปยังคลาวด์",
+    "syncKeepOnPhone": "เก็บไว้ในโทรศัพท์",
+    "syncPhoneReviewFailed": "ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง"
 }

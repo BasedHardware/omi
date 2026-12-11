@@ -5207,5 +5207,11 @@
     "deviceCalendarSynced": "Kalender tersinkronisasi",
     "paywallTrialMonthlyNoTrial": "Tanpa uji coba gratis",
     "paywallTrialChargedToday": "{price}, ditagih hari ini",
-    "paywallPlanHeadline": "Inilah yang Anda dapatkan dengan Omi Pro."
+    "paywallPlanHeadline": "Inilah yang Anda dapatkan dengan Omi Pro.",
+    "syncPhonePending": "{duration} di ponsel ini tanpa transkripsi terkonfirmasi",
+    "syncReviewRecordings": "Tinjau rekaman",
+    "syncPhoneReviewBody": "Kirim {duration} rekaman dari ponsel ini ke Omi untuk transkripsi? Ini menggunakan menit cloud.",
+    "syncSendToCloud": "Kirim ke cloud",
+    "syncKeepOnPhone": "Simpan di ponsel",
+    "syncPhoneReviewFailed": "Rekaman ini saat ini tidak tersedia untuk transkripsi cloud. Silakan coba lagi nanti."
 }

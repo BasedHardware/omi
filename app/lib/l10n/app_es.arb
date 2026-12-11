@@ -5172,5 +5172,11 @@
     "deviceCalendarSynced": "Calendario sincronizado",
     "paywallTrialMonthlyNoTrial": "Sin prueba gratis",
     "paywallTrialChargedToday": "{price}, se cobra hoy",
-    "paywallPlanHeadline": "Esto es lo que obtienes con Omi Pro."
+    "paywallPlanHeadline": "Esto es lo que obtienes con Omi Pro.",
+    "syncPhonePending": "{duration} en este teléfono sin transcripción confirmada",
+    "syncReviewRecordings": "Revisar grabaciones",
+    "syncPhoneReviewBody": "¿Enviar {duration} de grabaciones de este teléfono a Omi para transcribir? Esto consume minutos de nube.",
+    "syncSendToCloud": "Enviar a la nube",
+    "syncKeepOnPhone": "Mantener en el teléfono",
+    "syncPhoneReviewFailed": "Estas grabaciones no están disponibles para transcripción en la nube en este momento. Inténtalo de nuevo más tarde."
 }
