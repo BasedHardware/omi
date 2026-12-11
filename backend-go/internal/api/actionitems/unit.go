@@ -135,8 +135,6 @@ func (u unit) routes() []apix.Route {
 			Handle: apix.Typed(conversation, u.conversationItems, json200)},
 		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items/count", Policy: countPolicy,
 			Handle: apix.Typed(conversation, u.conversationCount, json200)},
-		{Method: "DELETE", Pattern: "/v1/conversations/{conversation_id}/action-items", Policy: user(apix.BodyNone),
-			Handle: apix.Typed(conversation, u.removeConversationItems, json200)},
 		{Method: "POST", Pattern: "/v1/action-items/batch", Policy: user(bodyBatch),
 			Handle: apix.Typed(decodeCreateBatch, u.createBatch, json200)},
 		{Method: "POST", Pattern: "/v1/action-items/share", Policy: user(bodyItem),

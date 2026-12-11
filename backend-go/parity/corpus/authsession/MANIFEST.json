@@ -1,0 +1,145 @@
+{
+  "cases": [
+    {
+      "id": "authsession-authorize-empty-redirect-refused",
+      "sha256": "4fa779a7ae28f81569870ddacfb22eee702ebcdbd4467ee92d9dbfb74ad52e57"
+    },
+    {
+      "id": "authsession-authorize-http-remote-refused",
+      "sha256": "141ddb55473332c1cc54f711ee0f71ff0a5bced683186c1eb54ae6d04b460f31"
+    },
+    {
+      "id": "authsession-authorize-https-redirect-refused",
+      "sha256": "61ccd4f5b39b43fd23613df0e61d5b08705e32a3412d500567a0b33120247cc4"
+    },
+    {
+      "id": "authsession-authorize-javascript-redirect-refused",
+      "sha256": "7fe41a970d41a028d331e33d418c596a45fa6474983062a9904d2f9fcf66627e"
+    },
+    {
+      "id": "authsession-authorize-legacy-browser-page",
+      "sha256": "acb0148af75d4730c09cb63df5c95ac650c541bcbbed9a097ae830b0e6877a73"
+    },
+    {
+      "id": "authsession-authorize-legacy-client-json",
+      "sha256": "9ab0633900ac437648a124ea6f16e7fecfd21dc71316b6d77eba05f10b82022b"
+    },
+    {
+      "id": "authsession-authorize-malformed-challenge",
+      "sha256": "82d7424215c76ba532c68683ea120d0970e45f241ce434693cf96f6b8edba0ac"
+    },
+    {
+      "id": "authsession-authorize-missing-challenge",
+      "sha256": "617fd52fb684457194d6b661af442a9552eb809f7bc0e40281ead2723754d280"
+    },
+    {
+      "id": "authsession-authorize-missing-method-refused",
+      "sha256": "1c3bdaea9d003068ebf8d6d60e998cba59c66c3a3b4604a43b5e87e55646cc97"
+    },
+    {
+      "id": "authsession-authorize-missing-provider-and-redirect",
+      "sha256": "079a1e6d05d9fa359f98b89dcb3c10417b52c3f868e7ea53849c4d98044c37ca"
+    },
+    {
+      "id": "authsession-authorize-no-scheme-refused",
+      "sha256": "103957b202d9604789bd7a82a3da2000d2429d9650fdba0dacc89dfcac0bdd50"
+    },
+    {
+      "id": "authsession-authorize-plain-method-refused",
+      "sha256": "93e36d4cf6f148a78f77ffac2ba15894fa34e11fcdd5641157f6c88dd348257e"
+    },
+    {
+      "id": "authsession-authorize-select-account-not-boolean",
+      "sha256": "8ab0f81345844da322696d668587ff52119552bd72a4ee863d85d33805b6e4ac"
+    },
+    {
+      "id": "authsession-authorize-unsupported-provider",
+      "sha256": "04d6f4e8c2f3cef064915f53b57db09e81c4a7376e539a7ffd55dc64b639c3e9"
+    },
+    {
+      "id": "authsession-callback-apple-denied",
+      "sha256": "eabc52f932b369b72b74674b0daa25803c03e2a50d3346855f11a611a746bbd3"
+    },
+    {
+      "id": "authsession-callback-apple-missing-code-and-state",
+      "sha256": "767fedd2bb7bc9c2b27f1ddea08d6dff3ec67628a11d0cc6ecdab104aae005a9"
+    },
+    {
+      "id": "authsession-callback-google-consent-cancelled",
+      "sha256": "1bf341a6379ade3ab551f989717b7d9dae7b7df898932c4e18cee6271c0af587"
+    },
+    {
+      "id": "authsession-callback-google-no-state",
+      "sha256": "766a4dbe071f9a44a8fb6af0920f8308302c88b4a4d1fc5f6f461b9b29062e4d"
+    },
+    {
+      "id": "authsession-callback-google-session-unknown",
+      "sha256": "65b58bce00aba6fc06a561ffe0421ffeb5af8f88aef8c263d5ea7e1f092b0c5f"
+    },
+    {
+      "id": "authsession-callback-store-down",
+      "sha256": "5d956bd19ef96df5a25f45f30056ae0b0f33d697445d15589f9102031c15826e"
+    },
+    {
+      "id": "authsession-localdev-disabled",
+      "sha256": "fa5ba59a005e6ace4a04a02bf85c630c6e2b008d90a86419a6787b3fb741b2ee"
+    },
+    {
+      "id": "authsession-token-apple-no-access-token",
+      "sha256": "c81ad3a62d83cdb6976f08c6fc6216d3d7a1fbc0074759ec2259992d52a09c1b"
+    },
+    {
+      "id": "authsession-token-code-absent",
+      "sha256": "b67334eeb76242c0804e5cd2a5c3c4c69a5702bd2411d9c27a4e6df31ecdc43e"
+    },
+    {
+      "id": "authsession-token-google-ok",
+      "sha256": "15dfecbfe54862f5bfc96ec5a0e356cb669e539eb01446190e6678f9620c2d23"
+    },
+    {
+      "id": "authsession-token-legacy-grant-refused",
+      "sha256": "bfaac21f28dee58ad210ccbbdd8cea578b8480459f09244bdea5c199ab28aa8d"
+    },
+    {
+      "id": "authsession-token-loopback-redirect",
+      "sha256": "681ada6348a83435585261ab9fb6f5b82da3e163421c9d233df7b27320aa11a0"
+    },
+    {
+      "id": "authsession-token-missing-fields",
+      "sha256": "46a1002c67815b5f7a76931d3502c67c868bb574fa3f97f915c0ddd0474ed9c0"
+    },
+    {
+      "id": "authsession-token-redirect-mismatch",
+      "sha256": "21acb02b05c16c3eb7acc55d44d951523c05ac8ab0cbf90616d93e07ac73af1a"
+    },
+    {
+      "id": "authsession-token-store-down",
+      "sha256": "ff1e4c07911ec05fd633347f440f6b24ce929a7d5cde5b4fe7ea8bb82327470f"
+    },
+    {
+      "id": "authsession-token-unsupported-grant",
+      "sha256": "182806e54afc9d04924162f2f527960a197feefbf28924f105ce3913e450c766"
+    },
+    {
+      "id": "authsession-token-verifier-malformed",
+      "sha256": "a0eb079a5b817234ee803875bda7c414a79a39dc8c5da658edbe41cd91995cfe"
+    },
+    {
+      "id": "authsession-token-verifier-mismatch",
+      "sha256": "f0a76219b4aa9c9dd500ee3f00403116d5c42f763a174e3170600b5c40149d39"
+    },
+    {
+      "id": "authsession-token-verifier-missing",
+      "sha256": "b27d20bf45a32f7d6d2a0e28453656f7f85b187471c599a26c7f565ac53857a5"
+    }
+  ],
+  "python": {
+    "commit": "2939b9cb09775106d09ccfb3cd8ddb427719789c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/auth.py": "9321a0f1cc2fd073edc186bd1c7be61cb6de0fd3e4a3879d1da7524bbc6d443d"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "authsession"
+}

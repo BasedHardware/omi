@@ -7,19 +7,19 @@ State on 2026-12-10.
 **By the parity harness: no.** `backend-go/parity/corpus/gateway/` holds 59 `parity-case/v1`
 files with `given` and `when`, and `"then": null`, `"expect_go": null`, `"python": null` in
 every one. No expected outcome was typed. They are written by
-`backend/testing/go_port_vectors/gateway_http/gen_cases.py`, which builds the claim and
+`backend-go/parity/go_port_vectors/gateway_http/gen_cases.py`, which builds the claim and
 sealed-result documents of the keyed cases with the Python gateway's own
 `canonical_request` and key derivation. Integration at `518c37903b4` has no gateway target yet
 (`requests/harness-gateway-target.md`), `cmd/parityd` does not exist, and so
 `cmd/parityd/unit_gateway.go` is not written and `make parity UNIT=gateway` has never run.
 
 **By this lane's own thin recorder: yes, 58 of 59.**
-`backend/testing/go_port_vectors/gateway_http/record_python.py` drives the real
+`backend-go/parity/go_port_vectors/gateway_http/record_python.py` drives the real
 `llm_gateway.main:app` in process on the Firestore emulator, with the real
 `OpenAICompatibleChatCompletionProvider` pointed at a scripted loopback stub, the clock of
 the idempotency store pinned to the case's clock, and the accounting sink drained before
 the store is read. It writes what Python did to
-`backend/testing/go_port_vectors/gateway_http/recorded/python_recorded.json` (Python commit
+`backend-go/parity/go_port_vectors/gateway_http/recorded/python_recorded.json` (Python commit
 recorded in the file) and never touches the corpus. The one case it skips is
 `gateway-injected-fault-is-unknown-500`, which needs the harness's fault schedule.
 
@@ -90,8 +90,8 @@ when the idempotency check is disabled. The harness's `parity-mutate` has not ru
 
 ```
 cd backend
-.venv/bin/python -m testing.go_port_vectors.gateway_http.gen_cases
-../backend-go/scripts/with-firestore.sh .venv/bin/python -m testing.go_port_vectors.gateway_http.record_python
+PYTHONPATH=../backend-go .venv/bin/python -m parity.go_port_vectors.gateway_http.gen_cases
+../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.go_port_vectors.gateway_http.record_python
 cd ../backend-go && ./scripts/with-firestore.sh go test ./cmd/gatewayd/
 ```
 

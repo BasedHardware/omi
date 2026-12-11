@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "faults": [],
@@ -31,11 +32,70 @@
   },
   "id": "user-notifications-registration-retry",
   "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "user-notifications.fcm-token"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-user-notifications": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "ios"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Paris"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "user-notifications",
   "when": {
     "headers": [

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"path"
 	"time"
@@ -52,8 +53,7 @@ func (s *Store) WithAttention(config AttentionConfig) *Store {
 
 type attentionRow struct {
 	workstreams.AttentionItem
-	Active     bool   `firestore:"active"`
-	Generation string `firestore:"generation"`
+	Generation string `json:"generation"`
 }
 
 type retryClaim struct {
@@ -89,76 +89,101 @@ func (s *Store) ListAttention(ctx context.Context, call apix.Call, hideAged bool
 		if limit > 0 {
 			window = min(window, limit-scanned)
 		}
-		rows, err := s.attentionCandidates(ctx, call, parent, previous, window)
+		items, cursor, scannedPage, err := s.attentionPage(ctx, call, parent, previous, window, now, hideAged)
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			id := path.Base(row.Path)
-			item, visible, err := s.reconcileAttention(ctx, call, id, now, hideAged)
-			if err != nil {
-				return nil, err
-			}
-			if visible {
-				result = append(result, item)
-			}
-			scanned++
-		}
-		if len(rows) < window {
+		result = append(result, items...)
+		scanned += scannedPage
+		if scannedPage < window {
 			break
 		}
-		previous = rows[len(rows)-1].Path
+		previous = cursor
 	}
 	return result, nil
 }
 
-func (s *Store) attentionCandidates(ctx context.Context, call apix.Call, parent docstore.Ref, after string, limit int) ([]docstore.ScanRow, error) {
-	var rows []docstore.ScanRow
-	err := s.docs.FencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
-		var err error
-		rows, err = tx.ScanChildren(parent, docstore.GroupScan{
-			Collection: attentionCollection, Filters: []docstore.Filter{{Field: "active", Operator: "==", Value: true}},
-			Fields: []string{"active"}, Limit: limit, AfterPath: after,
-		})
-		return err
-	})
-	return rows, err
+type attentionUpdate struct {
+	ref    docstore.Ref
+	fields map[string]any
 }
 
-func (s *Store) reconcileAttention(ctx context.Context, call apix.Call, id string, now time.Time, hideAged bool) (workstreams.AttentionItem, bool, error) {
+func (s *Store) attentionPage(ctx context.Context, call apix.Call, parent docstore.Ref, after string, limit int, now time.Time, hideAged bool) ([]workstreams.AttentionItem, string, int, error) {
+	var items []workstreams.AttentionItem
+	var cursor string
+	var scanned int
 	owner := call.Tenant()
-	ref, err := docstore.Doc("users", owner, attentionCollection, id)
+	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+		rows, err := tx.ScanChildren(parent, docstore.GroupScan{
+			Collection: attentionCollection, Filters: []docstore.Filter{{Field: "active", Operator: "==", Value: true}},
+			FullDocument: true, Limit: limit, AfterPath: after,
+		})
+		if err != nil {
+			return err
+		}
+		scanned = len(rows)
+		if scanned > 0 {
+			cursor = rows[scanned-1].Path
+		}
+		items, err = s.projectAttentionRows(tx, owner, rows, now, hideAged)
+		return err
+	})
+	return items, cursor, scanned, err
+}
+
+func (s *Store) projectAttentionRows(tx *docstore.Tx, owner string, rows []docstore.ScanRow, now time.Time, hideAged bool) ([]workstreams.AttentionItem, error) {
+	var items []workstreams.AttentionItem
+	var updates []attentionUpdate
+	for _, row := range rows {
+		item, changes, err := s.projectAttention(tx, owner, row.Fields, now, hideAged)
+		if err != nil {
+			return nil, err
+		}
+		if item != nil {
+			items = append(items, *item)
+		}
+		if changes != nil {
+			ref, err := docstore.Doc("users", owner, attentionCollection, path.Base(row.Path))
+			if err != nil {
+				return nil, err
+			}
+			updates = append(updates, attentionUpdate{ref: ref, fields: changes})
+		}
+	}
+	for _, update := range updates {
+		if err := tx.Update(update.ref, update.fields); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}
+
+func (s *Store) projectAttention(tx *docstore.Tx, owner string, fields map[string]any, now time.Time, hideAged bool) (*workstreams.AttentionItem, map[string]any, error) {
+	raw, err := json.Marshal(fields)
 	if err != nil {
-		return workstreams.AttentionItem{}, false, err
+		return nil, nil, err
 	}
 	var row attentionRow
-	var visible bool
-	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-		row = attentionRow{}
-		visible = false
-		found, readErr := tx.Get(ref, &row)
-		if readErr != nil || !found || !row.Active {
-			return readErr
-		}
-		conversation, resolved, readErr := readAttentionConversation(tx, owner, row.ConversationID)
-		if readErr != nil {
-			return readErr
-		}
-		if resolved {
-			return tx.Update(ref, map[string]any{"active": false, "resolved_at": now})
-		}
-		claim, readErr := readAttentionClaim(tx, owner, row.ConversationID, row.Generation)
-		if readErr != nil {
-			return readErr
-		}
-		row.Title = conversation.UserTitle
-		if row.Title == nil || *row.Title == "" {
-			row.Title = conversation.Structured.Title
-		}
-		visible, readErr = s.applyAttentionState(tx, ref, &row, claim, now, hideAged)
-		return readErr
-	})
-	return row.AttentionItem, visible, err
+	if decodeErr := json.Unmarshal(raw, &row); decodeErr != nil {
+		return nil, nil, decodeErr
+	}
+	conversation, resolved, err := readAttentionConversation(tx, owner, row.ConversationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resolved {
+		return nil, map[string]any{"active": false, "resolved_at": now}, nil
+	}
+	claim, err := readAttentionClaim(tx, owner, row.ConversationID, row.Generation)
+	if err != nil {
+		return nil, nil, err
+	}
+	row.Title = conversation.UserTitle
+	if row.Title == nil || *row.Title == "" {
+		row.Title = conversation.Structured.Title
+	}
+	item, changes := s.applyAttentionState(row, claim, now, hideAged)
+	return item, changes, nil
 }
 
 func readAttentionConversation(tx *docstore.Tx, owner, id string) (attentionConversation, bool, error) {
@@ -182,7 +207,7 @@ func readAttentionClaim(tx *docstore.Tx, owner, id, generation string) (retryCla
 	return claim, err
 }
 
-func (s *Store) applyAttentionState(tx *docstore.Tx, ref docstore.Ref, row *attentionRow, claim retryClaim, now time.Time, hideAged bool) (bool, error) {
+func (s *Store) applyAttentionState(row attentionRow, claim retryClaim, now time.Time, hideAged bool) (*workstreams.AttentionItem, map[string]any) {
 	failedRetry := claim.State == "failed" && row.Retry.State == "failed"
 	if failedRetry {
 		row.Retryable = true
@@ -192,9 +217,12 @@ func (s *Store) applyAttentionState(tx *docstore.Tx, ref docstore.Ref, row *atte
 	}
 	if s.attention.ExpireNonRetryable && row.Failure == "recovery_structure_unavailable" && !row.Retryable &&
 		row.Retry.State != "in_progress" && !row.CreatedAt.IsZero() && !row.CreatedAt.After(now.Add(-7*24*time.Hour)) {
-		return false, tx.Update(ref, map[string]any{"active": false, "expired_at": now, "expiry_reason": "non_retryable_ttl"})
+		return nil, map[string]any{"active": false, "expired_at": now, "expiry_reason": "non_retryable_ttl"}
 	}
-	return !hideAged || !attentionAged(row.AttentionItem, claim, now, s.attention.AgeCutoff), nil
+	if hideAged && attentionAged(row.AttentionItem, claim, now, s.attention.AgeCutoff) {
+		return nil, nil
+	}
+	return &row.AttentionItem, nil
 }
 
 func attentionAged(item workstreams.AttentionItem, claim retryClaim, now time.Time, cutoff time.Duration) bool {

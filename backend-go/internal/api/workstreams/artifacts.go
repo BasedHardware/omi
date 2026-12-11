@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -85,12 +83,25 @@ func decodeArtifactCreate(in apix.Input) (ArtifactCreate, *apix.Error) {
 	if refused != nil {
 		return ArtifactCreate{}, refused
 	}
-	proposal := ArtifactProposal{EventIDs: []string{}, Evidence: []EvidenceRef{}}
-	if err := decodeWorkflowJSON(in.Body, &proposal); err != nil {
-		return ArtifactCreate{}, err
+	d, refused := requestBody(in.Body)
+	if refused != nil {
+		return ArtifactCreate{}, refused
 	}
-	if !proposal.valid() {
-		return ArtifactCreate{}, workflowIssue("body", "artifact", nil)
+	proposal := ArtifactProposal{
+		LogicalKey: d.requiredText("logical_key", 1, 256), Version: d.integer("version", 1),
+		Supersedes: d.optionalID("supersedes_artifact_id"), Kind: d.requiredText("kind", 1, 64),
+		URI: d.requiredText("uri", 1, 2048), ContentHash: d.requiredText("content_hash", 16, 128),
+		SourceRun: d.optionalID("source_run_id"), EventIDs: bodyList[string](d, "evidence_event_ids", 100),
+		Evidence: d.evidence(),
+	}
+	for index, eventID := range proposal.EventIDs {
+		if !stableID(eventID) {
+			d.issues = append(d.issues, apix.Issue{Type: "string_pattern_mismatch", Loc: []any{"body", "evidence_event_ids", index}, Msg: "Input must be a stable ID", Input: eventID})
+		}
+	}
+	d.extras("logical_key", "version", "supersedes_artifact_id", "kind", "uri", "content_hash", "source_run_id", "evidence_event_ids", "evidence_refs")
+	if err := d.finish(); err != nil {
+		return ArtifactCreate{}, err
 	}
 	return ArtifactCreate{Mutation: mutation, ArtifactProposal: proposal}, nil
 }
@@ -104,16 +115,16 @@ func decodeArtifactTransition(in apix.Input) (ArtifactTransition, *apix.Error) {
 	if refused != nil {
 		return ArtifactTransition{}, refused
 	}
-	var wire struct {
-		Status string `json:"status"`
+	d, refused := requestBody(in.Body)
+	if refused != nil {
+		return ArtifactTransition{}, refused
 	}
-	if err := decodeWorkflowJSON(in.Body, &wire); err != nil {
+	status := d.enum("status", artifactStatuses(), "")
+	d.extras("status")
+	if err := d.finish(); err != nil {
 		return ArtifactTransition{}, err
 	}
-	if !validArtifactStatus(wire.Status) {
-		return ArtifactTransition{}, workflowIssue("body", "status", wire.Status)
-	}
-	return ArtifactTransition{Mutation: mutation, ArtifactID: id, Status: wire.Status}, nil
+	return ArtifactTransition{Mutation: mutation, ArtifactID: id, Status: status}, nil
 }
 
 func decodeWorkflowJSON[T any](body []byte, to *T) *apix.Error {
@@ -133,11 +144,11 @@ func decodeArtifactPage(in apix.Input) (ArtifactPage, *apix.Error) {
 	page := ArtifactPage{WorkstreamID: id, Limit: 100}
 	if values := in.Query("limit"); len(values) > 0 {
 		raw := values[len(values)-1]
-		limit, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || limit < 1 || limit > 500 {
-			return ArtifactPage{}, workflowIssue("query", "limit", raw)
+		limit, issue := queryInteger("limit", raw, 1, 500)
+		if issue != nil {
+			return ArtifactPage{}, apix.Invalid(*issue)
 		}
-		page.Limit = limit
+		page.Limit = int(limit)
 	}
 	return page, nil
 }
@@ -157,11 +168,11 @@ func validLength(value string, minimum, maximum int) bool {
 	return length >= minimum && length <= maximum
 }
 
-func validArtifactStatus(value string) bool {
-	return slices.Contains([]string{"draft", "awaiting_review", "approved", "delivered", "superseded"}, value)
+func artifactStatuses() []string {
+	return []string{"draft", "awaiting_review", "approved", "delivered", "superseded"}
 }
 
 // Valid reports whether a stored artifact can be returned by the API.
 func (a Artifact) Valid() bool {
-	return a.valid() && stableID(a.ID) && stableID(a.WorkstreamID) && validArtifactStatus(a.Status) && !a.CreatedAt.IsZero()
+	return a.valid() && stableID(a.ID) && stableID(a.WorkstreamID) && slices.Contains(artifactStatuses(), a.Status) && !a.CreatedAt.IsZero()
 }

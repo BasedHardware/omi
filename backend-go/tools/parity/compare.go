@@ -71,9 +71,22 @@ func escapePointer(key string) string {
 
 func (one *caseFile) compare(got *outcome, goWindow window) (*comparison, error) {
 	want := one.Then
-	if one.ExpectGo != nil {
+	if slices.Contains(one.Normalize, ruleAccessTokenDigest) {
+		if one.ExpectGo != nil {
+			return nil, fmt.Errorf("access-token-digest requires the Python recording as the expectation")
+		}
+		var err error
+		got, err = redactAccessToken(want, got)
+		if err != nil {
+			return nil, err
+		}
+	} else if one.ExpectGo != nil {
 		want = one.ExpectGo
 	}
+	return one.compareRecorded(want, got, goWindow)
+}
+
+func (one *caseFile) compareRecorded(want, got *outcome, goWindow window) (*comparison, error) {
 	want, got, err := one.normalize(want, got, goWindow)
 	if err != nil {
 		return nil, err

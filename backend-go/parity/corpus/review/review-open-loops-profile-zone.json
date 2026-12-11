@@ -1,0 +1,122 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-review": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/Los_Angeles"
+          }
+        }
+      },
+      "users/uid-test-review/open_loop_cards/2026-11-30": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-profile-zone"
+                      },
+                      "question": {
+                        "stringValue": "Question profile-zone?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-review/open_loop_cards/2026-12-01": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-utc-zone"
+                      },
+                      "question": {
+                        "stringValue": "Question utc-zone?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-open-loops-profile-zone",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.open-loops.fallback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "cards": [
+        {
+          "card_id": "task-profile-zone",
+          "context_line": "",
+          "date": "2026-11-30",
+          "question": "Question profile-zone?"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/review/open-loops",
+    "query": [
+      [
+        "time_zone",
+        "Invalid/Zone"
+      ]
+    ]
+  }
+}

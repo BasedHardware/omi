@@ -27,7 +27,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | Conversation and date filters; scans page past 500 documents. | `TestListFiltersByConversationAndByDateRange`, `TestListReadsABucketLargerThanOneScanPage` |
 | A list read stops at its document or time budget and says so. | `TestListStopsAtItsDocumentBudgetAndSaysSo` |
 | The default list asks two counts whether a row with no `completed` field exists, scans for such rows only when one does, and spends the counts from the list budget. | `TestTheDefaultListScansForOldRowsOnlyWhenTheCountsSayOneExists` |
-| Ids, reminders-sync rows, conversation counts and the conversation gate. | `TestIDsReturnsTheCensusOrOneLiveBucket`, `TestPendingSyncSplitsRequestedFromExported`, `TestCountLeavesSoftDeletedRowsOutOfBothNumbers`, `TestConversationReportsVisibilityAndLock`, `TestConversationRoutesGateOnTheConversationThenReadCountAndDeleteItsItems` |
+| Ids, reminders-sync rows, conversation counts and the conversation gate. | `TestIDsReturnsTheCensusOrOneLiveBucket`, `TestPendingSyncSplitsRequestedFromExported`, `TestCountLeavesSoftDeletedRowsOutOfBothNumbers`, `TestConversationReportsVisibilityAndLock`, `TestConversationRoutesGateOnTheConversationThenReadAndCountItsItems` |
 | Every write method bumps `ail:ver:{uid}` once when a document changed and closes its ticket whatever happened. | `TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket` |
 | While any ticket is held the page-cache version reads `!busy`; the last release publishes a version for 7 days. | `TestTheCacheVersionReadsBusyWhileAWriterHoldsATicket` |
 | A page computed before a write is not stored under the version that write created. | `TestAPageReadBeforeAWriteIsNotStoredUnderTheNewVersion`, `TestTheListAnswersFromItsCacheUntilAWrite` |
@@ -35,6 +35,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | The effects job exists, held back, before the write can commit, and is activated after. | `TestAWriteRecordsItsEffectsJobBeforeItCommitsAndActivatesItAfter` |
 | A failed write leaves its job held back; a write that changed nothing removes the job it recorded. | `TestARefusedWriteLeavesItsJobHeldBackAndANoOpWriteRemovesIt` |
 | A retry activates the first attempt's job; a later different write under the same key gets its own. | `TestARetryActivatesTheFirstAttemptsJobAndALaterDifferentWriteGetsItsOwn` |
+| A keyed create keeps its original vector job, and an unchanged description can still refresh the index. | `TestAKeyedCreateKeepsOneVectorOperationAcrossRetries`, `TestAnUnchangedDescriptionStillQueuesAVectorRefresh` |
 | A chunked delete records one job per transaction. | `TestAChunkedDeleteRecordsOneJobPerTransaction` |
 | Share tokens round-trip in Python's Redis shape for 30 days; an accept is first only once; reading another tenant's rows stays refused. | `TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce`, `TestSharingStoresALinkAndAnAcceptNeedsTheGrantRead` |
 

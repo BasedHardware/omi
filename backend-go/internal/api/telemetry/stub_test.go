@@ -181,7 +181,8 @@ func (r *recorder) Rule(context.Context, apix.Call) (NoticeRule, error) { return
 func (r *recorder) ports() Ports {
 	return Ports{
 		Batches: r, Aggregates: r, Operations: r, FleetLimiter: r, Metrics: r, Feedback: r, ProductEvents: r,
-		CSAT: r, Preferences: r, Announcements: r, AnnouncementAdmin: r, Notices: r,
+		FeedbackActivity: func(context.Context, apix.Call, string, string, string) {},
+		CSAT:             r, Preferences: r, Announcements: r, AnnouncementAdmin: r, Notices: r,
 	}
 }
 
@@ -300,12 +301,16 @@ func serve(t *testing.T, built apix.Unit, req request) response {
 	if status == 0 {
 		status = 200
 	}
-	return response{status: status, body: out.Body, header: out.Header}
+	body := out.Body
+	if out.Raw != nil {
+		body = string(out.Raw)
+	}
+	return response{status: status, body: body, header: out.Header}
 }
 
 func refusedResponse(refused *apix.Error) response {
-	if strings.HasPrefix(refused.Header["Content-Type"], "text/html") {
-		return response{status: refused.Status, body: refused.Detail, header: refused.Header}
+	if refused.Raw != nil {
+		return response{status: refused.Status, body: string(refused.Raw), header: refused.Header}
 	}
 	return response{status: refused.Status, body: map[string]any{"detail": refused.Detail}, header: refused.Header}
 }

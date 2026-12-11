@@ -97,8 +97,11 @@ func decodeSeen(in apix.Input) (SeenSelection, *apix.Error) {
 	if err := json.Unmarshal(in.Body, &result); err != nil || bytes.Equal(bytes.TrimSpace(in.Body), []byte("null")) {
 		return SeenSelection{}, apix.BadJSON(0)
 	}
-	if result.IDs == nil || len(result.IDs) > 100 {
-		return SeenSelection{}, workflowIssue("body", "ids", result.IDs)
+	if result.IDs == nil {
+		return SeenSelection{}, validationError("list_type", "body", "ids", nil)
+	}
+	if len(result.IDs) > 100 {
+		return SeenSelection{}, validationError("too_long", "body", "ids", result.IDs)
 	}
 	return result, nil
 }

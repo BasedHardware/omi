@@ -141,9 +141,9 @@ func (b bench) do(args ...string) redisx.Value {
 }
 
 // put writes one document, through a fenced write for a seeding tenant.
-func (b bench) put(collection, id string, fields map[string]any) {
+func (b bench) put(collection, id string, fields map[string]any, child ...string) {
 	b.t.Helper()
-	ref, err := docstore.Doc(collection, id)
+	ref, err := docstore.Doc(collection, id, child...)
 	if err != nil {
 		b.t.Fatal(err)
 	}

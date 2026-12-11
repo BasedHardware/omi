@@ -1769,7 +1769,21 @@
           "users/uid-test-b"
         ]
       },
-      "expect_go": null
+      "expect_go": {
+        "counts": {
+          "proofs": 1,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "channel_link_proofs/proof-test-b",
+          "users/uid-test-a",
+          "users/uid-test-b",
+          "users/uid-test-b/channel_link_proofs/proof-test-b"
+        ]
+      }
     },
     {
       "id": "mm-d1-waitlist-owner-deleting",
@@ -1836,7 +1850,20 @@
           "users/uid-test-b"
         ]
       },
-      "expect_go": null
+      "expect_go": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-a",
+          "users/uid-test-b",
+          "users/uid-test-b/channel_waitlist/imessage"
+        ]
+      }
     },
     {
       "id": "mm-d1-owner-whose-deletion-was-cancelled-is-cleaned",
@@ -1974,7 +2001,18 @@
           "users/uid-test-a/channel_waitlist/imessage"
         ]
       },
-      "expect_go": null
+      "expect_go": {
+        "counts": {
+          "proofs": 1,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "channel_link_proofs/proof-test-nouid",
+          "users/uid-test-a"
+        ]
+      }
     },
     {
       "id": "mm-d4-kept-rows-at-the-head-of-the-order",
@@ -2076,7 +2114,19 @@
           "users/uid-test-a"
         ]
       },
-      "expect_go": null
+      "expect_go": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked-1",
+          "channel_identities/identity-test-linked-2",
+          "users/uid-test-a"
+        ]
+      }
     },
     {
       "id": "mm-d8-waitlist-entry-outside-a-user-document",
@@ -2141,7 +2191,19 @@
           "users/uid-test-a"
         ]
       },
-      "expect_go": null
+      "expect_go": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "channel_waitlist/imessage",
+          "teams/team-test-a/channel_waitlist/imessage",
+          "users/uid-test-a"
+        ]
+      }
     }
   ]
 }

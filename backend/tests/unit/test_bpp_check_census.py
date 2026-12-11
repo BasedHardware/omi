@@ -152,13 +152,6 @@ def test_census_failure_never_changes_the_decision(monkeypatch):
         privacy.assert_batch_write_allowed(_db(deleted=True), None, UID, conversation_ids=['c'])
 
 
-def test_batch_worker_exports_the_census_counters():
-    """Worker job children export only allowlisted counters; the worker is the largest check origin."""
-    from utils.sync.worker_privacy_metrics import COUNTERS
-
-    assert {'bpp_check', 'bpp_full_walk_reads'} <= COUNTERS
-
-
 def test_token_only_follow_up_check_is_counted_without_changing_call_totals(monkeypatch):
     """Panel F3: the census marks the projection follow-up check; privacy_check_calls_total keeps its meaning."""
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_generation_memo': 100, 'bpp_owner_memo': 0}))

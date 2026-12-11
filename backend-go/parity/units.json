@@ -115,6 +115,19 @@
         "A4"
       ]
     },
+    "auth-fences": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/adapters/authfences/**",
+        "docs/ports/auth-fences/**"
+      ],
+      "kind": "design",
+      "lane": "gp-33-auth-fences",
+      "python_sources": [],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
     "authsession": {
       "case_floor": 30,
       "go_paths": [
@@ -129,11 +142,142 @@
       "kind": "http",
       "lane": "gp-15-authsession",
       "python_sources": [
-        "backend/routers/auth.py"
+        "backend/database/redis_db.py",
+        "backend/routers/auth.py",
+        "backend/templates/auth_callback.html",
+        "backend/templates/auth_link_expired.html",
+        "backend/utils/http_client.py"
       ],
       "recoverable": true,
-      "routes": [],
-      "rules": []
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/auth/authorize"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/callback/apple"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/auth/callback/google"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/local-dev/custom-token"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/auth/token"
+        }
+      ],
+      "rules": [
+        "A1",
+        "A10",
+        "A11",
+        "A12",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6",
+        "A7",
+        "A8",
+        "A9",
+        "authorize.legacy_page",
+        "authorize.location",
+        "authorize.pkce",
+        "authorize.provider",
+        "authorize.redirect",
+        "authorize.required",
+        "authorize.session",
+        "callback.apple_name",
+        "callback.denied",
+        "callback.exchange",
+        "callback.page",
+        "callback.required",
+        "callback.session",
+        "localdev.absent",
+        "token.code",
+        "token.custom_token",
+        "token.display_name",
+        "token.grant_type",
+        "token.pkce",
+        "token.redeem",
+        "token.redirect",
+        "token.required"
+      ]
+    },
+    "chat-sessions": {
+      "case_floor": 9,
+      "go_paths": [
+        "internal/api/chatsessions/**",
+        "internal/adapters/chatsessionstore/**",
+        "cmd/apid/mount_chatsessions.go",
+        "docs/ports/chat-sessions/**",
+        "parity/corpus/chat-sessions/**",
+        "cmd/parityd/unit_chat-sessions.go"
+      ],
+      "kind": "http",
+      "lane": "gp-41-chat-sessions",
+      "python_sources": [
+        "backend/database/channel_visibility.py",
+        "backend/database/chat.py",
+        "backend/database/chat_context_mutations.py",
+        "backend/models/chat_session.py",
+        "backend/routers/chat_sessions.py",
+        "backend/utils/encryption.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/users/stats/chat-messages"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/chat-sessions"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/chat-sessions"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v2/chat-sessions/{session_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/chat-sessions/{session_id}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v2/chat-sessions/{session_id}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v2/desktop/messages"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/desktop/messages"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/desktop/messages/reconcile"
+        }
+      ],
+      "rules": [
+        "messages.clear",
+        "messages.count",
+        "messages.list",
+        "messages.reconcile",
+        "sessions.create",
+        "sessions.delete",
+        "sessions.get",
+        "sessions.list",
+        "sessions.patch"
+      ]
     },
     "conversations-read": {
       "case_floor": 50,
@@ -194,6 +338,136 @@
         "CW-2",
         "CW-5",
         "CW-10"
+      ]
+    },
+    "desktop-proxy": {
+      "case_floor": 1,
+      "go_paths": [
+        "docs/ports/desktop-proxy/**"
+      ],
+      "kind": "design",
+      "lane": "gp-43-desktop-proxy",
+      "python_sources": [],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "developer-api": {
+      "case_floor": 29,
+      "go_paths": [
+        "internal/api/developer/**",
+        "internal/adapters/devapistore/**",
+        "cmd/apid/mount_developer.go",
+        "docs/ports/developer-api/**",
+        "parity/corpus/developer-api/**",
+        "cmd/parityd/unit_developer-api.go",
+        "cmd/apid/auth_devapikey.go"
+      ],
+      "kind": "http",
+      "lane": "gp-34-developer-api",
+      "python_sources": [
+        "backend/database/api_key_cache.py",
+        "backend/database/api_key_metadata.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/routers/developer.py",
+        "backend/routers/developer_key.py",
+        "backend/routers/developer_read.py",
+        "backend/routers/developer_segments.py",
+        "backend/routers/developer_segments_models.py",
+        "backend/utils/api_key_families.py",
+        "backend/utils/dev_api_keys.py",
+        "backend/utils/scopes.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/dev/key"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/keys"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/action-items"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/conversations"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/conversations/{conversation_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/daily-summaries"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/daily-summaries/{summary_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/folders"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/goals"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/goals/{goal_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/goals/{goal_id}/history"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/memories"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/people"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/profile"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/dev/user/screen-activity"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/mcp/keys"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/mcp/keys/scopes"
+        }
+      ],
+      "rules": [
+        "developer-api.action-items",
+        "developer-api.admission",
+        "developer-api.conversations",
+        "developer-api.daily-summaries",
+        "developer-api.folders",
+        "developer-api.goals",
+        "developer-api.key-format",
+        "developer-api.key-introspection",
+        "developer-api.key-inventory",
+        "developer-api.lookup-cache",
+        "developer-api.lookup-miss",
+        "developer-api.memories",
+        "developer-api.people",
+        "developer-api.profile",
+        "developer-api.revocation",
+        "developer-api.scopes",
+        "developer-api.screen-activity"
       ]
     },
     "edge": {
@@ -383,7 +657,8 @@
         "cmd/gatewayd/**",
         "docs/ports/gateway/**",
         "parity/corpus/gateway/**",
-        "cmd/parityd/unit_gateway.go"
+        "cmd/parityd/unit_gateway.go",
+        "parity/go_port_vectors/gateway_http/**"
       ],
       "kind": "http",
       "lane": "gp-11-gateway-http",
@@ -393,9 +668,6 @@
         "backend/llm_gateway/gateway"
       ],
       "recoverable": true,
-      "repo_paths_outside_backend_go": [
-        "backend/testing/go_port_vectors/gateway_http"
-      ],
       "routes": [],
       "rules": []
     },
@@ -505,6 +777,176 @@
         "goals.scores"
       ]
     },
+    "insights": {
+      "case_floor": 13,
+      "go_paths": [
+        "internal/api/insights/**",
+        "internal/adapters/insightstore/**",
+        "cmd/apid/mount_insights.go",
+        "docs/ports/insights/**",
+        "parity/corpus/insights/**",
+        "cmd/parityd/unit_insights.go"
+      ],
+      "kind": "http",
+      "lane": "gp-39-insights",
+      "python_sources": [
+        "backend/database/advice.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/wrapped.py",
+        "backend/routers/advice.py",
+        "backend/routers/knowledge_graph.py",
+        "backend/routers/wrapped.py",
+        "backend/utils/memory/canonical_graph.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/advice"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/advice"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/advice/mark-all-read"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/advice/{advice_id}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/advice/{advice_id}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/knowledge-graph"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/knowledge-graph"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/knowledge-graph/canonical"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/wrapped/{year}"
+        }
+      ],
+      "rules": [
+        "insights.advice_create",
+        "insights.advice_delete",
+        "insights.advice_list",
+        "insights.advice_mark_read",
+        "insights.advice_patch",
+        "insights.graph_canonical",
+        "insights.graph_delete",
+        "insights.graph_read",
+        "insights.wrapped_read"
+      ]
+    },
+    "integrations": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/integrations/**",
+        "internal/adapters/integrationstore/**",
+        "cmd/apid/mount_integrations.go",
+        "docs/ports/integrations/**",
+        "parity/corpus/integrations/**",
+        "cmd/parityd/unit_integrations.go",
+        "internal/integrations/**",
+        "internal/adapters/integrationsstore/**",
+        "testdata/parity/integrations/**"
+      ],
+      "kind": "http",
+      "lane": "gp-36-integrations",
+      "python_sources": [
+        "backend/routers/calendar_onboarding.py",
+        "backend/routers/google_calendar.py",
+        "backend/routers/imports.py",
+        "backend/routers/integration.py",
+        "backend/routers/integrations.py",
+        "backend/routers/messaging.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/calendar/meetings"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/calendar/meetings/{meeting_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/calendar/onboarding/status"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/import/jobs"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/import/jobs/{job_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/integrations/{app_key}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/messaging/links"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/x/connection-status"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/x/posts"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/integrations/{app_id}/conversations"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/integrations/{app_id}/memories"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/integrations/{app_id}/search/conversations"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/integrations/{app_id}/tasks"
+        }
+      ],
+      "rules": []
+    },
+    "mcp": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/mcprest/**",
+        "internal/adapters/mcpkeys/**",
+        "cmd/apid/mount_mcprest.go",
+        "cmd/apid/auth_mcpkey.go",
+        "docs/ports/mcp/**",
+        "parity/corpus/mcp/**",
+        "cmd/parityd/unit_mcp.go"
+      ],
+      "kind": "design",
+      "lane": "gp-35-mcp",
+      "python_sources": [],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
     "memories": {
       "case_floor": 40,
       "go_paths": [
@@ -530,6 +972,23 @@
         "backend/utils/memory/universal_list_cursor.py"
       ],
       "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "payments": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/payments/**",
+        "internal/adapters/paymentstore/**",
+        "cmd/apid/mount_payments.go",
+        "docs/ports/payments/**",
+        "parity/corpus/payments/**",
+        "cmd/parityd/unit_payments.go"
+      ],
+      "kind": "design",
+      "lane": "gp-37-payments",
+      "python_sources": [],
+      "recoverable": false,
       "routes": [],
       "rules": []
     },
@@ -634,6 +1093,121 @@
       "routes": [],
       "rules": []
     },
+    "screen-frames": {
+      "case_floor": 10,
+      "go_paths": [
+        "internal/api/screenframes/**",
+        "internal/adapters/screenframestore/**",
+        "cmd/apid/mount_screenframes.go",
+        "docs/ports/screen-frames/**",
+        "parity/corpus/screen-frames/**",
+        "cmd/parityd/unit_screen-frames.go"
+      ],
+      "kind": "http",
+      "lane": "gp-42-screen-frames",
+      "python_sources": [
+        "backend/database/frame_requests.py",
+        "backend/database/screen_activity.py",
+        "backend/routers/desktop_screen_crisp.py",
+        "backend/routers/focus_sessions.py",
+        "backend/routers/frame_requests.py",
+        "backend/routers/screen_frames.py",
+        "backend/utils/screen_frames/enforcement.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/conversations/{conversation_id}/photos/{photo_id}/image"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/conversations/{conversation_id}/screenshot-sharing"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/conversations/{conversation_id}/screenshots"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/conversations/{conversation_id}/screenshots"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/conversations/{conversation_id}/screenshots/{frame_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/conversations/{conversation_id}/shared/screenshots"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/frame-requests"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/frame-requests/pending"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/frame-requests/status/{request_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/frame-requests/{request_id}/promote"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/frame-requests/{request_id}/state"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/frame-requests/{request_id}/upload"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/screen-activity"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/screen-activity/summary"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/screen-activity/sync"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/screen-frame-egress/settings"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/screen-frame-egress/settings"
+        }
+      ],
+      "rules": [
+        "activity-day",
+        "activity-summary",
+        "activity-sync",
+        "request-dedupe",
+        "request-device",
+        "request-owner",
+        "screenshots-settings",
+        "screenshots-sharing"
+      ]
+    },
+    "speech-speakers": {
+      "case_floor": 1,
+      "go_paths": [
+        "docs/ports/speech-speakers/**"
+      ],
+      "kind": "design",
+      "lane": "gp-44-speech-speakers",
+      "python_sources": [],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
     "staged-tasks": {
       "case_floor": 4,
       "go_paths": [
@@ -694,6 +1268,197 @@
         "staged-tasks.control",
         "staged-tasks.list",
         "staged-tasks.retired"
+      ]
+    },
+    "stt-tts-proxy": {
+      "case_floor": 1,
+      "go_paths": [
+        "docs/ports/stt-tts-proxy/**"
+      ],
+      "kind": "design",
+      "lane": "gp-45-stt-tts-proxy",
+      "python_sources": [],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "support-admin": {
+      "case_floor": 9,
+      "go_paths": [
+        "internal/api/supportadmin/**",
+        "internal/adapters/supportadminstore/**",
+        "cmd/apid/mount_supportadmin.go",
+        "docs/ports/support-admin/**",
+        "parity/corpus/support-admin/**",
+        "cmd/parityd/unit_support-admin.go"
+      ],
+      "kind": "http",
+      "lane": "gp-40-support-admin",
+      "python_sources": [
+        "backend/database/support_actions.py",
+        "backend/routers/device_diagnostics.py",
+        "backend/routers/feedback_admin.py",
+        "backend/routers/support.py",
+        "backend/utils/support_api_auth.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/v1/admin/chunk-diagnostics/lookup"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/device-diagnostics/{ticket}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/fair-use/case/{case_ref}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/fair-use/flagged"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/fair-use/user/{uid}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/feedback/events/{event_id}/context"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/feedback/reports"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/feedback/reports/{report_date}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/fair-use/case/{case_ref}/status"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/fair-use/status"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/support/lookup"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/support/trace"
+        }
+      ],
+      "rules": [
+        "SA-D1",
+        "SA-D13",
+        "SA-D15",
+        "SA-D2",
+        "SA-D3",
+        "SA-D5",
+        "SA-D7"
+      ]
+    },
+    "sweeps": {
+      "case_floor": 1,
+      "go_paths": [
+        "docs/ports/sweeps/**"
+      ],
+      "kind": "design",
+      "lane": "gp-46-sweeps",
+      "python_sources": [],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "task-integrations": {
+      "case_floor": 37,
+      "go_paths": [
+        "internal/api/taskintegrations/**",
+        "internal/adapters/taskintegrationstore/**",
+        "internal/adapters/taskintegrationsstore/**",
+        "cmd/apid/mount_taskintegrations.go",
+        "docs/ports/task-integrations/**",
+        "parity/corpus/task-integrations/**",
+        "cmd/parityd/unit_task-integrations.go",
+        "internal/taskintegrations/**",
+        "testdata/parity/task-integrations/**"
+      ],
+      "kind": "http",
+      "lane": "gp-38-tasks-ecosystem",
+      "python_sources": [
+        "backend/database/task_intelligence_control.py",
+        "backend/database/task_recommendations.py",
+        "backend/database/users.py",
+        "backend/models/action_item.py",
+        "backend/models/task_intelligence.py",
+        "backend/models/task_recommendation.py",
+        "backend/routers/task_integrations.py",
+        "backend/routers/task_recommendations.py",
+        "backend/utils/client_device.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py",
+        "backend/utils/task_intelligence/recommendations.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/task-integrations"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/task-integrations/default"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/task-intelligence/context-snapshot"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/task-intelligence/debug/evaluations/{evaluation_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/task-intelligence/feedback"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/task-intelligence/interventions"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/task-intelligence/open-loop-snapshot"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/task-intelligence/outcomes"
+        }
+      ],
+      "rules": [
+        "account-generation",
+        "debug-opt-in",
+        "debug-projection",
+        "default-missing",
+        "default-unlinked",
+        "deletion-gate",
+        "device-binding",
+        "feedback-attribution",
+        "feedback-override",
+        "firebase-auth",
+        "intervention-create",
+        "intervention-expiry",
+        "mutation-headers",
+        "open-loop-owner",
+        "outcome-attribution",
+        "request-validation",
+        "snapshot-receipt",
+        "snapshot-stale",
+        "snapshot-window",
+        "status-empty",
+        "status-field-mask"
       ]
     },
     "telemetry": {
@@ -818,7 +1583,8 @@
         "T10",
         "T11",
         "T12",
-        "T14"
+        "T14",
+        "T15"
       ]
     },
     "updates": {
@@ -1096,10 +1862,6 @@
           "path": "/v1/focus-stats"
         },
         {
-          "method": "PATCH",
-          "path": "/v1/workstreams/{workstream_id}"
-        },
-        {
           "method": "GET",
           "path": "/v1/workstreams/{workstream_id}/artifacts"
         },
@@ -1129,13 +1891,16 @@
         }
       ],
       "rules": [
+        "workstreams.artifacts",
         "workstreams.attention-dismiss",
+        "workstreams.attention-list",
         "workstreams.attention-seen",
-        "workstreams.detail",
+        "workstreams.checkpoints",
+        "workstreams.events",
         "workstreams.focus-create",
         "workstreams.focus-delete",
-        "workstreams.focus-stats",
-        "workstreams.pending"
+        "workstreams.focus-list",
+        "workstreams.focus-stats"
       ]
     }
   },

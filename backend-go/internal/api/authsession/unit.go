@@ -40,7 +40,7 @@ func routes(u unit) []apix.Route {
 	return []apix.Route{
 		{
 			Method: "GET", Pattern: "/v1/auth/authorize",
-			Policy: policy(apix.BodyNone, "accept", "cookie"),
+			Policy: policy(apix.BodyNone, "accept"),
 			Handle: apix.Typed(decodeAuthorize, u.authorize, encodeRedirect),
 		},
 		{

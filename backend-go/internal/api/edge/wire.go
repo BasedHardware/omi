@@ -72,13 +72,21 @@ func encodeHealth(nothing) apix.Output {
 	return apix.Output{Body: statusWire{Status: "ok"}}
 }
 
-// invalid turns the rules' field errors into FastAPI's 422.
+type validationIssue struct {
+	Type    string         `json:"type"`
+	Loc     []any          `json:"loc"`
+	Msg     string         `json:"msg"`
+	Input   any            `json:"input"`
+	Context map[string]any `json:"ctx,omitempty"`
+}
+
+// invalid includes the constraint context FastAPI returns with validation errors.
 func invalid(errs []rules.FieldError) *apix.Error {
-	issues := make([]apix.Issue, len(errs))
+	issues := make([]validationIssue, len(errs))
 	for i, e := range errs {
-		issues[i] = apix.Issue{Type: e.Type, Loc: e.Loc, Msg: e.Msg, Input: e.Input}
+		issues[i] = validationIssue{Type: e.Type, Loc: e.Loc, Msg: e.Msg, Input: e.Input, Context: e.Context}
 	}
-	return apix.Invalid(issues...)
+	return &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: issues}
 }
 
 func encodeFeed(serverTime string) apix.Output {

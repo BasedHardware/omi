@@ -31,6 +31,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apiratelimit"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/authfences"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -65,11 +66,31 @@ func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer,
 	if err != nil {
 		return err
 	}
-	list := mounts()
+	list := servingMounts(cfg)
 	if webhook, _ := b.Env("APID_TWILIO_WEBHOOK_URL"); webhook == "" {
 		list = slices.DeleteFunc(list, func(m mount) bool { return m.name == "phonecalls" })
 	}
 	return serve(ctx, cfg, b, list)
+}
+
+// Wave 4 staging routes accept requests only against local demo data. Support
+// Admin is isolated in parityd until apid can bind its operator attributes.
+func servingMounts(cfg config) []mount {
+	return slices.DeleteFunc(mounts(), func(m mount) bool {
+		if m.name == "supportadmin" {
+			return true
+		}
+		switch m.name {
+		case "developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes":
+			return !localStaging(cfg)
+		default:
+			return false
+		}
+	})
+}
+
+func localStaging(cfg config) bool {
+	return cfg.firestore.Emulator != "" && strings.HasPrefix(cfg.firestore.Project, "demo-")
 }
 
 // printOnly mounts every unit with nothing opened and prints what was asked. A unit that
@@ -149,10 +170,8 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 	if err != nil {
 		return err
 	}
-	if cfg.cutoverEnforced {
-		if cutoverErr := refuseUnfencedCutover(units); cutoverErr != nil {
-			return cutoverErr
-		}
+	if cutoverErr := refuseUnfencedCutover(cfg, units); cutoverErr != nil {
+		return cutoverErr
 	}
 	server, err := newServer(cfg, b, registry)
 	if err != nil {
@@ -167,9 +186,22 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 }
 
 func newServer(cfg config, b *builder, registry *prometheus.Registry) (*apix.Server, error) {
+
+	fences, err := authfences.Fences(cfg.byokPepper, b.Docs, b.Clock, b.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("auth fences: %w", err)
+	}
+	cfg.shell.Fences = fences
 	auth, err := authenticators(cfg, b.Clock)
 	if err != nil {
 		return nil, err
+	}
+	if localStaging(cfg) {
+		developer, authErr := stagedDeveloperAuth(b)
+		if authErr != nil {
+			return nil, authErr
+		}
+		auth[apix.AuthDevAPIKey] = developer
 	}
 	gate, err := apigate.New(b.Docs, 5*time.Second)
 	if err != nil {

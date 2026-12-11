@@ -1,10 +1,12 @@
-DESIGN: Port the 19 action-item routes to one Go API unit whose every tenant read and write runs inside `docstore.FencedRead`/`Fenced`, whose list cache and writer tickets keep Python's Redis keys, and whose after-response work becomes one state-derived queue job recorded before the write commits.
+DESIGN: Port the 18 owned action-item routes to one Go API unit whose every tenant read and write runs inside `docstore.FencedRead`/`Fenced`, whose list cache and writer tickets keep Python's Redis keys, and whose after-response work becomes one state-derived queue job recorded before the write commits.
 
 Lane `gp-16-actionitems`, unit `action-items`. Python read at `origin/main` `e9e08bd04a0830f85bf77a0f7e02686989cde551` (the brief was written against `325ade58b06`; every `path:line` below is at `e9e08bd04a0`). Status: draft, staged, nothing here is deployed.
 
 ## Python behaviour being replaced
 
-One router, `backend/routers/action_items.py` (1,228 lines, 19 routes), over one collection, `users/{uid}/action_items/{id}`.
+The Python router declares 19 routes over `users/{uid}/action_items/{id}`.
+[Round 9](../integration/answers/round-9-h6.md) assigns route 15 to Conversations Write.
+The table keeps the Python route numbers.
 
 | # | Route | Handler | What it does |
 | --- | --- | --- | --- |
@@ -22,7 +24,7 @@ One router, `backend/routers/action_items.py` (1,228 lines, 19 routes), over one
 | 12 | `POST /v1/action-items/batch-delete` | `:921-949` | Up to 10,000 ids. Locked preflight in batch-gets of 500, then unconditional deletes in batch commits of 499 (`database/action_items.py:1707-1729`); every requested id is reported deleted. |
 | 13 | `GET /v1/conversations/{conversation_id}/action-items` | `:957-972` | Conversation gate (404 missing/deleted/recording, 402 locked), then the list reader with a conversation filter and no limit (hard cap 2,000). |
 | 14 | `GET /v1/conversations/{conversation_id}/action-items/count` | `:981-996` | Conversation gate, two count aggregations and a stream of the soft-deleted subset (`database/action_items.py:862-896`). |
-| 15 | `DELETE /v1/conversations/{conversation_id}/action-items` | `:1004-1025` | Conversation gate, list, hard delete of every item of the conversation (including soft-deleted ones), vector delete. No reminder cancel. |
+| 15 | `DELETE /v1/conversations/{conversation_id}/action-items` | `:1004-1025` | Conversations Write owns the live description-based delete. Action Items dropped its bulk-delete mount. |
 | 16 | `POST /v1/action-items/batch` | `:1028-1087` | Up to 400 items in one transaction (`database/action_items.py:1483-1553`), re-read each, reminder message for each with a due date, batch vector index. No auto task sync. |
 | 17 | `POST /v1/action-items/share` | `:1103-1119` | Validates 1–20 own items, stores `task_share:{token}` in Redis for 30 days (`database/redis_db.py:1453-1460`), returns `{url, token}`. |
 | 18 | `GET /v1/action-items/shared/{token}` | `:1122-1148` | Public. Reads the share, then the sharer's items; returns description and `due_at` of the non-deleted, non-locked ones. |
@@ -40,7 +42,7 @@ Shared behaviour:
 
 Prod configuration that decides behaviour, and what I could not read: the values of `FIRESTORE_READ_LEVERS` (`action_items_page`, `action_items_ttl120`), `ACTION_ITEMS_LIST_CACHE_TTL_SECONDS`, `ACTION_ITEMS_PAGE_CACHE_TTL_SECONDS`, `ACTION_ITEMS_LIST_STALE_CLIENT_REFUSE`, `ACTION_ITEMS_LIST_HOT_CLIENT_MAX`, `ACTION_ITEM_SOURCE_LINKS_ENABLED`, `OMI_DEV_ACTION_ITEMS_SKIP_NOOP_WRITES_ENABLED`, `DREAM_AGENT_*`, `OMI_LIST_READ_BUDGET_SECONDS`, `HTTP_GET_TIMEOUT`, `OMI_SHARE_BASE_URL` in the production values files were **not read** (no production access in this lane). Go takes each as a typed config value with the Python code default; the levers default off in code (`config/firestore_read_levers.py:83-98,129`) and a comment says the page TTL override is 30 s in prod (`database/action_items_cache.py:97`).
 
-Route policy: only route 14 has a manifest entry (`backend/route_policy_manifest.yaml`, `data_domain: conversations`). The other 18 are on `route_policy_legacy_missing_routes.txt` and are **policy first stated in Go**: `AuthFirebaseUser`, surface app, data domain `action_items`, default timeout, rate limit `action_items:list` on route 5 and none elsewhere; route 18 is `AuthNone`, surface public.
+Route policy: only route 14 has a manifest entry (`backend/route_policy_manifest.yaml`, `data_domain: conversations`). The other 17 owned routes are on `route_policy_legacy_missing_routes.txt` and are **policy first stated in Go**: `AuthFirebaseUser`, surface app, data domain `action_items`, default timeout, rate limit `action_items:list` on route 5 and none elsewhere; route 18 is `AuthNone`, surface public.
 
 ### Subtract first: not ported
 
@@ -64,7 +66,7 @@ Not ported in this draft and **not** dead (listed again under "Not done" in the 
 | Firestore | `users/{uid}/action_items/{id}` and bounded projected scans of `users/{uid}/action_items` | every route |
 | Firestore | `users/{uid}/task_intelligence_control/state` (`account_generation`) | creates (routes 4, 16, 19) |
 | Firestore | `users/{uid}/goals/{id}`, `users/{uid}/workstreams/{id}` | creates and updates that carry a link |
-| Firestore | `users/{uid}/conversations/{id}` (`deleted`, `is_locked`, `recording`), `users/{uid}/conversations_v3_undo_removals/{id}` path as Python builds it | routes 13–15, and creates with a `conversation_id` |
+| Firestore | `users/{uid}/conversations/{id}` (`deleted`, `is_locked`, `recording`), `users/{uid}/conversations_v3_undo_removals/{id}` path as Python builds it | routes 13–14, and creates with a `conversation_id` |
 | Firestore | the sharer's `users/{sender}/action_items/{id}` | routes 18, 19: a cross-tenant read, see request `share-grant-read.md` |
 | Redis | `ail:ver:{uid}`, `ail:{uid}:{version}:{fp}` | route 5 |
 | Redis | `task_share:{token}`, `task_share:{token}:accepted` | routes 17–19 |
@@ -76,7 +78,7 @@ Not ported in this draft and **not** dead (listed again under "Not done" in the 
 
 | Store | Path or key | Who |
 | --- | --- | --- |
-| Firestore | `users/{uid}/action_items/{id}` create, update, delete | routes 1, 3, 4, 9–12, 15, 16, 19; always inside `Store.Fenced` |
+| Firestore | `users/{uid}/action_items/{id}` create, update, delete | routes 1, 3, 4, 9–12, 16, 19; always inside `Store.Fenced` |
 | Redis | `external-action-items:v1:{sha256(uid)}` and `…:writers` (ticket begin/finish, Python's three Lua scripts byte for byte) | every Firestore commit |
 | Redis | `ail:ver:{uid}` INCR + EXPIRE 604800 | after every commit that changed a document |
 | Redis | `ail:{uid}:{version}:{fp}` SET EX ttl | route 5 on a complete page |
@@ -106,7 +108,6 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 | 12 batch-delete | N R preflight, N W | up to 499 ids: m + N R, N W in one transaction. More than 499: Python's N R preflight for the whole request (m per 500) first, then m + N R, N W per 499-chunk, so a locked item anywhere refuses the request before anything is deleted |
 | 13 conversation list | conversation 1 R + list as route 5 default with P = 2,000 | m + the same |
 | 14 conversation count | conversation 1 R + 2 counts + deleted subset | m + the same, in one snapshot (`Store.Count`: two `Tx.CountChildren` and a two-field scan of the soft-deleted subset) |
-| 15 conversation delete | conversation 1 R + list (≤2,000 R) + a second stream of the same items, N W | m + conversation 1 R + one scan, N W |
 | 16 batch create | control 1 R (+ links, sources), N W, N re-reads | m + control 1 R (+ links, sources), N W, no re-reads |
 | 17 share | N R | m + N R |
 | 18 shared preview | N R of the sharer | the same, through the share-grant read |
@@ -161,10 +162,10 @@ The one effect that is an event rather than state, the "Task completed" push to 
 As built, three details of the admission:
 
 - **Job key.** `action_item_effects:{call.Operation("effects:" + hash of the item ids)}:{chunk}`. A retry with the same `Idempotency-Key` that names the same items maps to the same job.
-- **A write that changed nothing.** When this request inserted the job and its transaction committed no document change (a no-op update, a keyed create that found the first row, a delete of ids that do not exist), the request removes the job with `Scope.CancelInitialization`. A job that an *earlier* attempt inserted is never removed by a later attempt that changed nothing: that attempt may have committed and died before `Activate`, so the later one activates it.
-- **A reused key.** When the key's job has already left admission (an earlier request with the same `Idempotency-Key` finished) the request records a second job under `{key}:{fresh id}`, because the client may have sent a different change under the same key and the first job may already have run.
+- **No document change.** The request removes its initializing job with `Scope.CancelInitialization`. A single-item update that supplies the existing description still activates the vector refresh. An existing job from an earlier attempt is activated in case that attempt died after committing.
+- **A keyed create retry.** The creation transaction returns the saved row. Admission uses that row's original job key, so a missing job is started and an existing job keeps custody of the same vector operation. Other writes may record a fresh job if an earlier request with the same key already left admission.
 
-This lane does not own a family directory, `internal/queue` or `cmd/workerd`. The enqueue side (declaration, key, meta, the initializing protocol) is in `actionitemstore` and tested with `queuetest`; the worker side is specified in `WIRING.md` and requested in `requests/effects-job-family.md`.
+`actionitemstore` holds admission and vector reconciliation. Parity wires it to a local vector fixture and drains the real queue before measuring Firestore. The remaining production worker wiring is in [the effects request](requests/effects-job-family.md).
 
 ## Crash and race table
 

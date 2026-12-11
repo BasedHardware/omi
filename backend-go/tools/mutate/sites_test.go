@@ -11,6 +11,7 @@ const sample = `package sample
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"example.test/backend-go/internal/platform/docstore"
 )
@@ -20,6 +21,8 @@ type row struct {
 }
 
 const window = 500
+
+type Store struct { log *slog.Logger }
 
 func (s *Store) Put(ctx context.Context, call apix.Call, owner string, limit int) error {
 	if limit > window {

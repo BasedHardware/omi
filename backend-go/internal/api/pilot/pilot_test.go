@@ -225,11 +225,11 @@ func TestPlatformFieldsSetSignupOnceAndUnionThePlatformsUsed(t *testing.T) {
 // accept the same one, or a case's headers would mean different users on the two runtimes.
 func TestThePythonRecorderUsesTheShellsTestAdminKey(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile("../../../../backend/testing/port_goldens/app.py")
+	source, err := os.ReadFile("../../../parity/port_goldens/app.py")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "TEST_ADMIN_KEY = '" + apitest.TestAdminKey + "'"; !strings.Contains(string(source), want) {
-		t.Errorf("backend/testing/port_goldens/app.py does not hold %q", want)
+		t.Errorf("backend-go/parity/port_goldens/app.py does not hold %q", want)
 	}
 }
