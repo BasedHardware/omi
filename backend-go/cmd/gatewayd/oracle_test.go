@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -201,7 +200,11 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = response.Body.Close() }()
+	defer func() {
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	text, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -329,11 +332,18 @@ func compare(t *testing.T, want, got recordedCase) {
 
 // sameValue compares a Firestore value with its JSON form (numbers arrive as float64).
 func sameValue(firestoreValue, jsonValue any) bool {
-	if n, ok := firestoreValue.(int64); ok {
-		f, isNumber := jsonValue.(float64)
-		return isNumber && float64(n) == f
+	switch value := firestoreValue.(type) {
+	case int64:
+		number, ok := jsonValue.(float64)
+		return ok && float64(value) == number
+	case string:
+		text, ok := jsonValue.(string)
+		return ok && value == text
+	case nil:
+		return jsonValue == nil
+	default:
+		return false
 	}
-	return reflect.DeepEqual(firestoreValue, jsonValue)
 }
 
 // assertDifference checks a known difference is exactly the stated one: Go does what the

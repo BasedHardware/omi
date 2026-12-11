@@ -39,19 +39,29 @@ func newKeyRing(active, secondary string) (keyRing, error) {
 	if len(active) < minSecretBytes || (secondary != "" && len(secondary) < minSecretBytes) {
 		return keyRing{}, errKeys
 	}
-	ring := keyRing{active: version([]byte(active)), secrets: map[string][]byte{}}
+	activeVersion, err := version([]byte(active))
+	if err != nil {
+		return keyRing{}, err
+	}
+	ring := keyRing{active: activeVersion, secrets: map[string][]byte{}}
 	ring.secrets[ring.active] = []byte(active)
 	if secondary != "" {
-		ring.secrets[version([]byte(secondary))] = []byte(secondary)
+		secondaryVersion, versionErr := version([]byte(secondary))
+		if versionErr != nil {
+			return keyRing{}, versionErr
+		}
+		ring.secrets[secondaryVersion] = []byte(secondary)
 	}
 	return ring, nil
 }
 
 // version names a secret without revealing it.
-func version(secret []byte) string {
+func version(secret []byte) (string, error) {
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(versionLabel))
-	return hex.EncodeToString(mac.Sum(nil)[:16])
+	if _, err := mac.Write([]byte(versionLabel)); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(mac.Sum(nil)[:16]), nil
 }
 
 // key derives the per-owner key for one purpose.
@@ -71,7 +81,9 @@ func (r keyRing) fingerprint(owner, keyVersion string, canonical []byte) (string
 		return "", err
 	}
 	mac := hmac.New(sha256.New, key)
-	mac.Write(canonical)
+	if _, writeErr := mac.Write(canonical); writeErr != nil {
+		return "", writeErr
+	}
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 

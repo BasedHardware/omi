@@ -96,14 +96,14 @@ func (u *unit) ready(_ context.Context, _ apix.Call, in apix.Input) (apix.Output
 	for _, lane := range state.Lanes {
 		lanes = append(lanes, rules.String(lane))
 	}
-	body := object(
-		"status", rules.String("ready"),
-		"lanes", rules.Value{Kind: rules.KindArray, Arr: lanes},
-		"route_artifact_count", rules.Int(int64(state.RouteArtifactCount)),
-		"managed_messages_provider", rules.String(orNone(state.MessagesProvider)),
-		"managed_chat_provider", rules.String(orNone(state.ChatProvider)),
-		"managed_web_search_provider", rules.String(orNone(state.WebSearchProvider)),
-	)
+	body := rules.Value{Kind: rules.KindObject, Obj: []rules.Member{
+		{Key: "status", Val: rules.String("ready")},
+		{Key: "lanes", Val: rules.Value{Kind: rules.KindArray, Arr: lanes}},
+		{Key: "route_artifact_count", Val: rules.Int(int64(state.RouteArtifactCount))},
+		{Key: "managed_messages_provider", Val: rules.String(orNone(state.MessagesProvider))},
+		{Key: "managed_chat_provider", Val: rules.String(orNone(state.ChatProvider))},
+		{Key: "managed_web_search_provider", Val: rules.String(orNone(state.WebSearchProvider))},
+	}}
 	return u.reply(RouteReady, apix.ReasonOK, 200, body, nil)
 }
 
@@ -130,16 +130,6 @@ func (u *unit) keyedRefuse(route string, code rules.ProtocolCode) (apix.Output, 
 		headers["Retry-After"] = retryAfter
 	}
 	return u.reply(route, keyedReason(code), status, rules.KeyedErrorBody(code), headers)
-}
-
-func object(pairs ...any) rules.Value {
-	out := rules.Value{Kind: rules.KindObject}
-	for i := 0; i+1 < len(pairs); i += 2 {
-		key, _ := pairs[i].(string)
-		val, _ := pairs[i+1].(rules.Value)
-		out.Obj = append(out.Obj, rules.Member{Key: key, Val: val})
-	}
-	return out
 }
 
 func orNone(s string) string {

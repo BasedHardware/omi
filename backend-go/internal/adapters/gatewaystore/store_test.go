@@ -134,11 +134,18 @@ func TestKeysAreByteCompatibleWithPython(t *testing.T) {
 	if ring.active != v.KeyVersion {
 		t.Fatalf("key version %s, Python %s", ring.active, v.KeyVersion)
 	}
-	if got, _ := ring.fingerprint(v.Owner, ring.active, []byte(v.Canonical)); got != v.Fingerprint {
-		t.Fatalf("fingerprint %s, Python %s", got, v.Fingerprint)
+	got, err := ring.fingerprint(v.Owner, ring.active, []byte(v.Canonical))
+	if err != nil || got != v.Fingerprint {
+		t.Fatalf("fingerprint %s (%v), Python %s", got, err, v.Fingerprint)
 	}
-	nonce, _ := hex.DecodeString(v.NonceHex)
-	plain, _ := hex.DecodeString(v.PlaintextHex)
+	nonce, err := hex.DecodeString(v.NonceHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := hex.DecodeString(v.PlaintextHex)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sealed, err := ring.seal(v.Owner, ring.active, v.DocumentID, nonce, plain)
 	if err != nil || hex.EncodeToString(sealed) != v.SealedHex {
 		t.Fatalf("sealed %x (%v), Python %s", sealed, err, v.SealedHex)
@@ -192,7 +199,7 @@ func TestACommittedOperationIsReplayedAndItsLedgerRecordIsWrittenWithIt(t *testi
 		t.Fatalf("lookup: %+v %v", looked, err)
 	}
 	result := b.fields(t, "users/"+testOwner+"/"+resultsCollection+"/"+op.ID)
-	if sealed, _ := result["sealed"].([]byte); len(sealed) == 0 || bytes.Contains(sealed, []byte("chatcmpl")) {
+	if sealed, ok := result["sealed"].([]byte); !ok || len(sealed) == 0 || bytes.Contains(sealed, []byte("chatcmpl")) {
 		t.Fatalf("the stored result is not sealed: %v", result)
 	}
 	attempt := b.fields(t, attemptsCollection+"/"+op.ID+":1")

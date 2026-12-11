@@ -85,8 +85,8 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := server.Mount(unit); err != nil {
-		return err
+	if mountErr := server.Mount(unit); mountErr != nil {
+		return mountErr
 	}
 	return server.Serve(ctx)
 }

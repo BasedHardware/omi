@@ -40,7 +40,7 @@ func TestHealthIsOpenAndEveryOtherRouteNeedsServiceAuthentication(t *testing.T) 
 				t.Errorf("%s on %s: %+v", tc.name, path, got)
 			}
 		}
-		if got := g.do("POST", "/v1/chat/completions", chatBody("hi"), tc.headers...); got.status != tc.status {
+		if got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), tc.headers...); got.status != tc.status {
 			t.Errorf("%s on chat: %+v", tc.name, got)
 		}
 	}
@@ -59,7 +59,7 @@ func TestHealthIsOpenAndEveryOtherRouteNeedsServiceAuthentication(t *testing.T) 
 func TestAChatCompletionIsAnsweredUnderTheLaneNameAndRecordedOnce(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes())
-	got := g.do("POST", "/v1/chat/completions", chatBody("synthetic prompt"), "X-Omi-Request-Id", reqA, "X-Omi-LLM-Feature", "chat")
+	got := g.do("POST", "/v1/chat/completions", chatBody(t, "synthetic prompt"), "X-Omi-Request-Id", reqA, "X-Omi-LLM-Feature", "chat")
 	want := strings.Replace(providertest.ChatCompletion, `"model":"provider-model"`, `"model":"`+testLane+`"`, 1)
 	if got.status != 200 || got.body != want || got.header.Get("X-Omi-Request-Id") != reqA {
 		t.Fatalf("chat: %+v", got)
@@ -88,7 +88,7 @@ func TestARetriedProviderFailureRecordsEveryAttempt(t *testing.T) {
 	lane.MaxAttempts = 2
 	table[testLane] = lane
 	g := start(t, table, providertest.Reply{Status: 500, Body: `{"error":"synthetic outage"}`})
-	got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-Request-Id", reqA)
+	got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), "X-Omi-Request-Id", reqA)
 	if got.status != 200 || len(g.provider.Calls()) != 2 {
 		t.Fatalf("chat after one retry: %+v, %d provider calls", got, len(g.provider.Calls()))
 	}
@@ -107,7 +107,7 @@ func TestAFailedProviderIsAnsweredByTheNextOneAndBothAreRecorded(t *testing.T) {
 	lane.TryNextOn = []rules.FailureClass{rules.Provider5xxOmiPaid}
 	table[testLane] = lane
 	g := start(t, table, providertest.Reply{Status: 503, Body: `{}`})
-	got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-Request-Id", reqA)
+	got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), "X-Omi-Request-Id", reqA)
 	calls := g.provider.Calls()
 	if got.status != 200 || len(calls) != 2 || !strings.Contains(calls[1].Body, `"model":"provider-fallback"`) {
 		t.Fatalf("fallback: %+v %+v", got, calls)
@@ -121,7 +121,7 @@ func TestAFailedProviderIsAnsweredByTheNextOneAndBothAreRecorded(t *testing.T) {
 func TestAProviderRefusalReachesTheCallerAsAClassNeverAsProviderText(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes(), providertest.Reply{Status: 400, Body: `{"error":{"message":"PROVIDER-INTERNAL-TEXT","param":"messages"}}`})
-	got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-Request-Id", reqA)
+	got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), "X-Omi-Request-Id", reqA)
 	if got.status != 400 || strings.Contains(got.body, "PROVIDER-INTERNAL-TEXT") ||
 		!strings.Contains(got.body, `"message":"provider request failed: provider_invalid_request"`) ||
 		!strings.Contains(got.body, `"code":"provider_request_rejected"`) {
@@ -144,13 +144,13 @@ func TestRequestsTheGatewayRefusesNeverReachAProvider(t *testing.T) {
 		{"invalid JSON", "/v1/chat/completions", `{`, nil, 400, `"message":"request body must be valid JSON"`},
 		{"a body that is not an object", "/v1/chat/completions", `[1]`, nil, 400, `"message":"request body must be an object"`},
 		{"an unknown model", "/v1/chat/completions", `{"model":"omi:none"}`, nil, 404, `"code":"model_not_found"`},
-		{"an idempotency key on the ordinary route", "/v1/chat/completions", chatBody("hi"), []string{"Idempotency-Key", keyA}, 400, `"code":"idempotency_operations_route_required"`},
+		{"an idempotency key on the ordinary route", "/v1/chat/completions", chatBody(t, "hi"), []string{"Idempotency-Key", keyA}, 400, `"code":"idempotency_operations_route_required"`},
 		{"a streaming request, which is not ported", "/v1/chat/completions", `{"model":"` + testLane + `","stream":true}`, nil, 400, `"code":"capability_not_supported"`},
-		{"a proactivity envelope, which is not ported", "/v1/chat/completions", chatBody("hi"), []string{"X-Omi-Proactivity-Item", "item-test"}, 400, `"code":"capability_not_supported"`},
-		{"a keyed request with no key", "/v1/chat/completions/operations", chatBody("hi"), nil, 400, `{"error":{"code":"idempotency_invalid_key","message":"idempotency_invalid_key"}}`},
+		{"a proactivity envelope, which is not ported", "/v1/chat/completions", chatBody(t, "hi"), []string{"X-Omi-Proactivity-Item", "item-test"}, 400, `"code":"capability_not_supported"`},
+		{"a keyed request with no key", "/v1/chat/completions/operations", chatBody(t, "hi"), nil, 400, `{"error":{"code":"idempotency_invalid_key","message":"idempotency_invalid_key"}}`},
 		{"a keyed streaming request", "/v1/chat/completions/operations", `{"stream":true}`, []string{"Idempotency-Key", keyA}, 400, `"code":"idempotency_nonstreaming_object_required"`},
-		{"a keyed request with no owner", "/v1/chat/completions/operations", chatBody("hi"), []string{"Idempotency-Key", keyA, "X-Omi-User-Uid", ""}, 400, `"code":"idempotency_owner_required"`},
-		{"a keyed proactivity request", "/v1/chat/completions/operations", chatBody("hi"), []string{"Idempotency-Key", keyA, "X-Omi-LLM-Feature", "proactivity_v2_x"}, 400, `"code":"idempotency_proactivity_unsupported"`},
+		{"a keyed request with no owner", "/v1/chat/completions/operations", chatBody(t, "hi"), []string{"Idempotency-Key", keyA, "X-Omi-User-Uid", ""}, 400, `"code":"idempotency_owner_required"`},
+		{"a keyed proactivity request", "/v1/chat/completions/operations", chatBody(t, "hi"), []string{"Idempotency-Key", keyA, "X-Omi-LLM-Feature", "proactivity_v2_x"}, 400, `"code":"idempotency_proactivity_unsupported"`},
 		{"embeddings with no input", "/v1/embeddings", `{"model":"` + embedLane + `"}`, nil, 400, `"param":"input"`},
 	}
 	for _, tc := range cases {
@@ -187,7 +187,7 @@ func TestAForwardedKeyIsTheOnlyKeySpentAndItsCostIsNotOmis(t *testing.T) {
 	lane.BYOK = true
 	table[testLane] = lane
 	g := start(t, table)
-	got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-Request-Id", reqA, "X-Omi-Byok-Openai-Key", "byok-test-key")
+	got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), "X-Omi-Request-Id", reqA, "X-Omi-Byok-Openai-Key", "byok-test-key")
 	if calls := g.provider.Calls(); got.status != 200 || len(calls) != 1 || calls[0].Authorization != "Bearer byok-test-key" {
 		t.Fatalf("byok: %+v %+v", got, calls)
 	}
@@ -200,18 +200,18 @@ func TestAForwardedKeyIsTheOnlyKeySpentAndItsCostIsNotOmis(t *testing.T) {
 func TestAKeyedRequestIsDispatchedOnceAndReplayedByteForByte(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes())
-	first := g.do("POST", "/v1/chat/completions/operations", chatBody("hi"), "Idempotency-Key", keyA)
+	first := g.do("POST", "/v1/chat/completions/operations", chatBody(t, "hi"), "Idempotency-Key", keyA)
 	if first.status != 200 || first.header.Get("X-Omi-Idempotency-Key") != keyA || first.header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("first: %+v", first)
 	}
-	second := g.do("POST", "/v1/chat/completions/operations", chatBody("hi"), "Idempotency-Key", keyA)
+	second := g.do("POST", "/v1/chat/completions/operations", chatBody(t, "hi"), "Idempotency-Key", keyA)
 	looked := g.do("GET", "/v1/chat/completions/operations/"+keyA, "")
 	for name, got := range map[string]reply{"replay": second, "lookup": looked} {
 		if got.status != 200 || got.body != first.body || got.header.Get("X-Omi-Idempotency-Key") != keyA {
 			t.Fatalf("%s: %+v", name, got)
 		}
 	}
-	if conflict := g.do("POST", "/v1/chat/completions/operations", chatBody("another body"), "Idempotency-Key", keyA); conflict.status != 409 ||
+	if conflict := g.do("POST", "/v1/chat/completions/operations", chatBody(t, "another body"), "Idempotency-Key", keyA); conflict.status != 409 ||
 		conflict.body != `{"error":{"code":"idempotency_conflict","message":"idempotency_conflict"}}` {
 		t.Fatalf("conflict: %+v", conflict)
 	}
@@ -235,7 +235,7 @@ func TestConcurrentRequestsWithOneKeyDispatchOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range racers {
 		wg.Go(func() {
-			results[i] = g.do("POST", "/v1/chat/completions/operations", chatBody("hi"), "Idempotency-Key", keyA)
+			results[i] = g.do("POST", "/v1/chat/completions/operations", chatBody(t, "hi"), "Idempotency-Key", keyA)
 		})
 	}
 	wg.Wait()
@@ -260,12 +260,12 @@ func TestConcurrentRequestsWithOneKeyDispatchOnce(t *testing.T) {
 func TestAKeyedRequestWhoseOutcomeIsUnknownIsHeldAndNeverDispatchedAgain(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes(), providertest.Reply{Status: 500, Body: `{}`})
-	first := g.do("POST", "/v1/chat/completions/operations", chatBody("hi"), "Idempotency-Key", keyA)
+	first := g.do("POST", "/v1/chat/completions/operations", chatBody(t, "hi"), "Idempotency-Key", keyA)
 	if first.status != 502 || first.header.Get("X-Omi-Idempotency-Key") != "" || !strings.Contains(first.body, `"failure_class":"provider_5xx_omi_paid"`) {
 		t.Fatalf("first: %+v", first)
 	}
 	for _, got := range []reply{
-		g.do("POST", "/v1/chat/completions/operations", chatBody("hi"), "Idempotency-Key", keyA),
+		g.do("POST", "/v1/chat/completions/operations", chatBody(t, "hi"), "Idempotency-Key", keyA),
 		g.do("GET", "/v1/chat/completions/operations/"+keyA, ""),
 	} {
 		if got.status != 409 || got.body != `{"error":{"code":"idempotency_indeterminate","message":"idempotency_indeterminate"}}` {
@@ -284,7 +284,7 @@ func TestNothingIsRecordedOrClaimedForAnAccountBeingDeleted(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes())
 	g.bench.Mark(t, testUID, map[string]any{"wipe_status": "pending"})
-	keyed := g.do("POST", "/v1/chat/completions/operations", chatBody("hi"), "Idempotency-Key", keyA)
+	keyed := g.do("POST", "/v1/chat/completions/operations", chatBody(t, "hi"), "Idempotency-Key", keyA)
 	if keyed.status != 403 || keyed.body != `{"error":{"code":"idempotency_owner_unavailable","message":"idempotency_owner_unavailable"}}` {
 		t.Fatalf("keyed: %+v", keyed)
 	}
@@ -293,7 +293,7 @@ func TestNothingIsRecordedOrClaimedForAnAccountBeingDeleted(t *testing.T) {
 	}
 	// The ordinary route has no claim to refuse on; Python and this draft both answer it.
 	// What neither may do is write the account's ledger record.
-	if got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-Request-Id", reqA); got.status != 200 {
+	if got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), "X-Omi-Request-Id", reqA); got.status != 200 {
 		t.Fatalf("unkeyed: %+v", got)
 	}
 	if n := g.ledgerSize(); n != 0 {
@@ -307,7 +307,7 @@ func TestNothingIsRecordedOrClaimedForAnAccountBeingDeleted(t *testing.T) {
 func TestAnUnattributedRequestWritesOneAttempt(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes())
-	if got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-User-Uid", ""); got.status != 200 {
+	if got := g.do("POST", "/v1/chat/completions", chatBody(t, "hi"), "X-Omi-User-Uid", ""); got.status != 200 {
 		t.Fatalf("unattributed chat: %+v", got)
 	}
 	if n := g.ledgerSize(); n != 1 {

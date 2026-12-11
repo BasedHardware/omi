@@ -64,8 +64,8 @@ func (s *Store) subscription(tx *docstore.Tx, owner string) (rules.Subscription,
 	if err != nil || !found {
 		return rules.Subscription{}, err
 	}
-	plan, _ := user.Subscription["plan"].(string)
-	return rules.Subscription{UserExists: true, HasPlan: rules.PyStrip(plan) != "", Plan: plan}, nil
+	plan, hasPlan := user.Subscription["plan"].(string)
+	return rules.Subscription{UserExists: true, HasPlan: hasPlan && rules.PyStrip(plan) != "", Plan: plan}, nil
 }
 
 // writeEntries creates one immutable document per attempt and merges their rollups. An

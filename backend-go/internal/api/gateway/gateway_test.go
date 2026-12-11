@@ -119,7 +119,10 @@ func (r *recorder) After(d time.Duration) <-chan time.Time {
 func route(refs ...string) PlanRoute {
 	out := PlanRoute{ArtifactID: "route-test", MaxAttempts: 1, Timeout: time.Minute, PaidBy: OmiPaid}
 	for _, model := range refs {
-		request, _ := rules.ParseJSON([]byte(`{"model":"` + model + `","prompt_cache_key":"shared-key"}`))
+		request := rules.Value{Kind: rules.KindObject, Obj: []rules.Member{
+			{Key: "model", Val: rules.String(model)},
+			{Key: "prompt_cache_key", Val: rules.String("shared-key")},
+		}}
 		out.Steps = append(out.Steps, Step{Ref: ProviderRef{Provider: "openai", Model: model}, Request: request})
 	}
 	return out
@@ -170,7 +173,7 @@ func text(t *testing.T, out apix.Output) string {
 
 func TestEveryReasonIsListedOnceAndEveryRouteDeclaresItsPolicy(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]bool{}
+	seen := make(map[apix.Reason]bool)
 	for _, reason := range Reasons() {
 		if seen[reason] || reason == "" {
 			t.Errorf("reason %q is listed twice or empty", reason)
