@@ -1,10 +1,12 @@
 package listenws
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -98,5 +100,27 @@ func TestMissedPongUnblocksReader(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("reader stuck after missed pong")
+	}
+}
+
+func TestCloseWriteErrors(t *testing.T) {
+	t.Parallel()
+	failures := 0
+	socket := Socket{closeError: func() { failures++ }}
+	for _, err := range []error{syscall.EPIPE, syscall.ECONNRESET} {
+		socket.recordCloseWrite(err)
+	}
+	if failures != 2 {
+		t.Fatalf("counted %d relay failures, want 2", failures)
+	}
+	socket.peerClosed.Store(true)
+	socket.recordCloseWrite(fmt.Errorf("write: %w", syscall.EPIPE))
+	socket.recordCloseWrite(syscall.ECONNRESET)
+	if failures != 2 {
+		t.Fatal("counted a disconnect during close acknowledgment")
+	}
+	socket.recordCloseWrite(syscall.ETIMEDOUT)
+	if failures != 3 {
+		t.Fatal("missed an acknowledgment timeout")
 	}
 }
