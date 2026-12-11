@@ -37,6 +37,13 @@ from testing.listen_pusher_stack.recorded_clock import age_conversation
 from testing.lifecycle_sim.faults import validate_fault_selector
 from testing.listen_pusher_stack.cloud_tasks import FINALIZATION_HANDLER_PATH, LOCAL_TASK_TOKEN_ENV, TASK_EVENTS_FILE
 from testing.listen_pusher_stack.cleanup import Child, stop_child
+from testing.listen_pusher_stack.rest_admission import (
+    StackFailure,
+    _assert_opaque_task,
+    _assert_rest_admission,
+    _read_events,
+    _recover_contended_rest_admissions,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / 'backend'
@@ -44,7 +51,7 @@ PYTHON = BACKEND / '.venv' / 'bin' / 'python'
 ADMIN_KEY = 'omi-listen-pusher-stack-admin-'
 PROJECT = 'demo-omi-listen-stack'
 LOCAL_TASK_TOKEN = 'listen-pusher-stack-loopback-task'
-METRICS_SECRET = 'listen-pusher-stack-metrics'
+METRICS_SECRET = 'listen-pusher-stack-metrics'  # pragma: allowlist secret -- synthetic loopback-only fixture
 STARTUP_TIMEOUT_SECONDS = 20.0
 REST_FINALIZATION_RACE_ENV = (
     'OMI_STACK_FINALIZATION_RACE_UID',
@@ -57,10 +64,6 @@ RECORDING_LIFECYCLE_FAULT_KEYS = frozenset({'uid', 'recording_session_id', 'conv
 # one deliberately contended Firestore transaction through the bounded retry
 # chain (5 attempts, 0.2-1s backoff), which measured 4-13s on an idle machine.
 REST_FINALIZATION_RACE_TIMEOUT_SECONDS = 60.0
-
-
-class StackFailure(AssertionError):
-    """An actionable scenario assertion failure."""
 
 
 def _reserved_emulator_port() -> int | None:
@@ -152,18 +155,6 @@ def _wait_until(predicate: Callable[[], bool], *, label: str, timeout: float = 2
             return
         time.sleep(0.1)
     raise StackFailure(f'timed out waiting for {label}')
-
-
-def _read_events(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding='utf-8').splitlines():
-        with suppress(json.JSONDecodeError):
-            value = json.loads(line)
-            if isinstance(value, dict):
-                rows.append(value)
-    return rows
 
 
 def _append_event(path: Path, event: dict[str, Any]) -> None:
@@ -258,7 +249,7 @@ class Stack:
                 'GOOGLE_CLOUD_PROJECT': PROJECT,
                 'GCLOUD_PROJECT': PROJECT,
                 'FIRESTORE_DATABASE_ID': '(default)',
-                'ENCRYPTION_SECRET': 'omi_listen_pusher_stack_test_secret_32_bytes',
+                'ENCRYPTION_SECRET': 'omi_listen_pusher_stack_test_secret_32_bytes',  # pragma: allowlist secret
                 'ADMIN_KEY': ADMIN_KEY,
                 'METRICS_SECRET': METRICS_SECRET,
                 'REDIS_DB_HOST': '127.0.0.1',
@@ -1254,14 +1245,6 @@ async def _cloud_task_for_clean_desktop_close(stack: Stack, uid: str, conversati
     return stack.wait_for_finalization_task()
 
 
-def _assert_opaque_task(task: dict[str, Any], job: dict[str, Any], stack: Stack) -> None:
-    payload = task.get('payload')
-    if payload != {'job_id': job.get('id'), 'dispatch_generation': job.get('dispatch_generation')}:
-        raise StackFailure('Cloud Tasks handoff did not preserve the opaque durable job identity')
-    if task.get('url') != stack.finalization_handler_url:
-        raise StackFailure('Cloud Tasks handoff did not target the loopback worker route')
-
-
 def _provider_events(stack: Stack, conversation_id: str, stage: str, outcome: str) -> list[dict[str, Any]]:
     return [
         event
@@ -1294,16 +1277,16 @@ async def _rest_finalization_survives_listener_restart(stack: Stack) -> None:
 
     _wait_until(content_persisted, label='persisted content before REST finalization')
     await _assign_owner_for_memory(stack, uid, conversation_id)
+    admission_deadline = time.monotonic() + REST_FINALIZATION_RACE_TIMEOUT_SECONDS
     responses = await _request_rest_finalization(
         stack, conversation_id, uid, requests=stack.rest_finalization_race_parties
     )
+    initially_admitted = sum(response.status_code == 200 for response in responses)
+    responses = await _recover_contended_rest_admissions(
+        stack, conversation_id, uid, responses, deadline=admission_deadline, authorization=f'Bearer {ADMIN_KEY}{uid}'
+    )
     for response in responses:
-        if response.status_code != 200:
-            raise StackFailure(f'REST finalization returned HTTP {response.status_code}: {response.text[:120]}')
-        body = response.json()
-        conversation = body.get('conversation') if isinstance(body, dict) else None
-        if not isinstance(conversation, dict) or conversation.get('status') != 'processing':
-            raise StackFailure('REST finalization did not return the admitted processing snapshot')
+        _assert_rest_admission(response, conversation_id)
 
     task = stack.wait_for_finalization_task()
     job = _wait_for_job(stack, uid, conversation_id, 'queued')
@@ -1315,9 +1298,9 @@ async def _rest_finalization_survives_listener_restart(stack: Stack) -> None:
     rest_created = [event for event in rest_events if event.get('event') == 'task_enqueued']
     rest_duplicates = [event for event in rest_events if event.get('event') == 'task_already_exists']
     if (
-        len(rest_events) != stack.rest_finalization_race_parties
+        len(rest_events) != initially_admitted
         or len(rest_created) > 1
-        or len(rest_duplicates) != stack.rest_finalization_race_parties - len(rest_created)
+        or len(rest_duplicates) != initially_admitted - len(rest_created)
     ):
         raise StackFailure(
             'concurrent REST finalization did not attempt every admission at the same named task: '
@@ -1977,7 +1960,7 @@ def main() -> int:
         )
         print(f'listen-pusher stack gauntlet passed; evidence: {state_dir}')
         return 0
-    except Exception as error:
+    except Exception:
         print(f'listen-pusher stack gauntlet failed; evidence retained: {state_dir}', file=sys.stderr)
         raise
     finally:

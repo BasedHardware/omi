@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from threading import Barrier, BrokenBarrierError, Lock
 from typing import Any
+from uuid import uuid4
 
 from testing.listen_pusher_stack.cloud_tasks import install_loopback_tasks_client
 
@@ -24,6 +25,12 @@ from testing.listen_pusher_stack.cloud_tasks import rest_finalization_admission 
 from routers.listen.conversations import LiveConversationController  # noqa: E402
 from testing.lifecycle_sim.listener_faults import install_boundary_fault  # noqa: E402
 from testing.lifecycle_sim.faults import BOUNDARY_PHASES  # noqa: E402
+from testing.listen_pusher_stack.rest_admission import (  # noqa: E402
+    RECEIPT_FILE,
+    RECEIPT_HEADER,
+    admission_receipt,
+    observe_admission,
+)
 
 RECORDING_LIFECYCLE_FAULT_ENV = 'OMI_STACK_RECORDING_LIFECYCLE_FAULT'
 _RECORDING_LIFECYCLE_FAULT_KEYS = frozenset({'uid', 'recording_session_id', 'conversation_id', 'phase'})
@@ -39,9 +46,17 @@ async def label_rest_finalization(request, call_next):
         and request.url.path.startswith('/v1/conversations/')
         and request.url.path.endswith('/finalize')
     )
+    receipt = {'request_id': uuid4().hex} if rest_finalization_admission.get() else None
+    receipt_token = admission_receipt.set(receipt)
     try:
-        return await call_next(request)
+        response = await call_next(request)
+        if response.status_code == 503 and receipt is not None and receipt.get('reason'):
+            with (Path(os.environ['OMI_STACK_STATE_DIR']) / RECEIPT_FILE).open('a', encoding='utf-8') as output:
+                output.write(json.dumps(receipt, sort_keys=True) + '\n')
+            response.headers[RECEIPT_HEADER] = receipt['request_id']
+        return response
     finally:
+        admission_receipt.reset(receipt_token)
         rest_finalization_admission.reset(token)
 
 
@@ -190,6 +205,13 @@ def _install_rest_finalization_race_barrier() -> None:
         return snapshot
 
     conversations_router._get_valid_conversation_by_id = lookup_with_race_gate
+    lifecycle = conversations_router.lifecycle_service
+    lifecycle.request_finalization = observe_admission(
+        lifecycle.request_finalization,
+        lifecycle.FinalizationDispatchUnavailable,
+        uid=uid,
+        conversation_id=conversation_id,
+    )
 
 
 _install_recording_lifecycle_fault()

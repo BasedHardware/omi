@@ -123,7 +123,15 @@ Scenarios:
    then survive listener restart before the detached worker completes and safely
    ACKs a duplicate delivery. A bounded test-entrypoint read barrier makes the
    intended stale-read race deterministic without replacing the route,
-   lifecycle transaction, or task construction;
+   lifecycle transaction, or task construction. An exhausted Firestore
+   contention budget may refuse an initial request with 503. Only a matching
+   request-scoped test-entrypoint receipt for that exact uid/conversation and
+   `FirestoreContentionExhausted` cause permits one retry after the burst, within
+   the original 60-second budget. At least two initial admissions must still
+   prove `AlreadyExists`; later retries must return the same processing snapshot
+   without adding task events, changing the queued job, or starting provider
+   work. Missing configuration, unattributed 503s, unsuccessful retries and
+   exhausted time budgets remain hard failures;
 7. a session closes during the deferred pending-finalization window; the real
    recovery path from #9960 enqueues one opaque Cloud Tasks task, then a real
    worker retry preserves `processing` until it completes the same job;
