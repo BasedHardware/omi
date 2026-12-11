@@ -241,7 +241,7 @@ func (x *exchange) serve(request context.Context, out Output) {
 	if x.principal.Class == AuthAdminKeyUID {
 		reason = ReasonAdminImpersonation
 	}
-	if out.Stream != nil {
+	if out.Stream != nil || out.StreamWithCall != nil {
 		x.stream(request, out, status, reason)
 		return
 	}

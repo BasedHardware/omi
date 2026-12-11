@@ -13,7 +13,7 @@ import (
 
 func streaming(stream func(ctx context.Context, call apix.Call, w apix.StreamWriter) error) apix.HandlerFunc {
 	return func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
-		return apix.Output{Header: map[string]string{"Content-Type": "text/event-stream"}, Stream: stream}, nil
+		return apix.Output{Header: map[string]string{"Content-Type": "text/event-stream"}, StreamWithCall: stream}, nil
 	}
 }
 
@@ -47,6 +47,23 @@ func TestStreamWritesAfterTheHeadersAndIsCountedOnce(t *testing.T) {
 	}
 	if n := b.counter(t, "omi_api_requests_total", map[string]string{"unit": "things"}); n != 1 {
 		t.Fatalf("the stream was counted %v times", n)
+	}
+}
+
+// A stream that needs no Call is the plain Stream field, with the signature the first
+// stubs published.
+func TestPlainStreamRunsWithoutACall(t *testing.T) {
+	t.Parallel()
+	plain := func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
+		return apix.Output{Status: 206, Stream: func(_ context.Context, w apix.StreamWriter) error {
+			_, err := w.Write([]byte("chunk"))
+			return err
+		}}, nil
+	}
+	b := newBench(t, unitOf(route("GET", "/v1/things/stream", streamPolicy(), plain)))
+	got := b.do(t, request{method: "GET", path: "/v1/things/stream", uid: testUID})
+	if got.Code != http.StatusPartialContent || got.Body.String() != "chunk" {
+		t.Fatalf("got %d %q", got.Code, got.Body)
 	}
 }
 
