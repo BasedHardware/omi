@@ -43,8 +43,10 @@ extension SyncRecordingActions on SyncProvider {
   }
 
   /// Delete exactly the files whose location and server state were confirmed.
-  /// Reuse the normal per-file custody/cancellation path, but refresh the
-  /// inventory once for the whole selection. Never continue across sign-out.
+  /// Batches uploaded local files sharing one server job into a single
+  /// cancellation tombstone so a fenced server reply never requeues selected
+  /// siblings for re-upload, and refreshes the inventory once for the whole
+  /// selection. Never continue across sign-out.
   Future<({bool complete, Iterable<SyncJobCancelResult> answers})> deleteRecordingFiles(
     List<RecordingDeleteTarget> selection, {
     String? firmwareVersion,
@@ -54,7 +56,48 @@ extension SyncRecordingActions on SyncProvider {
     final remaining = <(String, WalStorage)>{};
     var complete = true;
     final syncs = _walService.getSyncs();
+    final phoneSync = syncs is WalSyncs ? syncs.phone : null;
+
+    // Group confirmed uploaded local WALs by shared job ID so every selected
+    // member is recorded in the tombstone before server cancellation runs.
+    final groupedUploaded = <String, List<RecordingDeleteTarget>>{};
+    final standalone = <RecordingDeleteTarget>[];
     for (final target in selection) {
+      final job = target.job;
+      if (phoneSync != null &&
+          !walIsOnDevice(target.wal) &&
+          target.status == WalStatus.uploaded &&
+          job != null &&
+          job.isNotEmpty) {
+        groupedUploaded.putIfAbsent(job, () => <RecordingDeleteTarget>[]).add(target);
+      } else {
+        standalone.add(target);
+      }
+    }
+
+    for (final entry in groupedUploaded.entries) {
+      if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
+      final confirmed = <Wal>[];
+      for (final target in entry.value) {
+        final wal = target.wal;
+        if (!target.unchanged || !derivedWals.rowsForIds({target.id}).any((w) => identical(w, wal))) {
+          complete = false;
+          continue;
+        }
+        remaining.add((target.id, target.storage));
+        confirmed.add(wal);
+      }
+      if (confirmed.isEmpty) continue;
+      try {
+        final answer = await phoneSync!.deleteUploadedJobWals(confirmed, entry.key);
+        if (answer != null) answers[answer.outcome] = answer;
+      } catch (error) {
+        Logger.debug('Offline Sync grouped delete failed: $error');
+        complete = false;
+      }
+    }
+
+    for (final target in standalone) {
       if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
       final wal = target.wal;
       if (!target.unchanged || !derivedWals.rowsForIds({target.id}).any((w) => identical(w, wal))) {

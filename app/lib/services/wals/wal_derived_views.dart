@@ -65,6 +65,7 @@ Object walRecordingKey(Wal w) => (
       w.syncDisplayState,
       w.conversationId,
       w.recordingSessionId,
+      w.clockRun,
       w.recordWaitCopy,
       w.onDeviceOnly,
       w.holdForUser,

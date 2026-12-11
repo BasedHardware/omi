@@ -33,6 +33,7 @@ void main() {
       (w) => w.originalStorage = WalStorage.flashPage,
       (w) => w.recordingSessionId = 'session',
       (w) => w.conversationId = 'conversation',
+      (w) => w.clockRun = 'run-2',
       (w) => w.status = WalStatus.uploaded,
       (w) => w.retryCount = 1,
       (w) => w.holdForUser = true,
@@ -48,6 +49,9 @@ void main() {
     final a = file(10)..conversationId = 'a';
     final b = file(20)..conversationId = 'b';
     expect(groupOfflineRecordings([a, b], nowSeconds: now), hasLength(2));
+    final run1 = file(20)..clockRun = 'run-1';
+    final run2 = file(10)..clockRun = 'run-2';
+    expect(groupOfflineRecordings([run1, run2], nowSeconds: now), hasLength(2));
   });
 
   test('cache survives progress and follows in-place membership, lineage, duration and status changes', () {
