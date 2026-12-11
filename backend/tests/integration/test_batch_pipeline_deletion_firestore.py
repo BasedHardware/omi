@@ -32,6 +32,16 @@ from utils.batch_pipeline.retention import (
 pytestmark = pytest.mark.integration
 
 
+def _cleanup_after_owner_read(store, reference, now, delete_uri):
+    """SCA-8001: a receipt due at its reservation window's end waits until cleanup's owner read started after it
+    (no late sweep can then be missed), then goes on the next owner read."""
+    assert cleanup_completed_artifacts(store, now, delete_uri=delete_uri) == 0
+    recheck = reference.get().get('cleanup_after')
+    assert recheck >= now + retention.CLEANUP_LATE_OWNERS_WAIT
+    retention.CLEANUP.late_read_at = None  # the next owner read, every ten minutes
+    return cleanup_completed_artifacts(store, recheck, delete_uri=delete_uri)
+
+
 def cleanup_completed_artifacts(store, now, **kwargs):
     """One cleanup pass from the head with no checkpoint. These tests move their clock back and forth,
     while the scan's moving bound (SCA-8001) relies on due times being written at or after the clock."""
@@ -249,6 +259,8 @@ def test_completion_retention_waits_for_projection_and_object_erasure(state):
     data = artifact_ref.get().to_dict()
     assert 'expires_at' not in data
     due = datetime.fromtimestamp(3, timezone.utc) + timedelta(hours=24)
+    # On this test's clock the upload landed at 0: its reservation window closed long before completion.
+    artifact_ref.update({'write_pending_until': datetime.fromtimestamp(1, timezone.utc)})
     erased = []
     assert cleanup_completed_artifacts(store, due - timedelta(seconds=1), delete_uri=lambda *v: erased.append(v)) == 0
     assert cleanup_completed_artifacts(store, due, delete_uri=lambda *v: erased.append(v)) == 1
@@ -387,7 +399,7 @@ def test_privacy_erases_parked_owner_mismatch_and_finishes_pending_uploads(
         assert repaired['erasure_requested'] is True and 'expires_at' not in repaired
         if has_uri:
             objects.add(uri)  # An accepted upload finishes after the first erase.
-        assert cleanup_completed_artifacts(store, repaired['cleanup_after'], delete_uri=erase) == 1
+        assert _cleanup_after_owner_read(store, reference, repaired['cleanup_after'], erase) == 1
     assert not reference.get().exists and not objects
     assert len(erased) == ((2 if pending else 1) if has_uri else 0)
 
@@ -470,7 +482,7 @@ def test_stale_owner_mismatch_scan_cannot_repark_a_repaired_privacy_outbox(state
     assert current['owner_key'] == privacy_owner_key(uid)
     assert current['erasure_requested'] is True and current['cleanup_after'] == pending
     monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *args: [reference.get()])
-    assert cleanup_completed_artifacts(store, pending, delete_uri=lambda owner, uri: erased.append(uri)) == 1
+    assert _cleanup_after_owner_read(store, reference, pending, lambda owner, uri: erased.append(uri)) == 1
     assert erased == ['gs://synthetic/late-upload', 'gs://synthetic/late-upload']
     assert not reference.get().exists
 
@@ -487,7 +499,7 @@ def test_inflight_object_reference_survives_until_final_erasure(state):
     pending = artifact_ref.get().to_dict()
     assert pending['erasure_requested'] and 'expires_at' not in pending
     erased = []
-    assert cleanup_completed_artifacts(store, pending['cleanup_after'], delete_uri=lambda *v: erased.append(v)) == 1
+    assert _cleanup_after_owner_read(store, artifact_ref, pending['cleanup_after'], lambda *v: erased.append(v)) == 1
     assert not artifact_ref.get().exists
     assert erased == [(uid, 'gs://synthetic/result')]
 

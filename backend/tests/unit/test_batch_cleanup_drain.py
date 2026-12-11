@@ -25,6 +25,7 @@ class Table:
         self.events = []
         self.late_owners = []  # owner ids on the late privacy sweep queue
         self.kept = {}  # receipts rewritten into 45-day receipts
+        self.waited = {}  # rows re-dated until an owner read can decide
         for n in range(count):
             self.add(f'row-{n:05}', start + n * step)
 
@@ -73,6 +74,13 @@ class Reference:
         self.table.live.pop(self.key, None)
 
     def update(self, changes, option=None, timeout=None):
+        if set(changes) == {'cleanup_after'}:  # a row waiting for a later owner read, re-dated
+            assert option is not None, 'a re-date is conditional on the row as read'
+            row = self.table.live[self.key]
+            data = {**row.to_dict(), **changes}
+            row.to_dict = lambda data=data: dict(data)
+            self.table.waited[self.key] = changes['cleanup_after']
+            return
         assert option is None and 'expires_at' in changes, 'only a kept receipt is rewritten'
         self.table.kept[self.key] = changes
         self.table.live.pop(self.key, None)  # out of the due scan
@@ -471,6 +479,97 @@ def test_the_sweep_queue_is_read_at_most_every_ten_minutes(table, monkeypatch):
     ticks[0] += retention.CLEANUP_LATE_OWNERS_SECONDS
     retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=lambda: ticks[0])
     assert len(reads) == 2
+
+
+@pytest.mark.parametrize('window', ['write_pending_until', 'late_erasure_pending_until'])
+@pytest.mark.parametrize('sweep', [True, False])
+def test_a_sweep_queued_after_the_owner_read_never_loses_its_receipt(table, window, sweep):
+    """Sol's custody race: the owner read is warm and misses an owner whose sweep is queued after it. The receipt's
+    window was still open at that read, so the miss decides nothing: the row and its object wait until the read in
+    use started after the window closed. That read keeps the receipt for a queued sweep and lets it go otherwise. A
+    receipt whose window closed before the warm read cannot be matched by any sweep the read missed, so it goes."""
+    ticks = [0.0]
+    store = Store(table)
+    # Warm the owner read with an empty queue; nothing is due yet.
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=lambda: ticks[0]) == 0
+    assert retention.CLEANUP.late_owners == frozenset()
+    # An owner purge keeps a pending upload's receipt, due when its window closes; then the policy commit queues
+    # a late sweep for that owner, which the warm read does not show.
+    closes = NOW + timedelta(minutes=5)
+    table.add('pending', closes, erasure_requested=True, **{window: closes})
+    table.add('closed', NOW + timedelta(minutes=4), **{window: NOW - timedelta(minutes=2)})
+    table.late_owners = [OWNER] if sweep else []
+    ticks[0] += 360  # before the ten-minute refresh
+    later = closes + timedelta(minutes=1)
+    assert retention.cleanup_completed_artifacts(store, later, delete_uri=deleter(table), clock=lambda: ticks[0]) == 1
+    assert retention.CLEANUP.late_owners == frozenset()  # still the warm read
+    assert set(table.live) == {'pending'} and not table.kept
+    assert table.waited == {'pending': later + retention.CLEANUP_LATE_OWNERS_WAIT}
+    assert ('object', 'pending') not in table.events  # the object waits with its row
+
+    # The recheck runs on the next owner read, which started after the window closed.
+    recheck = table.waited['pending']
+    ticks[0] += retention.CLEANUP_LATE_OWNERS_SECONDS
+    deleted = retention.cleanup_completed_artifacts(store, recheck, delete_uri=deleter(table), clock=lambda: ticks[0])
+    assert retention.CLEANUP.late_owners == frozenset(table.late_owners)
+    assert ('object', 'pending') in table.events and not table.live
+    if sweep:
+        assert deleted == 0 and table.kept['pending']['expires_at'] == recheck + retention.RECEIPT_RETENTION
+    else:
+        assert deleted == 1 and not table.kept
+
+
+def test_a_waiting_row_is_decided_by_the_read_in_use_at_its_recheck():
+    """CLEANUP_LATE_OWNERS_WAIT: at the recheck the cached read is under ten minutes old, so it started more than a
+    clock margin after the window closed."""
+    end = NOW
+    recheck = end + retention.CLEANUP_LATE_OWNERS_WAIT
+    oldest_read = recheck - timedelta(seconds=retention.CLEANUP_LATE_OWNERS_SECONDS)
+    as_of = oldest_read - retention.CLEANUP_LATE_OWNERS_SKEW
+    assert as_of > end
+    assert retention._receipt_needed(frozenset(), as_of, {'owner_id': OWNER, 'write_pending_until': end}) is False
+
+
+@pytest.mark.parametrize(
+    'values, needed',
+    [
+        ({}, False),  # no window: no late sweep can match
+        ({'write_pending_until': None}, False),
+        ({'write_pending_until': NOW - timedelta(minutes=2)}, False),
+        ({'late_erasure_pending_until': NOW - timedelta(minutes=2)}, False),
+        ({'write_pending_until': NOW - timedelta(seconds=30)}, None),  # inside the clock margin: wait
+        ({'write_pending_until': NOW + timedelta(minutes=5)}, None),
+        ({'write_pending_until': None, 'late_erasure_pending_until': NOW + timedelta(minutes=5)}, None),
+        ({'write_pending_until': 'unparsed'}, True),
+        ({'write_pending_until': (NOW - timedelta(minutes=2)).replace(tzinfo=None)}, True),
+    ],
+)
+def test_only_a_read_after_the_window_closed_lets_a_receipt_go(values, needed):
+    as_of = NOW - retention.CLEANUP_LATE_OWNERS_SKEW
+    data = {'owner_id': OWNER, **values}
+    assert retention._receipt_needed(frozenset(), as_of, data) is needed
+    assert retention._receipt_needed(frozenset({OWNER}), as_of, data) is True  # a hit always keeps
+    assert retention._receipt_needed(None, as_of, data) is True  # an unknown queue keeps every receipt
+    assert retention._receipt_needed(frozenset(), None, data) is True
+
+
+def test_cleanup_counts_its_reads_by_source(table):
+    from prometheus_client import REGISTRY
+
+    def reads(source):
+        return REGISTRY.get_sample_value('omi_batch_pipeline_cleanup_reads_total', {'source': source}) or 0.0
+
+    before = {source: reads(source) for source in ('rows', 'late_sweeps', 'checkpoint')}
+    for n in range(3):
+        table.add(f'r{n}', NOW - timedelta(hours=n + 1))
+    table.late_owners = ['a', 'b']
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 3
+    assert reads('rows') - before['rows'] == 3  # one short page ends the scan
+    table.late_owners = []
+    retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table))
+    assert reads('rows') - before['rows'] == 3 + 1  # an empty page is billed one read
+    assert reads('late_sweeps') - before['late_sweeps'] == 2
+    assert reads('checkpoint') - before['checkpoint'] == 1  # the load; no lease guard, so no lease read
 
 
 def _stuck(table, key, due):

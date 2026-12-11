@@ -1053,6 +1053,7 @@ class BatchCleanupRowOutcome(StrEnum):
     RETRY = 'retry'
     OVERFLOW = 'overflow'
     LATE = 'late'
+    WAITING = 'waiting'
 
 
 class BatchCleanupObjectOutcome(StrEnum):

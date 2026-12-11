@@ -12,14 +12,22 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
   Rows with `erasure_requested` or `shadow` were already deleted this way. A row whose delete fails is read
   again by id on the next pass; its object is already gone, the delete finds nothing, and the row goes.
 - **Late privacy sweeps keep their receipts.** A late privacy sweep (`database/batch_privacy_late_sweeps.py`)
-  erases an owner's Postgres copy only when it finds a matching receipt. So for an owner with a queued or
-  dead-lettered sweep, cleanup still deletes the object but keeps the row as before (also an `erasure_requested`
-  receipt that an owner purge kept for a pending upload; the sweep deletes the receipt when it runs): the 45-day receipt without
-  `uri` and `cleanup_after` (`outcome=kept`). Cleanup reads the queue's owner ids (`uid` only) at most every
-  10 minutes: 1,081 rows on ro-prod 2026-12-11T14:33Z, 1,042 of them older than 23 hours and 752 dead-lettered,
-  so about 156k reads a day. A sweep that matters is about a day older than the row by the time cleanup reaches
-  it, so a ten-minute-old read cannot miss it. A queue above 5,000 rows, or one that cannot be read, keeps every
-  receipt.
+  erases an owner's Postgres copy only when it finds a matching receipt, and deletes that receipt when it runs.
+  So cleanup still deletes the object but keeps the row as before (the 45-day receipt without `uri` and
+  `cleanup_after`, `outcome=kept`; also an `erasure_requested` receipt that an owner purge kept for a pending
+  upload) unless an owner read proves that no sweep can still need it. A sweep matches a receipt only if its
+  policy commit falls inside the receipt's reservation window (`write_pending_until`, carried as
+  `late_erasure_pending_until`; an account wipe purges the Postgres copy without a receipt). Every sweep row is
+  written by that commit, or as a receipt retry beside a live row of the same owner; redrive only updates rows,
+  and a row goes only when its sweep is done. So a read of the queue's owner ids (`uid` only) that started after
+  the window closed saw every sweep that can still need the receipt. Cleanup deletes a receipt only when its owner
+  is absent from such a read. When the read in use started before the window closed (less a 60 s clock margin),
+  the row and its object wait (`outcome=waiting`): `cleanup_after` moves 12 minutes past the window's end, by when
+  the read in use started after it, and that read decides. A window end that is not a timestamp keeps the receipt.
+  This orders the delete against sweep enqueue and redrive with no extra read or write per deleted row; a waiting
+  row (in practice an `erasure_requested` receipt due at its window's end) costs one re-date and one more read. The owner ids are read at most every 10 minutes: 1,085 rows on ro-prod 2026-12-11T17:04Z, about
+  156k reads a day, at most 720,144 at the 5,000-row cap. A queue above 5,000 rows, or one that cannot be read,
+  keeps every receipt.
 - **Unchanged checks.** A missing `uri` or an owner mismatch flags the row (`cleanup_error`) instead of
   deleting anything; `cleanup_hold_reason` holds incident-window audio for an hour at a time; rows without
   `capture_at` or `duration_seconds` read their job; a failed object delete moves `cleanup_after` an hour on.
@@ -66,7 +74,7 @@ Readers of a missing receipt:
 - `scripts/reconcile_batch_privacy_migration_epoch.py` treats a missing target receipt after a valid source
   receipt as proof of cleanup (`receipt_deleted_after_cleanup`).
 
-Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|kept|held|parked|deferred|retry|overflow|late}`,
+Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|kept|held|parked|deferred|retry|overflow|late|waiting}`, `omi_batch_pipeline_cleanup_reads_total{source}`,
 `omi_batch_pipeline_cleanup_objects_total{outcome=deleted|gone|failed}`,
 `omi_batch_pipeline_cleanup_pace_rows_per_second{source}`, and the guarded-scan series for
 `loop="artifact_cleanup"` (now kept by the backend-integration scrape rule too). Each pass logs one `event=scan_loop_pass loop=artifact_cleanup` line with the pace,

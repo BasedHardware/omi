@@ -11,6 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
 import logging
 import math
@@ -487,13 +488,21 @@ CLEANUP_RETRY_MAX = 1000
 CLEANUP_ROW_BATCH = 500
 CLEANUP_CHECKPOINT = 'artifact_cleanup'
 # A late privacy sweep (database/batch_privacy_late_sweeps.py) erases a receipt's Postgres copy only when it finds
-# the receipt, so an owner with a queued or dead-lettered sweep keeps the pre-SCA-8001 45-day receipt: the object
-# goes, the row stays (no uri, no cleanup_after) until its TTL. Cleanup reads the sweep queue's owner ids at most
-# every CLEANUP_LATE_OWNERS_SECONDS. A sweep that matters is older than the row's reservation window by about a
-# day when cleanup reaches the row, so a ten-minute-old read cannot miss it. A queue larger than
-# CLEANUP_LATE_OWNERS_CAP, or one that cannot be read, keeps every receipt for that pass.
+# the receipt, so cleanup keeps the pre-SCA-8001 45-day receipt (the object goes; the row stays, with no uri or
+# cleanup_after, until its TTL) unless an owner read proves that no sweep can still need it. A sweep matches a
+# receipt only if its policy commit falls inside the receipt's reservation window (write_pending_until, carried as
+# late_erasure_pending_until; an account wipe purges the Postgres copy without a receipt). Every sweep row is
+# written by that commit or, as a receipt retry, beside a live row of the same owner; redrive only updates rows, and
+# a row goes only when its sweep is done. So a read of the queue's owner ids that started after the window closed
+# saw every sweep that can still need the receipt, and a miss in that read lets the receipt go (_receipt_needed).
+# Owner ids are read at most every CLEANUP_LATE_OWNERS_SECONDS; CLEANUP_LATE_OWNERS_SKEW covers the clock difference
+# between this process and Firestore. A miss in a read that started before the window closed decides nothing: the
+# row, object included, waits CLEANUP_LATE_OWNERS_WAIT past the window's end, by when the read in use started after
+# it. A queue larger than CLEANUP_LATE_OWNERS_CAP, or one that cannot be read, keeps every receipt for that pass.
 CLEANUP_LATE_OWNERS_SECONDS = 600.0
 CLEANUP_LATE_OWNERS_CAP = 5000
+CLEANUP_LATE_OWNERS_SKEW = timedelta(seconds=60)
+CLEANUP_LATE_OWNERS_WAIT = 2 * CLEANUP_LATE_OWNERS_SKEW + timedelta(seconds=CLEANUP_LATE_OWNERS_SECONDS)
 
 CLEANUP_ROWS = Counter(
     'omi_batch_pipeline_cleanup_rows_total',
@@ -505,6 +514,15 @@ CLEANUP_OBJECTS = Counter(
     'Object deletes attempted by artifact cleanup, by outcome',
     ['outcome'],
 )
+# Firestore document reads by cleanup, for the batch_cleanup_pace release readback (SCA-8001). The lease row reads
+# are omi_batch_leader_lease_total{role="artifact_cleanup",outcome="transaction_attempt"}.
+CLEANUP_READS = Counter(
+    'omi_batch_pipeline_cleanup_reads_total',
+    'Firestore document reads by artifact cleanup, by source',
+    ['source'],
+)
+for _source in ('rows', 'jobs', 'late_sweeps', 'checkpoint'):
+    CLEANUP_READS.labels(source=_source)
 ROW_OUTCOMES = tuple(item.value for item in BatchCleanupRowOutcome if item is not BatchCleanupRowOutcome.UNKNOWN)
 OBJECT_OUTCOMES = tuple(
     item.value for item in BatchCleanupObjectOutcome if item is not BatchCleanupObjectOutcome.UNKNOWN
@@ -520,7 +538,8 @@ class _Prepared:
     """One due receipt up to its row delete. ``delete``: its object is gone and the row may go; ``kept``: its
     object is gone and the row became a 45-day receipt for a pending late privacy sweep; ``held``,
     ``parked``, ``deferred``: the row was re-dated or flagged out of the scan; ``stuck``: still due as read;
-    ``late``: its object delete would have started after the pass's start deadline, so it was not handed."""
+    ``late``: its object delete would have started after the pass's start deadline, so it was not handed;
+    ``waiting``: re-dated, object untouched, until an owner read can decide whether a late sweep needs it."""
 
     outcome: str
     object: str | None = None
@@ -545,6 +564,7 @@ class _CleanupState:
         self.token: str | None = None  # The lease term this state was loaded under.
         self.late_owners: frozenset[str] | None = None  # None: unknown, keep every receipt
         self.late_read_at: float | None = None
+        self.late_as_of: datetime | None = None  # The owner read started after this instant.
 
     def new_term(self, token: str | None) -> None:
         """Forget the scan (keep the pace clock): the next pass reloads the durable checkpoint."""
@@ -590,12 +610,15 @@ def _defer_failed_cleanup(artifact: Any, now: datetime, error: Exception) -> boo
     return True
 
 
-def _late_owners(store: Any, state: _CleanupState, clock: Callable[[], float], tally) -> frozenset[str] | None:
-    """Owners whose receipts must stay for a late privacy sweep; None keeps every receipt."""
-    now = clock()
-    if state.late_read_at is not None and now - state.late_read_at < CLEANUP_LATE_OWNERS_SECONDS:
+def _late_owners(
+    store: Any, state: _CleanupState, clock: Callable[[], float], tally, now: datetime
+) -> frozenset[str] | None:
+    """Owners with a queued or dead-lettered late privacy sweep; None keeps every receipt."""
+    mono = clock()
+    if state.late_read_at is not None and mono - state.late_read_at < CLEANUP_LATE_OWNERS_SECONDS:
         return state.late_owners
-    state.late_read_at = now
+    state.late_read_at = mono
+    state.late_as_of = now - CLEANUP_LATE_OWNERS_SKEW  # ``now`` was taken before the pass, so before this read
     try:
         uids = queries.late_sweep_owners(store.client, CLEANUP_LATE_OWNERS_CAP + 1)
     except Exception as error:
@@ -605,6 +628,7 @@ def _late_owners(store: Any, state: _CleanupState, clock: Callable[[], float], t
             'event=batch_cleanup action=late_owners outcome=keep_all exception_type=%s', type(error).__name__
         )
         return None
+    CLEANUP_READS.labels(source='late_sweeps').inc(max(1, len(uids)))
     if len(uids) > CLEANUP_LATE_OWNERS_CAP:
         state.late_owners = None
         logger.warning('event=batch_cleanup action=late_owners outcome=keep_all reason=over_cap')
@@ -612,6 +636,39 @@ def _late_owners(store: Any, state: _CleanupState, clock: Callable[[], float], t
     state.late_owners = frozenset(uid for uid in uids if isinstance(uid, str) and uid)
     tally['late_owners_read'] = len(uids)
     return state.late_owners
+
+
+def _receipt_needed(owners: frozenset[str] | None, as_of: datetime | None, data: dict) -> bool | None:
+    """Whether a late privacy sweep may still need this receipt (see CLEANUP_LATE_OWNERS_SECONDS). True keeps it,
+    False lets it go: only when an owner read that started after its reservation window closed did not find its
+    owner. None: the read missed the owner but started before the window closed, so the row waits for a later read."""
+    if owners is None or as_of is None or data.get('owner_id') in owners:
+        return True
+    # The window's end exactly as a late sweep reads it (batch_privacy_late_sweeps._matches).
+    pending = data.get('write_pending_until') or data.get('late_erasure_pending_until')
+    if not pending:
+        return False  # No window: no late sweep can match this receipt.
+    if not (isinstance(pending, datetime) and pending.utcoffset() is not None):
+        return True
+    return False if pending < as_of else None
+
+
+def _wait_for_owner_read(artifact: Any, data: dict, now: datetime) -> _Prepared:
+    """Re-date a row whose owner read cannot decide yet, object untouched, to when the read in use started after its
+    reservation window closed."""
+    end = data.get('write_pending_until') or data.get('late_erasure_pending_until')
+    start = max(now, end) if isinstance(end, datetime) else now  # _receipt_needed waits only on a timestamp
+    try:
+        artifact.reference.update(
+            {'cleanup_after': start + CLEANUP_LATE_OWNERS_WAIT},
+            option=firestore.LastUpdateOption(artifact.update_time),
+            timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+        )
+    except NotFound:
+        return _Prepared('waiting')  # Purged meanwhile: nothing is recreated.
+    except FailedPrecondition:
+        return _Prepared('stuck')  # A newer write changed the row since the read: read it again.
+    return _Prepared('waiting', touched=True)
 
 
 def _checkpoint_value(state: _CleanupState) -> tuple[float | None, tuple[str, ...]]:
@@ -623,6 +680,7 @@ def _load_checkpoint(store: Any, state: _CleanupState) -> None:
     run = getattr(store, 'run', None)
     if run is not None:  # Stores without transactions (test doubles) keep the scan in memory only.
         saved = run(lambda tx: tx.get('control', CLEANUP_CHECKPOINT)) or {}
+        CLEANUP_READS.labels(source='checkpoint').inc()
         floor = saved.get('floor')
         state.floor = None
         if isinstance(floor, (int, float)) and not isinstance(floor, bool) and math.isfinite(floor):
@@ -647,6 +705,7 @@ def _save_checkpoint(store: Any, state: _CleanupState, now: datetime, guard: Lea
 
     def write(tx):
         if guard is not None:
+            CLEANUP_READS.labels(source='checkpoint').inc()  # the lease row
             guard.check(tx)  # Same transaction: a stale pass's bound and retry list are never published.
         tx.put('control', CLEANUP_CHECKPOINT, {'floor': floor, 'retry': list(retry), 'updated_at': now.timestamp()})
 
@@ -729,8 +788,8 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             CLEANUP_SCAN.export(result)
             return 0
     deadline = started + span
-    late = _late_owners(store, state, clock, tally)
-    keep = (lambda _uid: True) if late is None else late.__contains__
+    late = _late_owners(store, state, clock, tally, now)
+    keep = functools.partial(_receipt_needed, late, state.late_as_of)
     touched: list[tuple[str, str]] = []
     stopped = (lambda: False) if lease is None else (lambda: not lease.is_current_holder())
     try:
@@ -738,6 +797,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             if not stopped():
                 rows = queries.due_artifacts(store.client, store.namespace, now, min(page, budget))
                 result.pages, result.read = 1, len(rows)
+                CLEANUP_READS.labels(source='rows').inc(max(1, len(rows)))
                 _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep)
                 result.complete = len(rows) < min(page, budget)
             return tally['deleted']
@@ -747,6 +807,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             keys, state.retry = state.retry[:budget], state.retry[budget:]
             snapshots = queries.artifacts_by_id(store.client, store.namespace, keys)
             result.read += len(keys)
+            CLEANUP_READS.labels(source='rows').inc(len(keys))
             due = [
                 snapshot
                 for snapshot in snapshots
@@ -774,6 +835,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             )
             result.pages += 1
             result.read += len(rows)
+            CLEANUP_READS.labels(source='rows').inc(max(1, len(rows)))  # an empty page is billed one read
             handed, started_rows = _clean_rows(
                 store, rows, now, delete_uri, result, touched, state, deadline, clock, keep
             )
@@ -877,7 +939,7 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
             result.errors[error] += 1
             if result.error <= MAX_ERROR_LINES_PER_PASS:
                 logger.warning('event=scan_loop_row loop=%s outcome=error exception_type=%s', CLEANUP_SCAN.loop, error)
-        elif outcome in ('deleted', 'kept', 'held', 'parked'):
+        elif outcome in ('deleted', 'kept', 'held', 'parked', 'waiting'):
             result.progressed += 1
         else:
             result.stayed += 1
@@ -935,7 +997,7 @@ def _prepare_cleanup(
     delete_uri: Callable[[str, str], Any],
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
-    keep: Callable[[str], bool] = lambda _uid: False,
+    keep: Callable[[dict], bool | None] = lambda _data: False,
 ) -> _Prepared:
     if start_by is not None and clock() >= start_by:
         return _Prepared('late')
@@ -955,10 +1017,11 @@ def _prepare_one(
     delete_uri: Callable[[str, str], Any],
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
-    keep: Callable[[str], bool] = lambda _uid: False,
+    keep: Callable[[dict], bool | None] = lambda _data: False,
 ) -> _Prepared:
     """Everything for one due receipt before its row delete; the row goes only once its object is gone.
-    ``keep(owner_id)``: a late privacy sweep may still need the receipt, so it stays as a 45-day receipt."""
+    ``keep(data)`` (_receipt_needed): True, a late privacy sweep may still need the receipt, so it stays as a 45-day
+    receipt; None, the row and its object wait for a later owner read."""
     data = artifact.to_dict() or {}
     erasure_requested = data.get('erasure_requested') is True
     uri = data.get('uri')
@@ -968,7 +1031,10 @@ def _prepare_one(
             # Explicit privacy intent erases metadata too. No URI is
             # fabricated and no object outside that intent is touched. A
             # pending late sweep still needs the receipt (see below).
-            if not data.get('shadow') and keep(uid):
+            needed = False if data.get('shadow') else keep(data)
+            if needed is None:
+                return _wait_for_owner_read(artifact, data, now)
+            if needed:
                 return _keep_receipt(artifact, now, None)
             return _Prepared('delete')
         invalid_reason = 'missing_uri'
@@ -985,6 +1051,7 @@ def _prepare_one(
     if not erasure_requested and data.get('kind') != 'voice_evidence':
         capture_at, duration = data.get('capture_at'), data.get('duration_seconds')
         if capture_at is None or duration is None:
+            CLEANUP_READS.labels(source='jobs').inc()
             job = (
                 store.client.collection(f'{store.namespace}_jobs')
                 .document(data.get('segment_id') or artifact.id)
@@ -1016,6 +1083,9 @@ def _prepare_one(
                 # A newer write (a privacy request) changed the row since the read: read it again.
                 return _Prepared('stuck')
             return _Prepared('held', touched=True)
+    needed = False if data.get('shadow') else keep(data)
+    if needed is None:
+        return _wait_for_owner_read(artifact, data, now)
     if start_by is not None and clock() >= start_by:
         return _Prepared('late')  # Nothing written yet: the next pass reads this row again.
     try:
@@ -1030,7 +1100,7 @@ def _prepare_one(
     gone = 'gone' if existed is False else 'deleted'
     # Also for an erasure-requested receipt (an owner purge keeps a pending upload's receipt): the late sweep
     # erases the owner's Postgres copy only when it finds the receipt, and deletes the receipt when it does.
-    if not data.get('shadow') and keep(data['owner_id']):
+    if needed:
         return _keep_receipt(artifact, now, gone)
     return _Prepared('delete', object=gone)
 
