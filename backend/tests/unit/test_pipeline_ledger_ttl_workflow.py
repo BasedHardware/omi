@@ -95,7 +95,7 @@ def test_ttl_dispatch_gate_rejects_every_other_production_surface(tmp_path, over
 def test_ttl_dispatch_gate_rejects_noncanonical_release_sha(tmp_path, release_sha):
     result = _run_ttl_dispatch_gate(tmp_path, _ttl_dispatch_inputs(), release_sha)
     assert result.returncode != 0
-    assert 'TTL requires a non-zero, lowercase full release_sha.' in result.stderr
+    assert '::error::TTL requires a non-zero, lowercase full release_sha.' in result.stdout
 
 
 def test_ttl_enable_is_prod_gated_and_writes_only_the_admitted_field():
