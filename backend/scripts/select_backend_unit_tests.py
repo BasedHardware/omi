@@ -231,6 +231,7 @@ BATCH_STAGE_ENV_RATCHET_PREFIXES = (
 GO_RUNTIME_CONTRACT_TESTS = ('tests/unit/test_go_runtime_contract.py',)
 GO_RUNTIME_CONTRACT_PREFIXES = (
     '.github/workflows/gcp_backend.yml',
+    'backend-go/cmd/workerd/session_config.go',
     'backend-go/cmd/workerd/session_runtime.go',
     'backend-go/deploy/workerd/',
     'backend-go/internal/session/session.go',
