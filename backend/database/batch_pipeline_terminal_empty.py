@@ -4,6 +4,11 @@ from copy import deepcopy
 from uuid import uuid4
 from config.batch_language_recovery import guarded_exhausted, language_guarded
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_pipeline_policy import load_stage_policy, stage_in_transaction, record_policy_observations
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
@@ -157,6 +162,8 @@ class TerminalEmptyStore:
         if policy is None or not policy.terminal_empty_disposition:
             return False
 
+        retirement = bool(uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, binding = self.checked(tx, sid)
             existing = tx.get('results', sid)
@@ -186,6 +193,7 @@ class TerminalEmptyStore:
                     job['measured_held_vad_speech_seconds'] = census
                     tx.put('jobs', sid, job)
                 return False, 0, None
+            retire_attached_result(tx, job, sid, uri, enabled=retirement)
             owner = tx.get('owners', owner_key(binding.owner_id))
             job['measured_held_vad_speech_seconds'] = held_vad_census(job, measured_held_vad_speech_seconds)
             owner['revision'] = owner.get('revision', 0) + 1
@@ -197,7 +205,7 @@ class TerminalEmptyStore:
             tx.put('jobs', sid, job)
             return True, job['duration_seconds'], outcome
 
-        changed, seconds, outcome = self.store.run(commit)
+        changed, seconds, outcome = run_result_attach(self.store.run, commit, uri, enabled=retirement)
         if changed and seconds:
             record_correctness(
                 'no_recoverable_speech' if outcome == 'no_recoverable_speech' else 'recovered', seconds=seconds
