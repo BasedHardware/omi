@@ -5192,5 +5192,11 @@
     "heldAudioWaitingTitle": "Venter på behandling",
     "heldAudioWaitingStatus": "Venter på behandling",
     "heldAudioKeptNotice": "Gemt på din telefon. Vores servere opbevarer den i 60 dage.",
-    "heldAudioUpgradeToProcess": "Opgrader for at behandle nu"
+    "heldAudioUpgradeToProcess": "Opgrader for at behandle nu",
+    "deviceCalendarTitle": "Enhedskalender",
+    "deviceCalendarConnectBody": "Synkroniser kalendere fra denne enhed til mødenoter og chat.",
+    "deviceCalendarAccessOff": "Kalenderadgang er slået fra. Slå den til i Indstillinger.",
+    "deviceCalendarNoCalendars": "Ingen kalendere på denne enhed.",
+    "deviceCalendarOnThisDevice": "På denne enhed",
+    "deviceCalendarSynced": "Kalenderen er synkroniseret"
 }

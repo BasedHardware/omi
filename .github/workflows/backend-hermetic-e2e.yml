@@ -655,119 +655,6 @@ jobs:
             exit 1
           fi
 
-  replay-harness-phase0a-gauntlet:
-    name: Replay Harness Phase 0A Feasibility (advisory)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    needs: scope
-    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'schedule')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          sparse-checkout: |
-            .github
-            backend
-            contracts
-            scripts
-        timeout-minutes: 10
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        with:
-          # v7.4 resolves an exact version offline; 7.5 and later fetch the
-          # astral-sh/versions manifest on every install and hard-fail CI when
-          # that single request blips. Matches backend/Dockerfile UV_VERSION.
-          version: "0.11.13"
-          enable-cache: true
-          cache-dependency-glob: backend/pylock*.toml
-
-      - name: Install backend dependencies in the gauntlet virtualenv
-        working-directory: backend
-        run: |
-          uv venv .venv
-          uv pip sync pylock.toml --python .venv/bin/python
-
-      - name: Set up Node.js for the Firestore emulator
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install pinned Firebase CLI dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Set up Java for the Firestore emulator
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install Redis server
-        # The harness spawns its own `redis-server` binary per test on an
-        # ephemeral port (see backend/testing/*/run.py), so this needs the
-        # actual package installed, not a `services:` container.
-        #
-        # Do not install through the runner's own apt sources. Hosted
-        # ubuntu-26.04 runners have come up with an empty
-        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
-        # which left apt reading only packages.microsoft.com and failed every
-        # distro install with "Package 'redis-server' has no installation
-        # candidate". Their regional EC2 mirror has also stalled mid-transfer
-        # (backend-emulator-proofs.yml, run 44575827290). A generated source
-        # list over the signed Ubuntu HTTPS archives avoids both and leaves
-        # the runner's own sources untouched. Bound every network call and cap
-        # the step itself as a backstop.
-        timeout-minutes: 5
-        run: |
-          . /etc/os-release
-          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
-          Types: deb
-          URIs: https://archive.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-          Types: deb
-          URIs: https://security.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME}-security
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
-          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
-          Dir::Etc::sourceparts "-";
-          APT::Install-Recommends "false";
-          EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
-          redis-server --version
-
-      - name: Run Phase 0A replay harness feasibility experiment
-        env:
-          # Fixed state root so failed-job evidence (logs/attestations) is retained
-          # at a known path for the failure step below.
-          OMI_REPLAY_STATE_ROOT: ${{ runner.temp }}/omi-replay-harness
-        run: npm run test:replay-harness-phase0a:emulator
-
-      - name: Show replay harness logs on failure
-        if: failure()
-        run: |
-          state_root="$RUNNER_TEMP/omi-replay-harness"
-          if [[ -d "$state_root" ]]; then
-            find "$state_root" -type f \( -name '*.log' -o -name 'attestation.json' \) -print -exec sh -c 'echo "===== $1 ====="; tail -n 160 "$1"' _ {} \;
-          else
-            echo "Replay harness state directory was not retained."
-          fi
-
   hermetic-e2e-merge-group:
     name: Hermetic Backend E2E (merge group)
     runs-on: ubuntu-latest
@@ -958,7 +845,7 @@ jobs:
 
   post-merge-failure-issues:
     name: Post-merge hermetic failure issues
-    needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, replay-harness-phase0a-gauntlet]
+    needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]
     if: ${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:
@@ -973,14 +860,13 @@ jobs:
           E2E: ${{ needs.hermetic-e2e.result }}
           LISTEN: ${{ needs.listen-pusher-stack-gauntlet.result }}
           SYNC: ${{ needs.sync-cloud-tasks-stack-gauntlet.result }}
-          REPLAY: ${{ needs.replay-harness-phase0a-gauntlet.result }}
           SCOPE: ${{ needs.scope.result }}
           APPLIES: ${{ needs.scope.outputs.applies }}
         run: |
           set -euo pipefail
           [[ "$SCOPE" == success && "$APPLIES" == false ]] && exit 0
           failed=0
-          for spec in "Hermetic scope detection:$SCOPE" "Hermetic Backend E2E:$E2E" "Listen Pusher Stack Gauntlet:$LISTEN" "Sync Cloud Tasks Stack Gauntlet:$SYNC" "Replay Harness Phase 0A Feasibility:$REPLAY"; do
+          for spec in "Hermetic scope detection:$SCOPE" "Hermetic Backend E2E:$E2E" "Listen Pusher Stack Gauntlet:$LISTEN" "Sync Cloud Tasks Stack Gauntlet:$SYNC"; do
             suite="${spec%%:*}"
             result="${spec#*:}"
             [[ "$SCOPE" != success && "$result" == skipped ]] && continue

@@ -46,11 +46,7 @@ leave the original live result/exception intact.
 Batch memo entries belong to one sync/pump attempt, including inline sync, and
 close on every exit. The pull worker opens its attempt before its first await,
 including preflight/convergence/cleanup; the shared coordinator opens a nested
-attempt for both Cloud Tasks and pull execution. The worker supervisor exposes
-the privacy counter families in [`COUNTERS`](../../utils/sync/worker_privacy_metrics.py)
-at `/metrics`, preserving child counters
-across exit/SIGKILL via Prometheus mmap files and removing each child's files
-only after the process group is reaped. The worker chart enables PodMonitoring
+attempt for both Cloud Tasks and pull execution. The worker supervisor previously exposed privacy counter families (retired in Plan C C11 along with the legacy sync worker) at `/metrics` via Prometheus mmap files. The worker chart enables PodMonitoring
 by default. Include that installed worker target in all-plane coverage before
 satisfying the [evidence gate](#deploy-and-ramp); no 14-day window applies.
 A missing scrape or denominator blocks qualification.

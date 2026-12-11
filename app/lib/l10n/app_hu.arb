@@ -5246,5 +5246,11 @@
     "heldAudioWaitingTitle": "Feldolgozásra vár",
     "heldAudioWaitingStatus": "Feldolgozásra vár",
     "heldAudioKeptNotice": "Elmentve a telefonodon. A szervereinken 60 napig tárolva marad.",
-    "heldAudioUpgradeToProcess": "Frissíts az azonnali feldolgozásért"
+    "heldAudioUpgradeToProcess": "Frissíts az azonnali feldolgozásért",
+    "deviceCalendarTitle": "Eszköznaptár",
+    "deviceCalendarConnectBody": "Szinkronizáld az eszköz naptárait a megbeszélés-jegyzetekhez és a csevegéshez.",
+    "deviceCalendarAccessOff": "A naptárhoz való hozzáférés ki van kapcsolva. Kapcsold be a Beállításokban.",
+    "deviceCalendarNoCalendars": "Nincs naptár ezen az eszközön.",
+    "deviceCalendarOnThisDevice": "Ezen az eszközön",
+    "deviceCalendarSynced": "Naptár szinkronizálva"
 }

@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "Čeka obradu",
     "heldAudioWaitingStatus": "Čeka obradu",
     "heldAudioKeptNotice": "Sačuvano na vašem telefonu. Naši serveri ga čuvaju 60 dana.",
-    "heldAudioUpgradeToProcess": "Nadogradite da biste odmah obradili"
+    "heldAudioUpgradeToProcess": "Nadogradite da biste odmah obradili",
+    "deviceCalendarTitle": "Kalendar uređaja",
+    "deviceCalendarConnectBody": "Sinhronizujte kalendare sa ovog uređaja za bilješke sa sastanaka i chat.",
+    "deviceCalendarAccessOff": "Pristup kalendaru je isključen. Uključite ga u Postavkama.",
+    "deviceCalendarNoCalendars": "Nema kalendara na ovom uređaju.",
+    "deviceCalendarOnThisDevice": "Na ovom uređaju",
+    "deviceCalendarSynced": "Kalendar je sinhronizovan"
 }

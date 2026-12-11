@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "در انتظار پردازش",
     "heldAudioWaitingStatus": "در انتظار پردازش",
     "heldAudioKeptNotice": "روی گوشی شما ذخیره شده است. سرورهای ما آن را ۶۰ روز نگه می‌دارند.",
-    "heldAudioUpgradeToProcess": "برای پردازش فوری ارتقا دهید"
+    "heldAudioUpgradeToProcess": "برای پردازش فوری ارتقا دهید",
+    "deviceCalendarTitle": "تقویم دستگاه",
+    "deviceCalendarConnectBody": "تقویم‌های این دستگاه را برای یادداشت‌های جلسات و گفتگو همگام‌سازی کنید.",
+    "deviceCalendarAccessOff": "دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.",
+    "deviceCalendarNoCalendars": "هیچ تقویمی در این دستگاه وجود ندارد.",
+    "deviceCalendarOnThisDevice": "در این دستگاه",
+    "deviceCalendarSynced": "تقویم همگام‌سازی شد"
 }

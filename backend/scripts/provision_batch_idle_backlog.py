@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from provision_monitoring_alerts import (
     API,
+    CANARY_UIDS,
     CONTACT_POINTS_PATH,
     FIELDS,
     RULES,
@@ -25,6 +26,7 @@ from provision_monitoring_alerts import (
     definition,
     index_rules,
     load_rules,
+    probe_datasources,
 )
 from provision_retry_cap_alert import digest
 
@@ -78,7 +80,7 @@ def fingerprints(live: dict[str, dict]) -> dict[str, str]:
     return {uid: digest(rule) for uid, rule in live.items() if uid not in REVIEWED_DIGESTS}
 
 
-def check_preimages(previous: dict, provenance: str) -> None:
+def check_preimages(previous: dict, provenance: str, desired: dict) -> None:
     if not isinstance(previous, dict) or set(previous) != set(UIDS):
         raise ValueError('backup must contain a preimage or explicit absence for each idle-backlog rule')
     for uid, rule in previous.items():
@@ -92,7 +94,8 @@ def check_preimages(previous: dict, provenance: str) -> None:
             or _rule_provenance(rule) != provenance
         ):
             raise ValueError(f'{uid}: invalid preimage or incompatible rule provenance')
-        _rule_group(rule)
+        if _rule_group(rule) != _rule_group(desired[uid]):
+            raise ValueError(f'{uid}: preimage is outside the reviewed folder or rule group')
 
 
 def check_dependencies(api: Grafana, desired: dict) -> None:
@@ -113,14 +116,38 @@ def check_dependencies(api: Grafana, desired: dict) -> None:
             raise ValueError(f'reviewed mute timing {name} is missing')
 
 
+def check_datasource_canaries(api: Grafana, live: dict[str, dict]) -> None:
+    # Use the dispatch checkout's canaries even when the target rules come from an older pinned SHA.
+    source_rules = load_rules(RULES)
+    canaries = {}
+    for uid in CANARY_UIDS:
+        canary = source_rules.get(uid)
+        if (
+            not canary
+            or canary.get('isPaused') is not False
+            or canary.get('execErrState') != 'Alerting'
+            or canary.get('noDataState') != 'Alerting'
+            or uid not in live
+            or comparable(live[uid]) != comparable(canary)
+        ):
+            raise ValueError(
+                f'{uid}: expected an active, source-matching datasource canary that alerts on errors and no data'
+            )
+        canaries[uid] = canary
+    if failures := probe_datasources(api, canaries):
+        raise ValueError('\n'.join(failures))
+
+
 def prepare(api: Grafana, desired: dict, path: Path, identity: dict) -> None:
     check_definitions(desired)
     live = live_rules(api)
     previous = {uid: live.get(uid) for uid in UIDS}
     destination = _rule_group(desired[UIDS[0]])
     provenance = _group_provenance(live, destination, fallback='api', uid=SCOPE)
-    check_preimages(previous, provenance)
+    check_preimages(previous, provenance, desired)
     check_dependencies(api, desired)
+    if any(rule.get('execErrState') == 'KeepLast' for rule in desired.values()):
+        check_datasource_canaries(api, live)
 
     preview = {}
     for uid in UIDS:
@@ -153,11 +180,12 @@ def load_snapshot(path: Path, identity: dict) -> dict:
     snapshot = json.loads(path.read_text())
     if not isinstance(snapshot, dict) or any(snapshot.get(key) != value for key, value in identity.items()):
         raise ValueError('idle-backlog backup does not match the selected apply run')
-    check_definitions(snapshot.get('desired'))
+    desired = snapshot.get('desired')
+    check_definitions(desired)
     provenance = snapshot.get('provenance')
     if provenance not in ('', 'api'):
         raise ValueError('backup contains unsupported rule provenance')
-    check_preimages(snapshot.get('previous'), provenance)
+    check_preimages(snapshot.get('previous'), provenance, desired)
     baseline = snapshot.get('non_targets')
     if (
         not isinstance(baseline, dict)

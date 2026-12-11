@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "처리 대기 중",
     "heldAudioWaitingStatus": "처리 대기 중",
     "heldAudioKeptNotice": "휴대전화에 저장되어 있습니다. 저희 서버에는 60일간 보관됩니다.",
-    "heldAudioUpgradeToProcess": "지금 처리하려면 업그레이드"
+    "heldAudioUpgradeToProcess": "지금 처리하려면 업그레이드",
+    "deviceCalendarTitle": "기기 캘린더",
+    "deviceCalendarConnectBody": "회의 노트와 채팅을 위해 이 기기의 캘린더를 동기화합니다.",
+    "deviceCalendarAccessOff": "캘린더 접근이 꺼져 있습니다. 설정에서 켜 주세요.",
+    "deviceCalendarNoCalendars": "이 기기에 캘린더가 없습니다.",
+    "deviceCalendarOnThisDevice": "이 기기",
+    "deviceCalendarSynced": "캘린더 동기화 완료"
 }
