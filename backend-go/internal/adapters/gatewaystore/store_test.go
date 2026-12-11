@@ -117,12 +117,15 @@ func TestKeysAreByteCompatibleWithPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	var v struct {
-		Secret, Owner, Canonical, Fingerprint string
-		KeyVersion                            string `json:"key_version"`
-		DocumentID                            string `json:"document_id"`
-		NonceHex                              string `json:"nonce_hex"`
-		PlaintextHex                          string `json:"plaintext_hex"`
-		SealedHex                             string `json:"sealed_hex"`
+		Secret       string `json:"secret"`
+		Owner        string `json:"owner"`
+		Canonical    string `json:"canonical"`
+		Fingerprint  string `json:"fingerprint"`
+		KeyVersion   string `json:"key_version"`
+		DocumentID   string `json:"document_id"`
+		NonceHex     string `json:"nonce_hex"`
+		PlaintextHex string `json:"plaintext_hex"`
+		SealedHex    string `json:"sealed_hex"`
 	}
 	if decodeErr := json.Unmarshal(raw, &v); decodeErr != nil {
 		t.Fatal(decodeErr)
