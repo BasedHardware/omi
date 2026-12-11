@@ -64,21 +64,21 @@ type FrameRequest struct {
 	Dedupe       string     `json:"dedupe_key" firestore:"dedupe_key"`
 	Window       int64      `json:"dedupe_window" firestore:"dedupe_window"`
 	Attempt      int64      `json:"attempt_number" firestore:"attempt_number"`
-	Conversation *string    `json:"conversation_id" firestore:"conversation_id"`
-	Screenshot   *string    `json:"screenshot_id" firestore:"screenshot_id"`
+	Conversation *string    `json:"conversation_id" firestore:"conversation_id,omitempty"`
+	Screenshot   *string    `json:"screenshot_id" firestore:"screenshot_id,omitempty"`
 	State        State      `json:"state" firestore:"state"`
 	Created      time.Time  `json:"created_at" firestore:"created_at"`
 	Expires      time.Time  `json:"expires_at" firestore:"expires_at"`
-	ClaimedAt    *time.Time `json:"claimed_at" firestore:"claimed_at"`
-	UploadedAt   *time.Time `json:"uploaded_at" firestore:"uploaded_at"`
-	AttachedAt   *time.Time `json:"attached_at" firestore:"attached_at"`
-	Reason       *string    `json:"terminal_reason" firestore:"terminal_reason"`
+	ClaimedAt    *time.Time `json:"claimed_at" firestore:"claimed_at,omitempty"`
+	UploadedAt   *time.Time `json:"uploaded_at" firestore:"uploaded_at,omitempty"`
+	AttachedAt   *time.Time `json:"attached_at" firestore:"attached_at,omitempty"`
+	Reason       *string    `json:"terminal_reason" firestore:"terminal_reason,omitempty"`
 	Bytes        int        `json:"byte_count" firestore:"byte_count"`
-	ContentType  *string    `json:"content_type" firestore:"content_type"`
-	Storage      *string    `json:"storage_id" firestore:"storage_id"`
+	ContentType  *string    `json:"content_type" firestore:"content_type,omitempty"`
+	Storage      *string    `json:"storage_id" firestore:"storage_id,omitempty"`
 	Cleanup      string     `json:"cleanup_state" firestore:"cleanup_state"`
 	CleanupTries int        `json:"cleanup_attempts" firestore:"cleanup_attempts"`
-	CleanupNext  *time.Time `json:"cleanup_next_attempt_at" firestore:"cleanup_next_attempt_at"`
+	CleanupNext  *time.Time `json:"cleanup_next_attempt_at" firestore:"cleanup_next_attempt_at,omitempty"`
 }
 
 // Active reports whether a state counts toward a live device quota.

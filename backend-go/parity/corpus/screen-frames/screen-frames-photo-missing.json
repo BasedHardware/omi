@@ -1,0 +1,64 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner/conversations/test-conversation": {
+        "fields": {
+          "id": {
+            "stringValue": "test-conversation"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "public"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-photo-missing",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "request-owner"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Photo not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/test-conversation/photos/test-photo/image",
+    "query": []
+  }
+}

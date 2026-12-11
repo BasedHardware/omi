@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner/conversations/test-conversation": {
+        "fields": {
+          "id": {
+            "stringValue": "test-conversation"
+          },
+          "screen_frames_revision": {
+            "integerValue": "8"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "public"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-sharing-public-revision",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "screenshots-sharing"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "adjudicated_at": null,
+      "banner": null,
+      "revision": 8,
+      "selection_fingerprint": null,
+      "strip": [],
+      "trusted_selection_fingerprint": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/conversations/test-conversation/shared/screenshots",
+    "query": []
+  }
+}

@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-12-10T00:01:00Z",
     "firestore": {
@@ -35,11 +36,56 @@
   },
   "id": "screen-frames-summary-fixture",
   "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "activity-summary"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "apps": {
+        "Editor": {
+          "count": 1,
+          "first_seen": "2026-12-10 23:59:59.999",
+          "last_seen": "2026-12-10 23:59:59.999",
+          "window_titles": []
+        }
+      },
+      "coverage": {
+        "capture_completeness": "unknown",
+        "devices": [
+          {
+            "device_id": "unknown",
+            "first_observed_at": "2026-12-10 23:59:59.999",
+            "last_observed_at": "2026-12-10 23:59:59.999",
+            "synced_through": null
+          }
+        ],
+        "first_observed_at": "2026-12-10 23:59:59.999",
+        "last_observed_at": "2026-12-10 23:59:59.999",
+        "row_limit": 5000,
+        "source": "synced_screen_activity",
+        "truncated": false
+      },
+      "total_screenshots": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "screen-frames",
   "when": {
     "headers": [

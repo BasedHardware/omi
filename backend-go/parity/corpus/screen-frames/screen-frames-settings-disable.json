@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-12-10T00:01:00Z",
     "firestore": {
@@ -12,11 +13,40 @@
   },
   "id": "screen-frames-settings-disable",
   "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "screenshots-settings"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "meeting_note_screenshots_enabled": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-screen-owner": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "screen-frames",
   "when": {
     "headers": [

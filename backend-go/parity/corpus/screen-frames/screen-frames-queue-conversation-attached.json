@@ -1,0 +1,111 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner/frame_requests/frame-ready": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attached_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "77"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_state": {
+            "stringValue": "permanent"
+          },
+          "content_type": {
+            "stringValue": "image/jpeg"
+          },
+          "conversation_id": {
+            "stringValue": "test-conversation"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "synthetic-dedupe"
+          },
+          "dedupe_window": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "test-desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "frame-ready"
+          },
+          "state": {
+            "stringValue": "attached"
+          },
+          "storage_id": {
+            "stringValue": "permanent-ready"
+          },
+          "uid": {
+            "stringValue": "uid-test-screen-owner"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-queue-conversation-attached",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "request-dedupe"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "frame_request_invalid_parameters"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "json": {
+      "conversation_id": "test-conversation",
+      "dedupe_key": "another-intent",
+      "device_id": "test-desktop"
+    },
+    "method": "POST",
+    "path": "/v1/frame-requests",
+    "query": []
+  }
+}

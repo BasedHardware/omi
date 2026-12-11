@@ -1,0 +1,104 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-screen-owner/conversations/test-conversation": {
+        "fields": {
+          "id": {
+            "stringValue": "test-conversation"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "public"
+          }
+        }
+      },
+      "users/uid-test-screen-owner/conversations/test-conversation/screen_frames/test-frame": {
+        "fields": {
+          "caption": {
+            "stringValue": "Synthetic frame"
+          },
+          "captured_at": {
+            "timestampValue": "2026-12-10T00:00:30Z"
+          },
+          "height": {
+            "integerValue": "10"
+          },
+          "id": {
+            "stringValue": "test-frame"
+          },
+          "rank": {
+            "integerValue": "0"
+          },
+          "role": {
+            "stringValue": "banner"
+          },
+          "storage_bucket": {
+            "stringValue": "based-hardware-dev-screen-frames"
+          },
+          "width": {
+            "integerValue": "10"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-screenshots-disabled",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "screenshots-settings"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "adjudicated_at": null,
+      "banner": null,
+      "revision": 0,
+      "selection_fingerprint": null,
+      "strip": [],
+      "trusted_selection_fingerprint": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/test-conversation/screenshots",
+    "query": []
+  }
+}

@@ -8,6 +8,8 @@ import (
 	"path"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -124,3 +126,40 @@ func conversation(tx *docstore.Tx, owner, id string) (docstore.Ref, map[string]a
 }
 
 func documentID(row docstore.ScanRow) string { return path.Base(row.Path) }
+
+// updateConversation invalidates Home's projection in the same transaction as
+// the source update. The generations are opaque versions, not timestamps.
+func updateConversation(tx *docstore.Tx, owner, id string, ref docstore.Ref, fields map[string]any) error {
+	const controlID = "home_feed_control"
+	source, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	generation, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	control, err := ownerRef(owner, "episode_links", controlID)
+	if err != nil {
+		return err
+	}
+	fields["home_source_version"] = hex.EncodeToString(source[:])
+	fields["home_list_transcript"] = docstore.DeleteField
+	fields["home_list_transcript_source_version"] = docstore.DeleteField
+	if err := tx.Update(ref, fields); err != nil {
+		return err
+	}
+	state := map[string]any{"ready": false, "generation": hex.EncodeToString(generation[:])}
+	if id == controlID {
+		state["home_dirty"] = true
+	} else {
+		link, err := ownerRef(owner, "episode_links", id)
+		if err != nil {
+			return err
+		}
+		if err := tx.Merge(link, map[string]any{"home_dirty": true}); err != nil {
+			return err
+		}
+	}
+	return tx.Merge(control, state)
+}

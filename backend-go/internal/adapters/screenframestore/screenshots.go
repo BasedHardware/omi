@@ -58,7 +58,7 @@ func (s Store) SetSharing(ctx context.Context, call apix.Call, id string, enable
 		if err != nil {
 			return err
 		}
-		return tx.Update(ref, map[string]any{sharingField: enabled})
+		return updateConversation(tx, owner, id, ref, map[string]any{sharingField: enabled})
 	})
 }
 
@@ -77,16 +77,20 @@ func (s Store) readFrameSet(ctx context.Context, live docstore.Live, owner, id, 
 		if shared && (!shareable(row, owner, id) || !boolField(row, sharingField, true)) {
 			return nil
 		}
-		set, err = s.allowedFrameSet(tx, ref, row, owner, bucket, trusted)
+		set, err = s.allowedFrameSet(tx, ref, row, owner, bucket, trusted, shared)
 		return err
 	})
 	return set, err
 }
 
-func (s Store) allowedFrameSet(tx *docstore.Tx, ref docstore.Ref, row map[string]any, owner, bucket string, trusted bool) (screenframes.StoredSet, error) {
-	allowed, err := enabledForOwner(tx, owner)
-	if err != nil {
-		return screenframes.StoredSet{}, err
+func (s Store) allowedFrameSet(tx *docstore.Tx, ref docstore.Ref, row map[string]any, owner, bucket string, trusted, shared bool) (screenframes.StoredSet, error) {
+	allowed := true
+	if trusted || shared {
+		var err error
+		allowed, err = enabledForOwner(tx, owner)
+		if err != nil {
+			return screenframes.StoredSet{}, err
+		}
 	}
 	set := screenframes.StoredSet{Owner: owner}
 	if trusted {
@@ -118,12 +122,13 @@ func (s Store) SharedSet(ctx context.Context, call apix.Call, id, bucket string)
 		return screenframes.StoredSet{}, err
 	}
 	rows, err := s.Docs.ScanGroup(ctx, docstore.GroupScan{Collection: "conversations", Limit: 2,
-		Filters: []docstore.Filter{filter("id", "==", id)}, Fields: []string{"id"}})
+		Filters: []docstore.Filter{filter("id", "==", id)},
+		Fields:  []string{"id", "owner_uid", "visibility", "deleted", "recording", "is_locked"}})
 	if err != nil || len(rows) != 1 {
 		return screenframes.StoredSet{}, err
 	}
 	owner := sharedOwner(rows[0].Path, id)
-	if owner == "" {
+	if owner == "" || !shareable(rows[0].Fields, owner, id) {
 		return screenframes.StoredSet{}, nil
 	}
 	set, err := s.readFrameSet(ctx, sharedLive{owner: owner, canceled: ctx.Err}, owner, id, bucket, false, true)
@@ -138,7 +143,9 @@ func (s Store) SharedSet(ctx context.Context, call apix.Call, id, bucket string)
 
 func shareable(row map[string]any, owner, id string) bool {
 	visibility := text(row, "visibility")
-	return text(row, "id") == id && cmp.Or(text(row, "owner_uid"), owner) == owner &&
+	storedOwner, exists := row["owner_uid"]
+	return text(row, "id") == id && (!exists || storedOwner == owner) &&
+		(row["deleted"] == nil || row["deleted"] == false) &&
 		(visibility == "shared" || visibility == "public") &&
 		(row["recording"] == nil || row["recording"] == false) && (row["is_locked"] == nil || row["is_locked"] == false)
 }

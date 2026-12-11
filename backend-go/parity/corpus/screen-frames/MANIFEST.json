@@ -1,0 +1,203 @@
+{
+  "cases": [
+    {
+      "id": "screen-frames-auth-required",
+      "sha256": "d63c7241dd35eba8d6cfb2f8e9fe0bdef7d27ce417ef0fd1514a3eb18961de2a"
+    },
+    {
+      "id": "screen-frames-delete-all",
+      "sha256": "372cf4e65df3929e376de4d90117822b21e4efb57f31fc89855d2a5052e4e6b6"
+    },
+    {
+      "id": "screen-frames-delete-one-missing",
+      "sha256": "80ac1fbd94325c0422c36e92bd2639239976b08f1e7aa3f7c978877390de9d2f"
+    },
+    {
+      "id": "screen-frames-delete-one",
+      "sha256": "ab1d846231a1978e6f44d35ad3785c60300a27b46edba6b7df015c20590c5045"
+    },
+    {
+      "id": "screen-frames-deletion-fence",
+      "sha256": "5193bcb6c50557eae2db30ea10076e805fbc156123e111bcd070d2d35ceb14fa"
+    },
+    {
+      "id": "screen-frames-list-app-filter",
+      "sha256": "cabf687ac9be20d35744c4ce42461c44753b52e8a90a7b8182c3ceba3d4bf323"
+    },
+    {
+      "id": "screen-frames-list-day-boundary",
+      "sha256": "b37922245def47e390993c312eb010257389282b89d7b4a7515eb3f5ecf46c87"
+    },
+    {
+      "id": "screen-frames-list-exact-limit",
+      "sha256": "cb193bc99d57a8e61736dfae11dced12665abe714a89570a4ac646384e8ed52a"
+    },
+    {
+      "id": "screen-frames-list-limit",
+      "sha256": "4e0e9dd664af9555677c7d74eb93b181e4de372c2561309a9992393f92f32de1"
+    },
+    {
+      "id": "screen-frames-pending-device-scope",
+      "sha256": "f973912bb5bdbc239f789bed642939a320afa1901bb51126123e822cbe4bc660"
+    },
+    {
+      "id": "screen-frames-pending-empty",
+      "sha256": "6b6652b9712e062e8f197dbf680d52d7e892058866045065614e4ca481536a87"
+    },
+    {
+      "id": "screen-frames-photo-missing",
+      "sha256": "a318f91f4bb8366d3d2572c7f210aa97974f3f0b05bef9e5fd86c9d065fd3d3b"
+    },
+    {
+      "id": "screen-frames-promote-unuploaded",
+      "sha256": "2826232d9515da62dfbe162b575c450b4441de9f65aed020bb0b33f5fc617f07"
+    },
+    {
+      "id": "screen-frames-promote-wrong-conversation",
+      "sha256": "06836fa4d874a53f0f3059721b050eae8f6d72acba0fd9396d0d4255a3cd5f8b"
+    },
+    {
+      "id": "screen-frames-queue-conversation-attached",
+      "sha256": "2d46d70b1cffee010a6f912d31e10f808a87bf2cb0746f901c9e8c3887c80c29"
+    },
+    {
+      "id": "screen-frames-queue-conversation-conflict",
+      "sha256": "a50112325f1aa9db816fc208115c4431688e455cbf1b7b9909742c4a209ab0d5"
+    },
+    {
+      "id": "screen-frames-queue-create",
+      "sha256": "89c9709c9bbe501b7e17625f9d46e9639db4d0810470d4ea5f8d0ee683c1babf"
+    },
+    {
+      "id": "screen-frames-queue-deduplicate",
+      "sha256": "86408a05afff5b4dd6c127dec131ba87382a96baef8490e52720a2ba6b8d7281"
+    },
+    {
+      "id": "screen-frames-screenshots-disabled",
+      "sha256": "6192f354dde30c4b430b2a727e264209b32986903cfb0e11208e0cf01704f45a"
+    },
+    {
+      "id": "screen-frames-screenshots-not-owned",
+      "sha256": "a81f260c2708c0ebf815a97fd4a12367ce7b6e9a6791bc3968b8d9efe6691459"
+    },
+    {
+      "id": "screen-frames-screenshots-trusted-window",
+      "sha256": "11c74f0fe85fe5434f5bc0f76db69012760aae96a17b0d62926c00913c98ce9a"
+    },
+    {
+      "id": "screen-frames-screenshots-window-zero-offset",
+      "sha256": "9ff00c06fe6aa7d338bfc6d010356a6ed05743a4ca1d6f9dfe03d41cee53a1d7"
+    },
+    {
+      "id": "screen-frames-settings-default",
+      "sha256": "e2376ac5c52d2853d05a4d08e5d16533b151b317c53c6d012993877e7d28bd0b"
+    },
+    {
+      "id": "screen-frames-settings-disable",
+      "sha256": "bcef5bbc0fca2565fa8e3532c713570a39549547ce719eba02b1b0448b214e06"
+    },
+    {
+      "id": "screen-frames-shared-missing",
+      "sha256": "036089dd2955befe24626fc8e1af6d3326a86d7f55dae3c27c6dd2824b9cdf6f"
+    },
+    {
+      "id": "screen-frames-sharing-disable",
+      "sha256": "180f5c0d8cbfb9fe36c60edd3f40caa9b988bc398d5c98b040361e770488f743"
+    },
+    {
+      "id": "screen-frames-sharing-disabled",
+      "sha256": "41e3691078bdd0f438bd73c9b9477fe0398fb516a5147816c3132299425e122e"
+    },
+    {
+      "id": "screen-frames-sharing-owner-mismatch",
+      "sha256": "f0335857e34f21b21d7503431d62ddfcfc4d4bdfda374e9e12b710a05b104e25"
+    },
+    {
+      "id": "screen-frames-sharing-private",
+      "sha256": "f0b5c61126b10520e7b7b02e090d40fc8afa38925ac642ce9849bc48194da7c8"
+    },
+    {
+      "id": "screen-frames-sharing-public-revision",
+      "sha256": "6c45803dddea040772819cc7601ac4eb53c5c3fbd6462f36e37bdcbc973bd94a"
+    },
+    {
+      "id": "screen-frames-sharing-public-unlocked",
+      "sha256": "1f1d39d77f7982c932ba9ee3c10c885b084fae1cb676e44460b85641aee2ff27"
+    },
+    {
+      "id": "screen-frames-state-claim",
+      "sha256": "e47e3c930daa0e01cc428d4b267394c7ec8866276320d6d13072436d67fb307f"
+    },
+    {
+      "id": "screen-frames-state-terminal",
+      "sha256": "e795c326ac7f7e11d956289ffacb6df9fd30efa93d5cf383d635dad04e754f6b"
+    },
+    {
+      "id": "screen-frames-state-upload-forbidden",
+      "sha256": "fa8bb000428a80e59eba1c33e1f4ec61af2fa7ffb8c43a63504d8d8dd753dc16"
+    },
+    {
+      "id": "screen-frames-state-wrong-device",
+      "sha256": "041b3cafd14c9f4ebc8a74bd6b920d4069ea405edd9f21ebe2375927c29672f4"
+    },
+    {
+      "id": "screen-frames-status-current",
+      "sha256": "9331bbc5b8a59a658cf88018f310127e531d063b5621ff0a4394ab85eb2c3888"
+    },
+    {
+      "id": "screen-frames-status-cutover-generation",
+      "sha256": "900a7af990d3d34f0e092ca32b443e24c5c5b695c620e6934679c0d43c77c63e"
+    },
+    {
+      "id": "screen-frames-status-missing",
+      "sha256": "5562a5f42927a6f23745290408d4b3b51b9a1ea544b4e3fcd98b5062b6da17a8"
+    },
+    {
+      "id": "screen-frames-status-other-owner",
+      "sha256": "4e6d160e10f7d30142faa95841b8b48560700a1cd49f43e8a4b7dce7025cfc50"
+    },
+    {
+      "id": "screen-frames-status-stale-generation",
+      "sha256": "2ac79a952ba215f6a9f82585a433bb1b8f1a58ec1cfd5d79b1e759c09ec554a0"
+    },
+    {
+      "id": "screen-frames-summary-empty",
+      "sha256": "b7db8b598f505b00e94aa0a3285d483deea554a86085a600f24b154c719527ef"
+    },
+    {
+      "id": "screen-frames-summary-fixture",
+      "sha256": "a16d13ab022eaea11b9da8241034bfc670295c6decc71405f731cdf7dc775ec1"
+    },
+    {
+      "id": "screen-frames-sync-empty",
+      "sha256": "1ba161bd9317bd789bc95648dbaac218ddbd463632292c24a6d6738c8a60b329"
+    },
+    {
+      "id": "screen-frames-sync-upsert",
+      "sha256": "031bd733ca0516454407add6ae8bcc30608b80e4001508a9512a35e235c67aa1"
+    },
+    {
+      "id": "screen-frames-upload-invalid-image",
+      "sha256": "5f7f4170f486470020de7224791bccef689b41302f47a6cc8d6ca9a503ffe853"
+    },
+    {
+      "id": "screen-frames-upload-missing-file",
+      "sha256": "652069ef2815f8babbff3e43968ace88ab3f6bd3ec3ce8999d34bd2227f5047d"
+    }
+  ],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/frame_requests.py": "6adc678de88264dbebcdfa2e8d91993591039bba80c096cc583f77d68c4f9285",
+    "backend/database/screen_activity.py": "676e81c8522fa8ec296471f34ddae2b9782e2365a8c0b4d6d53fe769e8655515",
+    "backend/routers/desktop_screen_crisp.py": "7c01c86f16cc5228ee070392cb92d61957b2350255c52a8a0a71e614c327a2a4",
+    "backend/routers/focus_sessions.py": "1d6ef90cc686895f06bba40a40ef3f8b24695df0877ef3a49615b77d9330e300",
+    "backend/routers/frame_requests.py": "deb123d6f226a459f8c52fe140c36209bf59517682d5616ef48c81c001c2ce1a",
+    "backend/routers/screen_frames.py": "3c7c37aba9dd8de663031058dfa5f9dd38dcf557a94f80c2e0c5d7f1d879715c",
+    "backend/utils/screen_frames/enforcement.py": "90ff772ac5fad68a518671c0660caddbac2e3bf176351cdd9e39bdb51d6078dc"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "screen-frames"
+}
