@@ -191,16 +191,19 @@ wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse
 
 /// The decline-moment arm for this reader, asked once they are back from the yearly checkout without
 /// buying. This request never opens a window.
-Future<PaywallDeclineOffer?> getPaywallDeclineOffer() => _paywallDeclineOffer('');
+Future<PaywallDeclineOffer?> getPaywallDeclineOffer() => _paywallDeclineOffer();
 
 /// Confirms that the first-year sheet was shown and opens its window idempotently.
 Future<NewOwnerOffer?> confirmPaywallDeclineOfferShown() async =>
-    (await _paywallDeclineOffer('?shown=true'))?.newOwnerOffer;
+    (await _paywallDeclineOffer(shown: true))?.newOwnerOffer;
 
-Future<PaywallDeclineOffer?> _paywallDeclineOffer(String query) async {
+Future<PaywallDeclineOffer?> _paywallDeclineOffer({bool shown = false}) async {
   try {
+    final url = shown
+        ? '${Env.apiBaseUrl}v2/payments/paywall-decline-offer?shown=true'
+        : '${Env.apiBaseUrl}v2/payments/paywall-decline-offer';
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v2/payments/paywall-decline-offer$query',
+      url: url,
       headers: {},
       method: 'POST',
       body: '',
