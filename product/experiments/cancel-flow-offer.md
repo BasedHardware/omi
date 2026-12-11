@@ -34,6 +34,10 @@ A paid yearly subscription whose reason is not "too expensive" is not in the tes
   - trial, any other reason: 14 more free trial days (`trial_end` + 14 days, no proration).
   - paid yearly, `too_expensive`: the next year at US$199 (US$16.58/mo), billed on the renewal date.
 
+  The offer button replaces Keep My Trial or Keep Subscription. Both arms still offer Cancel Subscription.
+  The day-30 plans-kept comparison measures the combined effect of the reason-specific offer and the
+  removal of the standalone Keep action.
+
   The US$199 is the live coupon `omi-yearly-switch-first-year-199` (US$70.91 off once) on the US$269.91
   yearly price. If the coupon or the yearly price changes, the server stops offering it, so the price shown
   is the price charged.
@@ -48,12 +52,16 @@ yearly subscription's renewal invoice is US$199 and no new invoice is created.
 
 **Unit and exposure.** One account. Exposure is `$feature_flag_called` with
 `$feature_flag = cancel-flow-offer` and `$feature_flag_response` = the arm, sent when the server answers with
-an arm the build can show. The server logs `cancel flow offer uid=… arm=… reason=…` for every answer.
+an arm the build can show. The app deduplicates this event per identity and arm. The server logs
+`cancel flow offer uid=… arm=… reason=…` for every answer.
 
 **Events.** `Subscription Cancel Offer Shown {arm, offer, reason}` and
 `Subscription Cancel Offer Accepted {offer, outcome}` (consumer
-`contracts/analytics/consumers/cancel-flow-offer.json`); both pass the keep-list unsampled. The existing
-cancel-flow events (`Subscription Cancel Confirmed`, `Kept Plan`, `Abandoned`) carry the outcome in both arms.
+`contracts/analytics/consumers/cancel-flow-offer.json`); both pass the keep-list unsampled. Shown counts one impression
+each time the last step loads a displayable arm, including repeat visits. For account-level acceptance, divide
+distinct offer-arm accounts with an Accepted event whose outcome is `applied` by distinct exposed offer-arm
+accounts. The existing cancel-flow events (`Subscription Cancel Confirmed`, `Kept Plan`, `Abandoned`) carry
+the outcome in both arms.
 
 **Primary metric.** Plans kept at day 30 after exposure per exposed account, from Stripe by `metadata.uid`:
 the subscription is not cancelled and not scheduled to cancel, for trials after a paid first invoice.

@@ -4,6 +4,8 @@ import copy
 import os
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault(
@@ -13,7 +15,7 @@ os.environ.setdefault(
 
 import routers.retention_offer as router  # noqa: E402
 import utils.cancel_flow_offer as cfo  # noqa: E402
-import utils.retention_offer as ro  # noqa: E402
+from utils import offer_redemption  # noqa: E402
 from utils import omi_flags  # noqa: E402
 
 NOW = 1_800_000_000
@@ -50,7 +52,7 @@ def _sub(group='monthly_trial', **over):
 
 
 def _customer(**metadata):
-    return {'id': 'cus_1', 'metadata': metadata}
+    return {'object': 'customer', 'id': 'cus_1', 'metadata': metadata}
 
 
 def _evaluate(sub, customer=None, reason='too_expensive', charges=(), coupon=COUPON, yearly=YEARLY):
@@ -58,7 +60,7 @@ def _evaluate(sub, customer=None, reason='too_expensive', charges=(), coupon=COU
         sub,
         customer or _customer(),
         reason,
-        charges=lambda: list(charges),
+        charges=lambda **kw: _charge_page([_charge(**row) for row in charges]),
         coupon=lambda: coupon,
         yearly_price=lambda _id: yearly,
         now=NOW,
@@ -98,10 +100,10 @@ def test_trial_other_reasons_get_14_more_days(group, reason):
     [
         (_sub('monthly_trial', status='active', trial_end=NOW - DAY), None, (), 'not_offered'),  # paid monthly
         (_sub(metadata={'prepaid_code_redemption': '1'}), None, (), 'prepaid'),
-        (_sub(metadata={cfo.APPLIED_METADATA_KEY: 'trial_extension'}), None, (), 'already_used'),
-        (_sub(metadata={ro.APPLIED_METADATA_KEY: '1'}), None, (), 'already_used'),
-        (_sub(), _customer(**{cfo.CLAIM_METADATA_KEY: 'sub_old'}), (), 'already_used'),
-        (_sub(), _customer(**{ro.USED_METADATA_KEY: 'sub_old'}), (), 'already_used'),
+        (_sub(metadata={offer_redemption.CANCEL_APPLIED: 'trial_extension'}), None, (), 'already_used'),
+        (_sub(metadata={offer_redemption.STAY_APPLIED: '1'}), None, (), 'already_used'),
+        (_sub(), _customer(**{offer_redemption.CANCEL_CLAIM: 'sub_old'}), (), 'already_used'),
+        (_sub(), _customer(**{offer_redemption.STAY_CLAIM: 'sub_old'}), (), 'already_used'),
         (_sub(), None, ({'amount_refunded': 2999},), 'refund'),
         (_sub(), None, ({'amount_refunded': 0, 'disputed': True},), 'refund'),
         (_sub(discounts=['di_1']), None, (), 'already_discounted'),
@@ -124,7 +126,7 @@ def test_ineligible_cases(sub, customer, charges, reason):
 
 
 def test_paid_yearly_other_reason_is_out_before_any_refund_lookup():
-    def charges():
+    def charges(**kw):
         raise AssertionError('no Stripe read for a reader outside the test')
 
     terms, why = cfo.evaluate(
@@ -216,14 +218,32 @@ def test_apply_params_never_charge_now():
     extension = cfo.apply_params(sub, _evaluate(sub, reason='other')[0])
     assert extension['trial_end'] == sub['trial_end'] + 14 * DAY and extension['proration_behavior'] == 'none'
     for params in (switch, first_year, extension):
-        assert params['metadata'][cfo.APPLIED_METADATA_KEY] in cfo.OFFERS
+        assert params['metadata'][offer_redemption.CANCEL_APPLIED] in cfo.OFFERS
+
+
+def _charge(id='ch_1', **changes):
+    return {
+        'object': 'charge',
+        'id': id,
+        'customer': 'cus_1',
+        'amount_refunded': 0,
+        'refunded': False,
+        'disputed': False,
+        **changes,
+    }
+
+
+def _charge_page(charges, *, has_more=False):
+    return cfo.stripe.ListObject.construct_from(
+        {'object': 'list', 'data': list(charges), 'has_more': has_more}, key=None
+    )
 
 
 class _FakeStripe:
     def __init__(self, monkeypatch, sub, customer_metadata=None, charges=()):
         self.subs = {sub['id']: copy.deepcopy(sub)}
-        self.customer = {'id': 'cus_1', 'metadata': dict(customer_metadata or {})}
-        self.charges = list(charges)
+        self.customer = _customer(**(customer_metadata or {}))
+        self.charges = [_charge(**row) for row in charges]
         self.sub_writes = []
         self.claims = []
         self.lock_free = True
@@ -232,12 +252,12 @@ class _FakeStripe:
         monkeypatch.setattr(cfo.stripe.Subscription, 'modify', self.sub_modify)
         monkeypatch.setattr(cfo.stripe.Customer, 'retrieve', lambda _id: copy.deepcopy(self.customer))
         monkeypatch.setattr(cfo.stripe.Customer, 'modify', self.cus_modify)
-        monkeypatch.setattr(cfo.stripe.Charge, 'list', lambda **kw: {'data': self.charges})
+        monkeypatch.setattr(cfo.stripe.Charge, 'list', lambda **kw: _charge_page(self.charges))
         monkeypatch.setattr(cfo.stripe.Coupon, 'retrieve', lambda _id: dict(COUPON))
         monkeypatch.setattr(cfo.stripe.Price, 'retrieve', lambda _id: dict(YEARLY))
-        monkeypatch.setattr(cfo, '_acquire_lock', lambda c: 'tok' if self.lock_free else None)
-        monkeypatch.setattr(cfo, '_release_lock', lambda c, t: None)
-        monkeypatch.setattr(cfo, '_hold_lock', lambda c, t: None)
+        monkeypatch.setattr(offer_redemption, 'acquire_lock', lambda c: 'tok' if self.lock_free else None)
+        monkeypatch.setattr(offer_redemption, 'release_lock', lambda c, t: None)
+        monkeypatch.setattr(offer_redemption, 'hold_lock', lambda c, t: None)
         monkeypatch.setattr(cfo.time, 'time', lambda: NOW)
 
     def sub_retrieve(self, sub_id, expand=None):
@@ -251,6 +271,10 @@ class _FakeStripe:
         self.sub_writes.append(params)
         sub = self.subs[sub_id]
         sub['metadata'] = {**sub.get('metadata', {}), **params.get('metadata', {})}
+        if 'cancel_at_period_end' in params:
+            sub['cancel_at_period_end'] = params['cancel_at_period_end']
+        if 'items' in params:
+            sub['items']['data'][0]['price'] = YEARLY
         if 'discounts' in params:
             sub['discounts'] = ['di_x']
         if 'trial_end' in params:
@@ -278,11 +302,10 @@ def test_accept_claims_then_applies_once(monkeypatch):
     fake = _FakeStripe(monkeypatch, _sub('yearly_trial'))
     terms = cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict)
     assert terms.offer == cfo.FIRST_YEAR
-    assert fake.claims == [{cfo.CLAIM_METADATA_KEY: 'sub_1'}]
+    assert fake.claims == [{offer_redemption.CANCEL_CLAIM: 'sub_1'}]
     assert len(fake.sub_writes) == 1 and fake.sub_writes[0]['discounts'] == [{'coupon': cfo.COUPON_ID}]
     # A retry after a lost response finds its own write and changes nothing.
-    with pytest.raises(ValueError, match='already_applied'):
-        cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict)
+    assert cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict).offer == cfo.FIRST_YEAR
     assert len(fake.sub_writes) == 1
 
 
@@ -290,8 +313,7 @@ def test_trial_extension_is_never_applied_twice(monkeypatch):
     fake = _FakeStripe(monkeypatch, _sub('monthly_trial'))
     cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
     assert fake.subs['sub_1']['trial_end'] == NOW + 19 * DAY
-    with pytest.raises(ValueError):
-        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+    assert cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict).offer == cfo.TRIAL_EXTENSION
     assert fake.subs['sub_1']['trial_end'] == NOW + 19 * DAY and len(fake.sub_writes) == 1
 
 
@@ -300,8 +322,8 @@ def test_trial_extension_is_never_applied_twice(monkeypatch):
     [
         (_control_uid(), {cfo.OFFER_FLAG_KEY: _rule()}, None, (), 'control'),  # control arm: nothing to take
         (_offer_uid(), {}, None, (), 'not_enrolled'),
-        (_offer_uid(), {cfo.OFFER_FLAG_KEY: _rule()}, {cfo.CLAIM_METADATA_KEY: 'sub_old'}, (), 'already_used'),
-        (_offer_uid(), {cfo.OFFER_FLAG_KEY: _rule()}, {ro.USED_METADATA_KEY: 'sub_old'}, (), 'already_used'),
+        (_offer_uid(), {cfo.OFFER_FLAG_KEY: _rule()}, {offer_redemption.CANCEL_CLAIM: 'sub_old'}, (), 'already_used'),
+        (_offer_uid(), {cfo.OFFER_FLAG_KEY: _rule()}, {offer_redemption.STAY_CLAIM: 'sub_old'}, (), 'already_used'),
         (_offer_uid(), {cfo.OFFER_FLAG_KEY: _rule()}, None, ({'amount_refunded': 100},), 'refund'),
     ],
 )
@@ -420,3 +442,154 @@ def test_accept_refuses_a_test_1_reader_without_writes(monkeypatch):
     with pytest.raises(ValueError, match='other_experiment'):
         cfo.accept(_offer_uid(), 'sub_1', 'other', ON, lambda: stored)
     assert fake.sub_writes == [] and fake.claims == []
+
+
+@pytest.mark.parametrize(
+    'older_charge', [{'amount_refunded': 1}, {'disputed': True}, {}], ids=['refund', 'dispute', 'clean']
+)
+def test_older_charge_checked_on_display_and_accept(monkeypatch, older_charge):
+    fake = _FakeStripe(monkeypatch, _sub())
+    cursors = []
+
+    def list_charges(*, customer, limit, starting_after=None):
+        assert (customer, limit) == ('cus_1', 100)
+        if starting_after is None:
+            return _charge_page([_charge(f'ch_{i}') for i in range(100)], has_more=True)
+        cursors.append(starting_after)
+        return _charge_page([_charge('ch_100', **older_charge)])
+
+    monkeypatch.setattr(cfo.stripe.Charge, 'list', list_charges)
+    if older_charge:
+        assert cfo.terms_for('sub_1', 'other') == (None, 'refund')
+        with pytest.raises(ValueError, match='refund'):
+            cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+        assert fake.claims == [] and fake.sub_writes == []
+    else:
+        assert cfo.terms_for('sub_1', 'other')[1] == 'eligible'
+        assert cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict).offer == cfo.TRIAL_EXTENSION
+    assert cursors == ['ch_99', 'ch_99']
+
+
+def test_charge_page_failure_prevents_redemption(monkeypatch):
+    fake = _FakeStripe(monkeypatch, _sub())
+
+    def list_charges(**kw):
+        if 'starting_after' in kw:
+            raise cfo.stripe.APIConnectionError('next page unavailable')
+        return _charge_page([_charge()], has_more=True)
+
+    monkeypatch.setattr(cfo.stripe.Charge, 'list', list_charges)
+    assert cfo.terms_for('sub_1', 'other') == (None, 'unavailable')
+    with pytest.raises(cfo.stripe.APIConnectionError):
+        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+    assert fake.claims == [] and fake.sub_writes == []
+
+
+@pytest.fixture
+def client(monkeypatch):
+    import routers.payment as payment
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.include_router(payment.router)
+    app.dependency_overrides[router.auth.get_current_user_uid] = _offer_uid
+    monkeypatch.setattr(
+        router.users_db, 'get_user_subscription', lambda uid, **kw: payment.Subscription(stripe_subscription_id='sub_1')
+    )
+    monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {})
+    monkeypatch.setattr(router.omi_flags, 'resolve', ON)
+    monkeypatch.setattr(router.users_db, 'stripe_renewal_state', lambda uid: {'revision': 'initial'})
+    monkeypatch.setattr(router.users_db, 'set_stripe_renewal_state', lambda *a, **kw: True)
+    with TestClient(app) as http:
+        yield http
+
+
+FLOW = '/v1/payments/cancel-flow-offer'
+STAY = '/v1/payments/retention-offer'
+CANCEL = '/v1/payments/subscription'
+
+
+@pytest.mark.parametrize(
+    'group,reason,offer',
+    [
+        ('monthly_trial', 'other', cfo.TRIAL_EXTENSION),
+        ('monthly_trial', 'too_expensive', cfo.SWITCH_TO_YEARLY),
+        ('paid_yearly', 'too_expensive', cfo.FIRST_YEAR),
+    ],
+)
+def test_http_retries_acknowledge_only_the_applied_offer(client, monkeypatch, group, reason, offer):
+    fake = _FakeStripe(monkeypatch, _sub(group))
+    assert client.get(FLOW, params={'reason': reason}).json()['offer'] == offer
+    first = client.post(FLOW, json={'reason': reason})
+    assert first.status_code == 200 and first.json()['offer'] == offer
+    changed = 'too_expensive' if reason == 'other' else 'other'
+    assert client.post(FLOW, json={'reason': changed}).status_code == 409
+    replay = client.post(FLOW, json={'reason': reason})
+    assert replay.status_code == 200 and replay.json()['offer'] == offer
+    assert len(fake.sub_writes) == len(fake.claims) == 1
+    assert fake.subs['sub_1']['metadata'][offer_redemption.CANCEL_APPLIED] == offer
+
+
+@pytest.mark.parametrize(
+    'ref,customer',
+    [
+        (None, _customer()),
+        ('cus_1', None),
+        ('cus_1', {'object': 'customer', 'id': 'cus_1', 'deleted': True}),
+        ('cus_1', {**_customer(), 'id': 'cus_other'}),
+        ('cus_1', {**_customer(), 'metadata': None}),
+        ('cus_1', {**_customer(), 'object': 'account'}),
+    ],
+)
+@pytest.mark.parametrize('path', [FLOW, STAY])
+def test_http_both_offers_require_live_matching_customer(client, monkeypatch, ref, customer, path):
+    sub = _sub(customer=ref)
+    if path == STAY:
+        sub.update(status='active', trial_end=None)
+    fake = _FakeStripe(monkeypatch, sub)
+    fake.customer = customer
+    response = client.get(path)
+    assert response.status_code == 200
+    if path == FLOW:
+        assert response.json() == {'experiment': cfo.OFFER_FLAG_KEY}
+    else:
+        assert response.json()['eligible'] is False
+    assert client.post(path, json={}).status_code == 409
+    assert fake.sub_writes == fake.claims == []
+
+
+@pytest.mark.parametrize(
+    'last_page',
+    [
+        {'object': 'list', 'data': []},  # missing has_more
+        {'object': 'list', 'has_more': False},  # missing data
+        {'object': 'list', 'data': [], 'has_more': True},
+        {'object': 'list', 'data': [], 'has_more': False},  # previous page promised another charge
+        {'object': 'list', 'data': [], 'has_more': 'false'},
+        _charge_page([_charge('ch_first')], has_more=True),  # cursor does not advance
+        _charge_page([_charge(' ')]),
+        _charge_page([_charge(object='refund')]),
+        _charge_page([_charge(customer='cus_other')]),
+        _charge_page([_charge(amount_refunded=-1)]),
+        _charge_page([_charge(amount_refunded=False)]),
+        _charge_page([_charge(refunded='false')]),
+        _charge_page([_charge(disputed=None)]),
+        _charge_page([{'id': 'ch_missing_fields'}]),
+    ],
+)
+def test_http_incomplete_charge_history_blocks_only_the_experiment(client, monkeypatch, last_page):
+    fake = _FakeStripe(monkeypatch, _sub())
+
+    def list_charges(*, customer, limit, starting_after=None):
+        assert (customer, limit) == ('cus_1', 100)
+        if starting_after is None:
+            return _charge_page([_charge('ch_first')], has_more=True)
+        assert starting_after == 'ch_first'
+        return last_page
+
+    monkeypatch.setattr(cfo.stripe.Charge, 'list', list_charges)
+    assert client.get(FLOW).json() == {'experiment': cfo.OFFER_FLAG_KEY}
+    assert client.post(FLOW, json={}).status_code == 409
+    assert fake.sub_writes == fake.claims == []
+    assert client.delete(CANCEL).status_code == 200
+    assert fake.subs['sub_1']['cancel_at_period_end'] is True

@@ -31,14 +31,13 @@ from __future__ import annotations
 import json
 import logging
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 import stripe
 
 from config import prepaid_code_redeem
-from utils import omi_flags, retention_offer
+from utils import offer_redemption, omi_flags
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -68,18 +67,13 @@ FIRST_YEAR_TOTAL = 19900  # minor units, USD
 CURRENCY = 'usd'
 OFFER_PLAN_IDS = frozenset({'unlimited_v2'})  # Omi Pro, the only plan sold
 
-CLAIM_METADATA_KEY = 'omi_cancel_offer_subscription'  # on the customer: the subscription that claimed it
-APPLIED_METADATA_KEY = 'omi_cancel_offer_applied'  # on the subscription: which offer was applied
-LOCK_TTL_SECONDS = 120
-CHARGES_CHECKED = 100
-
 
 @dataclass(frozen=True)
 class Terms:
     """What the offer arm shows; amounts in USD minor units, dates in epoch seconds."""
 
     offer: str
-    group: str  # monthly_trial / yearly_trial / paid_yearly
+    group: Optional[str] = None  # original cohort is available on first acceptance
     trial_end: Optional[int] = None  # trial_extension: the new trial end
     extension_days: Optional[int] = None
     first_year_amount: Optional[int] = None
@@ -162,9 +156,41 @@ def _offer_for(group: str, reason: Optional[str]) -> Optional[str]:
     return TRIAL_EXTENSION if group in ('monthly_trial', 'yearly_trial') else None
 
 
-def refunded(charges: list) -> bool:
-    """Any refund or dispute on the customer's charges."""
-    return any(int(_get(c, 'amount_refunded') or 0) > 0 or _get(c, 'refunded') or _get(c, 'disputed') for c in charges)
+def _charge_history_refusal(customer_id: str, list_charges: Callable) -> Optional[str]:
+    """Only a complete Stripe list with explicit refund/dispute fields establishes eligibility."""
+    seen = set()
+    params = {'customer': customer_id, 'limit': 100}
+    while True:
+        page = list_charges(**params)
+        rows = _get(page, 'data')
+        more = _get(page, 'has_more')
+        if _get(page, 'object') != 'list' or not isinstance(rows, list) or not isinstance(more, bool):
+            return 'unavailable'
+        if not rows and (more or seen):
+            return 'unavailable'
+        for row in rows:
+            charge_id = _get(row, 'id')
+            amount = _get(row, 'amount_refunded')
+            refunded, disputed = _get(row, 'refunded'), _get(row, 'disputed')
+            if (
+                _get(row, 'object') != 'charge'
+                or _get(row, 'customer') != customer_id
+                or not isinstance(charge_id, str)
+                or not charge_id.strip()
+                or charge_id.strip() != charge_id
+                or charge_id in seen
+                or type(amount) is not int
+                or amount < 0
+                or not isinstance(refunded, bool)
+                or not isinstance(disputed, bool)
+            ):
+                return 'unavailable'
+            if amount or refunded or disputed:
+                return 'refund'
+            seen.add(charge_id)
+        if not more:
+            return None
+        params['starting_after'] = rows[-1]['id']
 
 
 def evaluate(
@@ -172,7 +198,7 @@ def evaluate(
     customer: Any,
     reason: Optional[str],
     *,
-    charges: Callable[[], list],
+    charges: Callable,
     coupon: Callable[[], Any],
     yearly_price: Callable[[str], Any],
     now: Optional[int] = None,
@@ -184,7 +210,7 @@ def evaluate(
     sub_metadata = _get(sub, 'metadata') or {}
     if _get(sub_metadata, prepaid_code_redeem.SUBSCRIPTION_MARKER) == '1':
         return None, 'prepaid'
-    if _get(sub_metadata, APPLIED_METADATA_KEY) or _get(sub_metadata, retention_offer.APPLIED_METADATA_KEY):
+    if _get(sub_metadata, offer_redemption.CANCEL_APPLIED) or _get(sub_metadata, offer_redemption.STAY_APPLIED):
         return None, 'already_used'
     if _get(sub, 'cancel_at_period_end') or _get(sub, 'cancel_at'):
         return None, 'cancel_scheduled'
@@ -214,11 +240,12 @@ def evaluate(
     if prices is None or _get(price, 'id') not in prices:
         return None, 'not_offered'
     customer_metadata = _get(customer, 'metadata') or {}
-    claimed = _get(customer_metadata, CLAIM_METADATA_KEY)
-    if (claimed and claimed != _get(sub, 'id')) or _get(customer_metadata, retention_offer.USED_METADATA_KEY):
+    claimed = _get(customer_metadata, offer_redemption.CANCEL_CLAIM)
+    if (claimed and claimed != _get(sub, 'id')) or _get(customer_metadata, offer_redemption.STAY_CLAIM):
         return None, 'already_used'
-    if refunded(charges()):
-        return None, 'refund'
+    refusal = _charge_history_refusal(customer['id'], charges)
+    if refusal:
+        return None, refusal
 
     trial_end = int(_get(sub, 'trial_end') or 0)
     if offer == TRIAL_EXTENSION:
@@ -308,26 +335,14 @@ def in_trial_terms_test(record: Optional[dict]) -> bool:
     return isinstance(arm, str) and bool(arm)
 
 
-def _retrieve(subscription_id: str):
-    sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-    customer_id = _get(sub, 'customer')
-    customer = stripe.Customer.retrieve(customer_id) if customer_id else None
-    return sub, customer
-
-
-def _lookups(customer_id: Optional[str]) -> dict:
-    def charges() -> list:
-        if not customer_id:
-            return []
-        return list(_get(stripe.Charge.list(customer=customer_id, limit=CHARGES_CHECKED), 'data') or [])
-
+def _lookups() -> dict:
     def coupon():
         try:
             return stripe.Coupon.retrieve(COUPON_ID)
         except stripe.InvalidRequestError:
             return None
 
-    return {'charges': charges, 'coupon': coupon, 'yearly_price': stripe.Price.retrieve}
+    return {'charges': stripe.Charge.list, 'coupon': coupon, 'yearly_price': stripe.Price.retrieve}
 
 
 def terms_for(subscription_id: Optional[str], reason: Optional[str]) -> tuple[Optional[Terms], str]:
@@ -335,47 +350,16 @@ def terms_for(subscription_id: Optional[str], reason: Optional[str]) -> tuple[Op
     if not subscription_id:
         return None, 'no_subscription'
     try:
-        sub, customer = _retrieve(subscription_id)
-        return evaluate(sub, customer, reason, **_lookups(_get(sub, 'customer')))
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id)
+        return evaluate(sub, customer, reason, **_lookups())
     except Exception as exc:  # noqa: BLE001 - the offer is optional
         logger.warning('cancel flow offer lookup failed: %s', type(exc).__name__)
         return None, 'unavailable'
 
 
-_RELEASE_IF_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
-_RENEW_IF_OWNER = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
-)
-
-
-def _lock_key(customer_id: str) -> str:
-    return f'cancel_flow_offer:{customer_id}'
-
-
-def _acquire_lock(customer_id: str) -> Optional[str]:
-    from database.redis_db import r
-
-    token = uuid.uuid4().hex
-    return token if r.set(_lock_key(customer_id), token, ex=LOCK_TTL_SECONDS, nx=True) else None
-
-
-def _hold_lock(customer_id: str, token: str) -> None:
-    """Renews the lease right before a Stripe write; a worker that lost it stops without writing."""
-    from database.redis_db import r
-
-    if not r.eval(_RENEW_IF_OWNER, 1, _lock_key(customer_id), token, LOCK_TTL_SECONDS):
-        raise ValueError('lease_lost')
-
-
-def _release_lock(customer_id: str, token: str) -> None:
-    from database.redis_db import r
-
-    r.eval(_RELEASE_IF_OWNER, 1, _lock_key(customer_id), token)
-
-
 def apply_params(sub: Any, terms: Terms) -> dict:
     """The one Stripe write for this offer. Never charges now: every change bills at the next invoice."""
-    params: dict = {'cancel_at_period_end': False, 'metadata': {APPLIED_METADATA_KEY: terms.offer}}
+    params: dict = {'cancel_at_period_end': False, 'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer}}
     if terms.offer == TRIAL_EXTENSION:
         params.update(trial_end=terms.trial_end, proration_behavior='none')
     elif terms.offer == FIRST_YEAR:
@@ -403,44 +387,49 @@ def accept(
     paywall_tests: Callable[[], Optional[dict]],
 ) -> Terms:
     """Apply this reader's offer once. Raises ValueError(reason) when it is not theirs to take;
-    ``already_applied`` means this subscription's earlier request already went through.
+    a matching retry returns the stored offer identifier.
 
     One redemption per Stripe customer: a per-customer lease serializes workers; the claim (customer
     metadata naming this subscription) carries a per-customer idempotency key; the write carries a fixed
     per-subscription key and stamps the subscription, so a retry replays it and never applies twice.
     """
-    sub, _ = _retrieve(subscription_id)
-    customer_id = _get(sub, 'customer')
-    if not customer_id:
-        raise ValueError('no_customer')
-    token = _acquire_lock(customer_id)
+    _, customer = offer_redemption.retrieve_subscription(subscription_id)
+    customer_id = customer['id']
+    token = offer_redemption.acquire_lock(customer_id)
     if not token:
         raise ValueError('in_progress')
     try:
         # Decide only on state read under the lease.
-        sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-        customer = stripe.Customer.retrieve(customer_id)
-        if _get(_get(sub, 'metadata') or {}, APPLIED_METADATA_KEY):
-            claimed_by = _get(_get(customer, 'metadata') or {}, CLAIM_METADATA_KEY)
-            # A retry after a lost response finds its own write; anything else was used before.
-            raise ValueError('already_applied' if claimed_by == subscription_id else 'already_used')
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id, expected_customer=customer_id)
+        applied = _get(_get(sub, 'metadata'), offer_redemption.CANCEL_APPLIED)
+        if applied:
+            metadata = customer['metadata']
+            if metadata.get(offer_redemption.CANCEL_CLAIM) != subscription_id or metadata.get(
+                offer_redemption.STAY_CLAIM
+            ):
+                raise ValueError('already_used')
+            # Switching to yearly changes the cohort. Match the stored offer, never re-price the changed plan.
+            requested = (FIRST_YEAR, SWITCH_TO_YEARLY) if reason == TOO_EXPENSIVE else (TRIAL_EXTENSION,)
+            if applied not in requested:
+                raise ValueError('already_used')
+            return Terms(offer=applied)
         decision = decide(
             uid,
             reason,
             resolve=resolve,
-            terms=lambda: evaluate(sub, customer, reason, **_lookups(customer_id)),
+            terms=lambda: evaluate(sub, customer, reason, **_lookups()),
             paywall_tests=paywall_tests,
         )
         if decision.arm != OFFER or decision.terms is None:
             raise ValueError('control' if decision.arm == CONTROL else decision.reason)
         terms = decision.terms
-        _hold_lock(customer_id, token)
-        _claim(customer_id, subscription_id)
-        _hold_lock(customer_id, token)
+        offer_redemption.hold_lock(customer_id, token)
+        offer_redemption.claim(customer_id, subscription_id, offer_redemption.CANCEL_CLAIM)
+        offer_redemption.hold_lock(customer_id, token)
         _apply(sub, terms)
         return terms
     finally:
-        _release_lock(customer_id, token)
+        offer_redemption.release_lock(customer_id, token)
 
 
 def _apply(sub: Any, terms: Terms) -> None:
@@ -453,26 +442,6 @@ def _apply(sub: Any, terms: Terms) -> None:
     except stripe.StripeError as exc:
         logger.warning('cancel flow offer write failed: %s', type(exc).__name__)
         current = stripe.Subscription.retrieve(subscription_id)
-    if _get(_get(current, 'metadata') or {}, APPLIED_METADATA_KEY) == terms.offer:
+    if _get(_get(current, 'metadata') or {}, offer_redemption.CANCEL_APPLIED) == terms.offer:
         return  # the write landed even though the response failed
-    raise ValueError('unavailable')
-
-
-def _claim(customer_id: str, subscription_id: str) -> None:
-    """Record this subscription as the customer's one redemption (see ``retention_offer._claim``)."""
-    try:
-        stripe.Customer.modify(
-            customer_id,
-            metadata={CLAIM_METADATA_KEY: subscription_id},
-            idempotency_key=f'cancel-flow-offer-claim-{customer_id}',
-        )
-        return
-    except stripe.IdempotencyError:
-        raise ValueError('already_used')
-    except stripe.StripeError:
-        claimed_by = _get(_get(stripe.Customer.retrieve(customer_id), 'metadata') or {}, CLAIM_METADATA_KEY)
-    if claimed_by == subscription_id:
-        return
-    if claimed_by:
-        raise ValueError('already_used')
     raise ValueError('unavailable')
