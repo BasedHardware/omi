@@ -11,7 +11,7 @@ A pass that was not partial also dropped the stored outline of every stretch it 
 
 | Value | Behaviour |
 | --- | --- |
-| `key` (default; unknown values too) | `service._outlines_by_lines`: an outline is stored and found by `context.lines_key` only, the lines and the preceding conversation. The account background is out of the key and is read only for a model call. Stored outlines of stretches a pass did not visit are kept (`outline.with_unvisited`). |
+| `key` (default; unknown values too) | `service._outlines_by_lines`: an outline is stored and found by `context.lines_key` only, the stretch's messages (including its pinned language rule) and the preceding conversation's title and line. The account background is out of the key and is read only for a model call. Stored outlines of stretches a pass did not visit are kept (`outline.with_unvisited`). |
 | `key_np` | `key`, with the preceding conversation also left out of the key. It stays in the prompt. Opt-in: in the lab this arm carried stale subjects into later titles, so it waits for a title-staleness check. |
 | `off` | The kill switch: the earlier path, unchanged, including experiments `outline_keep_stored` and `outline_context_on_demand` and the unpinned-language rekey. It is deleted under SCA-6906 once `key` has served cleanly for one release. |
 
@@ -33,7 +33,11 @@ growth rule for open stretches, made the same calls as `key` and was dropped.
 
 Watch after deploy: `omi_conversations_v3_model_calls_total{kind="outline"}` per
 `omi_conversations_v3_summary_writes_total`, the Home media/background leak counters (R-20261026-02) and the
-title-lag guard. Roll back with `OMI_V3_OUTLINE_POLICY=off`.
+title-lag guard. Under `key` a pass keeps the outlines it did not visit, so a heavy owner's builder lease
+document grows toward the 128-row / 256 KiB cache bound and is re-encrypted and written on every builder pass;
+watch `omi_firestore_billed_writes_by_origin_total` (lease `outline_cache` bytes) with the counters above, so
+the 2026-12-18 readout measures the saving net of the larger hot-document writes. Roll back with
+`OMI_V3_OUTLINE_POLICY=off`.
 
 ## `omi_conversations_v3_first_opens_total{age}`
 
