@@ -1,129 +1,153 @@
 {
- "schema": "parity-case/v1",
- "unit": "folders",
- "id": "folders-d1-create-while-deleting",
- "rules": [
-  "D1"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1/folders/folder-a": {
-    "fields": {
-     "id": {
-      "stringValue": "folder-a"
-     },
-     "name": {
-      "stringValue": "Folder folder-a"
-     },
-     "description": {
-      "nullValue": null
-     },
-     "color": {
-      "stringValue": "#6B7280"
-     },
-     "icon": {
-      "stringValue": "📁"
-     },
-     "created_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "updated_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "order": {
-      "integerValue": "0"
-     },
-     "is_default": {
-      "booleanValue": false
-     },
-     "is_system": {
-      "booleanValue": false
-     },
-     "category_mapping": {
-      "nullValue": null
-     },
-     "conversation_count": {
-      "integerValue": "0"
-     },
-     "revision": {
-      "integerValue": "1"
-     }
-    }
-   },
-   "users/uid-test-1/folders/folder-b": {
-    "fields": {
-     "id": {
-      "stringValue": "folder-b"
-     },
-     "name": {
-      "stringValue": "Folder folder-b"
-     },
-     "description": {
-      "nullValue": null
-     },
-     "color": {
-      "stringValue": "#6B7280"
-     },
-     "icon": {
-      "stringValue": "📁"
-     },
-     "created_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "updated_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "order": {
-      "integerValue": "1"
-     },
-     "is_default": {
-      "booleanValue": false
-     },
-     "is_system": {
-      "booleanValue": false
-     },
-     "category_mapping": {
-      "nullValue": null
-     },
-     "conversation_count": {
-      "integerValue": "0"
-     },
-     "revision": {
-      "integerValue": "1"
-     }
-    }
-   },
-   "account_deletions/uid-test-1": {
-    "fields": {
-     "wipe_status": {
-      "stringValue": "wiping"
-     }
-    }
-   }
+  "expect_go": null,
+  "given": {
+    "clock": "2024-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/uid-test-1": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "wiping"
+          }
+        }
+      },
+      "users/uid-test-1/folders/folder-a": {
+        "fields": {
+          "category_mapping": {
+            "nullValue": null
+          },
+          "color": {
+            "stringValue": "#6B7280"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "nullValue": null
+          },
+          "icon": {
+            "stringValue": "📁"
+          },
+          "id": {
+            "stringValue": "folder-a"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": false
+          },
+          "name": {
+            "stringValue": "Folder folder-a"
+          },
+          "order": {
+            "integerValue": "0"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/folders/folder-b": {
+        "fields": {
+          "category_mapping": {
+            "nullValue": null
+          },
+          "color": {
+            "stringValue": "#6B7280"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "nullValue": null
+          },
+          "icon": {
+            "stringValue": "📁"
+          },
+          "id": {
+            "stringValue": "folder-b"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": false
+          },
+          "name": {
+            "stringValue": "Folder folder-b"
+          },
+          "order": {
+            "integerValue": "1"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "POST",
-  "path": "/v1/folders",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
+  "id": "folders-d1-create-while-deleting",
+  "normalize": [],
+  "python": {
+    "commit": "012329830a9ed7b65642401b7f2af827af7cfb2c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1"
   ],
-  "json": {
-   "name": "Late"
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "wiping"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "folders",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "name": "Late"
+    },
+    "method": "POST",
+    "path": "/v1/folders",
+    "query": []
   }
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
 }

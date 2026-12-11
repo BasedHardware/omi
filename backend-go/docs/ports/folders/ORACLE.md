@@ -1,75 +1,40 @@
-# folders: oracle
+# Folders oracle
 
-Status when this was written (2026-12-10, lane `gp-19-folders`): **the corpus is unrecorded.**
-This branch has merged `origin/go-port/integration` at `911abdbeb42`, which holds
-`parity/units.json`, the captain's archcheck changes and the `apix` type stubs. It holds no
-harness (`make parity`, `parity-record`, `parity-selftest`, `parity-mutate` and
-`docs/port-lane.md` do not exist there), no `backend/testing/port_goldens`, and no
-`cmd/apid` or `cmd/parityd`. No `PARITY` line exists for this unit. Nothing below claims a
-comparison with Python.
+Recorded 65 synthetic cases on the Firestore emulator. Go replay used local Firestore and Redis at integration base
+`ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The four mapped Python source files match
+`origin/main` at `decc2bd6a7542adc69d1123900840e8931dd338f`. The recorder identifies their
+last source commit as `012329830a9e`.
 
-## What was verified, by layer
+```text
+PARITY unit=folders score=0.72 passed=47 total=65 failed=18 errors=0 unexplained=107 cost_over=10 rules_uncovered=0 stale=0 executed=65 comparisons=2278 python=012329830a9e harness=6b60f54abd19
+SELFTEST unit=folders mutations=8 cases=67 applied=292 detected=292 missed=0
+```
 
-| Layer | What | Result |
-| --- | --- | --- |
-| Compiled | `go build ./...`, `go vet` on both packages | clean |
-| Lint | `make lint` (whole module) | 0 issues before merging the integration branch. After it, 10 findings, none in this unit: `tools/mountgen/main.go`, `tools/mountgen/main_test.go`, `tools/archcheck/api.go`, `internal/platform/apix/policy.go`, `internal/platform/apix/apitest/apitest.go`, all files that merge brought in. Nothing in `internal/api/folders` or `internal/adapters/folderstore` |
-| Structure | `make arch` (the captain's API-unit role, `apix.Call` capability, `Reasons()` and DESIGN-note checks) | clean: 0 problems |
-| Unit | `internal/api/folders/rules` (19 tests), `internal/api/folders` (10 tests on scripted ports) | pass, `-race` |
-| Emulator | `internal/adapters/folderstore` (26 tests on the Firestore emulator, `-race`), including the routes driven over the real adapter | pass |
-| Oracle | none | not run: no harness |
+`make parity-record UNIT=folders` recorded every case. `make parity UNIT=folders` used a
+temporary named-factory registration. The integration lane owns the permanent registrations
+([parityd](requests/parityd-registration.md), [apid](requests/apid-registration.md)).
+`make parity-mutate UNIT=folders` requires a passing baseline and remains pending.
 
-Command: `bin/omi-heavy run -- ./scripts/with-firestore.sh go test -race -count=1 ./internal/adapters/folderstore/... ./internal/api/folders/...`
-(with a JDK and `firebase` on `PATH`).
+## Replay differences
 
-## Corpus
+| Area | Observation |
+| --- | --- |
+| CRUD and reorder | The JSON content type on empty 204 replies and early refusal of system-folder deletes now match. `folders-get-malformed` still differs on the 500 response envelope. |
+| Bulk move | `folders-bulk-repeated-ids` returns two distinct conversations on both sides. The F2 bulk cap produces Go 422 and Python 404 in `folders-f2-bulk-over-limit`. |
+| Home invalidation | Moves and deletes with contents expose pending [shared mutation wiring](requests/home-invalidation.md). |
+| Conversation views | The [read adapter](requests/conversation-views.md) owns the remaining response projection differences. `folders-f3-bulk-unrenderable` returned 200 on both sides. |
+| Owner-deletion cases | All four matched. |
 
-65 `parity-case/v1` files in `parity/corpus/folders/`, each `given` + `when` with
-`"then": null` and `"expect_go": null` (floor: 25). They are synthetic (`uid-test-1`,
-`folder-*`, `conv-*`). The conversation seed was checked against
-`models.conversation.Conversation.model_validate` in the lane's `backend/.venv`; nothing
-else about the cases was run against Python.
+## Measured reads
 
-| Rule id | Cases | What it covers |
-| --- | --- | --- |
-| `folders.list` | 4 | order by `order` then id; malformed rows dropped |
-| `folders.defaults` | 3 | first list creates three system folders; any folder document blocks it |
-| `folders.old-shape` | 6 | minimal old document, no `order`, no `revision`, lax-typed fields, malformed by id |
-| `folders.create`, `folders.limit` | 6, 2 | defaults, order, 50-folder limit with and without system folders |
-| `folders.get` | 3 | found, missing, malformed |
-| `folders.update`, `folders.revision` | 7, 4 | sent fields only, null name ignored, null description clears, empty body, missing, first stamp of an old document |
-| `folders.delete` | 8 | empty, with contents (named target, no target, old default folder), system, missing, into itself, missing target |
-| `folders.reorder` | 4 | index as order, unknown ids, duplicates, empty |
-| `folders.conversations` | 4 | page, include discarded with offset, missing folder, bad limit |
-| `folders.move`, `folders.count` | 11, 5 | move, to none (null and empty), within one folder, discarded, stale count, dangling old folder, missing, deleted, locked, check order, missing folder |
-| `folders.bulk` | 7 | move, empty, repeated ids, missing, locked, missing folder, bad body |
-| `folders.validation` | 8 | 422 location and type |
-| `D1` | 4 | move, create, first list and delete for an owner being deleted |
-| `F1`..`F5` | 6 | `folders-move-basic`, `folders-f2-bulk-over-limit`, `folders-f3-bulk-unrenderable`, `folders-delete-with-contents*`, `folders-reorder-unknown` |
+| Case | Python | Go |
+| --- | ---: | ---: |
+| `folders-conversations-basic` | 7 | 13 |
+| `folders-conversations-include-discarded-paged` | 7 | 11 |
+| `folders-move-folder-missing` | 6 | 7 |
 
-Open points the first recording will settle:
-
-- The test principal header is written as `Bearer <test admin key>uid-test-1`, the form in
-  the harness spec; the harness guide may want another placeholder.
-- `folders-bulk-repeated-ids`: Go returns the number of ids sent (3). Python's
-  non-transactional branch counts the documents its batch read returned; if that read
-  collapses repeats, Python answers 2 and the Go rule changes to "distinct ids".
-- `folders-list-old-shape-lax-types` and `folders-get-malformed`: Go's old-shape acceptance
-  is narrower than pydantic's lax mode for timestamps (see `rules/README.md`).
-- `folders-f3-bulk-unrenderable`: the seed is a guess at an unrenderable protected row
-  (`data_protection_level: enhanced` with a non-ciphertext transcript). If Python renders
-  it, the case needs a different seed.
-- A body that is not JSON: Go answers the shell's `bad_json` 422 with offset 0; Python's
-  `loc` carries the real offset (`requests/apix-and-registration.md`).
-- Timestamps: Go serves `…Z` with six fractional digits only when non-zero, as pydantic
-  does for a Firestore timestamp.
-
-## Cost table
-
-Measured: none (no harness). Designed costs are in `DESIGN.md` "Cost per unit". Known to
-exceed Python today: every recount reads one projected document per kept member
-(`requests/docstore-count-children.md`), so `cost_over` will be non-zero for any move case
-whose folders hold more than one kept conversation until that request lands.
+The runner flagged ten cases for read cost. The move and list flows retain the owner fence.
+Folder recounts still use projected member scans pending accounted transaction aggregation.
 
 ## Mutation run (by hand, 2026-12-10)
 
@@ -89,5 +54,3 @@ A weaker mutation, dropping only the `UpdateAtVersion` precondition while keepin
 in the same transaction, is **not** detected by any test: Firestore's own transaction
 isolation still aborts the conflicting commit, so the explicit version is a second fence,
 not the only one.
-
-`make parity-selftest` and `make parity-mutate` were not run: they do not exist yet.

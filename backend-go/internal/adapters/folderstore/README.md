@@ -28,7 +28,7 @@ Documents: `users/{uid}/folders/{id}` (fields exactly Python's `FolderEntity`: `
 | A null and an empty target are each stored as sent | `TestMoveOutOfEveryFolderStoresWhatWasSent` |
 | A missing, deleted, recording or locked conversation, or a missing folder, refuses the move with nothing written; the conversation is checked first | `TestMoveRefusesMissingDeletedRecordingAndLockedConversationsAndMissingFolders` |
 | A move and a concurrent finalization write of the same conversation both land: the user's folder wins, finalization's fields survive, and counts match membership | `TestMoveAndFinalizationWriteNeitherLosesTheOther` |
-| A bulk move moves every named conversation or none, in one transaction, and returns the number of ids sent | `TestBulkMoveMovesEveryConversationOrNone`, `TestBulkMoveOfTheLargestRequestIsOneTransaction` |
+| A bulk move moves every named conversation or none, in one transaction, and returns the number of distinct conversations moved | `TestBulkMoveMovesEveryConversationOrNone`, `TestBulkMoveOfTheLargestRequestIsOneTransaction` |
 | A delete re-homes members into the named folder, else an old default folder, else none, without marking them as the user's choice, and recounts the target | `TestDeleteRehomesMembersIntoTheNamedFolderAndDeletesTheFolder`, `TestDeleteWithNoTargetUsesTheDefaultFolderOrClearsTheFolder` |
 | A delete is refused for a missing folder, a system folder, itself as target and a missing target, in that order | `TestDeleteIsRefusedForMissingSystemSelfAndMissingTarget` |
 | A folder is deleted only by a transaction that found no member left, across pages and against a concurrent move into it | `TestDeleteOfMoreThanOnePageLeavesNoMemberBehind`, `TestDeleteAndMoveIntoTheFolderLeaveNoMemberBehind` |

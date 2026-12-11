@@ -138,7 +138,7 @@ Shared: **D1** (contracts §11). Python gates these routes at authentication (`u
 | F4 folder delete never leaves members behind | Re-homes the ids it scanned first, then deletes the folder (`database/folders.py:280-291`) | The delete commits only in a transaction that found no member left | No conversation points at a deleted folder | `folders-delete-with-contents` (parity) plus `TestDeleteAndMoveIntoTheFolderLeaveNoMemberBehind` |
 | F5 reorder validated where it writes | Checks ids, then batch-updates (`routers/folders.py:135-140`) | One transaction | A concurrent delete yields `422`, not a failed batch. No sequential difference | `folders-reorder-unknown` (parity) plus `TestReorderOfAFolderDeletedMeanwhileIsRefused` |
 
-Not a departure: `moved_count` (the number of ids in the request, as Python's non-transactional branch counts them), status codes, `detail` strings, the stored field names and the `revision` arithmetic.
+Both stores return the number of distinct conversations moved (`folders-bulk-repeated-ids`). Status codes, `detail` strings, stored field names and revision arithmetic are parity targets.
 
 **Policy first stated in Go** (no manifest entry): all nine routes. `Auth` `AuthFirebaseUser` and `AuthAdminKeyUID`; `Deletion` `GateEnforced`; `RateLimit` `NoRateLimit()` (the Python routes declare none); `Timeout` `TimeoutDefault`; `Surface` `SurfaceFirstPartyApp`; `DataDomain` `DomainConversations`; `MaxBodyBytes` 65536 on the five routes with a body, `BodyNone` on the four without.
 

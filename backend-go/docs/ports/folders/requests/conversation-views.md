@@ -48,3 +48,5 @@ that a second unit must not copy (contracts §1: one unit, one directory).
 `500` with reason `views_unported`. The move route asks for the view before it writes, so
 it writes nothing while the view is missing. Corpus cases `folders-conversations-*` and
 `folders-move-*` (the success ones) fail until then.
+
+The adapter is wired at `ca5edc7eeac4`. Live replay still differs on owner-view language and structured metadata. Folder lists also differ on arrival and recording timestamp projections. The list adapter reads each scanned conversation again. Reuse the projected snapshot and version where possible while retaining deletion and attachment handling.

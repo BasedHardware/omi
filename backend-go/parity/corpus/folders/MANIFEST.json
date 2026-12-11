@@ -1,0 +1,276 @@
+{
+  "cases": [
+    {
+      "id": "folders-bulk-basic",
+      "sha256": "f6da6878c2a1970a90d6e6431dde09a9e4c890ffe3519ddc3e85c9ce7f1ffac4"
+    },
+    {
+      "id": "folders-bulk-empty",
+      "sha256": "8b8e084b7d799bf9112410f534333761144b49325e5dfb2b0fb8049f25babd55"
+    },
+    {
+      "id": "folders-bulk-folder-missing",
+      "sha256": "5336ac37aae59b21bc3603808b849f11f0644d526cc6025743733e61df4d35ac"
+    },
+    {
+      "id": "folders-bulk-ids-not-a-list",
+      "sha256": "2398dc02629d617027cdfb28eccad23f65074deae8dcbb59c4d13c30b19e9bf3"
+    },
+    {
+      "id": "folders-bulk-locked-conversation",
+      "sha256": "9e96b83049c903a9ff5bd4308f4a02918aa5a4d84501bfa4088d2053647cd6cb"
+    },
+    {
+      "id": "folders-bulk-missing-conversation",
+      "sha256": "246a303650b4bbb8bcd404ed303a5d795141b23bff50b3cf137cfc3154262430"
+    },
+    {
+      "id": "folders-bulk-repeated-ids",
+      "sha256": "2ed4196c2618e061bf36fb9b4dca6af0735fc95a30c3840737ccd9a3d3186b09"
+    },
+    {
+      "id": "folders-conversations-basic",
+      "sha256": "8c97a1d4a6d4542386b0ecf7210e854d372bf05ff0fbb3dbb1ee273b81a0c1e0"
+    },
+    {
+      "id": "folders-conversations-include-discarded-paged",
+      "sha256": "2a85b544d93d404f7355fa5b683a30e650445b01467a56e5d0209a1931c1d1a1"
+    },
+    {
+      "id": "folders-conversations-limit-zero",
+      "sha256": "5fb521d919db8100db124b0c1793bf4495048c0cd256de10ee1db18848083047"
+    },
+    {
+      "id": "folders-conversations-missing-folder",
+      "sha256": "3b19014be08615e5316968f7891d602fa998b6b8971ec2378ad52307645e42e4"
+    },
+    {
+      "id": "folders-create-at-limit",
+      "sha256": "9acf2e57d6e2fa6090e22282d16211e562205a94a0fd40306fc3ebfaa0380faa"
+    },
+    {
+      "id": "folders-create-basic",
+      "sha256": "6a5bef0a739d7fecd83ea296f610e694670b55dba81fa0f273939aa272185695"
+    },
+    {
+      "id": "folders-create-empty-colour-and-icon-take-defaults",
+      "sha256": "16e083f1d4156d6ac9bbb09e53bb35941f70badb4f1f21bb1d2b4e9982c4f123"
+    },
+    {
+      "id": "folders-create-name-empty",
+      "sha256": "7f9c38ae3dd95552a70c5d449f1e4e42ddfc5b8e3bad60bbd27bd585f6fc0afd"
+    },
+    {
+      "id": "folders-create-name-missing",
+      "sha256": "91d65c2e226f117c78920a4b692c5c0786e1b4c8c447e8f8d34403620ee61faa"
+    },
+    {
+      "id": "folders-create-name-too-long",
+      "sha256": "4adbd170ca7d6c011900f717672bcf4fafbcfccd23bfdee60b2cd141664059ad"
+    },
+    {
+      "id": "folders-create-order-after-highest",
+      "sha256": "d842ee9601d2a6b5849479d2f8add823d36708e711d334cb6c47b04ade1e518b"
+    },
+    {
+      "id": "folders-create-under-limit-with-system-folders",
+      "sha256": "b5ee9b983524af7eb24fedbc51b4f205c35fb0dabe1b94c758782b5eca857ecd"
+    },
+    {
+      "id": "folders-d1-create-while-deleting",
+      "sha256": "a517be5658477e0666d7f40ba3a4e789eb808a0db1a3344f3f65a5be9e090c33"
+    },
+    {
+      "id": "folders-d1-delete-while-deleting",
+      "sha256": "167404dff9f7ed03591581b8614a425deb70bacf76853520df4063beec47decc"
+    },
+    {
+      "id": "folders-d1-list-first-use-while-deleting",
+      "sha256": "01bda18c97c25473f3583a48400e7b6de63ba5c766e843800acea059818b3d48"
+    },
+    {
+      "id": "folders-d1-move-while-deleting",
+      "sha256": "6cd34dc4f87dff37aa1a18eee81e69f2871268e4dc1db626721cf497e6399fdc"
+    },
+    {
+      "id": "folders-delete-empty",
+      "sha256": "4b6867f96ff3c847c029b9916fde4edafbc4eace3ea4bb59fc670e6a589a5825"
+    },
+    {
+      "id": "folders-delete-into-itself",
+      "sha256": "cdc77cfb04d2a81f9987c961891c835edd98ae8d237b2a21fab37fdac9c3293f"
+    },
+    {
+      "id": "folders-delete-missing",
+      "sha256": "197b3a362dace26f63ef3d7c3a82d1bcad3b9f013b40bb8149c9427c928af439"
+    },
+    {
+      "id": "folders-delete-system-folder",
+      "sha256": "d0d7e6defcb342c967c4b28ec6025cb8554afe206b24443702e365e7d5814910"
+    },
+    {
+      "id": "folders-delete-target-missing",
+      "sha256": "35be78860c2a5c91d418a4f41f88844c8be3cff5271edef63cfb2033dabc7ad1"
+    },
+    {
+      "id": "folders-delete-with-contents-no-target",
+      "sha256": "2b85ce5f2809176f9e4b53a16d8b46b50ce935da7f53954a880ed1a1ddf6df1f"
+    },
+    {
+      "id": "folders-delete-with-contents-old-default-folder",
+      "sha256": "15bb1f20e7ea03061cd7c4479a2f0b84540db6d22285fc01679b76ef0b026c7b"
+    },
+    {
+      "id": "folders-delete-with-contents",
+      "sha256": "2c4d685e30d5f48a942495cc9f27b042b6c7de79b307b93944227675df2bdd98"
+    },
+    {
+      "id": "folders-f2-bulk-over-limit",
+      "sha256": "3efb60edf45d2e42198233422f167c0ce166708b236e183d152b9aae6c7db6d7"
+    },
+    {
+      "id": "folders-f3-bulk-unrenderable",
+      "sha256": "3782a2ff8cf981f7c02b6d9f70dcd8a79e17fc0104363f0e7204a8d3e5aeaa79"
+    },
+    {
+      "id": "folders-get-basic",
+      "sha256": "dd33e882a4bac2ae6d31271f57063101e33c9d43f30bfa262d2c0f9fc6c22f5f"
+    },
+    {
+      "id": "folders-get-malformed",
+      "sha256": "ab041c137dd63a63a512a25e8d85104c5a92991a22d037f648ea22b3377911b0"
+    },
+    {
+      "id": "folders-get-missing",
+      "sha256": "77cdc41b5858a3c41dd2bee06f6768611aaa44eca4c7edb3ac81216aa6fce41c"
+    },
+    {
+      "id": "folders-list-existing-ordered",
+      "sha256": "d868e35e68e00bb87fc5a80ddc5d6305e62db643dd5b5c2d4b4f173eeeaa08f6"
+    },
+    {
+      "id": "folders-list-first-use-creates-defaults",
+      "sha256": "c23cba4d605509bec77208e76af5c6b3c4a5a32f6c3abb25e5ac671cba83427b"
+    },
+    {
+      "id": "folders-list-old-shape-lax-types",
+      "sha256": "704fa21df61d568dcd3b80fcbdf894be67cd40c57720ebc9e4fb6dd4807da3b4"
+    },
+    {
+      "id": "folders-list-old-shape-minimal",
+      "sha256": "8f42d47686d26dd4e17fcd0f8bc405931d5cb60127dd3a890996b752837921f0"
+    },
+    {
+      "id": "folders-list-skips-malformed",
+      "sha256": "b48e807373d05dc57472b2e8b0dd31d23ce42443cae6cf81afd5157d326696c2"
+    },
+    {
+      "id": "folders-list-unordered-document-blocks-defaults",
+      "sha256": "062d2fff1d6fb24056b540b233e586acfdab9d35125fe86122c7b849c3aa5467"
+    },
+    {
+      "id": "folders-move-basic",
+      "sha256": "19a5727ce17fbe1618e941e7ff1947f213d675c69acda1bd3e0664eb26161287"
+    },
+    {
+      "id": "folders-move-conversation-deleted",
+      "sha256": "487f59946b8d6563afb7dc88a87801909c9b5e0cb213da689d91f641288f80eb"
+    },
+    {
+      "id": "folders-move-conversation-locked",
+      "sha256": "1a35e30d9438ed7dd3081c23e2e0bb249d1033175ca46e3e2a293d65a8ebe0de"
+    },
+    {
+      "id": "folders-move-conversation-missing",
+      "sha256": "377e2e4f90f2dbc1f898b3001126fb4c89e1a11a921e80116eb5bbcface2d1f8"
+    },
+    {
+      "id": "folders-move-discarded-conversation",
+      "sha256": "3e7f51d84e033a9478de07cc173e1bd2a502318fb01813d72af204ad2339d6e7"
+    },
+    {
+      "id": "folders-move-empty-folder-id",
+      "sha256": "c6a75a5478a048ad9a28bb2e3b31b4dc4bdc500b8cf39814858f2b93348a76f8"
+    },
+    {
+      "id": "folders-move-folder-missing",
+      "sha256": "7b0180f4007544b60793e238048e9f10ac20f4dbb3488fe0a2f93194a78a4849"
+    },
+    {
+      "id": "folders-move-from-a-folder-deleted-long-ago",
+      "sha256": "dcbe222f4c466ebcbc99bdc2f58b452e0a1801702d0950139ada4e9c11901491"
+    },
+    {
+      "id": "folders-move-heals-a-stale-count",
+      "sha256": "1758f31442a63e187d038ae38c6d12d768d8f7e161dc15d42cd1d94d447cda8a"
+    },
+    {
+      "id": "folders-move-locked-is-checked-before-the-folder",
+      "sha256": "179ca378ea843984c3e4c29a61f0d17b69e5505cb963fd8b14d7a1c40ade7e12"
+    },
+    {
+      "id": "folders-move-to-no-folder",
+      "sha256": "02a4afe09ca881dbeaf2ef197608d45d8221c6570a1d4f7b58a9a60bb047acba"
+    },
+    {
+      "id": "folders-move-within-one-folder",
+      "sha256": "03a920f56e8e439df2331b109ab31fed7c4ef2afba375e79609b675cca43141e"
+    },
+    {
+      "id": "folders-reorder-basic",
+      "sha256": "12203af848d0e5fb2520978873de3c24a50f7e8227c16f5fdd61fdd806c5f9fa"
+    },
+    {
+      "id": "folders-reorder-duplicates",
+      "sha256": "25b00b6c8a81613f4e3781dba3a48d5aaad6420849978e8fc00de2859a6ef13f"
+    },
+    {
+      "id": "folders-reorder-empty",
+      "sha256": "d11113a61314feded5f7139eac7dcd2c26b4dd314e33d0450b6b552c783feb61"
+    },
+    {
+      "id": "folders-reorder-unknown",
+      "sha256": "d9924c04fdfe274388f46e1c8a8e8b611d597c261cbd8d01ecae0081a2c02eac"
+    },
+    {
+      "id": "folders-update-empty-body-returns-folder",
+      "sha256": "080ae349bfe3d716636ebc5e41eddf7bf54af3a22a5254dfd04b5d51c07035e5"
+    },
+    {
+      "id": "folders-update-missing-empty-body",
+      "sha256": "829900f91f8abf1f72cfac5f21da9b47cd63be3b396cd93ffb0eb73f0297e329"
+    },
+    {
+      "id": "folders-update-missing",
+      "sha256": "298c55a03f92c44cb918feaad258a20df6c6fd6cfddaae9dff059f5f013e3361"
+    },
+    {
+      "id": "folders-update-name-empty",
+      "sha256": "8c1b0cb62541116d3c3fec7f3efdfa357165d33b6d3b49642a8a61772c01f8a9"
+    },
+    {
+      "id": "folders-update-name",
+      "sha256": "47ace2bad24c3ff310c8ca781bb73fa036b269133011b440ed83b68218d27502"
+    },
+    {
+      "id": "folders-update-null-name-ignored-description-cleared",
+      "sha256": "85a15791b9be8dd9b180c4c75b64a45f8440a42eeec2a4c1024ebd35d89a2d02"
+    },
+    {
+      "id": "folders-update-old-shape-first-revision-is-two",
+      "sha256": "468e4f31cdfdbf780cc822753afd79fefba7951d306e740b71aad66ff536d12f"
+    }
+  ],
+  "python": {
+    "commit": "012329830a9ed7b65642401b7f2af827af7cfb2c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/folders.py": "db54a0940a93f8c9a0e0b2dea4aaf332702f043ffa7ec61db2fe2577ca59de4c",
+    "backend/database/ports/folders.py": "f8947eed617e7b22217d819c0b17bf339180a009be831dbaad7eb293cac4c661",
+    "backend/models/folder.py": "672808081d7d412078d3556294e0c0aa318de277416682ff177afe9b521ad4ee",
+    "backend/routers/folders.py": "c7af7c4cffd6005bf3ef5f2f9c15a0850e6ead44fda680a6115d77963313b6f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "folders"
+}

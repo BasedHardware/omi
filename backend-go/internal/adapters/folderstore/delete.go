@@ -70,8 +70,13 @@ func readDelete(tx *docstore.Tx, owner, id, moveTo string, first bool) (deleteFa
 	if !exists && !first {
 		return facts, true, nil
 	}
+	decision := rules.DecideDelete(rules.DeleteFacts{FolderID: id, MoveTo: moveTo, Exists: exists,
+		Fields: facts.sourceFields, TargetExists: true})
+	if refusal := deleteRefusal(decision); refusal != nil {
+		return facts, false, refusal
+	}
 	facts.targetID = moveTo
-	if moveTo == "" && exists {
+	if moveTo == "" {
 		listed, scanErr := scanFolders(tx, owner)
 		if scanErr != nil {
 			return facts, false, scanErr
@@ -85,10 +90,8 @@ func readDelete(tx *docstore.Tx, owner, id, moveTo string, first bool) (deleteFa
 			}
 		}
 	}
-	decision := rules.DecideDelete(rules.DeleteFacts{FolderID: id, MoveTo: moveTo, Exists: exists,
-		Fields: facts.sourceFields, TargetExists: facts.targetFound})
-	if refusal := deleteRefusal(decision); refusal != nil {
-		return facts, false, refusal
+	if moveTo != "" && !facts.targetFound {
+		return facts, false, folders.ErrTargetNotFound
 	}
 	return readMembers(tx, owner, id, facts)
 }

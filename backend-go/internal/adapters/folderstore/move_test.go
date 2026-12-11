@@ -218,8 +218,8 @@ func TestBulkMoveMovesEveryConversationOrNone(t *testing.T) {
 		t.Fatalf("want folder not found, got %v", ghostErr)
 	}
 	moved, err := b.store.BulkMove(t.Context(), b.call, "t", []string{"c1", "c2", "c3", "c1"})
-	if err != nil || moved != 4 {
-		t.Fatalf("the result counts the ids as sent: %d, %v", moved, err)
+	if err != nil || moved != 3 {
+		t.Fatalf("the result counts distinct conversations: %d, %v", moved, err)
 	}
 	for _, id := range []string{"c1", "c2", "c3"} {
 		if row := b.read(t, conversationPath(id)); row["folder_id"] != "t" || row["folder_user_set"] != true {

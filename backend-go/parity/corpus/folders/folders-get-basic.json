@@ -1,119 +1,150 @@
 {
- "schema": "parity-case/v1",
- "unit": "folders",
- "id": "folders-get-basic",
- "rules": [
-  "folders.get"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1/folders/folder-a": {
-    "fields": {
-     "id": {
-      "stringValue": "folder-a"
-     },
-     "name": {
-      "stringValue": "Folder folder-a"
-     },
-     "description": {
-      "nullValue": null
-     },
-     "color": {
-      "stringValue": "#6B7280"
-     },
-     "icon": {
-      "stringValue": "📁"
-     },
-     "created_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "updated_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "order": {
-      "integerValue": "0"
-     },
-     "is_default": {
-      "booleanValue": false
-     },
-     "is_system": {
-      "booleanValue": false
-     },
-     "category_mapping": {
-      "nullValue": null
-     },
-     "conversation_count": {
-      "integerValue": "0"
-     },
-     "revision": {
-      "integerValue": "1"
-     }
-    }
-   },
-   "users/uid-test-1/folders/folder-b": {
-    "fields": {
-     "id": {
-      "stringValue": "folder-b"
-     },
-     "name": {
-      "stringValue": "Folder folder-b"
-     },
-     "description": {
-      "nullValue": null
-     },
-     "color": {
-      "stringValue": "#6B7280"
-     },
-     "icon": {
-      "stringValue": "📁"
-     },
-     "created_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "updated_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "order": {
-      "integerValue": "1"
-     },
-     "is_default": {
-      "booleanValue": false
-     },
-     "is_system": {
-      "booleanValue": false
-     },
-     "category_mapping": {
-      "nullValue": null
-     },
-     "conversation_count": {
-      "integerValue": "0"
-     },
-     "revision": {
-      "integerValue": "1"
-     }
-    }
-   }
+  "expect_go": null,
+  "given": {
+    "clock": "2024-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/folders/folder-a": {
+        "fields": {
+          "category_mapping": {
+            "nullValue": null
+          },
+          "color": {
+            "stringValue": "#6B7280"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "nullValue": null
+          },
+          "icon": {
+            "stringValue": "📁"
+          },
+          "id": {
+            "stringValue": "folder-a"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": false
+          },
+          "name": {
+            "stringValue": "Folder folder-a"
+          },
+          "order": {
+            "integerValue": "0"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/folders/folder-b": {
+        "fields": {
+          "category_mapping": {
+            "nullValue": null
+          },
+          "color": {
+            "stringValue": "#6B7280"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "nullValue": null
+          },
+          "icon": {
+            "stringValue": "📁"
+          },
+          "id": {
+            "stringValue": "folder-b"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": false
+          },
+          "name": {
+            "stringValue": "Folder folder-b"
+          },
+          "order": {
+            "integerValue": "1"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/folders/folder-a",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
-  ]
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "id": "folders-get-basic",
+  "normalize": [],
+  "python": {
+    "commit": "012329830a9ed7b65642401b7f2af827af7cfb2c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "folders.get"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "category_mapping": null,
+      "color": "#6B7280",
+      "conversation_count": 0,
+      "created_at": "2026-12-01T10:00:00Z",
+      "description": null,
+      "icon": "📁",
+      "id": "folder-a",
+      "is_default": false,
+      "is_system": false,
+      "name": "Folder folder-a",
+      "order": 0,
+      "updated_at": "2026-12-01T10:00:00Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "folders",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/folders/folder-a",
+    "query": []
+  }
 }

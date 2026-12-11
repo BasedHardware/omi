@@ -50,20 +50,23 @@ func readMember(tx *docstore.Tx, owner, id string, bulk bool) (member, error) {
 
 // readRecounts reads every folder a move recounts and its member count. A folder that no
 // longer exists is skipped: a conversation may point at a folder deleted long ago.
-func readRecounts(tx *docstore.Tx, owner string, plan []rules.Recount) ([]recount, error) {
+func readRecounts(tx *docstore.Tx, owner string, plan []rules.Recount, target string, targetFields map[string]any) ([]recount, error) {
 	result := make([]recount, 0, len(plan))
 	for _, rule := range plan {
 		ref, err := folderRef(owner, rule.Folder)
 		if err != nil {
 			continue
 		}
-		var fields map[string]any
-		exists, err := tx.Get(ref, &fields)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			continue
+		fields := targetFields
+		if rule.Folder != target {
+			fields = nil
+			exists, readErr := tx.Get(ref, &fields)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if !exists {
+				continue
+			}
 		}
 		count, err := countMembers(tx, owner, rule.Folder)
 		if err != nil {
@@ -98,21 +101,21 @@ func writeMove(tx *docstore.Tx, members []member, target *string, recounts []rec
 	return nil
 }
 
-// targetExists refuses a move into a folder that does not exist in this transaction.
-func targetExists(tx *docstore.Tx, owner, id string) error {
+// readTarget refuses a move into a folder that does not exist in this transaction.
+func readTarget(tx *docstore.Tx, owner, id string) (map[string]any, error) {
 	ref, err := folderRef(owner, id)
 	if err != nil {
-		return folders.ErrFolderNotFound
+		return nil, folders.ErrFolderNotFound
 	}
 	var fields map[string]any
 	exists, err := tx.Get(ref, &fields)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !exists {
-		return folders.ErrFolderNotFound
+		return nil, folders.ErrFolderNotFound
 	}
-	return nil
+	return fields, nil
 }
 
 // Move files one conversation in target (nil or "" for no folder) and marks the choice as
@@ -125,12 +128,15 @@ func (s *Store) Move(ctx context.Context, call apix.Call, conversationID string,
 		if err != nil {
 			return err
 		}
-		if id := rules.TargetID(target); id != "" {
-			if missing := targetExists(tx, owner, id); missing != nil {
-				return missing
+		targetID := rules.TargetID(target)
+		var targetFields map[string]any
+		if targetID != "" {
+			targetFields, err = readTarget(tx, owner, targetID)
+			if err != nil {
+				return err
 			}
 		}
-		recounts, err := readRecounts(tx, owner, rules.SingleMove(moved.facts, rules.TargetID(target)))
+		recounts, err := readRecounts(tx, owner, rules.SingleMove(moved.facts, targetID), targetID, targetFields)
 		if err != nil {
 			return err
 		}
@@ -139,11 +145,13 @@ func (s *Store) Move(ctx context.Context, call apix.Call, conversationID string,
 }
 
 // BulkMove files every named conversation in target, or none of them: one refused
-// conversation refuses the request. It returns how many ids the request named.
+// conversation refuses the request. It returns the number of distinct conversations moved.
 func (s *Store) BulkMove(ctx context.Context, call apix.Call, target string, ids []string) (int, error) {
 	owner := call.Tenant()
+	var movedCount int
 	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-		if err := targetExists(tx, owner, target); err != nil {
+		targetFields, err := readTarget(tx, owner, target)
+		if err != nil {
 			return err
 		}
 		if len(ids) == 0 {
@@ -157,20 +165,21 @@ func (s *Store) BulkMove(ctx context.Context, call apix.Call, target string, ids
 				continue
 			}
 			seen[id] = struct{}{}
-			moved, err := readMember(tx, owner, id, true)
-			if err != nil {
-				return err
+			moved, memberErr := readMember(tx, owner, id, true)
+			if memberErr != nil {
+				return memberErr
 			}
 			members, facts = append(members, moved), append(facts, moved.facts)
 		}
-		recounts, err := readRecounts(tx, owner, rules.BulkMove(facts, target))
+		recounts, err := readRecounts(tx, owner, rules.BulkMove(facts, target), target, targetFields)
 		if err != nil {
 			return err
 		}
+		movedCount = len(members)
 		return writeMove(tx, members, &target, recounts)
 	})
 	if err != nil {
 		return 0, err
 	}
-	return len(ids), nil
+	return movedCount, nil
 }

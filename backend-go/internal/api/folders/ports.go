@@ -35,7 +35,7 @@ type Membership interface {
 	// written nothing.
 	Move(ctx context.Context, call apix.Call, conversationID string, target *string) error
 	// BulkMove files every named conversation in target or none of them, and returns the
-	// number of ids named.
+	// number of distinct conversations moved.
 	BulkMove(ctx context.Context, call apix.Call, target string, ids []string) (int, error)
 	// Delete removes a custom folder after re-homing its conversations. It returns
 	// ErrFolderNotFound, ErrSystemFolder, ErrDeleteIntoItself, ErrTargetNotFound, or
