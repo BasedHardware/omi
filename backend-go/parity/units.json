@@ -43,6 +43,7 @@
       "python_sources": [
         "backend/routers/apps.py",
         "backend/database/apps.py",
+        "backend/database/apps_catalog_cache.py",
         "backend/database/cache.py",
         "backend/utils/apps.py",
         "backend/models/app.py"
