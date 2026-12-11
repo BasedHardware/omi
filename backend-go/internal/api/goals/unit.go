@@ -9,7 +9,7 @@ func Unit(store Store) (apix.Unit, error) {
 	const root = "/v1/goals"
 	const item = root + "/{goal_id}"
 	read := func(path string, op Query) apix.Route {
-		return apix.Route{Method: "GET", Pattern: path, Policy: policy(false, false),
+		return apix.Route{Method: "GET", Pattern: path, Policy: policy(apix.EffectPureRead, false, false),
 			Handle: apix.Typed(func(in apix.Input) (Read, *apix.Error) { return decodeRead(in, op) }, store.Read,
 				func(value any) apix.Output {
 					if value == nil {
@@ -19,7 +19,7 @@ func Unit(store Store) (apix.Unit, error) {
 				})}
 	}
 	write := func(method, path string, op Command, body, canonical bool) apix.Route {
-		return apix.Route{Method: method, Pattern: path, Policy: policy(body, canonical),
+		return apix.Route{Method: method, Pattern: path, Policy: policy(apix.EffectMutation, body, canonical),
 			Handle: apix.Typed(func(in apix.Input) (Write, *apix.Error) { return decodeWrite(in, op, body, canonical) },
 				store.Write,
 				func(value Document) apix.Output { return apix.Output{Body: value} })}
@@ -36,9 +36,10 @@ func Unit(store Store) (apix.Unit, error) {
 	}}, nil
 }
 
-func policy(body, canonical bool) apix.Policy {
+func policy(effect apix.Effect, body, canonical bool) apix.Policy {
 	p := apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
+		Effect: effect,
+		Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
 	}

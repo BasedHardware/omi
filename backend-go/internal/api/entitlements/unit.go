@@ -100,7 +100,8 @@ func Reasons() []apix.Reason { return []apix.Reason{ReasonUsageUnavailable} }
 // Unit mounts the six Slice 1 routes.
 func Unit(p Ports) apix.Unit {
 	get := apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
+		Effect: apix.EffectPureRead,
+		Auth:   []apix.AuthClass{apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainBilling,
 	}

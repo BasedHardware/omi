@@ -15,8 +15,8 @@ const MaxBodyBytes = 64 << 10
 // manifest, so it is first stated here, from the Python dependencies: any signed-in user
 // (backend/utils/other/endpoints.py get_current_user_uid, which also accepts the admin
 // impersonation form), the account-deletion gate, no rate limit, the default timeout.
-func policy(maxBody int64) apix.Policy {
-	return apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
+func policy(effect apix.Effect, maxBody int64) apix.Policy {
+	return apix.Policy{Effect: effect, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations}
 }
@@ -24,21 +24,24 @@ func policy(maxBody int64) apix.Policy {
 // Routes are the unit's nine routes, one per Python route in backend/routers/folders.py,
 // with Python's method and pattern byte for byte.
 func (s *Service) Routes() []apix.Route {
-	none, body := policy(apix.BodyNone), policy(MaxBodyBytes)
+	read := policy(apix.EffectPureRead, apix.BodyNone)
+	body := policy(apix.EffectMutation, MaxBodyBytes)
+	bodylessWrite := policy(apix.EffectMutation, apix.BodyNone)
 	return []apix.Route{
-		{Method: "GET", Pattern: "/v1/folders", Policy: none,
+		// Listing an empty account creates its default folders.
+		{Method: "GET", Pattern: "/v1/folders", Policy: bodylessWrite,
 			Handle: apix.Typed(decodeNothing, s.list, encodeFolders)},
 		{Method: "POST", Pattern: "/v1/folders", Policy: body,
 			Handle: apix.Typed(decodeCreate, s.Create, encodeFolder)},
-		{Method: "GET", Pattern: "/v1/folders/{folder_id}", Policy: none,
+		{Method: "GET", Pattern: "/v1/folders/{folder_id}", Policy: read,
 			Handle: s.get},
 		{Method: "PATCH", Pattern: "/v1/folders/{folder_id}", Policy: body,
 			Handle: apix.Typed(decodeUpdate, s.update, encodeFolder)},
-		{Method: "DELETE", Pattern: "/v1/folders/{folder_id}", Policy: none,
+		{Method: "DELETE", Pattern: "/v1/folders/{folder_id}", Policy: bodylessWrite,
 			Handle: apix.Typed(decodeDelete, s.remove, encodeDeleted)},
 		{Method: "POST", Pattern: "/v1/folders/reorder", Policy: body,
 			Handle: apix.Typed(decodeReorder, s.reorder, encodeOK)},
-		{Method: "GET", Pattern: "/v1/folders/{folder_id}/conversations", Policy: none,
+		{Method: "GET", Pattern: "/v1/folders/{folder_id}/conversations", Policy: read,
 			Handle: apix.Typed(decodePage, s.conversations, encodeViews)},
 		{Method: "PATCH", Pattern: "/v1/conversations/{conversation_id}/folder", Policy: body,
 			Handle: apix.Typed(decodeMove, s.move, encodeMoved)},

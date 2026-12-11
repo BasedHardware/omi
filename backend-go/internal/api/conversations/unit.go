@@ -96,6 +96,7 @@ const (
 // Unit binds the conversation routes to the shared HTTP shell.
 func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	policy := apix.Policy{
+		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,

@@ -31,6 +31,7 @@ func Unit(store ReviewReader) apix.Unit {
 		Routes: []apix.Route{{
 			Method: "GET", Pattern: "/v3/memories/review-queue/{review_id}",
 			Policy: apix.Policy{
+				Effect:   apix.EffectPureRead,
 				Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 				Deletion: apix.GateEnforced, Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 				RateLimit: apix.RateLimit{Name: "memories:review", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow},
