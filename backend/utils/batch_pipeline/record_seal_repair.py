@@ -16,7 +16,7 @@ from config import record_seal_repair as repair_config
 
 from database._client import run_transactional
 from database.record_audio import observe_record_sealed
-from database.record_producer_marker import upload_sessions_patch
+from database.record_producer_marker import pushd_marker_patch
 from database import pipeline_ledger
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -373,7 +373,8 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
             ):
                 patch['record_sealed_at'] = time.time()
             if row.get('record_upload_sessions'):
-                patch.update(upload_sessions_patch(row, {}))  # Only the exact proven-dead map.
+                patch['record_upload_sessions'] = {}  # Only the exact proven-dead map.
+                patch.update(pushd_marker_patch(row, {}))
             if row.get('record_upload_failed'):
                 patch['record_upload_failed'] = False
             check_budget()

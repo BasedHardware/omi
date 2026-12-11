@@ -1,12 +1,12 @@
 """pushd custody rollback inventory: the marker on every token-map write and the 24 h zero gate."""
 
+import ast
 from pathlib import Path
-import re
 
 from google.cloud import firestore
 import pytest
 
-from database.record_producer_marker import PUSHD_TOKENS_HELD, holds_pushd_token, upload_sessions_patch
+from database.record_producer_marker import PUSHD_TOKENS_HELD, holds_pushd_token, pushd_marker_patch
 from utils.batch_pipeline.record_pushd_rollback import pushd_rollback_ready
 
 NOW = 2_000_000.0
@@ -69,34 +69,78 @@ def test_nonzero_count_restarts_window():
 
 
 def test_pushd_marker_set_in_the_same_patch_as_the_map():
-    assert upload_sessions_patch({}, {'t': PUSHD}) == {'record_upload_sessions': {'t': PUSHD}, PUSHD_TOKENS_HELD: True}
+    assert pushd_marker_patch({}, {'t': PUSHD}) == {PUSHD_TOKENS_HELD: True}
 
 
 def test_python_clear_keeps_marker_while_pushd_token_remains():
     row = {PUSHD_TOKENS_HELD: True}
-    assert upload_sessions_patch(row, {'d': PUSHD})[PUSHD_TOKENS_HELD] is True
-    assert upload_sessions_patch(row, {'p': PUSHER})[PUSHD_TOKENS_HELD] is firestore.DELETE_FIELD
-    assert upload_sessions_patch(row, {})[PUSHD_TOKENS_HELD] is firestore.DELETE_FIELD
+    assert pushd_marker_patch(row, {'d': PUSHD})[PUSHD_TOKENS_HELD] is True
+    assert pushd_marker_patch(row, {'p': PUSHER})[PUSHD_TOKENS_HELD] is firestore.DELETE_FIELD
+    assert pushd_marker_patch(row, {})[PUSHD_TOKENS_HELD] is firestore.DELETE_FIELD
 
 
 def test_rows_without_pushd_tokens_are_written_exactly_as_before():
-    assert upload_sessions_patch({}, {'p': PUSHER}) == {'record_upload_sessions': {'p': PUSHER}}
-    assert upload_sessions_patch({'record_upload_sessions': {'p': PUSHER}}, {}) == {'record_upload_sessions': {}}
+    assert pushd_marker_patch({}, {'p': PUSHER}) == {}
+    assert pushd_marker_patch({'record_upload_sessions': {'p': PUSHER}}, {}) == {}
     assert not holds_pushd_token({'t': True, 'p': PUSHER, 'o': {**PUSHD, 'producer_engine': 'other'}})
 
 
 BACKEND = Path(__file__).resolve().parents[2]
+SESSIONS = 'record_upload_sessions'
+
+
+def _marker_call(node):
+    return isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'pushd_marker_patch'
+
+
+def _writes(tree):
+    """``(dict_or_assign, enclosing_function)`` for every token-map write in a module."""
+    found = []
+
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node
+        if isinstance(node, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == SESSIONS for k in node.keys):
+            found.append((node, function))
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == SESSIONS
+            for t in node.targets
+        ):
+            found.append((node, function))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree, None)
+    return found
 
 
 def test_every_upload_sessions_writer_uses_marker_helper():
-    """A dict-literal write of the token map outside the helper would leave the marker stale."""
-    literal = re.compile(r"""['"]record_upload_sessions['"]\s*\]?\s*[:=]\s*(?!=)""")
+    """A token-map write without the marker beside it would leave the rollback inventory stale."""
     offenders = []
     for root in ('database', 'utils', 'routers'):
         for path in sorted((BACKEND / root).rglob('*.py')):
-            if path.name == 'record_producer_marker.py':
+            source = path.read_text()
+            if SESSIONS not in source or path.name == 'record_producer_marker.py':
                 continue
-            for number, line in enumerate(path.read_text().splitlines(), 1):
-                if literal.search(line):
-                    offenders.append(f'{path.relative_to(BACKEND)}:{number}')
+            for node, function in _writes(ast.parse(source)):
+                if isinstance(node, ast.Dict):
+                    covered = any(k is None and _marker_call(v) for k, v in zip(node.keys, node.values))
+                else:
+                    covered = function is not None and any(_marker_call(n) for n in ast.walk(function))
+                if not covered:
+                    offenders.append(f'{path.relative_to(BACKEND)}:{node.lineno}')
     assert offenders == []
+
+
+def test_marker_guard_sees_every_known_writer():
+    seen = set()
+    for rel in (
+        'database/record_audio.py',
+        'database/record_custody_append.py',
+        'database/record_partial.py',
+        'utils/batch_pipeline/record_seal_nojob.py',
+        'utils/batch_pipeline/record_seal_repair.py',
+    ):
+        if _writes(ast.parse((BACKEND / rel).read_text())):
+            seen.add(rel)
+    assert len(seen) == 5

@@ -11,7 +11,7 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
-from database.record_producer_marker import upload_sessions_patch
+from database.record_producer_marker import pushd_marker_patch
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, leases_would_release
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
@@ -152,7 +152,13 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         tx.put('jobs', selected_segment, job)
         tx.flush()
         raw.update(
-            row_ref, {'record_audio_closed': False, 'record_audio_partial': mark, **upload_sessions_patch(row, {})}
+            row_ref,
+            {
+                'record_audio_closed': False,
+                'record_audio_partial': mark,
+                'record_upload_sessions': {},
+                **pushd_marker_patch(row, {}),
+            },
         )
         return 'partial_finished'
 

@@ -10,7 +10,6 @@ from datetime import datetime
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import time
 from config.record_audio import PRODUCER_START_MARGIN_SECONDS
@@ -24,7 +23,6 @@ POD_ENGINE_LABEL = 'app.kubernetes.io/name'
 PRODUCER_ENGINES = ('pusher', 'pushd')
 DEFAULT_COVERAGE = frozenset({'pusher'})
 DUAL_COVERAGE = frozenset(PRODUCER_ENGINES)
-COVERAGE_ENV = 'RECORD_PRODUCER_PROOF_COVERAGE'
 
 
 class _ReaderCoverage(frozenset):
@@ -37,7 +35,7 @@ def producer_proof_coverage(value=None):
     Any other value raises, so a typo never widens or narrows the proof silently.
     """
     if value is None:
-        value = os.getenv(COVERAGE_ENV, '')
+        value = lease.producer_proof_coverage_value()
     engines = frozenset(part.strip() for part in value.split(',') if part.strip()) or DEFAULT_COVERAGE
     if engines not in (DEFAULT_COVERAGE, DUAL_COVERAGE):
         raise ValueError('record producer proof coverage must be "pusher" or "pusher,pushd"')
