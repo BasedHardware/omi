@@ -4,23 +4,17 @@ The Go port of `backend/routers/firmware.py` and `backend/routers/updates.py` (2
 departures from Python and the crash and race table: [`docs/ports/updates/DESIGN.md`](../../../docs/ports/updates/DESIGN.md).
 What is verified and how: [`docs/ports/updates/ORACLE.md`](../../../docs/ports/updates/ORACLE.md).
 
-State of this directory: `rules/` is complete and tested. Twelve of the 21 routes are built on
-`internal/platform/apix`: the three firmware routes, the eight public desktop routes and
-`POST /v2/desktop/clear-cache`. The nine routes that write or read release documents (register,
-get, promote, admission, break-glass, promote-candidate, reserve, preview publish and delist)
-are not built: their rules are in `rules/`, their store needs a non-tenant document API
-(`docs/ports/updates/requests/docstore-global.md`).
-
-`apix` is type stubs on `origin/go-port/integration` today (`Server.Mount` and `apitest.Handler`
-answer "not built yet"), so the tests here call each route's `Handle` with an `apix.Input` and an
-`apix.CallForTest` call: decode, handler and encode run for real; authentication, the body
-bound and the error mapping are the shell's and are not exercised.
+All 21 routes mount on `apix` in the parity runner. The release registry uses global
+Firestore transactions, and the preview and Beta capabilities are verified before the
+handler decodes the body. Beta promotion checks the reservation generation on both sides
+of GitHub evidence collection.
 
 ## Routes and handlers
 
 `unit.go` is the route table (`Unit(Ports)`), `ports.go` what the unit needs from outside,
 `reasons.go` its closed reasons, `decode.go` the query rules, and `firmware.go`, `desktop.go`,
-`misc.go` the handlers: load facts through a port, call a rule, encode.
+`misc.go` the public read handlers. `registry.go` and `registry_decode.go` cover the
+authenticated registry routes. Each handler loads facts through a port and encodes the result.
 
 | Rule | Test |
 | --- | --- |
@@ -37,6 +31,12 @@ bound and the error mapping are the shell's and are not exercised.
 | The update policy answers every recorded document, platform and build as Python; an unreadable policy is the default one, and the maintenance notice overlays macOS only. | `TestUpdatePolicyRouteAnswersAsPythonForEveryRecordedDocumentPlatformAndBuild`, `TestAnUnreadablePolicyIsTheDefaultPolicyAndTheNoticeStillOverlaysIt` |
 | Clearing the cache clears once and reports a failure with its own reason. | `TestClearCacheClearsOnceAndReportsAFailure` |
 | Every route is declared once with a full policy; the newest-firmware check accepts an account or none and reads only the app channel header; reasons are declared once and are not the shell's; the unit does not build without every port. | `TestEveryRouteIsDeclaredOnceWithAFullPolicy`, `TestTheNewestFirmwareCheckAcceptsAnAccountOrNoneAndReadsOnlyTheChannelHeader`, `TestReasonsAreDeclaredOnceAndNeverReuseAShellReason`, `TestTheUnitDoesNotBuildWithoutEveryPortAndAMode` |
+
+| Registry reason | Response |
+| --- | --- |
+| `registry_conflict` | 409 when a registry operation refuses a precondition or immutable conflict |
+| `manifest_not_found` | 404 when no retained release manifest matches |
+| `evidence_rejected` | 422 when verified Beta evidence or required incident justification is missing |
 
 ## rules/
 
