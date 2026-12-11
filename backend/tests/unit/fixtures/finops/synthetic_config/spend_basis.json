@@ -98,6 +98,12 @@
       "in_all_in": true,
       "in_margin_basis": true
     },
+    "gcp_one_time": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
     "gcp_vertex_ai": {
       "basis_class": "variable",
       "class_rule": "Other GCP: Vertex paygo (Gemini/embeddings)",

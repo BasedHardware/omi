@@ -44,6 +44,25 @@ def amount(value) -> float:
     return result
 
 
+# Dated one-off prod GCP charges (one_time_events.json) are a memo, outside both margins:
+# the same rows the unit-cost classifier keeps out of every pool and every run rate.
+ONE_TIME_LINE = 'gcp_one_time'
+# Used only while a spend_basis.json projected before this line existed is still deployed;
+# a basis that names the line decides its flags.
+ONE_TIME_RULE = dict(in_all_in=False, in_margin_basis=False, basis_class='memo', class_rule=None)
+
+
+def is_one_time(row: dict) -> bool:
+    """bq --format=json writes BOOL as 'true'/'false'; artifacts pulled before the flag lack it."""
+    return str(row.get('is_one_time', False)).lower() == 'true'
+
+
+def line_rule(basis: dict, line: str) -> dict:
+    if line == ONE_TIME_LINE and line not in basis['lines']:
+        return ONE_TIME_RULE
+    return basis['lines'][rule_key(basis, line)]
+
+
 def rule_key(basis: dict, line: str) -> str:
     """Exact line rule, else the GCP usage or fixed-remainder pattern."""
     if line in basis['lines']:
@@ -181,7 +200,7 @@ def assemble(
     def add(day, line, source, status, usd, note='', **flags):
         if day > settled_through:
             return
-        rule = basis['lines'][rule_key(basis, line)]
+        rule = line_rule(basis, line)
         rows.append(
             dict(
                 date=day,
@@ -208,6 +227,7 @@ def assemble(
         totals = defaultdict(float)
         sku_totals = defaultdict(float)
         prod_total = defaultdict(float)
+        one_time_sku = defaultdict(float)
         for r in gcp:
             day = r['usage_day']
             if day not in dates:
@@ -215,7 +235,10 @@ def assemble(
             dev = r['project_id'] != 'based-hardware'
             service, sku = r['service'], r['sku']
             if dev:
-                line = 'gcp_dev'
+                line = 'gcp_dev'  # already a memo; a one-time match never moves it twice
+            elif is_one_time(r):
+                line = ONE_TIME_LINE
+                one_time_sku[day] += amount(r['net'])
             elif service == 'Vertex AI':
                 line = (
                     'gcp_vertex_provisioned_throughput'
@@ -232,14 +255,19 @@ def assemble(
             sku_totals[day, 'dev' if dev else 'prod', service, sku] += amount(r['net'])
         # Move each prod service's usage SKUs into its variable `gcp:<group>:usage` line;
         # the service line keeps the fixed remainder. Both artifacts come from the same
-        # export window, so their prod totals must agree.
+        # export window, so their prod totals must agree. One-time rows already sit in
+        # gcp_one_time (above) and stay out of both the usage and the fixed remainder.
         class_total = defaultdict(float)
+        one_time_class = defaultdict(float)
         for r in usage:
             day = r['usage_day']
             if day not in dates or r['project_class'] != 'prod':
                 continue
             usd = amount(r['net'])
             class_total[day] += usd
+            if is_one_time(r):
+                one_time_class[day] += usd
+                continue
             if str(r['usage_variable']).lower() != 'true':
                 continue
             if r['service'] in ('Vertex AI', 'Gemini API'):
@@ -251,6 +279,14 @@ def assemble(
                 raise ValueError(
                     'GCP usage split %s: %.2f != service total %.2f' % (day, class_total[day], prod_total[day])
                 )
+        # Both artifacts must flag the same one-time rows, or the fixed remainder absorbs
+        # the difference (e.g. one artifact pulled before is_one_time existed).
+        for day in set(one_time_sku) | set(one_time_class):
+            if abs(one_time_sku[day] - one_time_class[day]) > 0.05:
+                raise ValueError(
+                    'GCP one-time split %s: usage split %.2f != service/SKU %.2f'
+                    % (day, one_time_class[day], one_time_sku[day])
+                )
         for (day, line), usd in sorted(totals.items()):
             if line.endswith(':usage'):
                 note = 'usage SKUs (billing export); rule in pull_gcp.MARGIN_CLASS_SQL'
@@ -260,6 +296,8 @@ def assemble(
                 note = 'prepaid 1-yr Provisioned Throughput fee; memo, outside both margins (ruling a)'
             elif line == 'gcp_dev':
                 note = 'development project; memo'
+            elif line == ONE_TIME_LINE:
+                note = 'dated one-off prod charges matched by one_time_events.json; memo, outside both margins'
             else:
                 note = ''
             add(day, line, 'billing_export', 'billed', usd, note)

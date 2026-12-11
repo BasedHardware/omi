@@ -77,11 +77,14 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   date and source) and the `omi_finops.margin_daily` view over it
   (`lib/services/finops-ledger.ts`, `lib/wall-ledger.ts`). Cost vs revenue
   stacks each settled ledger day by group, variable first (GCP usage, LLM, STT,
-  Fees & Pinecone, then GCP fixed, SaaS & infra; unknown lines as Other
+  Fees & Pinecone, then GCP fixed, Non-GCP infra; unknown lines as Other
   variable/fixed by their flags), with the variable total and revenue
   (margin_daily MRR ÷ 30.44) as lines; vendor detail and memo lines (Vertex
-  PT, dev GCP, tooling, company-overhead and one-time SaaS) ride in the
-  tooltip only; every all-in `saas_*` line stacks as SaaS & infra. A
+  PT, dev GCP, coding plans, engineering tooling, one-time GCP from a
+  `gcp_one_time` line, company-overhead and one-time SaaS) ride in the
+  tooltip only. Under Option A every `saas_*` line is memo; Non-GCP infra
+  (API field `saasInfra`) holds `infra_non_gcp` only, and a `saas_*` line
+  still flagged all-in stacks as Other fixed. A
   `crosscheck` line (the Modulate volume model) is tooltip-only and in no
   total, memo included. One usable-day rule (`ledgerDayGap`) serves the
   chart, the tile, All-in/day, Cost / user and Margin by plan's shared pool: a
@@ -90,10 +93,13 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   within $0.01, and its `variable_margin_pct_7d` is not null. Any other day is
   a gap with its reason: never an older method's number, never $0. The lines
   and the totals come from ONE BigQuery statement (one table snapshot).
-  Variable margin's big number is always the latest usable day's
-  `variable_margin_pct_7d` (reported, cash MRR); the hourly margin meter is
+  Variable margin shows two 7-day numbers side by side, both from the latest
+  usable day: `Cash MRR` (`variable_margin_pct_7d`, the reported margin) and
+  `Trial-adj.` (`trial_adjusted_variable_margin_pct_7d`, a labelled forecast;
+  `—` when margin_daily has no trial credit for the window, and always in
+  legacy mode, whose API has no such field). The hourly margin meter is
   not read in ledger mode and never supplies or extends it. The line under the
-  tile reads `Settled · <date>`, plus `· <date> gap` when a newer day is not
+  tile reads `7d settled · <date>`, plus `· <date> gap` when a newer day is not
   usable; `No usable ledger day` when none is; `Ledger unavailable` when the
   ledger cannot be read or margin_daily returns no rows (with or without
   spend rows; an empty view is an answer, so it replaces a cached value, while
