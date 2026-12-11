@@ -23,19 +23,46 @@ void main() {
       expect(row.summaryRetryable, isFalse);
       expect(row.transcriptSegments, isEmpty);
       expect(row.structured.title, TranscriptionPendingConversations.serverHoldTitle);
-      expect(TranscriptionPendingConversations.replacesTitle(row), isFalse, reason: 'not marked yet');
+      expect(row.transcriptionWait, TranscriptionPendingConversations.overdueWait);
+      // The server's own field says so before any retry: no tap, no marker.
+      expect(TranscriptionPendingConversations.shows(row), isTrue);
+      expect(TranscriptionPendingConversations.replacesTitle(row), isTrue);
+      expect(TranscriptionPendingConversations.contains(row.id), isFalse);
+    });
+
+    test('(a) from an older server without the field waits for the 409 marker', () {
+      final row = heldListRowOlderServer();
+      expect(row.transcriptionWait, isNull);
+      expect(TranscriptionPendingConversations.shows(row), isFalse, reason: 'not marked yet');
+      expect(TranscriptionPendingConversations.replacesTitle(row), isFalse);
       TranscriptionPendingConversations.mark(row.id);
+      expect(TranscriptionPendingConversations.shows(row), isTrue);
       expect(TranscriptionPendingConversations.replacesTitle(row), isTrue);
       TranscriptionPendingConversations.observe(row);
       expect(TranscriptionPendingConversations.contains(row.id), isTrue, reason: 'the row proves nothing settled');
     });
 
-    test('(b) the detail copy has no Home step, so only the not-transcribed answer opens the slot', () {
+    test('a settled copy without the field no longer shows the status', () {
+      final row = ServerConversation.fromJson({
+        ...withoutTranscriptionWait(heldListRowJson()),
+        'home_step': 'ready',
+        'structured': {'title': 'Standup', 'overview': 'Notes', 'emoji': '🧠', 'category': 'other'},
+      });
+      expect(TranscriptionPendingConversations.shows(row), isFalse);
+    });
+
+    test('(b) the detail copy has no Home step; its transcription_wait opens the slot', () {
       final detail = heldDetail();
       expect(detail.homeStep, isNull);
       expect(detail.status, ConversationStatus.completed);
       expect(detail.summaryRetryable, isFalse);
       expect(detail.transcriptSegments, isEmpty);
+      expect(detail.transcriptionWait, TranscriptionPendingConversations.overdueWait);
+      expect(summaryRetrySlotApplies(detail), isTrue);
+    });
+
+    test('(b) from an older server only the not-transcribed answer opens the slot', () {
+      final detail = heldDetailOlderServer();
       expect(summaryRetrySlotApplies(detail), isFalse);
       TranscriptionPendingConversations.mark(detail.id);
       expect(summaryRetrySlotApplies(detail), isTrue);

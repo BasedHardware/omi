@@ -371,7 +371,16 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('legacy, cached detail copy: Generate Summary gives way to the notice after the 409', (tester) async {
+  testWidgets('legacy, detail copy marked overdue: the notice from the start, no Generate Summary', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
+    final (detail, l10n) = await _pumpPage(tester, heldDetail());
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+    await expectNoticeOnly(tester, l10n);
+    await _drain(tester);
+  });
+
+  testWidgets('legacy, older server\'s cached detail copy: Generate Summary gives way to the notice after the 409',
+      (tester) async {
     SummaryGenerationV2Gate.debugOverride = false;
     if (_evidence.isNotEmpty) {
       await tester.runAsync(_loadEvidenceFonts);
@@ -383,8 +392,8 @@ void main() {
       OmiColors.active = OmiPalette.dark;
       addTearDown(() => OmiColors.active = previousPalette);
     }
-    final (detail, l10n) = await _pumpPage(tester, heldDetail());
-    // Before any answer the server copy alone offers Generate Summary under its stand-in title.
+    final (detail, l10n) = await _pumpPage(tester, heldDetailOlderServer());
+    // Without `transcription_wait` the copy alone offers Generate Summary under its stand-in title.
     expect(find.text(l10n.generateSummary), findsOneWidget);
     expect(_shownTitle(TranscriptionPendingConversations.serverHoldTitle), findsOneWidget);
     await tester.tap(find.text(l10n.generateSummary));

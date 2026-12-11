@@ -689,9 +689,10 @@ void main() {
     addTearDown(tester.view.reset);
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    // The real Home/list row for a held recording, (a) in ../helpers/transcription_hold_wire.dart.
+    // The Home/list row for a held recording, (a) in ../helpers/transcription_hold_wire.dart, from a
+    // server without `transcription_wait`: only the 409 says it is waiting.
     final failed = ServerConversation.fromJson({
-      ...heldListRowJson(),
+      ...withoutTranscriptionWait(heldListRowJson()),
       'id': 'pending',
       'created_at': clock.now().toUtc().toIso8601String(),
       'started_at': clock.now().toUtc().toIso8601String(),
