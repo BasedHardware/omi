@@ -54,7 +54,7 @@ func (u unit) reorder(ctx context.Context, call apix.Call, entries []rules.Reord
 	if len(updates) == 0 {
 		return out, nil
 	}
-	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, updates, nil,
+	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, updates, MutationOptions{},
 		func(id string, found bool, _ rules.Fields) (rules.Write, error) {
 			if !found {
 				return rules.Write{}, nil
@@ -101,7 +101,13 @@ func (u unit) syncBatch(ctx context.Context, call apix.Call, entries []rules.Syn
 	ids = distinct(ids)
 	// The decision runs again when the transaction is retried; each run overwrites every entry.
 	outcomes := make(map[string]syncOutcome, len(ids))
-	_, err := u.p.Writer.Mutate(ctx, call, rules.MutationSync, ids, nil,
+	var options MutationOptions
+	for _, id := range ids {
+		if byID[id].Description != nil {
+			options.VectorIDs = append(options.VectorIDs, id)
+		}
+	}
+	_, err := u.p.Writer.Mutate(ctx, call, rules.MutationSync, ids, options,
 		func(id string, found bool, current rules.Fields) (rules.Write, error) {
 			access := rules.Admit(found, current)
 			if access == rules.AccessMissing {
@@ -221,7 +227,11 @@ func (u unit) update(ctx context.Context, call apix.Call, req updateRequest) (it
 	if refused := u.checkLinks(ctx, call, goalID, workstreamID); refused != nil {
 		return itemWire{}, refused
 	}
-	return u.mutateOne(ctx, call, rules.MutationUpdate, req.id, nil, patch, now)
+	var options MutationOptions
+	if _, ok := patch[rules.FieldDescription]; ok {
+		options.VectorIDs = []string{req.id}
+	}
+	return u.mutateOne(ctx, call, rules.MutationUpdate, req.id, options, patch, now)
 }
 
 func (u unit) toggle(ctx context.Context, call apix.Call, req toggleRequest) (itemWire, error) {
@@ -233,13 +243,13 @@ func (u unit) toggle(ctx context.Context, call apix.Call, req toggleRequest) (it
 	if stamped, ok := patch.Instant(rules.FieldCompletedAt); ok && req.completed {
 		marker = &stamped
 	}
-	return u.mutateOne(ctx, call, rules.MutationToggle, req.id, marker, patch, now)
+	return u.mutateOne(ctx, call, rules.MutationToggle, req.id, MutationOptions{CompletionMarker: marker}, patch, now)
 }
 
 // mutateOne applies a prepared patch to one item inside the transaction that also decides
 // whether the caller may touch it, and answers with the row as that transaction left it.
-func (u unit) mutateOne(ctx context.Context, call apix.Call, mutation rules.Mutation, id string, marker *time.Time, patch rules.Fields, now time.Time) (itemWire, error) {
-	writes, err := u.p.Writer.Mutate(ctx, call, mutation, []string{id}, marker,
+func (u unit) mutateOne(ctx context.Context, call apix.Call, mutation rules.Mutation, id string, options MutationOptions, patch rules.Fields, now time.Time) (itemWire, error) {
+	writes, err := u.p.Writer.Mutate(ctx, call, mutation, []string{id}, options,
 		func(_ string, found bool, current rules.Fields) (rules.Write, error) {
 			if refused := admit(found, current); refused != nil {
 				return rules.Write{}, refused
@@ -294,18 +304,4 @@ func (u unit) removeMany(ctx context.Context, call apix.Call, ids []string) (del
 		return deletedWire{}, known(err)
 	}
 	return deletedWire{Status: "Ok", DeletedCount: len(ids), DeletedIDs: ids}, nil
-}
-
-func (u unit) removeConversationItems(ctx context.Context, call apix.Call, conversationID string) (deletedCountWire, error) {
-	if refused := u.gate(ctx, call, conversationID); refused != nil {
-		return deletedCountWire{}, refused
-	}
-	ids, err := u.p.Conversations.ConversationItemIDs(ctx, call, conversationID)
-	if err != nil {
-		return deletedCountWire{}, known(err)
-	}
-	if err := u.p.Writer.Delete(ctx, call, rules.MutationDeleteConversation, ids, nil); err != nil {
-		return deletedCountWire{}, known(err)
-	}
-	return deletedCountWire{Status: "Ok", DeletedCount: len(ids)}, nil
 }

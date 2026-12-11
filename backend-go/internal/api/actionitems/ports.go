@@ -140,8 +140,12 @@ type Reader interface {
 // Conversations reads what the conversation routes need about a conversation.
 type Conversations interface {
 	Conversation(ctx context.Context, call apix.Call, id string) (ConversationState, error)
-	// ConversationItemIDs returns the id of every item of a conversation, soft-deleted included.
-	ConversationItemIDs(ctx context.Context, call apix.Call, conversationID string) ([]string, error)
+}
+
+// MutationOptions carries the request's effect inputs alongside the row decisions.
+type MutationOptions struct {
+	CompletionMarker *time.Time
+	VectorIDs        []string
 }
 
 // Writer changes the caller's action items. Every method commits in transactions that read
@@ -150,8 +154,7 @@ type Conversations interface {
 type Writer interface {
 	Create(ctx context.Context, call apix.Call, order CreateOrder) (Created, error)
 	// Mutate applies one decision per id in one transaction: all writes commit or none.
-	// marker is the completion time this request stamps, when it completes a task.
-	Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, marker *time.Time, decide Decide) ([]rules.Write, error)
+	Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, options MutationOptions, decide Decide) ([]rules.Write, error)
 	// Delete removes rows in transactions of at most 499, each screened atomically.
 	Delete(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, screen Screen) error
 }

@@ -31,7 +31,6 @@ func pythonRoutes() []string {
 		"POST /v1/action-items/batch-delete",
 		"GET /v1/conversations/{conversation_id}/action-items",
 		"GET /v1/conversations/{conversation_id}/action-items/count",
-		"DELETE /v1/conversations/{conversation_id}/action-items",
 		"POST /v1/action-items/batch",
 		"POST /v1/action-items/share",
 		"GET /v1/action-items/shared/{token}",

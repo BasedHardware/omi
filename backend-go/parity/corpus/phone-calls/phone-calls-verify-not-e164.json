@@ -37,7 +37,8 @@
   },
   "rules": [
     "phone-calls.verify",
-    "phone-calls.number"
+    "phone-calls.number",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

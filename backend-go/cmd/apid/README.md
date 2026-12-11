@@ -71,7 +71,8 @@ Read once, in `config.go`. Everything else is a unit's, read through `b.Env`.
 | `SHUTDOWN_SECONDS` | time in-flight requests get after the drain delay | `30` |
 | `APID_MAX_SERIES` | budget of request-metric series over all units | `5000` |
 | `APID_TRUSTED_PROXY_HOPS` | proxies in front that append to `X-Forwarded-For` | `0` |
-| `ACCOUNT_CUTOVER_ENFORCEMENT` | refuses startup for tenant-capable routes when enabled | `off` |
+| `ACCOUNT_CUTOVER_ENFORCEMENT` | refuses startup for tenant-capable routes unless unset, empty, `off`, `0`, `false`, or `no` | unset |
+| `DIRECTORY_ROUTING_MODE` | refuses startup for any set value except `off` | unset |
 | `APID_TWILIO_WEBHOOK_URL` | exact public TwiML URL used for signature verification | phone-calls has no serving routes when unset |
 | `ADMIN_KEY` | shared key for the two admin classes, at least 16 bytes when configured | unset |
 | `ADMIN_KEY_AUTH_ENABLED` | permits the key-plus-UID form of Authorization | `true` |

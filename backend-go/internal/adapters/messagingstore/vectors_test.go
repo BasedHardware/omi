@@ -178,7 +178,7 @@ func sweep(t *testing.T, b docstoretest.Bench, at time.Time, retention rules.Ret
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter, _ := store(b)
+	adapter := messagingstore.Store{Docs: b.Store}
 	service, err := messagingmaint.New(h.Store, adapter, clock.Fixed{T: at}, messagingmaint.Config{Retention: retention, Budget: budget})
 	if err != nil {
 		t.Fatal(err)

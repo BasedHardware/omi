@@ -1,0 +1,178 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-legacy-create",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.create",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advice": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "current_value": 0.0,
+      "desired_outcome": "Read a book",
+      "ended_at": null,
+      "focus_rank": null,
+      "goal_id": "goal_9e25de38cfad",
+      "goal_type": "GoalType.numeric",
+      "horizon_at": null,
+      "id": "goal_9e25de38cfad",
+      "is_active": true,
+      "latest_progress_sequence": 0,
+      "max_value": 10.0,
+      "metric": {
+        "current": 0.0,
+        "max": null,
+        "min": null,
+        "target": 10.0,
+        "type": "numeric",
+        "unit": null
+      },
+      "min_value": 0.0,
+      "source": "user",
+      "status": "background",
+      "success_criteria": [],
+      "target_value": 10.0,
+      "title": "Read more",
+      "unit": null,
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/goal_9e25de38cfad": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "current_value": {
+            "doubleValue": 0.0
+          },
+          "desired_outcome": {
+            "stringValue": "Read a book"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "goal_id": {
+            "stringValue": "goal_9e25de38cfad"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "horizon_at": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "goal_9e25de38cfad"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "latest_progress_sequence": {
+            "integerValue": "0"
+          },
+          "max_value": {
+            "doubleValue": 10.0
+          },
+          "metric": {
+            "mapValue": {
+              "fields": {
+                "current": {
+                  "doubleValue": 0.0
+                },
+                "max": {
+                  "nullValue": null
+                },
+                "min": {
+                  "nullValue": null
+                },
+                "target": {
+                  "doubleValue": 10.0
+                },
+                "type": {
+                  "stringValue": "numeric"
+                },
+                "unit": {
+                  "nullValue": null
+                }
+              }
+            }
+          },
+          "min_value": {
+            "doubleValue": 0.0
+          },
+          "source": {
+            "stringValue": "user"
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "success_criteria": {
+            "arrayValue": {}
+          },
+          "target_value": {
+            "doubleValue": 10.0
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "unit": {
+            "nullValue": null
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "why_it_matters": {
+            "nullValue": null
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "json": {
+      "description": "Read a book",
+      "goal_type": "numeric",
+      "target_value": 10,
+      "title": " Read more "
+    },
+    "method": "POST",
+    "path": "/v1/goals",
+    "query": []
+  }
+}

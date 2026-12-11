@@ -1,6 +1,7 @@
 package actionitemstore_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +12,10 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -65,7 +68,7 @@ func TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket(t *testing.T) {
 	}{
 		{"create", func() error { b.create(t, "", "A", "B"); return nil }},
 		{"mutate", func() error {
-			_, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"item0001"}, nil, setOrder(b, 4))
+			_, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"item0001"}, actionitems.MutationOptions{}, setOrder(b, 4))
 			return err
 		}},
 		{"delete", func() error {
@@ -85,13 +88,13 @@ func TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket(t *testing.T) {
 		}
 		before = after
 	}
-	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"item0001"}, nil, setOrder(b, 4)); err != nil {
+	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"item0001"}, actionitems.MutationOptions{}, setOrder(b, 4)); err != nil {
 		t.Fatal(err)
 	}
 	if unchanged := b.cache(t); unchanged.listVersion != before.listVersion || unchanged.writers != 0 {
 		t.Errorf("a write that changed nothing must not bump the list version, and must close its ticket: %+v", unchanged)
 	}
-	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"missing"}, nil, setOrder(b, 4)); !errors.Is(err, errMissing) {
+	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"missing"}, actionitems.MutationOptions{}, setOrder(b, 4)); !errors.Is(err, errMissing) {
 		t.Fatal(err)
 	}
 	if refused := b.cache(t); refused.listVersion != before.listVersion || refused.writers != 0 || refused.pageVersion == "!busy" {
@@ -200,7 +203,7 @@ func TestAWriteRecordsItsEffectsJobBeforeItCommitsAndActivatesItAfter(t *testing
 	marker := b.now.Add(time.Second)
 	var during queue.Job
 	var recorded bool
-	_, err := b.store.Mutate(t.Context(), b.call, rules.MutationToggle, []string{"a"}, &marker,
+	_, err := b.store.Mutate(t.Context(), b.call, rules.MutationToggle, []string{"a"}, actionitems.MutationOptions{CompletionMarker: &marker},
 		func(_ string, _ bool, current rules.Fields) (rules.Write, error) {
 			during, _, recorded = b.job(t, key)
 			return rules.Update(current, rules.CompletionPatch(true, marker), b.now), nil
@@ -234,14 +237,14 @@ func TestARefusedWriteLeavesItsJobHeldBackAndANoOpWriteRemovesIt(t *testing.T) {
 	b := open(t)
 	b.seed(t, "a", map[string]any{"sort_order": int64(4)})
 	refusedKey := actionitemstore.EffectsKey(b.call, []string{"missing"}, 0)
-	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"missing"}, nil, setOrder(b, 4)); !errors.Is(err, errMissing) {
+	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"missing"}, actionitems.MutationOptions{}, setOrder(b, 4)); !errors.Is(err, errMissing) {
 		t.Fatal(err)
 	}
 	if job, _, found := b.job(t, refusedKey); !found || !job.Initializing {
 		t.Errorf("after a failed write the job must stay initializing for the delayed reconcile: found %v %+v", found, job)
 	}
 	noopKey := actionitemstore.EffectsKey(b.call, []string{"a"}, 0)
-	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, nil, setOrder(b, 4)); err != nil {
+	if _, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, actionitems.MutationOptions{}, setOrder(b, 4)); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, found := b.job(t, noopKey); found {
@@ -271,7 +274,7 @@ func TestARetryActivatesTheFirstAttemptsJobAndALaterDifferentWriteGetsItsOwn(t *
 	}
 	b.seed(t, "a", map[string]any{"sort_order": int64(7)})
 	// The retry finds the row already as it wants it. It must not remove the first attempt's job.
-	if _, err := b.store.Mutate(t.Context(), call, rules.MutationUpdate, []string{"a"}, nil, setOrder(b, 7)); err != nil {
+	if _, err := b.store.Mutate(t.Context(), call, rules.MutationUpdate, []string{"a"}, actionitems.MutationOptions{}, setOrder(b, 7)); err != nil {
 		t.Fatal(err)
 	}
 	if job, _, found := b.job(t, key); !found || job.Initializing {
@@ -279,7 +282,7 @@ func TestARetryActivatesTheFirstAttemptsJobAndALaterDifferentWriteGetsItsOwn(t *
 	}
 	// The same key arrives again with a different change: the first job may already have run.
 	own := fmt.Sprintf("%s:item%04d", key, b.minted.Load()+1)
-	if _, err := b.store.Mutate(t.Context(), call, rules.MutationUpdate, []string{"a"}, nil, setOrder(b, 9)); err != nil {
+	if _, err := b.store.Mutate(t.Context(), call, rules.MutationUpdate, []string{"a"}, actionitems.MutationOptions{}, setOrder(b, 9)); err != nil {
 		t.Fatal(err)
 	}
 	if job, meta, found := b.job(t, own); !found || job.Initializing || !slices.Equal(meta.IDs, []string{"a"}) {
@@ -342,5 +345,76 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 	}
 	if _, err := b.store.ReadGranted(t.Context(), b.call, share); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
 		t.Errorf("ReadGranted err = %v: reading another tenant's rows must stay refused until the store offers a grant read", err)
+	}
+}
+
+type vectorWorker struct{ actionitemstore.VectorEffects }
+
+func (vectorWorker) Exhausted(context.Context, *queue.Reconcile) queue.Resolution {
+	return queue.Park()
+}
+
+type vectorIndexFunc func(context.Context, queue.Guarded, []actionitemstore.VectorChange) error
+
+func (f vectorIndexFunc) Reconcile(ctx context.Context, guard queue.Guarded, changes []actionitemstore.VectorChange) error {
+	return f(ctx, guard, changes)
+}
+
+func TestAKeyedCreateKeepsOneVectorOperationAcrossRetries(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	calls := make(chan []actionitemstore.VectorChange, 2)
+	index := vectorIndexFunc(func(_ context.Context, guard queue.Guarded, changes []actionitemstore.VectorChange) error {
+		if err := guard.Err(); err != nil {
+			return err
+		}
+		calls <- changes
+		return nil
+	})
+	b.queue.Start(map[string]queue.Handler{actionitemstore.EffectsKind: vectorWorker{
+		actionitemstore.VectorEffects{Docs: b.docs.Store, Clock: clock.Fixed{T: b.now}, Index: index},
+	}})
+
+	first := b.create(t, "request-key", "First description")
+	id := first.Rows[0].ID
+	key := actionitemstore.EffectsKey(b.call, []string{id}, 0)
+	if job := b.queue.Settled(key); *job.Outcome != queue.TerminalSuccess {
+		t.Fatalf("create effect outcome = %v", *job.Outcome)
+	}
+	select {
+	case changes := <-calls:
+		if !slices.Equal(changes, []actionitemstore.VectorChange{{ID: id, Description: "First description"}}) {
+			t.Fatalf("vector changes = %+v", changes)
+		}
+	default:
+		t.Fatal("create job settled without issuing a vector operation")
+	}
+
+	retried := b.create(t, "request-key", "First description")
+	if !retried.Reused || retried.Rows[0].ID != id {
+		t.Fatalf("keyed retry = %+v", retried)
+	}
+	if minted := b.minted.Load(); minted != 2 {
+		t.Errorf("minted %d IDs, want one per create attempt and none for a duplicate vector job", minted)
+	}
+}
+
+func TestAnUnchangedDescriptionStillQueuesAVectorRefresh(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.seed(t, "a", map[string]any{rules.FieldDescription: "Existing"})
+	options := actionitems.MutationOptions{VectorIDs: []string{"a"}}
+	writes, err := b.store.Mutate(t.Context(), b.call, rules.MutationUpdate, []string{"a"}, options,
+		func(_ string, _ bool, fields rules.Fields) (rules.Write, error) {
+			return rules.Update(fields, rules.Fields{rules.FieldDescription: "Existing"}, b.now), nil
+		})
+	if err != nil || writes[0].Changed {
+		t.Fatalf("unchanged description wrote a document: %v, %v", writes, err)
+	}
+	key := actionitemstore.EffectsKey(b.call, []string{"a"}, 0)
+	job, meta, found := b.job(t, key)
+	if !found || job.Initializing || !slices.Equal(meta.VectorIDs, []string{"a"}) ||
+		!slices.Contains(meta.Effects, string(rules.EffectVector)) {
+		t.Errorf("expected a ready vector refresh, job=%+v meta=%+v", job, meta)
 	}
 }

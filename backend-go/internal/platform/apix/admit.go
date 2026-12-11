@@ -10,8 +10,8 @@ import (
 
 // admit runs the three steps between the body and the handler: authentication, the
 // account-deletion gate, the rate limit. It returns the refusal, or nil to proceed.
-func (x *exchange) admit(ctx context.Context) *reply {
-	if refusal := x.authenticate(ctx); refusal != nil {
+func (x *exchange) admit(ctx context.Context, body []byte) *reply {
+	if refusal := x.authenticate(ctx, body); refusal != nil {
 		return refusal
 	}
 	if refusal := x.gate(ctx); refusal != nil {
@@ -22,11 +22,11 @@ func (x *exchange) admit(ctx context.Context) *reply {
 
 // authenticate tries the route's mechanisms in order. The first that accepts wins; when
 // none does, the first mechanism's refusal is the response.
-func (x *exchange) authenticate(ctx context.Context) *reply {
+func (x *exchange) authenticate(ctx context.Context, body []byte) *reply {
 	in := x.authInput()
 	var first *reply
 	for _, class := range x.m.route.Policy.Auth {
-		principal, refused := x.verify(ctx, class, in)
+		principal, refused := x.verify(ctx, class, in, body)
 		if refused == nil {
 			principal.Class = class
 			if class.Kind() == KindTenant && principal.Tenant == "" {
@@ -50,11 +50,12 @@ func (x *exchange) authenticate(ctx context.Context) *reply {
 	return first
 }
 
-func (x *exchange) verify(ctx context.Context, class AuthClass, in Input) (Principal, *Error) {
+func (x *exchange) verify(ctx context.Context, class AuthClass, in Input, body []byte) (Principal, *Error) {
 	switch class {
 	case AuthNone:
 		return Principal{}, nil
 	case AuthSignedToken:
+		in.Body = body
 		return x.m.route.Verify(in, x.start)
 	case AuthFirebaseUser, AuthAdminKeyUID, AuthDevAPIKey, AuthMCPKey, AuthMCPOAuth, AuthAdminKey,
 		AuthInternalOIDC, AuthSupportCaller:

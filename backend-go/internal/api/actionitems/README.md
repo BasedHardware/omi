@@ -1,6 +1,6 @@
 # Action items (API unit)
 
-The 19 routes of `backend/routers/action_items.py`, as one `apix.Unit` named `action-items`.
+The 18 action-items routes owned by this unit. Conversations Write owns the description-based conversation DELETE.
 Draft: staged on the Go port swarm's branches, mounted nowhere that serves.
 Design, cost, crash table and departures: `docs/ports/action-items/DESIGN.md`. Parity cases:
 `parity/corpus/action-items/`, described in `docs/ports/action-items/ORACLE.md`.
@@ -15,7 +15,7 @@ transaction (`Decide`, `Screen` in `ports.go`), never on a read made before it.
 
 | Rule | Test |
 | --- | --- |
-| The unit mounts exactly Python's 19 routes, each with a full policy and a body bound that fits. | `TestTheUnitMountsThePythonRoutesEachWithAFullPolicy` |
+| The unit mounts the 18 owned routes with full policies and body bounds. | `TestTheUnitMountsThePythonRoutesEachWithAFullPolicy` |
 | Only `GET /v1/action-items` is rate limited (`action_items:list`, 12/min per uid, fail open); only the share preview is public; the count route is filed under conversations. | `TestOnlyTheListIsRateLimitedAndOnlyTheSharePreviewIsPublic` |
 | Each reason is listed once and none is the shell's. | `TestEveryReasonIsListedOnceAndNoneIsTheShells` |
 | Each port refusal has one response; any other error, the deletion fence's refusal included, passes through unchanged for the shell to answer. | `TestKnownMapsEachPortRefusalToItsResponse` |
