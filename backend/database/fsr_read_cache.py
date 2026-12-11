@@ -21,7 +21,7 @@ from datetime import datetime
 from functools import lru_cache, wraps
 from typing import Any
 
-from redis.exceptions import NoScriptError
+import redis
 
 from config.firestore_read_levers import lever_enabled
 from database import redis_db
@@ -274,7 +274,7 @@ def _eval(script, numkeys, *args):
     client = _redis()
     try:
         return client.evalsha(_SHAS[script], numkeys, *args)
-    except NoScriptError:
+    except redis.exceptions.NoScriptError:  # type: ignore[attr-defined]
         # First use on this server, or after a restart or failover: EVAL runs it and caches it there.
         return client.eval(script, numkeys, *args)
 
