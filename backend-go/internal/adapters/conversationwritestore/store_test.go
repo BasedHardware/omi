@@ -112,9 +112,17 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 				t.Fatal("wrong durable effects")
 			}
 			if tc.indexed {
-				job := readRow(t, b, intentPath())
+				snapshot, err := b.Raw.Doc(intentPath()).Get(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				job := snapshot.Data()
+				requested, timestampOK := job["requested_at"].(time.Time)
+				if !timestampOK || requested.Before(snapshot.UpdateTime.Add(-time.Second)) || requested.After(snapshot.ReadTime) {
+					t.Fatalf("requested_at %v does not match the emulator commit at %v", job["requested_at"], snapshot.UpdateTime)
+				}
 				due, ok := job["due_at"].(time.Time)
-				if job["uid"] != owner || job["conversation_id"] != "note" || job["requested_revision"] == nil || job["requested_at"] == nil ||
+				if job["uid"] != owner || job["conversation_id"] != "note" || job["requested_revision"] == nil ||
 					!ok || !s.Clock.Now().Equal(due) {
 					t.Fatalf("unexpected job %v", job)
 				}

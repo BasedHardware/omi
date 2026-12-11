@@ -78,12 +78,11 @@ const (
 	reasonRecovery   apix.Reason = "conversation_write_recovery_unavailable"
 	reasonAppMissing apix.Reason = "conversation_write_app_missing"
 	reasonAmbiguous  apix.Reason = "conversation_write_app_ambiguous"
-	reasonLength     apix.Reason = "conversation_write_event_length"
 )
 
 // Reasons lists the response labels emitted by this unit.
 func Reasons() []apix.Reason {
-	return []apix.Reason{reasonMissing, reasonLocked, reasonRecovery, reasonAppMissing, reasonAmbiguous, reasonLength}
+	return []apix.Reason{reasonMissing, reasonLocked, reasonRecovery, reasonAppMissing, reasonAmbiguous}
 }
 
 // Unit registers the routes whose staging dependencies are available.
