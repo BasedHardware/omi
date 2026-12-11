@@ -9,10 +9,14 @@ than its `codec` query parameter implied — prod logged a sustained
 reaching STT, the ring buffer, or the audio-bytes consumers.
 """
 
+import struct
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
+from routers.listen import receiver as receiver_module
+from routers.listen.edge import GAP, VAD_PRESENT
 from routers.listen.receiver import ListenReceiver, opus_decode_capacity
 
 
@@ -159,11 +163,6 @@ async def test_multi_channel_receiver_decodes_frames_longer_than_twenty_millisec
 
 @pytest.mark.anyio
 async def test_lep1_preserves_frame_bytes_timestamps_and_archive_rows(monkeypatch):
-    import struct
-    from unittest.mock import AsyncMock
-
-    from routers.listen import receiver as receiver_module
-
     raw = [b'opus-packet-a', b'opus-packet-b']
     pcm = b'\x01\x02' * 160
     receipts = [1765324800, 1765324801]
@@ -217,3 +216,42 @@ async def test_lep1_preserves_frame_bytes_timestamps_and_archive_rows(monkeypatc
 
     sends, ring, archive, _ = await run([{'bytes': binary}], edge=True, stop_after_first=True)
     assert (sends, ring, archive) == (expected[0][:1], pcm, expected[2][:1])
+
+
+@pytest.mark.anyio
+async def test_lep1_preserves_audio_with_partial_or_missing_vad(monkeypatch):
+    def packet(seq, flags, pcm, vad=b''):
+        raw = b'opus-packet'
+        header = struct.pack('<4sBBIHI', b'LEP1', 1, flags, seq, 1, 16000)
+        frame = struct.pack('<qHIH', (seq + 1) * 10**9, len(raw), len(pcm), 0)
+        return {'bytes': header + frame + raw + pcm + vad}
+
+    short_pcm = b'\x01\x02' * 2
+    partial_pcm = b'\x01\x02' * 1022
+    gap_pcm = b'\x01\x02' * 512
+    socket = _FramesWebSocket(
+        [
+            packet(0, VAD_PRESENT, short_pcm, struct.pack('<QHff', 1024, 2, 0.75, 0.9)),
+            packet(1, VAD_PRESENT, partial_pcm, struct.pack('<QHf', 512, 1, 0.75)),
+            packet(2, GAP, gap_pcm),
+            {'type': 'websocket.disconnect', 'code': 1000},
+        ]
+    )
+    socket.send_json = AsyncMock()
+    ring = _RingBuffer()
+    host = _host(socket, 16000, ring, bytearray())
+    host.request.listen_edge = True
+    host.server_batch_only = True
+    clock = Mock()
+    monkeypatch.setattr(receiver_module, 'SpeechClock', Mock(return_value=clock))
+    monkeypatch.delenv('LISTEN_EDGE_SHADOW_VAD', raising=False)
+    receiver = ListenReceiver(host, [], {})
+    receiver.raw_archive.append = AsyncMock()
+    receiver._teardown_body = AsyncMock()
+
+    await receiver.receive_data()
+
+    assert host.state.close_code == 1000
+    assert bytes(ring.written) == short_pcm + partial_pcm + gap_pcm
+    clock.accept.assert_called_once_with(short_pcm, 1.0)
+    assert clock.accept_windows.call_args_list == [call((0.0, 0.75), 2.0), call((0.0,), 3.0)]

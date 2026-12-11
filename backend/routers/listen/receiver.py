@@ -2729,17 +2729,17 @@ class ListenReceiver(ReplayFilterMixin):
                 data = message.get('bytes')
                 if data is not None:
                     batch = decode_batch(data) if edge else None
+                    vad_on_grid = batch is not None and batch.first_window % 512 == 0
                     if batch is not None:
                         if batch.seq != edge_seq or batch.rate != request.sample_rate:
                             raise EdgeProtocolError('sequence_or_rate')
                         edge_seq = (edge_seq + 1) & 0xFFFFFFFF
-                        first = edge_pcm_bytes // 1024 * 512
-                        end = (edge_pcm_bytes + sum(len(frame.pcm) for frame in batch.frames)) // 1024 * 512
-                        vad_end = batch.first_window + len(batch.probabilities) * 512
-                        if batch.probabilities and (
-                            batch.first_window < first or batch.first_window % 512 or vad_end != end
-                        ):
-                            raise EdgeProtocolError('bad_vad_grid')
+                        if batch.probabilities and shadow_enabled:
+                            first = edge_pcm_bytes // 1024 * 512
+                            end = (edge_pcm_bytes + sum(len(frame.pcm) for frame in batch.frames)) // 1024 * 512
+                            vad_end = batch.first_window + len(batch.probabilities) * 512
+                            overlap = max(0, min(end, vad_end) - max(first, batch.first_window)) if vad_on_grid else 0
+                            VAD_SHADOW.labels('mismatch').inc(len(batch.probabilities) - overlap // 512)
                         kind = (
                             'tiny'
                             if batch.flags & TINY
@@ -2754,18 +2754,21 @@ class ListenReceiver(ReplayFilterMixin):
                         if not self.host.state.active:
                             break
                         frame_probabilities = ()
+                        first_scored_window = 0
+                        completed_windows = 0
                         if edge_frame is not None and batch is not None:
                             frame_timer.stop()
                             data = edge_frame.raw
                             start_window = edge_pcm_bytes // 1024 * 512
                             edge_pcm_bytes += len(edge_frame.pcm)
                             end_window = edge_pcm_bytes // 1024 * 512
-                            if batch.probabilities:
+                            completed_windows = (end_window - start_window) // 512
+                            if batch.probabilities and vad_on_grid:
                                 start_index = max(0, (start_window - batch.first_window) // 512)
                                 end_index = max(0, (end_window - batch.first_window) // 512)
                                 frame_probabilities = batch.probabilities[start_index:end_index]
-                            elif edge_vad_active and edge_control[1] and end_window > start_window:
-                                raise EdgeProtocolError('missing_vad')
+                                if frame_probabilities:
+                                    first_scored_window = max(0, (batch.first_window - start_window) // 512)
                         previous = getattr(self, '_end_checkpoint_owner', None)
                         if previous:
                             if self.host.state.current_conversation_id == previous:
@@ -2873,10 +2876,16 @@ class ListenReceiver(ReplayFilterMixin):
                                 if self.speech_clock is None:
                                     self.speech_clock = SpeechClock(request.sample_rate, opened_at=self._opened_at)
                                 if frame_probabilities:
-                                    if not edge_vad_active:
-                                        edge_vad_active = True
-                                    self.speech_clock.accept_windows(frame_probabilities, now)
-                                elif not edge_vad_active:
+                                    edge_vad_active = True
+                                if edge_vad_active:
+                                    # Missing scores break a speech run without dropping audio.
+                                    trailing = completed_windows - first_scored_window - len(frame_probabilities)
+                                    probabilities = (
+                                        (0.0,) * first_scored_window + frame_probabilities + (0.0,) * trailing
+                                    )
+                                    if probabilities:
+                                        self.speech_clock.accept_windows(probabilities, now)
+                                else:
                                     self.speech_clock.accept(decoded, now)
                                 if edge and shadow_enabled and request.sample_rate == 16000:
                                     if shadow is None:
@@ -2886,12 +2895,10 @@ class ListenReceiver(ReplayFilterMixin):
                                     if edge_vad_active:
                                         matched = sum(
                                             (a > SPEECH_THRESHOLD) == (b > SPEECH_THRESHOLD)
-                                            for a, b in zip(local, frame_probabilities)
+                                            for a, b in zip(local[first_scored_window:], frame_probabilities)
                                         )
                                         VAD_SHADOW.labels('match').inc(matched)
-                                        VAD_SHADOW.labels('mismatch').inc(
-                                            max(len(local), len(frame_probabilities)) - matched
-                                        )
+                                        VAD_SHADOW.labels('mismatch').inc(max(len(local), completed_windows) - matched)
                             decoded_audio_bytes += len(decoded)
                             telemetry_call(
                                 self.host, 'demand_telemetry', 'capture', len(decoded) / (2 * request.sample_rate)
