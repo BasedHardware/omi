@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -92,9 +91,8 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mode := admission.String()
-	observe, finish := s.observeAuth(r.Context(), token, r.URL.Path)
-	var verdict firebaseauth.PythonOutcome
-	defer func() { finish(verdict) }()
+	verdict, finish := s.observeAuth(r.Context(), token, r.URL.Path)
+	defer finish()
 	upstream, refusal, err := s.dial(r, audio != nil)
 	if refusal.lep1 && audio != nil {
 		audio = nil
@@ -102,10 +100,18 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		upstream, refusal, err = s.dial(r, false)
 	}
 	if err != nil {
-		verdict = writeDialRefusal(w, r, refusal, observe != nil)
+		outcome := writeDialRefusal(w, r, refusal, verdict != nil)
+		if verdict != nil {
+			verdict(outcome)
+		}
 		return
 	}
 
+	// /v4/listen resolves get_current_user_uid_ws_listen before accept().
+	// Later policy closes (including 1008) do not reject the token.
+	if verdict != nil {
+		verdict(firebaseauth.PythonAccepted)
+	}
 	client, err := upgrade(w, r, upstream.Subprotocol())
 	if err != nil {
 		closeQuietly(upstream)
@@ -117,8 +123,8 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	gauge := s.active.WithLabelValues(mode)
 	gauge.Inc()
 	defer gauge.Dec()
-	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, nil, s.closeErrors.Inc),
-		listenws.New(upstream, s.wall, observe, s.closeErrors.Inc),
+	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc),
+		listenws.New(upstream, s.wall, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
 }
 
@@ -278,43 +284,29 @@ func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc) {
 	}
 }
 
-func (s *server) observeAuth(ctx context.Context, token, path string) (func(listen.Message, *rules.Peer), func(firebaseauth.PythonOutcome)) {
+func (s *server) observeAuth(ctx context.Context, token, path string) (func(firebaseauth.PythonOutcome), func()) {
 	if s.verifier == nil || path != listenPath {
-		return nil, func(firebaseauth.PythonOutcome) {}
+		return nil, func() {}
 	}
 	verifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	result := make(chan firebaseauth.EdgeOutcome, 1)
+	verdict := make(chan firebaseauth.PythonOutcome, 1)
+	done := make(chan struct{})
 	go func() {
-		_, err := s.verifier.Verify(verifyCtx, token)
-		result <- firebaseauth.EdgeOutcomeOf(err)
-	}()
-	var python firebaseauth.PythonOutcome
-	var once sync.Once
-	observe := func(message listen.Message, peer *rules.Peer) {
-		if peer != nil {
-			if known, ok := firebaseauth.PythonOutcomeOfClose(int(peer.Code)); ok {
-				once.Do(func() { python = known })
-			}
-		} else if message.Text && admitted(message.Data) {
-			once.Do(func() { python = firebaseauth.PythonAccepted })
-		}
-	}
-	return observe, func(handshake firebaseauth.PythonOutcome) {
+		defer close(done)
 		defer cancel()
-		if handshake != 0 {
-			python = handshake
+		_, err := s.verifier.Verify(verifyCtx, token)
+		if python := <-verdict; python != 0 {
+			s.shadow.Record(firebaseauth.EdgeOutcomeOf(err), python)
 		}
-		if python == 0 {
-			return
+	}()
+	return func(outcome firebaseauth.PythonOutcome) {
+			if outcome == 0 {
+				// No comparison is possible. Do not delay an unmarked refusal.
+				cancel()
+			}
+			verdict <- outcome
+		}, func() {
+			close(verdict)
+			<-done
 		}
-		edge := <-result
-		s.shadow.Record(edge, python)
-	}
-}
-
-func admitted(data []byte) bool {
-	var status struct {
-		Type string `json:"type"`
-	}
-	return json.Unmarshal(data, &status) == nil && status.Type == "service_status"
 }

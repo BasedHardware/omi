@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"net"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -24,31 +26,58 @@ const (
 type Socket struct {
 	conn       *websocket.Conn
 	wall       clock.Clock
-	observe    func(listen.Message, *rules.Peer)
+	stop       chan struct{}
+	done       chan struct{}
+	pending    atomic.Uint64
 	closeError func()
 }
 
 // New sets up a WebSocket whose close frames are relayed by the listen pump.
-func New(conn *websocket.Conn, wall clock.Clock, observe func(listen.Message, *rules.Peer), closeError func()) *Socket {
+func New(conn *websocket.Conn, wall clock.Clock, closeError func()) *Socket {
 	conn.SetReadLimit(MessageLimit)
 	conn.SetCloseHandler(func(int, string) error { return nil })
-	return &Socket{conn: conn, wall: wall, observe: observe, closeError: closeError}
+	s := &Socket{conn: conn, wall: wall, closeError: closeError, stop: make(chan struct{}), done: make(chan struct{})}
+	conn.SetPongHandler(func(data string) error {
+		if id := s.pending.Load(); id != 0 && data == strconv.FormatUint(id, 10) {
+			s.pending.CompareAndSwap(id, 0)
+		}
+		return nil
+	})
+	go s.heartbeat()
+	return s
+}
+
+// Each leg terminates its own control frames. Match uvicorn's 20s ping
+// interval and 20s pong timeout even when no application messages arrive.
+func (s *Socket) heartbeat() {
+	defer close(s.done)
+	for id := uint64(1); ; id++ {
+		select {
+		case <-s.stop:
+			return
+		case <-s.wall.After(20 * time.Second):
+		}
+		if !s.pending.CompareAndSwap(0, id) {
+			s.drop()
+			return
+		}
+		err := s.conn.WriteControl(websocket.PingMessage, []byte(strconv.FormatUint(id, 10)), s.wall.Now().Add(writeTimeout))
+		if err != nil {
+			if !errors.Is(err, websocket.ErrCloseSent) {
+				s.drop()
+			}
+			return
+		}
+	}
 }
 
 // Receive returns one message or the peer's close details.
 func (s *Socket) Receive(_ listen.Session) (listen.Message, *rules.Peer) {
 	kind, data, err := s.conn.ReadMessage()
-	var msg listen.Message
-	var peer *rules.Peer
-	if err == nil {
-		msg = listen.Message{Text: kind == websocket.TextMessage, Data: data}
-	} else {
-		peer = parseClose(err)
+	if err != nil {
+		return listen.Message{}, parseClose(err)
 	}
-	if s.observe != nil {
-		s.observe(msg, peer)
-	}
-	return msg, peer
+	return listen.Message{Text: kind == websocket.TextMessage, Data: data}, nil
 }
 
 func parseClose(err error) *rules.Peer {
@@ -92,6 +121,12 @@ func (s *Socket) End(_ listen.Session, side rules.Side) {
 
 // Abort releases the connection, interrupting any reader.
 func (s *Socket) Abort(_ listen.Session) {
+	close(s.stop)
+	s.drop()
+	<-s.done
+}
+
+func (s *Socket) drop() {
 	if err := s.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		s.closeError()
 	}

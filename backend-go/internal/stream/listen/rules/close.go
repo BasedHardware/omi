@@ -107,13 +107,13 @@ const (
 func PlanClose(e Event) Plan {
 	switch e.Cause {
 	case CauseUpstreamClosed:
-		return Plan{Client: copyPeer(e.Peer)}
+		return Plan{Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
 	case CauseUpstreamRefused:
 		return Plan{Client: Side{Act: ActRefuse, Status: e.Status}}
 	case CauseUpstreamUnreachable:
 		return Plan{Client: closeWith(CodeTryAgainLater, "retry later")}
 	case CauseClientClosed:
-		return Plan{FlushFirst: true, Upstream: copyPeer(e.Peer)}
+		return Plan{FlushFirst: true, Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
 	case CauseDrain:
 		// uvicorn closes with 1012 and no reason when Python's own pod shuts down.
 		return Plan{FlushFirst: true, Client: closeWith(CodeServiceRestart, ""), Upstream: closeWith(CodeGoingAway, "")}

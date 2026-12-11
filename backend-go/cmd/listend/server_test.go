@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -324,4 +325,89 @@ func TestAuthShadowCountsOnlyMarkedHandshakeDenials(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCloseAcknowledgedAndRelayed(t *testing.T) {
+	t.Parallel()
+	for _, code := range []int{1000, websocket.CloseNoStatusReceived} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			t.Parallel()
+			received := make(chan error, 1)
+			server, _ := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
+				conn, err := upgrade(w, r, "")
+				if err == nil {
+					defer closeQuietly(conn)
+					_, _, err = conn.ReadMessage()
+				}
+				received <- err
+			}, 0)
+			client := dialRelay(t, server.URL+listenPath, nil)
+			reason := "finished"
+			if code == websocket.CloseNoStatusReceived {
+				reason = ""
+			}
+			send(t, client, websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
+			_, _, err := client.ReadMessage()
+			check := func(err error) {
+				t.Helper()
+				peer, ok := errors.AsType[*websocket.CloseError](err)
+				if !ok || peer.Code != code || peer.Text != reason {
+					t.Errorf("wanted %d %q, got %v", code, reason, err)
+				}
+			}
+			check(err)
+			select {
+			case err := <-received:
+				check(err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing relayed close")
+			}
+		})
+	}
+}
+
+func TestAuthShadowAfterAcceptedUpgrade(t *testing.T) {
+	t.Parallel()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrade(w, r, "")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer closeQuietly(conn)
+		if err := conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(1008, "Conversation was deleted")); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer backend.Close()
+	target, err := url.Parse(wsURL(backend.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, registry, err := newServer(config{upstream: *target, project: "test-project"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(s.listen))
+	defer server.Close()
+	client := dialRelay(t, server.URL+listenPath, nil)
+	_, _, err = client.ReadMessage()
+	if !websocket.IsCloseError(err, 1008) {
+		t.Fatal(err)
+	}
+	s.sessions.Wait()
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() == firebaseauth.ShadowMetric {
+			for _, m := range f.GetMetric() {
+				if m.GetLabel()[0].GetValue() == "edge_deny_python_allow" && m.GetCounter().GetValue() == 1 {
+					return
+				}
+			}
+		}
+	}
+	t.Fatal("post-upgrade policy close was not counted as Python acceptance")
 }
