@@ -47,7 +47,7 @@
   "id": "conversations-read-detail-source-mismatch",
   "normalize": [],
   "python": {
-    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "commit": "f5fd0369a431c86954e5b164c0458b97d3ccc34a",
     "recorder": "port-goldens/1"
   },
   "rules": [

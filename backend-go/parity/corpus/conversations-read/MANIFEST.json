@@ -2,219 +2,219 @@
   "cases": [
     {
       "id": "conversations-read-count-archive",
-      "sha256": "c2df70f81796367365ebd339afb3b7b1a66e6ccf965cd237adecedfabf4eb6c5"
+      "sha256": "c400d2afba8356da68e09c5a23132eb05682e0c542920300eccddab3884fafbd"
     },
     {
       "id": "conversations-read-count-completed",
-      "sha256": "5c4a9d1a43d4d21b887afdb7acf33808cf3d9b05bf4e0f0d1f2554f7c3030c35"
+      "sha256": "4b2087f9e9c982eefdca4a1aec5f0f6603b2c93d862b904ba5620b2fb06a6180"
     },
     {
       "id": "conversations-read-count-default",
-      "sha256": "1195f13a83b1b90c3c4bdf5970c19a7e4c669b18f846d9d43633fcdf36f7ef67"
+      "sha256": "a99322c61f81afbaf9819156591d96825a157b51a60c8d4b426db2d9654859f8"
     },
     {
       "id": "conversations-read-count-folder",
-      "sha256": "d19c749a848af0c6be9cb831450f155494c85237fd9da1670258e5ae59f1f455"
+      "sha256": "073cbd4136508a73bfb69bd3bd3ddf7351f9b1268140ab081018fb9bd285bc79"
     },
     {
       "id": "conversations-read-count-provenance",
-      "sha256": "03a180bcf72265a0369a26c36e8ff407b0aa453b0ff2cc93b3411d67cb47d5f0"
+      "sha256": "bace136bd74502d54c680783e221e77f3162314697e37f65dfc8697a7565885b"
     },
     {
       "id": "conversations-read-count-starred",
-      "sha256": "de6c9d409ebabc1318b521ba3bd9f8ae0d7ab0d86eb4e05d58ca7f65d47e404c"
+      "sha256": "dcdd6d5da16004df9685bafcf95f0a08bc5a4cef8edc9a85cd3cb44b609151b9"
     },
     {
       "id": "conversations-read-detail-account-deleting",
-      "sha256": "b03e7cdb89bcde51e7ab863925cc29f8d85dbab89b72329c67cdc7c8a190f675"
+      "sha256": "82ababd81d425ffedb0a7cd33315b7ae2dc01d306a2690957072888abcd69d21"
     },
     {
       "id": "conversations-read-detail-compressed",
-      "sha256": "474a9fa6b1aa8f8e75cd209ea321a0a2d258bc4f0091b11e19d88fac5df9645a"
+      "sha256": "4bb24033a72778ac9da2e86057137a09b87e6e75fdf64e028d2c111476b3f887"
     },
     {
       "id": "conversations-read-detail-cross-tenant",
-      "sha256": "7fc5e26c5b5217f178a39a9e5b0c4976d8aa99f7376091431d3ef78dd114de51"
+      "sha256": "860ff7180fb7da05b5b3a1d54c154de7eafbbcc44d25b4dfdea323e69a915273"
     },
     {
       "id": "conversations-read-detail-discarded-default",
-      "sha256": "c7203b7363a7410dfb8738cf21906283548abe407f64c153ba2250358d44b5ec"
+      "sha256": "5415d85c6c9b3728c27164d8db9567fcf588781937e0e4f9b8e17777d4a0bbab"
     },
     {
       "id": "conversations-read-detail-discarded-excluded",
-      "sha256": "886e6ad07cb778926ee02c6249303bec9f034a452e0ea34de63d10959ff5b78e"
+      "sha256": "94f6af04eb2ee27da5b259f8f371978afdbd853506f67738ea825b51f964897c"
     },
     {
       "id": "conversations-read-detail-discarded-explicit",
-      "sha256": "2a3e5ce0858057d539565bae6ecd0e6163145285d9ecce989bd89669c80c1e91"
+      "sha256": "0fd32696e50c24c54ccbb396247a28791ce6fa7b95d9d3242ce30bf1dd81952a"
     },
     {
       "id": "conversations-read-detail-failed",
-      "sha256": "3cb7348d1aa83554c6b45e6bd06f89129e23da8fef155bedc07e88e4c19a72b9"
+      "sha256": "7eada142dd49849a0a572e1259f0663df70afdd04773e32682d51e5b8784ec78"
     },
     {
       "id": "conversations-read-detail-finalizing",
-      "sha256": "d3980dd3935fac0b9e6b965147ca429385b9f005dea115e2210c98dca6f1129a"
+      "sha256": "915a5fce685bbbf94918f9c81b9eacde8841db4e8cc2539fb455b68456e57c57"
     },
     {
       "id": "conversations-read-detail-inline",
-      "sha256": "33a32aaa5651b69887824f5c1daf5ccde7f8e6d32ac89c0ba886f2aa3a4e7495"
+      "sha256": "1bea397f748d3b25bcccb62b4f14bb4e1d32245ec059423b2e2174eb73bb4ae6"
     },
     {
       "id": "conversations-read-detail-locked",
-      "sha256": "f9b718c52e66441790c667231052c307c3c130ac75e8f7b881f96f951c91263a"
+      "sha256": "69857d3ac187c699a848153ced5cf8b70a1139c9d607a2577d0baf716671da08"
     },
     {
       "id": "conversations-read-detail-missing",
-      "sha256": "1e37f96490010caab0078a498db03811e3c43cd9c5bdb622d52ef740e5822518"
+      "sha256": "277c99a85bdc7ac1fc7a31207e87c575f964c27fa18a6da075f91d2381991bae"
     },
     {
       "id": "conversations-read-detail-old-defaults",
-      "sha256": "64e5cd55557862853ee02c94aca0af266eae6672f260550a0fa11027d472101e"
+      "sha256": "067e75acd558f27f07ef4e7120f32d58e67819d3b2c12478b70bbb53a00d853f"
     },
     {
       "id": "conversations-read-detail-protection-unavailable",
-      "sha256": "add822d067d84bc2919355bd1f3ae65c2bdd1f05bb6b7487a14706de2b7523f9"
+      "sha256": "ad4b1d849c063b23e112bf6bedf60b0d1d0fa84afa50373f49bb5fb3cd919e87"
     },
     {
       "id": "conversations-read-detail-recording",
-      "sha256": "f88527b58964dc204b06d0ea221fc6281fa355e6fd783f60c4d7e753f743d512"
+      "sha256": "1a1d65c143435e62628e6720c1aa74c3e35d296746f7aa28ee4f7719a50f25ba"
     },
     {
       "id": "conversations-read-detail-soft-deleted",
-      "sha256": "6766b494c60429d2a0434c06a2cc137ec36f34ac0aa84b8fa8495ef590df34d2"
+      "sha256": "22d21877c050b241aed98650462ff4e0927f5aca148d99baab557e1f2ed12a4c"
     },
     {
       "id": "conversations-read-detail-source-invalid",
-      "sha256": "6c1076e1427a7cc559c8f0fe0e271a9b26c664fa7e7891e19ffeb72a9ad08673"
+      "sha256": "8ca51e64262d88ee8cf99fd98bdcb9b0de3416883f8b2ab8e9ec099fce6ed012"
     },
     {
       "id": "conversations-read-detail-source-match",
-      "sha256": "7695780c0bda4da32e8fb8fb595d8756b9dc2bdcecb5dc5de84be100e904612c"
+      "sha256": "c1b703ef225839077066d0ded994d49873957ea48483a6446fc4f67a66cc6f78"
     },
     {
       "id": "conversations-read-detail-source-mismatch",
-      "sha256": "626a7264d157c31b80b5f212018ed199066f2506001ed96adea8bdaadfcb6835"
+      "sha256": "d68da60a2818ee385be729ed4a26ec33a431994b255c65f9a6718bb2ad18e3a8"
     },
     {
       "id": "conversations-read-detail-standard",
-      "sha256": "2cde474c323b5823f818eb312cf2cc80ed9c7f5ae570614a4d664145ae589a2f"
+      "sha256": "eda40526816e40273e18512ff0a620409059f866d3392dfeff6526f207aaeb05"
     },
     {
       "id": "conversations-read-detail-stored-emoji",
-      "sha256": "34f22c43da915bb9351362580cdb8d8f8676275f650697571e3a0383445f470e"
+      "sha256": "81337cb934202895b05033f937e7d6afed1006c202b5699d36df53856a6298d0"
     },
     {
       "id": "conversations-read-detail-unsupported-shape",
-      "sha256": "97abb43d67329b805b4c552a710e1816908b5bddda1fd0f68026f1f4feeb6acc"
+      "sha256": "9a1ade6fb9f41ba3cd9c8cf8e16fc9a3e59be2d559e413d097fcf310beb2f706"
     },
     {
       "id": "conversations-read-detail-user-title",
-      "sha256": "5f6b41b86eac442ad26a1b692d88343e726b74fd2b810d7152acc1ff77fe824d"
+      "sha256": "64f9f4747c329d2181251a64cd618d93543563a921892865376d4615f793dba6"
     },
     {
       "id": "conversations-read-list-archive",
-      "sha256": "b86d18addfaabca0db1f2140f0c099585883befdfb36370c3a2a16441e544f34"
+      "sha256": "85f11dd60c7797c8ce09ab958281778de636747b1047042003cad13883187601"
     },
     {
       "id": "conversations-read-list-disjunctive-conflict",
-      "sha256": "ae25bb762752fb692d05bb52a3988916dcdfac7d5e6bbadc000d26d54f091209"
+      "sha256": "e343460166f3f3da56e8bd1d5df678001c9038ae91b9d18d14c8f7ca3bdcb993"
     },
     {
       "id": "conversations-read-list-end-bound",
-      "sha256": "d1f77199801144f00fd13be0dce65fd76a63e750a4b555217887f1e6761e8421"
+      "sha256": "9b4cb3e858d1791b85801c1d5e395c8c144785f468618a8c132e49eb8c73dc30"
     },
     {
       "id": "conversations-read-list-first-page",
-      "sha256": "b89993d7dcd8cfdaa4fca7fd58487812e8dbde60d634840b79e78343dd8f6736"
+      "sha256": "8248e67144fb9670009561955f3f58a2bd75d152dad08cf88fd9b473ce4f0356"
     },
     {
       "id": "conversations-read-list-folder",
-      "sha256": "216828139fb8b0acc6696276583ca6b5d3fdfd2dcb1db16b2b6a546bd9442e96"
+      "sha256": "ffaf5b70e00adc8b083627d9e4181138cc0df5c6853a3e363340f4e4d23f35a4"
     },
     {
       "id": "conversations-read-list-invalid-limit",
-      "sha256": "c9b1a4ea673c930b05040b7c17aa9a95041062950a2d0cf0f1542d170ebed0da"
+      "sha256": "c6df3db03ed1e542458497bb6a54971b7ab09a9f9b1c42e22b658db2a1496324"
     },
     {
       "id": "conversations-read-list-invalid-range",
-      "sha256": "c36926ea339151d60759ff695246bf92b41132c4186b9c6b8c2c3d2b2516a2c1"
+      "sha256": "f36155acc7a21489fb52ca342bb6dbc2d229cfc7fcf028e1b0f49253942b8f18"
     },
     {
       "id": "conversations-read-list-past-end",
-      "sha256": "7ddcc14b35b419f94a62feca3dfc7edb2165a39fe1bff7bbf539ca06d447bd99"
+      "sha256": "436071cdeedc7ce3e350a40e77d6334756a399c54f37bfd0bbc084992919277a"
     },
     {
       "id": "conversations-read-list-second-page",
-      "sha256": "d7df6ed2881c55f01571641908c3f1ce013bcf4732f3ad30fc421ba05492030e"
+      "sha256": "a1d60784471f05755f5a5b1b833763321048ed9b254d988e4b5004bb4f3d7b59"
     },
     {
       "id": "conversations-read-list-source",
-      "sha256": "174283e79356245ce3c063806f7989266ae3c643cf46eb28acbd8bfb56f61490"
+      "sha256": "fe69d596ff0ce98f84a13e912132b62903e59130f34f2f217d84fb798589d28e"
     },
     {
       "id": "conversations-read-list-stale-cursor",
-      "sha256": "d564734b5364685918cefcad0c785e69fba8ed6e2bc46742615ad06be3d892e5"
+      "sha256": "63d298883e0f430c24c67de804ce74764a152eb1694d31c653dd5af4fc345554"
     },
     {
       "id": "conversations-read-list-starred",
-      "sha256": "bfe770eab599a9de89aad28e7c8d07915609e948596a78d378849b3d3732cc96"
+      "sha256": "81bf0b58bb27ad586b42a3eb4473224f2def95f2f2bab2479cfc2cdb48e00191"
     },
     {
       "id": "conversations-read-list-start-bound",
-      "sha256": "5ab175863bcad7a57afc88bb59503130b32f873bf2a143edeaacfff78847fdcd"
+      "sha256": "b96c0d76bb46e8c1d13c8e91336f0215318fa6296e6f442639bd680664c116fa"
     },
     {
       "id": "conversations-read-list-status",
-      "sha256": "fa85215a8c1fe5ec0490cafff8fed85f7c3429fc11a23fe831f04eb0008411fa"
+      "sha256": "c007077d2eb7ed5a5ac7615fc49d3a77fb759062416b0decb2796c41da2fb986"
     },
     {
       "id": "conversations-read-list-unstarred",
-      "sha256": "140dbad1b52a93d54b465dee2c9e52c56a05612acad54b6a04f1e61998edc735"
+      "sha256": "488ac3a75549158b21b0f9e86fb17bb97e7840261838e4c362f168a5d6e7c2a5"
     },
     {
       "id": "conversations-read-noise-empty",
-      "sha256": "de54d4ecd7e59e113aeabd47adeec02ce6156ad055799aabd900a4111f109fa1"
+      "sha256": "16430ee735d60f4bf0ae1ced97be2f27eff2bf15e6b88a1fef2cd841f8a29b2e"
     },
     {
       "id": "conversations-read-noise-invalid-zone",
-      "sha256": "7607f237a07da6c99bbf67656653d230ebc9024f3083ca9cc3958b71784c9ca3"
+      "sha256": "e8ebd0c03e190e5f6c2be487c873f78405e45f7cf1587f2e540860105c8e862c"
     },
     {
       "id": "conversations-read-noise-zone",
-      "sha256": "2843684a20cd7f3e135a31694d657f829849035f0d5f9baf0b6d4e71c75a1c0a"
+      "sha256": "7601d0daabcdc3df75381a13b0fa4ae59e99a843cdbbf237249bd09f3c623c77"
     },
     {
       "id": "conversations-read-photos-empty",
-      "sha256": "7070256fb2be1caa771d413d675aa9b3fed3fe6fc2af779303d78b9a38ab2a9c"
+      "sha256": "dbf1282139019508d954bf039b0d695635be92a0dbc3c90b7a4350d4ba46ee9a"
     },
     {
       "id": "conversations-read-photos-missing",
-      "sha256": "091fa38c58060b08b36ba3e78a65dd4b1c42809d7373206bdd7d7ae7100bcbd4"
+      "sha256": "0f53acfa1460b27c4292afab13eef9f0487e865638e246f2fa00f6a1659be8fb"
     },
     {
       "id": "conversations-read-shared-private",
-      "sha256": "306a89707a45cdfc4c95e892696888b973fa3460c59bb4731bf7fbeb9e816fe9"
+      "sha256": "fbfab8a97eccf9ae2819d020aeeaf64bc8a7a29ee939df8d562de9296fda9402"
     },
     {
       "id": "conversations-read-shared-public",
-      "sha256": "ffd4ea02a187a2ee407b3be60e1065afd3e0754034fe3a77d19f92f81ac706ae"
+      "sha256": "dd83c31fe09f056d78ccba2f5de5c6a8c99e3247a6d8309b9cf4c0c2a9badb14"
     },
     {
       "id": "conversations-read-transcripts-missing",
-      "sha256": "b508798bb89a76def6b0c1aeba6d96d814bf634232130f267cfeac11c8c2f18c"
+      "sha256": "d9760d4491612e24bcfa5d40ae270ac5cbb0b91a5aa02d57bfdd5bae7a199e50"
     },
     {
       "id": "conversations-read-transcripts-models-empty",
-      "sha256": "d3b0789a30eb66e9ccf5252565c7379e702eaa4722a288746de71ff21dc962bd"
+      "sha256": "83a1f06d6c77830f27cd1c065327f80e2eaeeeb0601a80822bc569cde559d630"
     },
     {
       "id": "conversations-read-transcripts-provider-order",
-      "sha256": "a624127ee049f82fa03f9c71267ea2b3e703dc61db0e4a908bf049eabd05003d"
+      "sha256": "0467f2159a5d87e00f7e5bb7560d0b4f6a76a0cec5452ec0633d651ac416894c"
     }
   ],
   "python": {
-    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "commit": "f5fd0369a431c86954e5b164c0458b97d3ccc34a",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
@@ -223,7 +223,7 @@
     "backend/database/transcript_multipart.py": "7c36058213ca504fa26beb2adaee479c7e7fb597b2f20e679679e638c72843b9",
     "backend/database/transcript_pointer.py": "a9c625b94539d14474beaf3ef706257df6ecd99247551da41ba44ec480270224",
     "backend/models/conversation.py": "bb71321480850f18ab59e369d32d84cefdadd89de4b42e03009322cc1663b0d5",
-    "backend/routers/conversations.py": "180c6aa4dd2767ac1cc8105a102840a009c0b7a4a1d0b553f7e90a4e1e9e3ada",
+    "backend/routers/conversations.py": "b6f95c23833a3c09eeaaf039f71e6960f898627002b07093e85e3593372ba31a",
     "backend/routers/recording_speakers.py": "d819a8e945da4630e6b7b3e1ace644e64b5914ab6a1b041917d4a903405e922c",
     "backend/utils/conversations/list_filters.py": "de5b45b895c7b18abc855c31f6a6c3f9b678aada869fabdaf2bfc8725461565e",
     "backend/utils/conversations/projection_payload.py": "89368a01be35b05faa4f44cc3d19bbf8f2f9d19bbe40e0f97ecb43757b94bcdd",
