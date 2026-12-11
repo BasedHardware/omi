@@ -1,41 +1,65 @@
 {
- "schema": "parity-case/v1",
- "unit": "folders",
- "id": "folders-d1-list-first-use-while-deleting",
- "rules": [
-  "D1",
-  "folders.defaults"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "account_deletions/uid-test-1": {
-    "fields": {
-     "wipe_status": {
-      "stringValue": "wiping"
-     }
-    }
-   }
+  "expect_go": null,
+  "given": {
+    "clock": "2024-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/uid-test-1": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "wiping"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/folders",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
-  ]
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "id": "folders-d1-list-first-use-while-deleting",
+  "normalize": [],
+  "python": {
+    "commit": "012329830a9ed7b65642401b7f2af827af7cfb2c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "folders.defaults"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "wiping"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "folders",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/folders",
+    "query": []
+  }
 }

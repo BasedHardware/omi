@@ -143,7 +143,9 @@ func encodeViews(views []View) apix.Output {
 	return apix.Output{Body: wire}
 }
 
-func encodeDeleted(struct{}) apix.Output { return apix.Output{Status: statusNoContent} }
+func encodeDeleted(struct{}) apix.Output {
+	return apix.Output{Status: statusNoContent, Header: map[string]string{"Content-Type": "application/json"}}
+}
 
 func encodeOK(struct{}) apix.Output { return apix.Output{Body: statusWire{Status: "ok"}} }
 

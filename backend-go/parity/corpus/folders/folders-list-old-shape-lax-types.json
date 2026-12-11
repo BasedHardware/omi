@@ -1,76 +1,109 @@
 {
- "schema": "parity-case/v1",
- "unit": "folders",
- "id": "folders-list-old-shape-lax-types",
- "rules": [
-  "folders.old-shape"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1/folders/folder-lax": {
-    "fields": {
-     "id": {
-      "stringValue": "folder-lax"
-     },
-     "name": {
-      "stringValue": "Folder folder-lax"
-     },
-     "description": {
-      "nullValue": null
-     },
-     "color": {
-      "stringValue": "#6B7280"
-     },
-     "icon": {
-      "stringValue": "📁"
-     },
-     "created_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "updated_at": {
-      "timestampValue": "2026-12-01T10:00:00Z"
-     },
-     "order": {
-      "doubleValue": 3.0
-     },
-     "is_default": {
-      "booleanValue": false
-     },
-     "is_system": {
-      "integerValue": "1"
-     },
-     "category_mapping": {
-      "nullValue": null
-     },
-     "conversation_count": {
-      "stringValue": "2"
-     },
-     "revision": {
-      "integerValue": "1"
-     }
-    }
-   }
+  "expect_go": null,
+  "given": {
+    "clock": "2024-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/folders/folder-lax": {
+        "fields": {
+          "category_mapping": {
+            "nullValue": null
+          },
+          "color": {
+            "stringValue": "#6B7280"
+          },
+          "conversation_count": {
+            "stringValue": "2"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "nullValue": null
+          },
+          "icon": {
+            "stringValue": "📁"
+          },
+          "id": {
+            "stringValue": "folder-lax"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "integerValue": "1"
+          },
+          "name": {
+            "stringValue": "Folder folder-lax"
+          },
+          "order": {
+            "doubleValue": 3.0
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/folders",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
-  ]
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "id": "folders-list-old-shape-lax-types",
+  "normalize": [],
+  "python": {
+    "commit": "012329830a9ed7b65642401b7f2af827af7cfb2c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "folders.old-shape"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "category_mapping": null,
+        "color": "#6B7280",
+        "conversation_count": 2,
+        "created_at": "2026-12-01T10:00:00Z",
+        "description": null,
+        "icon": "📁",
+        "id": "folder-lax",
+        "is_default": false,
+        "is_system": true,
+        "name": "Folder folder-lax",
+        "order": 3,
+        "updated_at": "2026-12-01T10:00:00Z"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "folders",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/folders",
+    "query": []
+  }
 }

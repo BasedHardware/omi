@@ -1,33 +1,224 @@
 {
- "schema": "parity-case/v1",
- "unit": "folders",
- "id": "folders-list-first-use-creates-defaults",
- "rules": [
-  "folders.defaults",
-  "folders.list"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {},
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/folders",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
-  ]
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "expect_go": null,
+  "given": {
+    "clock": "2024-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "folders-list-first-use-creates-defaults",
+  "normalize": [],
+  "python": {
+    "commit": "012329830a9ed7b65642401b7f2af827af7cfb2c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "folders.defaults",
+    "folders.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "category_mapping": "work",
+        "color": "#3B82F6",
+        "conversation_count": 0,
+        "created_at": "2024-12-10T21:38:49Z",
+        "description": "Work, business, professional, and career-related conversations",
+        "icon": "💼",
+        "id": "fb291cfb-a755-4dc0-9ae2-3eca5fae2b50",
+        "is_default": false,
+        "is_system": true,
+        "name": "Work",
+        "order": 0,
+        "updated_at": "2024-12-10T21:38:49Z"
+      },
+      {
+        "category_mapping": "personal",
+        "color": "#10B981",
+        "conversation_count": 0,
+        "created_at": "2024-12-10T21:38:49Z",
+        "description": "Personal life, family, health, hobbies, and self-improvement",
+        "icon": "👤",
+        "id": "2cecb879-dd60-45ca-bc0c-4a5292916c2c",
+        "is_default": false,
+        "is_system": true,
+        "name": "Personal",
+        "order": 1,
+        "updated_at": "2024-12-10T21:38:49Z"
+      },
+      {
+        "category_mapping": "social",
+        "color": "#8B5CF6",
+        "conversation_count": 0,
+        "created_at": "2024-12-10T21:38:49Z",
+        "description": "Friends, social gatherings, entertainment, and casual conversations",
+        "icon": "👥",
+        "id": "d246f3d6-3591-469d-99e6-bc915d1707fd",
+        "is_default": false,
+        "is_system": true,
+        "name": "Social",
+        "order": 2,
+        "updated_at": "2024-12-10T21:38:49Z"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1/folders/2cecb879-dd60-45ca-bc0c-4a5292916c2c": {
+        "fields": {
+          "category_mapping": {
+            "stringValue": "personal"
+          },
+          "color": {
+            "stringValue": "#10B981"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2024-12-10T21:38:49Z"
+          },
+          "description": {
+            "stringValue": "Personal life, family, health, hobbies, and self-improvement"
+          },
+          "icon": {
+            "stringValue": "👤"
+          },
+          "id": {
+            "stringValue": "2cecb879-dd60-45ca-bc0c-4a5292916c2c"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "Personal"
+          },
+          "order": {
+            "integerValue": "1"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2024-12-10T21:38:49Z"
+          }
+        }
+      },
+      "users/uid-test-1/folders/d246f3d6-3591-469d-99e6-bc915d1707fd": {
+        "fields": {
+          "category_mapping": {
+            "stringValue": "social"
+          },
+          "color": {
+            "stringValue": "#8B5CF6"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2024-12-10T21:38:49Z"
+          },
+          "description": {
+            "stringValue": "Friends, social gatherings, entertainment, and casual conversations"
+          },
+          "icon": {
+            "stringValue": "👥"
+          },
+          "id": {
+            "stringValue": "d246f3d6-3591-469d-99e6-bc915d1707fd"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "Social"
+          },
+          "order": {
+            "integerValue": "2"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2024-12-10T21:38:49Z"
+          }
+        }
+      },
+      "users/uid-test-1/folders/fb291cfb-a755-4dc0-9ae2-3eca5fae2b50": {
+        "fields": {
+          "category_mapping": {
+            "stringValue": "work"
+          },
+          "color": {
+            "stringValue": "#3B82F6"
+          },
+          "conversation_count": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2024-12-10T21:38:49Z"
+          },
+          "description": {
+            "stringValue": "Work, business, professional, and career-related conversations"
+          },
+          "icon": {
+            "stringValue": "💼"
+          },
+          "id": {
+            "stringValue": "fb291cfb-a755-4dc0-9ae2-3eca5fae2b50"
+          },
+          "is_default": {
+            "booleanValue": false
+          },
+          "is_system": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "Work"
+          },
+          "order": {
+            "integerValue": "0"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2024-12-10T21:38:49Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "folders",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/folders",
+    "query": []
+  }
 }
