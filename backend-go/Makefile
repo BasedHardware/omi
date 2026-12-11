@@ -136,3 +136,8 @@ parity-mutate:
 parity-faults:
 	$(need-unit)
 	@./scripts/parity.sh faults -unit $(UNIT) $(if $(SEED),-seed $(SEED))
+
+# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend.
+.PHONY: test-listend-native
+test-listend-native:
+	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
