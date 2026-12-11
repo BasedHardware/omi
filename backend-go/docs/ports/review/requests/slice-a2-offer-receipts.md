@@ -13,6 +13,6 @@ Design: [DESIGN-SLICE-B.md §2](../DESIGN-SLICE-B.md#2-slice-a2-read-routes).
    - Canonical memory fetch by ID, with the default-visibility filter.
    - Directory store (space and active owner).
    - SQL cell feed, snapshot and cursor port.
-3. **Snapshot signing secret.** Supply the signing secret to Go from the same source as Python (`ENCRYPTION_SECRET`, at least 32 bytes), so that page tokens interleave across runtimes. Assign an owner for this.
+3. **Snapshot signing secret.** Supply Go with the snapshot signing secret, source held in SCA-8351, so that page tokens interleave across runtimes. Assign an owner for this.
 4. **Cost departure (optional).** Skipping a re-offer whose decoded payload, version and `offered` state are identical would save one write per eligible source per GET. It changes only the document's `update_time`. Approve or decline. Default: no departure.
 5. **Recorder.** Enable the review router's item, changes, entity-page and conversation-entities routes in the Python recorder, and the Spaces router against a local cell, then record the A2 cases with raw read and write counts.
