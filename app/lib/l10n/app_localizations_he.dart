@@ -17048,7 +17048,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
 
   @override
-  String get phoneOnlyDownloadAll => 'הורדת הכול';
+  String get phoneOnlyDownloadAll => 'הורד הכול';
 
   @override
   String get captureCheckSttKey => 'בדוק מפתח API';

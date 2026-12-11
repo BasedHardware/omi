@@ -17195,7 +17195,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
 
   @override
-  String get phoneOnlyDownloadAll => 'سب ڈاؤن لوڈ کریں';
+  String get phoneOnlyDownloadAll => 'تمام ڈاؤن لوڈ کریں';
 
   @override
   String get captureCheckSttKey => 'API کی چیک کریں';

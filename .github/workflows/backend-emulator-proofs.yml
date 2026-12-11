@@ -64,11 +64,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          # A pull request needs its merge base, so fetch full history without
-          # blobs there; every other event keeps the one-commit checkout. The
-          # depth must be the string '0': a bare 0 is falsy in expressions.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-          filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
+          # A pull request and a merge group need their merge base with the
+          # base branch, so fetch full history without blobs there; every other
+          # event keeps the one-commit checkout. The depth must be the string
+          # '0': a bare 0 is falsy in expressions.
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}
+          filter: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'blob:none' || '' }}
           sparse-checkout: |
             .github
             backend
@@ -111,22 +112,11 @@ jobs:
         name: Read merge-group changed paths
         timeout-minutes: 3
         env:
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::merge-group base/head must be full commit SHAs"
-            exit 1
-          fi
-          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
-            echo "::error::checkout does not match the merge-group head SHA"
-            exit 1
-          fi
-          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
-          changed_files="$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
-          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
-          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
+        # Every path the group adds to the base branch, not only the last
+        # entry's own diff: this commit's checks merge the entries ahead of it.
+        run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
       # The required check reports on every pull request. The scope step decides
       # from the same path list the merge group reads; anything unresolved
       # applies, and the heavy steps below stay skipped only on a literal false.

@@ -17207,7 +17207,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Prenesi vse';
+  String get phoneOnlyDownloadAll => 'Prenesite vse';
 
   @override
   String get captureCheckSttKey => 'Preverite ključ API';

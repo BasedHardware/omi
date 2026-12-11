@@ -17203,7 +17203,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Unduh Semua';
+  String get phoneOnlyDownloadAll => 'Unduh semua';
 
   @override
   String get captureCheckSttKey => 'Periksa kunci API';
