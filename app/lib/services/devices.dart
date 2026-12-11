@@ -555,19 +555,28 @@ class DeviceService {
     _devices.add(device);
   }
 
-  Future<void> forgetDevice(String deviceId) async {
+  Future<void> forgetDevice(
+    String deviceId, {
+    bool removeAccessory = true,
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    if (cancelled()) return;
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
     await _configureSavedReconnect(deviceId, false);
+    if (cancelled()) return;
     clearStaleBondRecoveryRequirement();
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {
       await BleHostApi().unmanageDevice(deviceId);
     }
+    if (cancelled()) return;
 
     _devices.removeWhere((d) => d.id == deviceId);
     _scannedIds.remove(deviceId);
+    if (!removeAccessory) return;
     // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
     // be set up again through the picker. Nothing to remove elsewhere.
     try {

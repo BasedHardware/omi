@@ -20,6 +20,7 @@ from config.batch_live_preview import capture_snapshot
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import capture_compatible as server_batch_capture_compatible
 from config.server_batch import has_audio as server_batch_has_audio
+from routers.listen.edge import VAD_ROTATIONS
 from routers.listen.batch_close import close_batch_archive
 from config.server_batch import request_eligible as server_batch_request_eligible
 from config.server_batch import capture_language as server_batch_capture_language
@@ -1474,6 +1475,8 @@ class LiveConversationController:
             if sealed:
                 self._unsealed_rotations.pop(conversation_id, None)
                 record_rotation('rotated')
+                if (cohort := getattr(getattr(self.host, 'receiver', None), 'edge_vad_cohort', None)) is not None:
+                    VAD_ROTATIONS.labels(cohort).inc()
                 continue
             attempts += 1
             if final or attempts >= ROTATION_SEAL_ATTEMPTS:

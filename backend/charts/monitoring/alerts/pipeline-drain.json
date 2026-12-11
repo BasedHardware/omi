@@ -334,7 +334,8 @@
       "evaluated_good": "Synthetic recovery below the strict threshold; no held rows or no projection debt.",
       "unpause_criteria": "After #24731 projection drain work reaches production, require fresh projection-debt samples and complete delayed turn metrics continuously for 24h: either no pending projection debt, or claim_busy share <=0.5 and progress >=10 rows/s. The drain owner must approve a separate unpause change; missing or stale samples do not count as healthy.",
       "page_disposition": "Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.",
-      "page_review_by": "2026-12-08"
+      "page_review_by": "2026-12-08",
+      "retired": "Retired while the projection pump is off by design (backend-projection-pump at 0 instances, BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=false). Its progress inputs, the log metrics omi_pipeline_owner_drain_advanced and omi_pipeline_owner_drain_claim_busy (batch-projection/log-metrics.json), were never created in prod, so the rule reduced to 'projection debt exists' and paged daily on 173 rows unchanged since 2026-11-14. Returns with the pump, after those two log metrics are created (SCA-7910, David Zhang 2026-12-09)."
     },
     "labels": {
       "alert_identity": "omi-pipeline-projection-drain-stall",
@@ -346,7 +347,7 @@
       "audience": "human",
       "owner": "omi-pipeline"
     },
-    "isPaused": false,
+    "isPaused": true,
     "notification_settings": {
       "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [

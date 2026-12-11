@@ -12407,7 +12407,7 @@
     "pairingRemoveDevice": "Odstrani iz Omi",
     "pairingRemoveDeviceFailed": "Te naprave ni bilo mogoče odstraniti. Poskusite znova ali jo odstranite v Nastavitve > Omi > Dodatki.",
     "pairingPairNewDevice": "Seznani novo napravo",
-    "pairingNewDeviceHint": "Ni na seznamu? Vklopite jo, pridržite blizu telefona in jo nato seznanite kot novo napravo.",
+    "pairingNewDeviceHint": "Naprave, ki so že nastavljene na tem telefonu, so navedene zgoraj in ne bodo prikazane med seznanjanjem nove naprave. Je ni na seznamu? Vklopite jo, držite jo blizu telefona in jo seznanite.",
     "voiceSetupTitle": "Naučite Omi prepoznavati glasove",
     "voiceSetupProgress": "{done}/{total} končano",
     "voiceSetupReadyTitle": "Prepoznavanje glasu je vklopljeno",

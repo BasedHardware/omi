@@ -202,6 +202,13 @@ source is reachable from the dispatch commit. Its offline dry run requires the
 #27016 definitions for exactly `omi-batch-idle-promoted` and
 `omi-batch-idle-50d` and checks them against the dispatch commit's definitions.
 
+Before it writes the backup, `prepare` requires all three datasource canaries
+to be installed and active, alert on errors and no data, match the definitions
+in the pinned `--rules-file` export, and pass their read-only datasource probes.
+If a canary definition changes on `main`, install it first with a full production
+alert apply (`alert_scope=all`). Then use a qualified source SHA that contains
+the installed definitions and retry the scoped apply.
+
 The protected production job prints both previews and uploads
 `batch-idle-backlog-<run_id>` with each rule's preimage or explicit absence and
 the non-target fingerprints. The artifact must upload before either rule write.
@@ -222,3 +229,9 @@ takes a fresh non-target baseline when restore starts, so unrelated changes
 since apply can coexist with the rollback. It verifies that baseline after
 each write. Record the restore run and readback of both targets and the
 pre-restore non-target baseline on the apply ticket.
+
+The original apply's `prepare` step required three active, source-matching
+datasource canaries that alert on errors and no data and pass their read-only
+probes. Restore uses the captured snapshot and skips the canary precheck. For a
+later scoped apply after a canary edit lands on `main`, first install the edit
+with a full production alert apply (`alert_scope=all`).

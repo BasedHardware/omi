@@ -1,0 +1,19 @@
+replicaCount: 0
+image: listend:local
+upstream: ws://backend-listen:8080
+edgePercent: 0
+firebaseProject: ""
+podMonitoring: true
+negName: listend-neg
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  cpuUtilization: 60
+resources:
+  requests:
+    cpu: "1"
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 1Gi
