@@ -43,6 +43,8 @@ export function settledLedgerPlans(
         mrr: mrrUsd,
       });
     }
+    // The producer always writes unattributed for residuals. System is optional
+    // and gets its own cost rows on days with uid-less usage.
     if (plans.size !== segments.length || !plans.has("unattributed")) continue;
     const values = Array.from(plans.values());
     if (

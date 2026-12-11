@@ -219,7 +219,7 @@ A value between `0` and `100` opens artifact execution for that share of
 owners, selected by a stable hash of the intent's `uid`; the same owners stay
 selected as the share grows (SCA-6348). Rows outside the share or the reason
 restriction stay due without a new date and use no execution slot; a filtered
-pass still scans at most 500 due rows per tick. Only `100`
+pass pages past them, up to four pages of 500 rows (2,000 reads) per tick. Only `100`
 opens the delayed conversation purge and the migration-epoch repair script,
 which check the lever without an owner. At `100` it drains up to four delayed
 conversation dispatches per tick in addition to the artifact execution and

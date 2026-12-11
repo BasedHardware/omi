@@ -18,7 +18,7 @@
   unchanged strict path: only a byte-identical match aliases, anything else gets the 503 that keeps phone custody.
   A bundle settles only when every file is covered.
 
-Contract: [Native record WAL custody handoff (phase 2: settlement)](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-2-settlement).
+Contract: [Native record WAL custody handoff (phase 2: settlement)](../record-seal-and-scheduling.md#native-record-wal-custody-handoff-phase-2-settlement).
 
 ## Why
 

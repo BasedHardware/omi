@@ -338,6 +338,31 @@ def test_first_trial_charge_is_its_own_notification_kind_and_missing_uid_does_no
     assert _recovery_issue(uid='') is None
 
 
+def test_trial_decline_push_sees_the_invoice_before_stripe_dates_the_retry():
+    # Real order (Dec 9-10 2026 prod): customer.subscription.updated active->past_due arrives with
+    # the invoice at attempt 1 and no retry date; invoice.updated sets next_payment_attempt 6-13 s later.
+    subscription_updated = _trial_ended(latest_invoice='in_1')
+    invoice_at_webhook = _invoice(attempt_count=1, collection_method='charge_automatically', next_payment_attempt=None)
+    issue = _recovery_issue(subscription=subscription_updated, invoice=invoice_at_webhook)
+    assert issue is not None and issue.kind == 'trial_charge_declined'
+
+    invoice_updated = dict(invoice_at_webhook, next_payment_attempt=NOW + 3 * DAY)
+    assert _recovery_issue(subscription=subscription_updated, invoice=invoice_updated) == issue
+
+
+@pytest.mark.parametrize(
+    'invoice',
+    [
+        {'attempt_count': 2, 'collection_method': 'charge_automatically', 'next_payment_attempt': None},
+        {'attempt_count': 1, 'collection_method': 'send_invoice', 'next_payment_attempt': None},
+        {'attempt_count': 1, 'collection_method': 'charge_automatically', 'status': 'paid'},
+        {'next_payment_attempt': None},
+    ],
+)
+def test_trial_decline_push_needs_a_retry_still_coming(invoice):
+    assert _recovery_issue(subscription=_trial_ended(), invoice=_invoice(**invoice)) is None
+
+
 class _Obj:
     def __init__(self, data):
         self._data = data
