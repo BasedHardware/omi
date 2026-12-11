@@ -68,7 +68,10 @@ func decodeEvents(raw []byte, edit Edit) (Edit, *apix.Error) {
 		return edit, invalid("body", "values", "missing")
 	}
 	if len(body.Indices) != len(body.Values) {
-		return edit, refusal(422, reasonLength, "events_idx and values must have the same length")
+		return edit, apix.Invalid(apix.Issue{
+			Type: "value_error", Loc: []any{"body"}, Msg: "Value error, events_idx and values must have the same length",
+			Input: json.RawMessage(raw),
+		})
 	}
 	for i, index := range body.Indices {
 		if index == nil || body.Values[i] == nil {

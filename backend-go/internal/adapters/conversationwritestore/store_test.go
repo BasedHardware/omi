@@ -53,9 +53,9 @@ func setup(t *testing.T, fields map[string]any) (docstoretest.Bench, Store, apix
 	return b, Store{Docs: b.Store, Clock: clock.Fixed{T: time.Unix(100, 0)}, Dream: testDream{}, SearchIntents: true}, apitest.CallForTest(t, owner)
 }
 
-func readRow(t *testing.T, b docstoretest.Bench, path string) map[string]any {
+func readNote(t *testing.T, b docstoretest.Bench) map[string]any {
 	t.Helper()
-	row, err := b.Raw.Doc(path).Get(t.Context())
+	row, err := b.Raw.Doc(notePath).Get(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestDeletionFenceAndTombstoneRefuseEdits(t *testing.T) {
 			if _, err := s.Apply(t.Context(), call, edit); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
-			if row := readRow(t, b, notePath); row["user_title"] != nil || b.Exists(t, intentPath()) || b.Exists(t, "dream_users/"+owner+"/dirty/note") {
+			if row := readNote(t, b); row["user_title"] != nil || b.Exists(t, intentPath()) || b.Exists(t, "dream_users/"+owner+"/dirty/note") {
 				t.Fatalf("refused edit had effects: %v", row)
 			}
 		})
@@ -112,14 +112,22 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 				t.Fatal("wrong durable effects")
 			}
 			if tc.indexed {
-				job := readRow(t, b, intentPath())
+				snapshot, err := b.Raw.Doc(intentPath()).Get(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				job := snapshot.Data()
+				requested, timestampOK := job["requested_at"].(time.Time)
+				if !timestampOK || requested.Before(snapshot.UpdateTime.Add(-time.Second)) || requested.After(snapshot.ReadTime) {
+					t.Fatalf("requested_at %v does not match the emulator commit at %v", job["requested_at"], snapshot.UpdateTime)
+				}
 				due, ok := job["due_at"].(time.Time)
-				if job["uid"] != owner || job["conversation_id"] != "note" || job["requested_revision"] == nil || job["requested_at"] == nil ||
+				if job["uid"] != owner || job["conversation_id"] != "note" || job["requested_revision"] == nil ||
 					!ok || !s.Clock.Now().Equal(due) {
 					t.Fatalf("unexpected job %v", job)
 				}
 			}
-			row := readRow(t, b, notePath)
+			row := readNote(t, b)
 			if tc.name == "overview" {
 				assertCleared(t, row)
 			}
@@ -163,7 +171,7 @@ func TestDreamFailureRollsBackAllEffects(t *testing.T) {
 	if _, err := s.Apply(t.Context(), call, conversationwrites.Edit{ID: "note", Kind: conversationwrites.Title, Text: "new"}); err == nil {
 		t.Fatal("expected edit to fail")
 	}
-	if readRow(t, b, notePath)["user_title"] != nil || b.Exists(t, intentPath()) {
+	if readNote(t, b)["user_title"] != nil || b.Exists(t, intentPath()) {
 		t.Fatal("partial edit committed")
 	}
 }
@@ -230,7 +238,7 @@ func TestHealGatesAndRereadOnFirestore(t *testing.T) {
 			} else if status == 0 {
 				status = 200
 			}
-			if status != tc.status || calls != tc.calls || (readRow(t, b, notePath)["starred"] == true) != tc.unlock {
+			if status != tc.status || calls != tc.calls || (readNote(t, b)["starred"] == true) != tc.unlock {
 				t.Fatalf("status %d, calls %d, error %v", status, calls, err)
 			}
 		})

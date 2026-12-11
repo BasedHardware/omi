@@ -19,7 +19,7 @@ var (
 
 // Valid checks existence and custody before billing state.
 func Valid(row map[string]any, exists, tombstoned bool) error {
-	if !exists || tombstoned || row["deleted"] == true || row["status"] == "recording" {
+	if !exists || tombstoned || row["deleted"] == true || row["recording"] == true || row["status"] == "recording" {
 		return ErrMissing
 	}
 	if row["is_locked"] != true {
