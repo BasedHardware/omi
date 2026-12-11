@@ -77,6 +77,8 @@ type storedDetail struct {
 	HomeHidden           bool           `firestore:"home_hidden"`
 	MergedInto           string         `firestore:"sync_merged_into"`
 	Deleted              bool           `firestore:"deleted"`
+	RecordLaneOwner      string         `firestore:"record_lane_owner"`
+	Deferred             bool           `firestore:"deferred"`
 	Recording            bool           `firestore:"recording"`
 	Starred              bool           `firestore:"starred"`
 	Visibility           *string        `firestore:"visibility"`
@@ -128,7 +130,7 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 			}
 			row.Transcript, row.Compressed = parts, false
 		}
-		detail, err = s.decodeDetail(owner, row, version, includeDiscarded)
+		detail, err = s.decodeDetail(owner, row, version, includeDiscarded, row.canProjectLegacyPending())
 		return err
 	})
 	if err != nil {
@@ -167,14 +169,22 @@ func (row storedDetail) access() rules.Access {
 	}
 }
 
-func (s *Store) decodeDetail(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
+// Pending batch captures and deferred rows can require additional reads or enrichment.
+func (row storedDetail) canProjectLegacyPending() bool {
+	return row.Status != nil && (*row.Status == "processing" || *row.Status == "in_progress") &&
+		row.RecordLaneOwner == "" && !row.Deferred && row.Transcript == nil && !row.Compressed
+}
+
+func (s *Store) decodeDetail(owner string, row storedDetail, version time.Time, includeDiscarded, legacyPending bool) (Detail, error) {
 	switch rules.Detail(row.access(), includeDiscarded) {
 	case rules.Missing:
 		return Detail{}, ErrMissing
 	case rules.Locked:
 		return Detail{}, ErrLocked
 	case rules.Unsupported:
-		return Detail{}, ErrUnsupported
+		if !legacyPending {
+			return Detail{}, ErrUnsupported
+		}
 	case rules.Visible:
 	}
 	return s.project(owner, row, version)

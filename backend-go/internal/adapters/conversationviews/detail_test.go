@@ -108,7 +108,7 @@ func TestReadDetailRejectsUnsupportedStorage(t *testing.T) {
 	seedDetail(t, b, "enhanced", map[string]any{"data_protection_level": "enhanced"})
 	seedDetail(t, b, "reference", map[string]any{"transcript_segments": map[string]any{"kind": "fixture"}})
 	seedDetail(t, b, "locked", map[string]any{"is_locked": true})
-	seedDetail(t, b, "processing", map[string]any{"status": "processing"})
+	seedDetail(t, b, "processing", map[string]any{"status": "processing", "record_lane_owner": "batch_live_v1"})
 	for id, want := range map[string]error{
 		"enhanced": crypt.ErrUnreadable, "reference": crypt.ErrUnreadable,
 		"locked": ErrLocked, "processing": ErrUnsupported,
@@ -116,6 +116,21 @@ func TestReadDetailRejectsUnsupportedStorage(t *testing.T) {
 		got, err := store.ReadDetail(t.Context(), call, id, true)
 		if !errors.Is(err, want) || got.ID != "" || got.Segments != nil {
 			t.Errorf("%s: detail = %+v, error = %v, want empty detail and %v", id, got, err, want)
+		}
+	}
+}
+
+func TestReadDetailProjectsLegacyPendingRows(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New(""))
+	call := apitest.CallForTest(t, ownerID)
+
+	for _, status := range []string{"processing", "in_progress"} {
+		seedDetail(t, b, status, map[string]any{"status": status})
+		got, err := store.ReadDetail(t.Context(), call, status, true)
+		if err != nil || got.Status != status || got.Title != "Synthetic note" || got.Segments == nil || len(got.Segments) != 0 {
+			t.Errorf("%s: detail = %+v, error = %v", status, got, err)
 		}
 	}
 }
