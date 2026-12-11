@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-superwall-cancel-steps-in-app.png",
+      "platform": "mobile-ios",
+      "description": "The cancel flow drawn by Superwall inside the app (iOS simulator, this branch, subscribed Omi Pro monthly account, local backend): reasons, feedback, last step with the 50% stay offer whose price and date came from our server",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-superwall-cancel-confirmed-in-app.png",
+      "platform": "mobile-ios",
+      "description": "Plans & Billing before, the Superwall last step, and Plans & Billing after Cancel Subscription on that step: our API recorded the cancellation and the plan shows its end date",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-superwall-cancel-offer-states.png",
+      "platform": "mobile-ios",
+      "description": "Each last-step state of the Superwall screen, light, English, rendered from the pushed surface with the answers the app sends: trial with no offer, trial with 14 more days, trial too expensive (yearly US$199 first year), paid yearly too expensive, paid monthly 50% off",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
