@@ -38,6 +38,13 @@ class FaultRedis:
         self.condition = threading.Condition()
         self.release = threading.Event()
 
+    def register_script(self, script):
+        # Keep registered reads on the same fault injection and accounting path as raw scripts.
+        def execute(*, keys, args):
+            return self.eval(script, len(keys), *keys, *args)
+
+        return execute
+
     def eval(self, script, *args):
         from database import fsr_read_cache as cache
 

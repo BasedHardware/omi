@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import redis
 import logging
 
-from database import api_key_cache
+from database import api_key_cache, approved_apps_snapshot
 from database.api_key_metadata import (
     DEV_API_KEY_AUTH_CONTEXT_VERSION,
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
@@ -160,30 +160,30 @@ def try_catch_decorator(func: Callable[..., T]) -> Callable[..., Optional[T]]:
     return wrapper
 
 
+def _generic_cache_key(path: str) -> str:
+    return 'cache:' + base64.b64encode(path.encode()).decode()
+
+
 @try_catch_decorator
 def get_generic_cache(path: str) -> Any:
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-
-    data = request_deadline_redis_client().get(f'cache:{key}')
+    client = request_deadline_redis_client()
+    key = _generic_cache_key(path)
+    data = approved_apps_snapshot.read(client, key) if path == PUBLIC_APPROVED_APPS_CACHE_KEY else client.get(key)
     return json.loads(data) if data else None
 
 
 @try_catch_decorator
 def set_generic_cache(path: str, data: object, ttl: int) -> None:
     """Write a generic cache entry with an explicitly selected TTL."""
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-
     payload = json.dumps(data, default=str)
-    _cache_set_fail_open(f'cache:{key}', payload, ttl)
+    if path == PUBLIC_APPROVED_APPS_CACHE_KEY:
+        payload = approved_apps_snapshot.versioned(payload)
+    _cache_set_fail_open(_generic_cache_key(path), payload, ttl)
 
 
 @try_catch_decorator
 def delete_generic_cache(path: str) -> None:
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-    r.delete(f'cache:{key}')
+    r.delete(_generic_cache_key(path))
 
 
 # ******************************************************

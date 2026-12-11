@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import inspect
 import json
 import logging
@@ -10,12 +11,14 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 import database.redis_db as redis_db
+from database import approved_apps_snapshot
 
 
 class _FakeRedis:
     def __init__(self) -> None:
         self._store: Dict[str, Any] = {}
         self.set_calls: List[Dict[str, Any]] = []
+        self.get_calls: List[str] = []
         self.expire_calls: List[tuple[str, int]] = []
 
     def set(self, key: str, value: Any, ex: Optional[int] = None) -> None:
@@ -23,7 +26,15 @@ class _FakeRedis:
         self.set_calls.append({'key': key, 'value': value, 'ex': ex})
 
     def get(self, key: str) -> Optional[Any]:
-        return self._store.get(key)
+        self.get_calls.append(key)
+        value = self._store.get(key)
+        return value.encode() if isinstance(value, str) else value
+
+    def getrange(self, key: str, start: int, end: int) -> bytes:
+        return self._store.get(key, '').encode()[start : end + 1]
+
+    def delete(self, key: str) -> None:
+        self._store.pop(key, None)
 
     def expire(self, key: str, ttl: int) -> None:
         self.expire_calls.append((key, ttl))
@@ -137,6 +148,34 @@ def test_set_generic_cache_uses_atomic_ex(fake_redis: _FakeRedis) -> None:
     assert len(fake_redis.set_calls) == 1
     assert fake_redis.set_calls[0]['ex'] == 120
     assert redis_db.get_generic_cache("apps:marketplace") == {"ok": True}
+
+
+def test_approved_apps_probes_version_and_accepts_legacy_writers(fake_redis: _FakeRedis, monkeypatch) -> None:
+    monkeypatch.setattr(approved_apps_snapshot, '_snapshot', None)
+    path = redis_db.PUBLIC_APPROVED_APPS_CACHE_KEY
+    key = 'cache:' + base64.b64encode(path.encode()).decode()
+    original = [{'id': 'original'}]
+    replacement = [{'id': 'replacement'}]
+
+    redis_db.set_generic_cache(path, original, 600)
+    assert fake_redis.set_calls[-1]['ex'] == 600
+    assert json.loads(fake_redis._store[key]) == original  # Old readers still parse the value.
+    loaded = redis_db.get_generic_cache(path)
+    assert loaded == original
+    loaded[0]['id'] = 'caller mutation'
+    redis_db.set_generic_cache(path, original, 600)
+    assert redis_db.get_generic_cache(path) == original
+    assert fake_redis.get_calls == [key]
+
+    redis_db.set_generic_cache(path, replacement, 600)
+    assert redis_db.get_generic_cache(path) == replacement
+    assert redis_db.get_generic_cache(path) == replacement
+    assert fake_redis.get_calls == [key, key]
+
+    redis_db.delete_generic_cache(path)
+    assert redis_db.get_generic_cache(path) is None
+    fake_redis.set(key, json.dumps(original), ex=600)
+    assert redis_db.get_generic_cache(path) == original
 
 
 def test_set_generic_cache_requires_ttl(fake_redis: _FakeRedis, caplog) -> None:

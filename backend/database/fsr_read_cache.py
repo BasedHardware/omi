@@ -226,9 +226,13 @@ def _root(family, uid):
 
 _READ = """
 if redis.call('SCARD', KEYS[2]) > 0 then return {} end
-redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2])
+local generation = redis.call('GET', KEYS[1])
+if not generation then
+    generation = ARGV[1]
+    redis.call('SET', KEYS[1], generation, 'EX', ARGV[2])
+end
 local now = redis.call('TIME')
-return {redis.call('GET', KEYS[1]), redis.call('GET', KEYS[3]) or '', now[1] * 1000 + math.floor(now[2] / 1000)}
+return {generation, redis.call('GET', KEYS[3]) or '', now[1] * 1000 + math.floor(now[2] / 1000)}
 """
 _PUBLISH = """
 if redis.call('SCARD', KEYS[2]) == 0 and redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -250,6 +254,11 @@ redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
 redis.call('SREM', KEYS[2], ARGV[1])
 return 1
 """
+
+
+@lru_cache(maxsize=1)
+def _read_script(client):
+    return client.register_script(_READ)
 
 
 def _decode(value):
@@ -290,7 +299,8 @@ def cached_read(
     root = _root(family, uid)
     keys = (root + ':generation', root + ':writers', root + ':data:' + variant)
     try:
-        state = _redis().eval(_READ, 3, *keys, uuid.uuid4().hex, _generation_ttl(family))
+        client = _redis()
+        state = _read_script(client)(keys=keys, args=(uuid.uuid4().hex, _generation_ttl(family)))
         generation, raw, observed_ms = map(_decode, state) if state else (None, None, None)
         if generation is not None and raw:
             envelope = json.loads(raw, object_hook=_json_hook)

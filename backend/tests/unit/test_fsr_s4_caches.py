@@ -156,6 +156,23 @@ def enable(monkeypatch, *names):
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps(dict.fromkeys(names, 100)))
 
 
+def test_read_script_recovers_after_script_flush(env, monkeypatch):
+    enable(monkeypatch, 'subscription_cache')
+    _, redis = env
+    load = Mock(wraps=redis.script_load)
+    monkeypatch.setattr(redis, 'script_load', load)
+    durable = Mock(return_value={'plan': 'basic'})
+
+    assert cache.cached_read('subscription_cache', 'u', 'test', durable) == durable.return_value
+    assert cache.cached_read('subscription_cache', 'u', 'test', durable) == durable.return_value
+    load.assert_called_once_with(cache._READ)
+
+    redis.script_flush()
+    assert cache.cached_read('subscription_cache', 'u', 'test', durable) == durable.return_value
+    assert load.call_count == 2
+    durable.assert_called_once_with()
+
+
 @pytest.mark.parametrize('enabled,expected', [(False, 6), (True, 1)])
 def test_deletion_negative_cache_read_count(env, monkeypatch, enabled, expected):
     from database import privacy_check_metrics as metrics
@@ -788,6 +805,8 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
     real = env[1]
 
     class EndUnavailable:
+        register_script = staticmethod(real.register_script)
+
         def eval(self, script, *args):
             if script == cache._END:
                 raise ConnectionError('end unavailable')
@@ -920,6 +939,8 @@ def test_both_invalidations_fail_staleness_expires_at_bound(env, monkeypatch, fa
     assert read() == 0
 
     class InvalidationsUnavailable:
+        register_script = staticmethod(real.register_script)
+
         def eval(self, script, *args):
             if script in (cache._BEGIN, cache._END):
                 raise ConnectionError('invalidation unavailable')
@@ -984,6 +1005,8 @@ def test_delayed_publication_cannot_extend_deletion_bound(env, monkeypatch, dela
     real = env[1]
 
     class DelayedPublish:
+        register_script = staticmethod(real.register_script)
+
         def eval(self, script, *args):
             if script == cache._PUBLISH:
                 clock[0] += delay
