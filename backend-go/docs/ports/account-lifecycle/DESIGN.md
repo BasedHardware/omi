@@ -12,6 +12,10 @@ review and the Pipeline goal owner record `DESIGN: OK`.
 - Production configuration was not read. The lane has no production access, so every lever value below is
   the source default.
 - `SECURITY-FINDING: count=2 (redacted — see private tracker SCA-8351)`.
+- **Rev 2** answers the custody review of `dfd41fa26436` (`REVISE BEFORE RATIFICATION`): B1 G1 scope is every tenant-principal auth
+  class (§2 G1, §7 case 19, request); B2 rollback counts every `cascade: false` row (§3 item 8, case 18); B3 `finish_run` re-arms
+  on a mid-run cascade upgrade (§3 items 2–3, case 17); B4 no Dream `Stage` carve-out from G3.1 (G2.2, G3.1, §3 item 5, case 6);
+  plus the §3 item 7 reasoning and the G3 step 2 citation.
 
 Naming: `docs/ports/README.md` already uses G1–G3 for the three auth-dependency fences (cutover, directory
 plane, BYOK). This unit's **G1 is that README's G1**. This unit's G2 and G3 are new: the deletion fence and
@@ -54,6 +58,13 @@ Both are Redis leader-lease singletons (`utils/other/fsr_leader_lease.py:488-496
 ### G1 — account cutover fence
 
 Python: `_enforce_cutover_http_if_request` (`endpoints.py:246-261`) runs inside every `get_current_user_uid*` after the deletion gate.
+It is **not limited to Firebase callers**. The dev API key, MCP key and MCP OAuth dependencies run the same fence after the deletion
+gate (`dependencies.py:50-62` defines it; called at `:85`, `:120`, `:166`, `:302`), and the MCP server fences both its key and OAuth
+principals (`utils/mcp_server/auth.py:55-78`; called at `:107`, `:176`, `:192`; a Request-free caller is evaluated as a mutating
+`POST`). Go's twins are `AuthDevAPIKey`, `AuthMCPKey` and `AuthMCPOAuth` beside `AuthFirebaseUser`
+(`backend-go/internal/platform/apix/admit.go:54`). The G1 scope is therefore **every auth class that carries a tenant principal**:
+every class in `admit.go` except `AuthNone`, `AuthInternalOIDC` and `AuthAdminKey`. This document calls that set the
+*tenant-principal classes*.
 It is a no-op unless `ACCOUNT_CUTOVER_ENFORCEMENT ∈ {1,true,on,yes}` (`config/account_cutover.py:16-17`, default `off`).
 
 When it is on, `evaluate_account_cutover_access` (`access.py:91-232`) behaves as follows:
@@ -79,13 +90,17 @@ cohort check applies only to `legacy` (`utils/account_cutover/coordinator.py:195
 `docs/runbooks/account-cohort-cutover.md` can therefore create `migrating`/`migrated` records for any uid. The comment at
 `config/account_cutover.py:20-22` is stale.
 
-**Contract (blocks every `AuthFirebaseUser` route in `apid`).** One of these must hold:
+**Contract (blocks every `apid` route whose auth class is a tenant-principal class).** One of these must hold:
 
-- **(a) Evidence-off.** For every revision that serves Python user routes, the rendered values show
-  `ACCOUNT_CUTOVER_ENFORCEMENT` off. `apid` reads the same rendered key at startup and **refuses to mount any `AuthFirebaseUser` route
-  when it is on**. A flip to on therefore fails Go closed rather than silently weakening it. This is the recommendation for Wave 4.
+- **(a) Evidence-off.** For every revision that serves Python user, dev API, MCP or MCP OAuth routes, the rendered values show
+  `ACCOUNT_CUTOVER_ENFORCEMENT` off. `apid` reads the same rendered key at startup and **refuses to mount any route whose auth class
+  carries a tenant principal** (every class except `AuthNone`, `AuthInternalOIDC` and `AuthAdminKey`) when it is on. A flip to on
+  therefore fails Go closed rather than silently weakening it. The check is by auth class, not by route list, so a new
+  tenant-principal class is covered without an edit. This is the recommendation for Wave 4.
 - **(b) Ported.** An adapter behind the captain's `Fence` port (`integration/answers/apix-auth-fences.md`) runs after the deletion
-  gate and before the limiter. It reproduces the table above, the HTTP/WS codes, the generation header rule, and the reachable set.
+  gate and before the limiter, on **every route whose auth class is a tenant-principal class** (the same scope as (a); dev API key,
+  MCP key and MCP OAuth callers included, with the MCP Request-free case evaluated as a mutating `POST` as Python does). It reproduces
+  the table above, the HTTP/WS codes, the generation header rule, and the reachable set.
   The reachable set is expressed as **route policy** (a `Policy` field, closed type) so it cannot spread by prefix, and it never
   covers L1–L3 or L6. It may **not** reuse the Redis idle bit unless it implements the same epoch/writer CAS protocol. Without the
   protocol it reads Firestore every time (1 read per gated request).
@@ -148,9 +163,10 @@ Writer citations, all in `database/` unless noted:
   (`backend-go/internal/platform/docstore/docstore.go:233-281`), so a marker write that lands before commit aborts the transaction,
   and the retry refuses. The shell's early gate read is an exit, not the protection (`apix/DESIGN.md` §"Implicit state").
 - **G2.2 Go writes nothing outside `users/{uid}` for a tenant without the same fence.** Top-level stores keyed by uid include
-  `conversation_erasure_jobs`, `conversation_batch_purge_jobs`, `conversation_search_index_jobs`, and the Dream port's `Stage`
-  writes. They are written only in the tenant's `Fenced` transaction. Python's wipe purges by uid only the stores it knows (§2 G3).
-  A Go write that lands after the wipe's sweep of that store is permanent residue.
+  `conversation_erasure_jobs`, `conversation_batch_purge_jobs`, `conversation_search_index_jobs`, and every top-level store a Go
+  Dream `Stage` implementation writes (the `DirtyPlan.Stage` port, `backend-go/internal/adapters/conversationwritestore/store.go:23`).
+  They are written only in the tenant's `Fenced` transaction. The fence stops new writes; it does not erase earlier ones. Python's
+  wipe purges by uid only the stores it knows (§2 G3), so each of these stores is also bound by G3.1, with no exception for Dream.
 - **G2.3 Go never writes `account_deletions/{uid}`** in Wave 4. Python readers cache the marker under a Redis writer-generation fence
   (`database/fsr_read_cache.py:217-224,339-376`; key root `fsr:s4:v2:["deletion_marker_cache",uid]`, `:generation` and `:writers`;
   30 s cap; found statuses cached only when `DELETION_MARKER_FOUND_CACHE` is on, `config/deletion_marker_found_cache.py`).
@@ -194,14 +210,15 @@ Writer citations, all in `database/` unless noted:
 
 An enqueue failure marks the wipe `failed`, and C1 owns it from there (`:891-905`).
 
-**Wipe order** (`services/users/account_deletion.py:432-557`). Every step heartbeats first and checks that the lease was not lost.
+**Wipe order** (`services/users/account_deletion.py:432-557`). From step 3 on, every step heartbeats first and checks that the
+lease was not lost. Steps 1–2 do not heartbeat first: they run back to back under one `current_operation`, right after the claim.
 Every step is idempotent on retry. Any exception → `failed` (the reconciler backs off). `Required` steps block the Firestore wipe
 because their IDs live in Firestore.
 
 | # | Step (`current_operation`) | Store | Resume behaviour |
 | --- | --- | --- | --- |
 | 1 | `legal_hold_authority` | `legal_hold_deletion_gates/{uid}` | re-acquire with the same token `account-deletion:{uid}` |
-| 2 | `wipe_running_marker` | `account_deletions/{uid}` → `running` | unconditional merge (legacy) or job+claim-bound transaction (armed) |
+| 2 | (still `legal_hold_authority`; no separate operation name) | `account_deletions/{uid}` → `running` (`account_deletion.py:435-454`) | unconditional merge (legacy) or, when armed, run-lock renewal then a job+claim-bound transaction |
 | 3 | `billing_subscription` | Stripe, Google Play | re-reads provider state at the irreversible boundary; failure before Auth → `billing_failed` (access restored, `:607-625`) |
 | 4 | `go_queue_erase` (armed only) | Go tenant queues via the authenticated barrier (`services/users/go_queue_erase.py`) | receipts on the marker (`database/go_queue_erase.py:19-30`); `ERASE_DEADLINE` 15 min |
 | 5 | `agent_vm` | agent VM | provider-idempotent |
@@ -222,8 +239,10 @@ because their IDs live in Firestore.
 **What Go adds to this order (contract on Go-written stores):**
 
 - **G3.1** Any top-level store Go writes per tenant must be erased by uid in step 14, or must be self-erasing on a blocked marker.
-  This rule decides who adds the purge. Today that means `conversation_search_index_jobs/{h}`
-  (`conversations-write/requests/search-index-convergence.md`). Request:
+  This rule decides who adds the purge. It has no carve-outs. Today it covers `conversation_search_index_jobs/{h}`
+  (`conversations-write/requests/search-index-convergence.md`) and **every top-level store Go's Dream `Stage` writes** (G2.2).
+  For the Dream stores, ratification of this design is contingent on the tracked private prerequisite `SCA-8351` item 1 being
+  closed; this document makes no statement about the Python wipe's current coverage of them. Request:
   [`requests/wipe-covers-go-intents.md`](requests/wipe-covers-go-intents.md).
 - **G3.2** A consumer of a Go-written intent that writes outside Firestore (Typesense, Pinecone, GCS) must check the marker **after** its
   external write. If the marker now blocks, it deletes what it wrote. The wipe starts only after the marker blocks, so
@@ -246,12 +265,25 @@ default is `cascade=false` (`:2163`), and Python only ever accepts cascade delet
    - Why `noncascade_due_at`: the current dispatcher selects with `due_at <= now` (`:180-196`), and Firestore omits documents without
      the field. A revision that predates the flag therefore never dispatches a non-cascade obligation, so a rollback cannot over-erase.
      `post_window_due_at` already uses this pattern (`:191`).
-2. **Upgrade only.** In its `Fenced` transaction, Go re-reads the obligation (already in `gp-22`'s step table).
+2. **Upgrade only, and never lost to a running run.** In its `Fenced` transaction, Go re-reads the obligation (already in `gp-22`'s
+   step table).
    - Existing `cascade: true` or absent: Go keeps it (`due_at` stays). A `false` request never downgrades a `true` or legacy obligation.
-   - Existing `false` with a `true` request: Go sets `cascade: true` and `due_at = now`, and deletes `noncascade_due_at`.
+   - Existing `false` with a `true` request: Go sets `cascade: true`, increments `cascade_revision`, sets `due_at = now`, and deletes
+     `noncascade_due_at`. It does not touch `run_token` or the lease: a run in flight keeps running with the value it captured.
    - Same flag again: Go merges `accept_fields` as today.
+   - Why this needs the runner change in item 3: `finish_run`'s `completed` branch re-arms only when `audio_source_ids` changed
+     (`conversation_batch_purge_jobs.py:396-398`) and otherwise deletes the row (`:408`). An upgrade that lands while a
+     `cascade: false` run holds the lease would be deleted with the row, and the conversation's memories, action items and audio
+     would never be erased.
 3. **Runner (Python owner).** These changes ship and are verified before Go mounts R12:
-   - `run_erasure_job` passes `row.get('cascade') is not False` to `_delete_conversation_under_gate`.
+   - `begin_run` (`conversation_batch_purge_jobs.py:339`, where it writes `run_token`) also records the run's captured flag,
+     `run_cascade` (the row's `cascade is not False`) and `run_cascade_revision` (the row's `cascade_revision`, absent = 0), in the
+     same update.
+   - `run_erasure_job` passes the captured `run_cascade` to `_delete_conversation_under_gate`.
+   - `finish_run`'s `completed` branch, mirroring the `audio_source_ids` check at `:396-398`: when the persisted `cascade` or
+     `cascade_revision` differs from the run's captured values, it re-arms (`release`, `due_at = now`, `last_outcome: 'rearmed'`,
+     return `False`) instead of deleting the row. The next run captures `cascade: true` and erases the cascade set; the
+     non-cascade work already done is a subset, so the rerun is idempotent.
    - `due_jobs` gains a `noncascade` query on `noncascade_due_at`.
    - Every schedule writer (`_schedule`, `defer`, `claim_dispatch`, and the direct `'due_at': current` re-arm at
      `conversation_batch_purge_jobs.py:398`) writes the field matching the row's flag.
@@ -265,18 +297,34 @@ default is `cascade=false` (`:2163`), and Python only ever accepts cascade delet
    - The runner's `erase` acquires the account gate (`explicit_memory_deletion`), which excludes the wipe's `account_deletion` gate.
      Whichever loses retries: the runner as `busy` 30 s, the wipe as `failed` with backoff.
 5. **Dream dirty marks.** R12 writes none, in either runtime. Any Dream `Stage` Go performs elsewhere runs only in a `Fenced` commit (G2.2),
-   so Go creates no Dream state for a blocked owner. The Dream pass must already tolerate refs to rows that no longer exist.
-   Dream-owned state is the Dream owner's contract, not this unit's.
+   so Go creates no Dream state for a blocked owner. That does not erase Dream state written before the marker, so **G3.1 applies to
+   every top-level store Go's Dream `Stage` writes**, exactly as to any other Go-written per-tenant store: each is purged by uid in
+   wipe step 14 or is self-erasing on a blocked marker, and §7 case 6 checks it. Ratification is contingent on the tracked private
+   prerequisite `SCA-8351` item 1. The Dream pass must also tolerate refs to rows that no longer exist.
 6. **Search-index intents.** The accept writes the `conversation_search_index_jobs` intent in the same commit, so a hidden row leaves
    search within the consumer's SLO, not at the runner's later erase. The consumer obeys G3.2 and runs delete-only for a `deleted` row.
    The wipe purges leftover intents by uid (G3.1).
 7. **Paid locks.** Python's delete never calls `_get_valid_conversation_by_id` (`routers/conversations.py:2167-2176`), so a locked row is
    deletable and R12 never calls `Heal`. Separately, `Heal`'s own write (`conversations-write/requests/paid-lock-heal-port.md` item 3) must
-   be a `Fenced` transaction, not only `external_write_fence`. That fence refuses during the wipe's gate, but not during a
-   `pending_deletion` grace window in which no gate is held yet.
-8. **Rollback.** Unmount Go R12 first; Python resumes accepting cascade deletes only. Then wait for zero `cascade: false` obligations with
-   a live `run_token` (count query; readback on the issue) before rolling back the runner. Obligations that are not yet dispatched are
-   invisible to an old dispatcher (item 1), so they wait safely.
+   be a `Fenced` transaction, not only `external_write_fence`. `external_write_fence` does read `account_deletions/{uid}` and refuses
+   every blocking status, `pending_deletion` included (`database/legal_holds.py:1033-1040`). The reason it is not enough is that its
+   non-transactional path is a cached decision (`legal_hold_fence_cache`, `:1066-1078`): a cached allow can be stale when the marker
+   lands, and nothing re-reads the marker at commit. `Fenced` reads the marker inside the write's own transaction, so it cannot be
+   stale.
+8. **Rollback.** Unmount Go R12 first; Python resumes accepting cascade deletes only. The runner may be rolled back only when
+   **Go R12 is unmounted AND `count(conversation_erasure_jobs where cascade == false) == 0`**.
+   - Why the count is over every `cascade: false` row, not only rows with a live `run_token`: `run_token` is written only in
+     `begin_run` (`conversation_batch_purge_jobs.py:339`). A Cloud Task that C2 has already dispatched, or that Cloud Tasks is retrying,
+     carries no `run_token` on the row until it is delivered. Delivered to an old runner, it calls `_delete_conversation_under_gate`
+     with cascade always on (`routers/conversations.py:2372-2375`) and re-arms through the old `_schedule` (`:160-163` of
+     `conversation_batch_purge_jobs.py`), which writes `due_at`. That erasure is irreversible. A row the old dispatcher cannot see is
+     safe only if no task for it is already queued, and the row-count condition is the only check that covers both cases.
+   - **Read budget**, stated on the issue before the run: one Firestore aggregation `count()` over `conversation_erasure_jobs` with
+     `cascade == false` per check (1 read per 1000 index entries matched, at most a few reads), polled no more often than every
+     5 min, for at most 24 h (≤ 288 checks).
+   - **Readback**: the final count (`0`), the UTC read time, the tier used, and the revision list showing R12 unmounted, posted on the
+     tracking issue before the runner rollback starts.
+   - While the count is above zero, the new runner stays and drains the rows with their own flag; the rollback waits.
 
 Until item 3 is verified on every revision that serves L5 and C2, R12 stays Python.
 
@@ -384,7 +432,8 @@ and providers. Each case name is a parity or emulator case; "both" means the Pyt
 
 6. `al-wipe-crash-at-<step>`: kill the worker after each step. C1 reclaims after the stale window, and the rerun completes. The final
    state has the marker `completed`, the gate `completed`, no document under `users/{uid}`, no uid-keyed document in any top-level store
-   in G3 step 14, plus `conversation_search_index_jobs` (G3.1), and no Typesense or Pinecone doc for the uid.
+   in G3 step 14, plus `conversation_search_index_jobs` and every top-level store Go's Dream `Stage` writes (G3.1, G2.2), and no
+   Typesense or Pinecone doc for the uid.
 7. `al-wipe-duplicate-delivery`: two concurrent L4 deliveries → exactly one runs the steps (`409 locked` for the other).
 8. `al-wipe-vs-legal-hold`: a hold placed concurrently with gate acquisition → exactly one winner. A held account is never erased.
 9. `al-wipe-billing-fail-preauth` → `billing_failed`, access restored. `al-wipe-fail-postauth` → `failed`, still blocked.
@@ -401,11 +450,21 @@ and providers. Each case name is a parity or emulator case; "both" means the Pyt
 15. `al-cascade-upgrade-only`: false→true upgrades. true→false and absent→false leave `cascade` true.
 16. `al-search-intent-check-after-write`: consumer upsert, then the marker lands, then the consumer post-check → the doc is removed.
     The reverse order makes no upsert.
+17. `al-cascade-upgrade-mid-run`: a `cascade:false` run begins (captures `run_cascade=false`), Go upgrades the row to `cascade:true`
+    before `finish_run(completed)` → `finish_run` returns `False`, the row survives re-armed with `due_at` and without
+    `noncascade_due_at`, and the next run erases memories, action items and audio. Without the upgrade, `finish_run(completed)`
+    deletes the row as today.
+18. `al-noncascade-rollback-queued-task`: a `cascade:false` row is dispatched (Cloud Task queued, no `run_token` on the row), then
+    the runner is rolled back to the pre-flag revision → the rollback precondition check reports `count(cascade == false) = 1` and
+    refuses. Control: with the precondition bypassed in the fixture, the queued task delivered to the old runner cascade-erases,
+    which shows the guard is load-bearing.
 
 **Cutover (G1):**
 
-17. Either the evidence of (a) is filed, plus an `apid` startup test that refuses to mount `AuthFirebaseUser` routes when
-    `ACCOUNT_CUTOVER_ENFORCEMENT=on`; or, for (b), one parity case per row of the G1 table (HTTP and WS), plus
+19. Either the evidence of (a) is filed, plus an `apid` startup test that, with `ACCOUNT_CUTOVER_ENFORCEMENT=on`, refuses to
+    mount a route of **each** tenant-principal auth class (`AuthFirebaseUser`, `AuthDevAPIKey`, `AuthMCPKey`, `AuthMCPOAuth` and
+    every other class except `AuthNone`, `AuthInternalOIDC`, `AuthAdminKey`) and still mounts those three; or, for (b), one parity
+    case per row of the G1 table (HTTP and WS) for each of the Firebase, dev API key, MCP key and MCP OAuth callers, plus
     `al-cutover-after-deletion-gate` (a deleting account in `migrating` gets the deletion response).
 
 **Ramp.** Not applicable in Wave 4: no destructive route moves. L2/L6, if ported, go through the standard `apid` route ramp with the
@@ -415,5 +474,5 @@ parity cases above, behind the G1 decision.
 
 | File | To | Blocks |
 | --- | --- | --- |
-| [`requests/cutover-fence-evidence.md`](requests/cutover-fence-evidence.md) | `gp-00-captain` | every `AuthFirebaseUser` route (G1) |
+| [`requests/cutover-fence-evidence.md`](requests/cutover-fence-evidence.md) | `gp-00-captain` | every route whose auth class carries a tenant principal (G1) |
 | [`requests/wipe-covers-go-intents.md`](requests/wipe-covers-go-intents.md) | coordinating thread (Python wipe owner) and the search-index consumer owner | `gp-22` slice 1 routes that write search intents; slice 3 |

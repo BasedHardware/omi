@@ -18,7 +18,10 @@ The account wipe erases top-level stores by uid only when it knows them (`purge_
 2. **Consumer, check-after-write.** After its Typesense write, the consumer reads `account_deletions/{uid}` with `fresh=True`
    (`backend/database/account_deletion_marker.py:79-93`). If the marker blocks, it deletes the uid's documents it just wrote and
    completes the job. For a row with `deleted=true` it runs delete-only. Test: DESIGN §7 case 16.
-3. **Rule for later stores.** Any future Go-written per-tenant top-level store ships with item 1 (a uid purge in the wipe) or item 2
+3. **Dream `Stage` stores.** Every top-level store Go's Dream `Stage` writes is bound by the same rule as item 1 or item 2; there is
+   no carve-out (DESIGN §2 G2.2, G3.1). Ratification is contingent on the tracked private prerequisite `SCA-8351` item 1.
+   Test: DESIGN §7 case 6 finds no uid-keyed document in those stores.
+4. **Rule for later stores.** Any future Go-written per-tenant top-level store ships with item 1 (a uid purge in the wipe) or item 2
    (self-erasing on a blocked marker), named in its design. The unit that introduces the store owns adding it.
 
 ## Why
