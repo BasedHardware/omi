@@ -2,7 +2,7 @@
 
 DESIGN: Port 6 non-LLM task-intelligence routes and 2 connection-status reads to Go first. Then port 14 OAuth and provider routes behind one token-custody adapter. In that adapter, every Firestore write is `docstore.Fenced`, a token refresh never brings back a deleted connection, and an external create that a client retries with an `Idempotency-Key` is never sent twice. The two LLM routes and every background export worker stay in Python.
 
-Lane `gp-38-tasks-ecosystem`, unit `task-integrations`, packages `internal/api/taskintegrations` and `internal/adapters/taskintegrationstore`. Python read at `origin/main` `a09850cd62d`; base `go-port/integration` `08132ca50cdc`. Status: design only. No Go code exists and nothing is deployed.
+Lane `gp-38-tasks-ecosystem`, unit `task-integrations`. Slice 1 is staged in `internal/taskintegrations` and `internal/adapters/taskintegrationsstore`, including its HTTP shell adapter. Captain wiring for the draft is tracked in `requests/slice-1-staging.md`.
 
 SECURITY-FINDING: count=4 (redacted — see private tracker SCA-8351)
 
@@ -16,9 +16,9 @@ Abbreviations: `ti` = `backend/routers/task_integrations.py`, `tr` = `backend/ro
 
 | # | Route | Python | Behaviour Go must equal |
 | --- | --- | --- | --- |
-| 1 | `GET /v1/task-integrations` | `ti:233-244` | Streams `users/{uid}/task_integrations/*` (`udb:2846-2863`) and reads the root doc for `default_task_integration` (`udb:2941-2958`). Projects each dict-valued doc to `{app_key, connected: bool(connected)}` (`ti:175-181`, `extra: forbid`). Tokens are read and never emitted. |
+| 1 | `GET /v1/task-integrations` | `ti:233-244` | Streams `users/{uid}/task_integrations/*` (`udb:2846-2863`) and reads the root doc for `default_task_integration` (`udb:2941-2958`). Projects each dict-valued doc to `{app_key, connected: bool(connected)}` (`ti:175-181`, `extra: forbid`). Go queries Firestore with a projection of exactly `connected` across all pages, so the provider token fields never reach the process. |
 | 2 | `GET /v1/task-integrations/default` | `ti:247-251` | Root doc `default_task_integration`, `null` when the root doc or field is absent. |
-| 3 | `GET /v1/task-intelligence/debug/evaluations/{evaluation_id}` | `tr:264-289` | Product gate, then `X-Omi-Debug` false gives 404, then device binding, projection and decisions under one generation (`rec:973-1000`, `rdb:373-460`), a post-read re-check of the generation (`tr:76-79`), and 404 when absent. |
+| 3 | `GET /v1/task-intelligence/debug/evaluations/{evaluation_id}` | `tr:264-289` | Product gate, then `X-Omi-Debug` false gives 404, then device binding, embedded projection and decisions under one generation (`rec:973-1000`, `rdb:373-460`), a post-read re-check of the generation (`tr:76-79`), and 404 when absent. |
 | 4 | `POST /v1/task-intelligence/interventions` | `tr:174-187` | `Idempotency-Key` (1–512) and `X-Account-Generation` are required. Generation mismatch gives 409 (`tr:82-87`); `expires_at` in the past gives 422 (`rec:1013-1014`). A transaction reads control and the doc, then creates or replays on a matching `_request_hash`, else 409 (`rdb:165-211`). |
 | 5 | `POST /v1/task-intelligence/feedback` | `tr:190-203` | Dismiss/later write an attention override in the same transaction (`rec:1040-1046`, `rdb:466-578`). After commit, `already_handled`/`not_mine` on a Candidate rejects it, and `already_handled` on a task creates a completion Candidate with key `already-handled:{feedback_id}` and links it (`rec:1060-1109`, `rdb:600-627`). |
 | 6 | `POST /v1/task-intelligence/outcomes` | `tr:206-219` | Finds the chain in interventions, then feedback (`rdb:629-639`), outside a transaction. Validates the subject against candidate, task, workstream and artifact docs (`rdb:642-695`), then a transactional create-or-replay (`rdb:698-746`). |
@@ -129,12 +129,12 @@ Firestore counts exclude the shell's fence and marker reads (1 marker read per `
 
 | # | Firestore reads | Firestore writes | Redis | Provider calls | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 | N docs (N = connected apps, ≤5 observed in code) + 1 root | 0 | 0 | 0 | The root doc read is the whole `users/{uid}` doc, as in Python. |
+| 1 | N docs (N = connected apps, ≤5 observed in code) + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected`. The root read supplies the default. |
 | 2 | 1 | 0 | 0 | 0 | |
-| 3 | 1 control + 1 projection + decisions query (≤ page) | 0 | 0 | 0 | |
+| 3 | 2 control reads + 1 decision document | 0 | 0 | 0 | |
 | 4 | 2 (control, doc) | 0–1 | 0 | 0 | |
 | 5 | 2–4 (control, intervention, doc, override) | 1–2 | 0 | 0 | Plus the gp-31 Candidate port: 1 read + 0–1 write, or 1 create + 1 link. |
-| 6 | 2 chain queries (limit 1) + ≤4 subject docs + 2 (control, doc) | 0–1 | 0 | 0 | Chain and subject reads are outside the transaction in Python. Go reads them in the same `FencedRead` snapshot as a pre-step, which is a tighter equivalent. |
+| 6 | 2 chain queries (limit 1) + ≤4 subject docs + 2 (control, doc) | 0–1 | 0 | 0 | Go checks the chain and subject in the receipt's fenced transaction. |
 | 7 | 3 (control, receipt, snapshot) + cleanup query ≤50 | 0–2 + ≤50 deletes | 0 | 0 | |
 | 8 | 7's reads + 1 workstream | as 7 | 0 | 0 | The workstream read goes through the gp-26 port. |
 | 9 | 0 | 1 | 0 | 0 | |
@@ -159,7 +159,7 @@ Implicit state (what an absent or odd value means):
 | Control doc absent | Generation 0 (`rdb:89-99`). |
 | `_request_hash` | `sha256(json.dumps(model_dump(mode='json'), sort_keys=True, separators=(',',':'), default=str))` (`rdb:137-139`). Go must reproduce it byte for byte, including `ensure_ascii` `\uXXXX` escapes and Python float `repr`, because a retry may land on the other runtime. Golden vectors are generated from Python and checked in with the adapter tests. |
 | `_stable_id` | `prefix + "_" + sha256("\x1f".join(str(p)))[:32]` (`rdb:132-134`). `str(True)` is `True`, and `str(int)` has no padding. |
-| `Idempotency-Key` absent on 4–6 | 422 (the header is required, `tr:34`). On 7 the key falls back to `snapshot_id` (`rdb:764`), and on 8 to the open-loop snapshot key (`rdb:871`). |
+| `Idempotency-Key` absent on 4–6 | 422 (the header is required, `tr:34`). Also 422 on 7–8. The Python store's fallback applies only to direct calls that bypass the REST header requirement. |
 
 The callback page is `backend/templates/oauth_callback.html` (Jinja autoescape). Go renders the same template text with a markupsafe-equivalent escaper in all three `redirect_url` positions, which keeps byte parity. Inside `<script>`, that escaping turns `&` into `&amp;` in the JS-navigated deep link (`oauth_callback.html:74`, `ti:769`). Go reproduces it, and the question goes to the Python owner (request `integration.md`).
 
