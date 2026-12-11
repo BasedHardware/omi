@@ -4,60 +4,37 @@ The Go parity factory mounts all six routes with the real Firestore adapter,
 Redis counter, and Twilio client. Both runtimes use a local Twilio stub with
 synthetic credentials. [Captain registration](requests/parityd-registration.md)
 
-## Round 11 recording and replay
+## Round 12 recording and replay
 
-The 80 recorded outcomes use Python source commit
-`e0f8225cff5ab0e60249b5b471bf5064a2af8f61`. Round 11 integration is
-`f310f4d4638fcf73928501fa81200e942e4993c4`.
-Two successful token cases await [recorder-side token redaction](requests/token-recording.md).
-
-Apix passes the bounded form body to the TwiML signature verifier.
-`entitlementstore.Plans` resolves plans from emulator data.
-The signed dial uses a limit-one primary query and falls back to the first
-legacy record. Two seeded D7 cases now exercise accepted and unresolved
-operations on retry. Both were re-recorded with identical Python outcomes.
-The Austria and Belgium cases record successful calls under their respective
-country-only allowlists.
-
-The checked-in replay still requires the
-[Captain's expectations and sealed-field comparison](requests/round-11-go-expectations.md).
-The proposed changes preserve deletion admission, protection of enhanced
-records, verification intent custody, and the ceiling for each observed cost.
+Integration commit `1961f51dd5922cf59c8846f17ddfb2c3e11849f0` supplies the
+Captain's expectations for the 33 known differences and the sealed-field comparator.
+The 82 recordings use Python source commit `e0f8225cff5ab0e60249b5b471bf5064a2af8f61`.
+The [two restored token cases](requests/token-recording.md) cover a paid caller
+and a free caller with quota. Each stores only the full JWT's SHA-256 and the
+sorted header and claim names at `/body/access_token`.
 
 ```text
-PARITY unit=phone-calls score=0.59 passed=47 total=80 failed=33 errors=0 unexplained=76 cost_over=21 rules_uncovered=0 stale=0 executed=80 comparisons=760 python=e0f8225cff5a harness=150508ba082e
-SELFTEST unit=phone-calls mutations=11 cases=83 applied=383 detected=383 missed=0
+PARITY unit=phone-calls score=1.00 passed=82 total=82 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=82 comparisons=775 python=e0f8225cff5a harness=58981b0b233a
+TOKEN-SELFTEST applied=8 detected=8 missed=0
+SELFTEST unit=phone-calls mutations=11 cases=85 applied=385 detected=385 missed=0
 ```
 
-Round 11 initially replayed 46/78 with 22 cost overruns. The primary lookup
-reduces ordinary reads in the two-number case from two to one. When the
-caller has no numbers, the marked-primary and legacy queries together
-match Python's two reads. Go's separate admission marker moves that case
-over the Python budget.
+The official dual-oracle gate (`make parity-mutate UNIT=phone-calls SEED=1`)
+killed **17/20 mutants (85%)**. All 20 built, and all three must-kill mutants
+were killed. The paid token case caught a change to the signer through the
+JWT digest comparison.
 
-## Verification
-
-The checked-in mutation gate stops at the 33 failing baseline cases. A
-scratch copy applied the 33 proposed expectations and compared freshly sealed
-fields by digest after authenticated decryption. The diagnostic kept the Go
-draft, all 80 recorded Python outcomes, and the seed-1 mutation plan.
-
-```text
-PARITY unit=phone-calls score=1.00 passed=80 total=80 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=80 comparisons=739 python=e0f8225cff5a harness=f3e94133adec mutants_killed=16/20
-```
-
-All 20 mutants built and no must-kill mutant survived. The Belgium case killed
-the mutation that made the Austria prefix match all later destinations.
-Module build, vet, architecture and lint passed with zero lint issues. The
-phone-calls API, Firestore and Redis adapter, and Twilio client passed
-`go test -race -count=1` with the emulators required. Lanecheck used the
-Round 11 integration base and reported zero violations.
+Go build, vet, architecture, and lint passed with zero lint issues. The
+phone-calls API, rules, Firestore and Redis adapter, and Twilio client passed
+`go test -race -count=1` with local Firestore and Redis required. Lanecheck
+reported zero violations against Round 12. A scan of the lane's files found
+zero raw JWT literals.
 
 SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
 
 ## Corpus
 
-The 80 recorded fixtures cover the routes and rules below. The runner requires at least
+The 82 recorded fixtures cover the routes and rules below. The runner requires at least
 25 recorded cases and refuses replay if any checked-in fixture has an empty outcome.
 
 | Rule id | Cases | What it covers |
@@ -68,10 +45,10 @@ The 80 recorded fixtures cover the routes and rules below. The runner requires a
 | `phone-calls.claim` | 9 | claim age 300 s and 301 s; a `created_at` that is not a time; one without a zone |
 | `phone-calls.list`, `phone-calls.tenant` | 5, 2 | empty, two records, protected owner; another owner's records are neither listed nor removable |
 | `phone-calls.remove` | 6 | with and without a Twilio id; missing; Twilio already gone; Twilio refuses |
-| `phone-calls.token` | 1 | token request without a verified number |
+| `phone-calls.token` | 3 | paid and free-with-quota token issuance, and a request without a verified number |
 | `phone-calls.twiml` | 18 | dial for a paid and a free plan; identity with and without `client:`; no destination; no caller id; destination not E.164 or punctuated; primary among two |
 | `phone-calls.signature` | 6 | valid; missing; wrong; valid for other fields; valid under another token; multipart |
-| `phone-calls.access` | 12 | free plan off (catalog default), free plan with quota, quota used up, paid plan past its period end |
+| `phone-calls.access` | 13 | free plan off (catalog default), free plan with quota, quota used up, paid plan past its period end |
 | `phone-calls.usage`, `phone-calls.destination` | 3, 4 | first call of the month, a counted call, allowed and refused destinations, Austrian and Belgian dial prefixes |
 | `phone-calls.protected` | 7 | sealed number on list, check, verify and TwiML; friendly name |
 | `phone-calls.number`, `phone-calls.validation`, `phone-calls.auth` | 5, 3, 1 | E.164 and cleaning; 422 location and type; no credentials |

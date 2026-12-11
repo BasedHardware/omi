@@ -153,8 +153,16 @@
       "sha256": "310e292e3b430791089293be07491a683669729fe8e385b2dc6e5771d957bf31"
     },
     {
+      "id": "phone-calls-token-basic",
+      "sha256": "2ab000f1b68d0893ad684068229fd2a0c99ed26ae2fc60edb2e4fa2717898c55"
+    },
+    {
       "id": "phone-calls-token-free-plan-refused",
       "sha256": "2a1fd69c24d3d3da85d45cf0d1e8ece4c5fa101bead252563357bfe1a711bfd5"
+    },
+    {
+      "id": "phone-calls-token-free-with-quota",
+      "sha256": "127069aa43962df4de05f7c4ca348be0c66a16b6c6427e3697fbd61e7bacbc85"
     },
     {
       "id": "phone-calls-token-no-number",

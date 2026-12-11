@@ -1,6 +1,8 @@
 package twilio_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -75,15 +77,16 @@ func TestValidSignatureRefusesAnythingElse(t *testing.T) {
 // 9.5.0, PyJWT) with the same credentials at the same second.
 func TestAccessTokenIsTheTokenTheTwilioSDKMints(t *testing.T) {
 	t.Parallel()
-	const want = "eyJhbGciOiJIUzI1NiIsImN0eSI6InR3aWxpby1mcGE7dj0xIiwidHlwIjoiSldUIn0." +
-		"eyJqdGkiOiJTS3Rlc3QwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMC0xNzk2OTM4NzI5IiwiZ3JhbnRzIjp7InZvaWNlIjp7Im91dGdvaW5nIjp7ImFwcGxpY2F0aW9uX3NpZCI6IkFQdGVzdDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIn19LCJpZGVudGl0eSI6InVpZC10ZXN0LTEifSwiaXNzIjoiU0t0ZXN0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJleHAiOjE3OTY5NDIzMjksIm5iZiI6MTc5NjkzODcyOSwic3ViIjoiQUN0ZXN0MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAifQ." +
-		"P5fzLAex2qTNIGI4kGYu77VyuHxcwiudlzmVHR9Ujts"
+	const wantDigest = "3ec5310c11d15e2bd551b58ddad006bd422d389f5ef4882a209c43cd4af0a3e8"
 	got, err := client(t, webhook).AccessToken(owner, time.Unix(1796938729, 999))
-	if err != nil || got != want {
-		t.Fatalf("AccessToken = %s, %v", got, err)
+	if err != nil {
+		t.Fatalf("AccessToken: %v", err)
+	}
+	if digest := fmt.Sprintf("%x", sha256.Sum256([]byte(got))); digest != wantDigest {
+		t.Fatalf("AccessToken SHA-256 = %s, want %s", digest, wantDigest)
 	}
 	other, err := client(t, webhook).AccessToken("uid-test-2", time.Unix(1796938729, 0))
-	if err != nil || other == want {
+	if err != nil || other == got {
 		t.Fatalf("another identity gets another token: %v", err)
 	}
 }

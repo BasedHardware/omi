@@ -1,0 +1,137 @@
+{
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "phone_call_config/default": {
+        "fields": {
+          "free_plan": {
+            "mapValue": {
+              "fields": {
+                "allowed_countries": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "max_duration_seconds": {
+                  "integerValue": "120"
+                },
+                "monthly_call_limit": {
+                  "integerValue": "3"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/phone_numbers/number-a": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "friendly_name": {
+            "stringValue": "My phone"
+          },
+          "id": {
+            "stringValue": "number-a"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "+15550100001"
+          },
+          "twilio_sid": {
+            "stringValue": "PNtest00000000000000000000000001"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-10T20:38:49+00:00"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "phone_call_usage:uid-test-1:2025-12": "2"
+    }
+  },
+  "id": "phone-calls-token-free-with-quota",
+  "normalize": [
+    "access-token-digest"
+  ],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "phone-calls.access",
+    "phone-calls.token",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "access_token": {
+        "claim_keys": [
+          "exp",
+          "grants",
+          "iss",
+          "jti",
+          "nbf",
+          "sub"
+        ],
+        "header_keys": [
+          "alg",
+          "cty",
+          "typ"
+        ],
+        "sha256": "40794a183ff98f15dae263662b0b9018c705a48ccb4dc6cedf28281031079135"
+      },
+      "identity": "uid-test-1",
+      "ttl": 3600
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/phone/token",
+    "query": []
+  }
+}
