@@ -27,7 +27,7 @@ type sessionGPU struct {
 	maxAttempts int
 }
 
-func (s sessionGPU) pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
+func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
 	if err != nil {
 		return nil, err
@@ -79,11 +79,6 @@ func unitFunding(funding session.Funding) rules.Funding {
 	default:
 		return rules.Platform
 	}
-}
-
-func (s sessionGPU) Delivered(context.Context, queue.Leased) (batch.ComputeLease, error) {
-	// The existing HTTP poll loop uses the packed SQL pull directly.
-	return batch.ComputeLease{}, session.ErrInvalid
 }
 
 func (s sessionGPU) Heartbeat(ctx context.Context, lease batch.ExternalLease) (batch.ExternalLease, error) {

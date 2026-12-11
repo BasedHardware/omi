@@ -6,18 +6,35 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const (
+	vendorTimeout = 6 * time.Minute
+	vendorLease   = vendorTimeout + 30*time.Second
 )
 
 type sessionVendor interface {
 	SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error)
 }
 
+// The database lease covers the entire pass, including settlement. Start
+// the provider budget before claiming so staging cannot consume the margin.
+func (s sessionGPU) claimVendor(ctx context.Context, route session.Route) ([]sessionstore.Lease, error) {
+	return s.store.Claim(ctx, route, 1, 7200, vendorLease)
+}
+
 func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor sessionVendor) error {
-	leases, err := s.store.Claim(ctx, route, 1, 7200, s.lease)
+	ctx, cancel := context.WithTimeout(ctx, vendorLease)
+	defer cancel()
+	call, stop := context.WithTimeout(ctx, vendorTimeout)
+	defer stop()
+	leases, err := s.claimVendor(call, route)
 	if err != nil || len(leases) == 0 {
 		return err
 	}
@@ -34,15 +51,15 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 		if err != nil || speechSeconds <= 0 || m.VendorSkip {
 			return session.ErrInvalid
 		}
-		audio, err := s.objects.Open(ctx, a, c.Key, c.Object)
+		audio, err := s.objects.Open(call, a, c.Key, c.Object)
 		if err != nil {
 			return err
 		}
-		granted, err := s.store.Authorize(ctx, a, c.Key, token)
+		granted, err := s.store.Authorize(call, a, c.Key, token)
 		if !granted || err != nil {
 			return err
 		}
-		transcript, err := vendor.SendReserved(ctx, a, speech.Request{Audio: audio, Language: m.Language})
+		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language})
 		if err != nil {
 			// A lost vendor response offers no evidence that another call is
 			// safe. Record the attempt and never send this chunk again.

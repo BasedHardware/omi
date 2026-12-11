@@ -16,7 +16,7 @@ type intakeConfig struct {
 
 func (c *config) readIntakeConfig(lookup lookupEnv) error {
 	rawPort, enabled := lookup("INTAKE_PORT")
-	edgeKey, _ := lookup("GO_BATCH_SESSION_EDGE_KEY")
+	edgeKey := c.session.edgeKey
 	if !enabled {
 		if c.firestoreProject == prodFirestoreProject && edgeKey != "" {
 			return errors.New("production Batch session runtime requires the TLS intake listener")
@@ -29,7 +29,7 @@ func (c *config) readIntakeConfig(lookup lookupEnv) error {
 	}
 	cert, _ := lookup("INTAKE_TLS_CERT")
 	key, _ := lookup("INTAKE_TLS_KEY")
-	if cert == "" || key == "" || len(edgeKey) < 32 {
+	if cert == "" || key == "" || edgeKey == "" {
 		return errors.New("batch intake requires TLS files and a session edge key")
 	}
 	c.intake = intakeConfig{port: port, cert: cert, key: key}
