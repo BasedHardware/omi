@@ -93,7 +93,6 @@ def test_pl1046_legacy_allowance_rollover_preserves_held_audio_until_funded(
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'off')
     h = store_backend
     uid = h.seed_user('owner')
     key = owner_key(uid)
