@@ -21,7 +21,7 @@ func TestInTreePagesPastMissingParentsAndConfinesWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := b.Store.InTree(t.Context(), root, func(tree *docstore.Tree) error {
+	firstErr := b.Store.InTree(t.Context(), root, func(tree *docstore.Tree) error {
 		var fields map[string]any
 		if found, err := tree.Root(&fields); err != nil || !found {
 			return errors.Join(err, errors.New("root missing"))
@@ -41,10 +41,10 @@ func TestInTreePagesPastMissingParentsAndConfinesWrites(t *testing.T) {
 		}
 		return tree.Delete(leaf)
 	})
-	if err != nil {
-		t.Fatal(err)
+	if firstErr != nil {
+		t.Fatal(firstErr)
 	}
-	err = b.Store.InTree(t.Context(), root, func(tree *docstore.Tree) error {
+	secondErr := b.Store.InTree(t.Context(), root, func(tree *docstore.Tree) error {
 		rows, pageErr := tree.Descendants(500)
 		if pageErr != nil || !slices.Equal(rows, []docstore.Ref{inbox}) {
 			return errors.Join(pageErr, errors.New("second page did not contain only the remaining row"))
@@ -56,8 +56,8 @@ func TestInTreePagesPastMissingParentsAndConfinesWrites(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
+	if secondErr != nil {
+		t.Fatal(secondErr)
 	}
 	for _, invalid := range []docstore.Ref{leaf, ref(t, "users", "owner"), {}} {
 		if err := b.Store.InTree(t.Context(), invalid, func(*docstore.Tree) error {
