@@ -15,6 +15,7 @@ import fakeredis
 from google.api_core import exceptions as google_errors
 import pytest
 
+from config import refactor_modes
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
 from database import batch_privacy_owner_cache as storage
@@ -36,8 +37,14 @@ EPOCH = (cert.EPOCH_COLLECTION, cert.EPOCH_DOCUMENT)
 T0 = datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc)
 
 
+def keep_shadow_active(monkeypatch):
+    # Behavior tests exercise the shadow window independently of its rollout deadline.
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, cert.BPP_CERT_MODE_ENV, '2999-01-01')
+
+
 class World:
     def __init__(self, monkeypatch):
+        keep_shadow_active(monkeypatch)
         self.db = StrictFirestore(
             {
                 USER: {'data_protection_level': 'standard'},
@@ -144,14 +151,13 @@ def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account
     'raw, expected',
     [('', 'off'), ('off', 'off'), ('shadow', 'shadow'), ('ON', 'on'), ('serve', 'off'), ('true', 'off'), ('1', 'off')],
 )
-def test_unknown_values_are_off(raw, expected):
+def test_unknown_values_are_off(raw, expected, monkeypatch):
+    keep_shadow_active(monkeypatch)
     assert cert.mode({'BPP_CERT_MODE': raw}) == expected
 
 
 def test_expired_shadow_is_off(monkeypatch):
-    from config import refactor_modes
-
-    monkeypatch.setattr(refactor_modes, 'SHADOW_EXPIRES', {'BPP_CERT_MODE': '2026-01-01'})
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, cert.BPP_CERT_MODE_ENV, '2026-01-01')
     assert cert.mode({'BPP_CERT_MODE': 'shadow'}) == 'off'
     assert cert.mode({'BPP_CERT_MODE': 'on'}) == 'on'
 
