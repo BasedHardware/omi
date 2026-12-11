@@ -22,7 +22,6 @@ from config.client_telemetry import STALE_AFTER, TelemetryContractError
 from database import client_telemetry as store
 from database.client_telemetry import (
     ATTEMPTS,
-    DAYS,
     DEDUP,
     OBSERVATIONS,
     ROSTER,
@@ -77,20 +76,7 @@ def seal_settled_day(
     if parsed >= today:
         raise TelemetryContractError(422, "telemetry_invalid", "refuse to seal an unsettled day")
     client = firestore_client if firestore_client is not None else _default_client()
-    current = _telemetry_read_direct(client, DAYS, day)
-    if current is not None:
-        last_accepted = current.get("last_accepted_at")
-        if isinstance(last_accepted, str):
-            text = last_accepted[:-1] + "+00:00" if last_accepted.endswith("Z") else last_accepted
-            try:
-                accepted_at = datetime.fromisoformat(text)
-            except ValueError:
-                accepted_at = None
-            if accepted_at is not None and moment - accepted_at.astimezone(timezone.utc) < STALE_AFTER:
-                raise TelemetryContractError(
-                    409, "telemetry_conflict", "day has a recent acceptance; retry after writes settle"
-                )
-    return seal_day(day, firestore_client=client, now=moment)
+    return seal_day(day, firestore_client=client, now=moment, minimum_idle=STALE_AFTER)
 
 
 def _telemetry_read_direct(client: Any, collection: str, document_id: str) -> dict[str, Any] | None:
@@ -140,16 +126,14 @@ def channel_roster(
     if not owners:
         return {}
     client = firestore_client if firestore_client is not None else _default_client()
-    # Any roster document proves the deployment seeded the roster.
-    anchor = _telemetry_read_direct(client, ROSTER, "__anchor__")
-    if anchor is None:
-        return None
     mapping: dict[str, str] = {}
     for owner in owners:
         document = _telemetry_read_direct(client, ROSTER, owner)
         if isinstance(document, dict) and document.get("channel") in {"production", "beta"}:
             mapping[owner] = document["channel"]
-    return mapping
+    if mapping or next(iter(client.collection(ROSTER).limit(1).stream()), None) is not None:
+        return mapping
+    return None
 
 
 def purge_expired_observations(

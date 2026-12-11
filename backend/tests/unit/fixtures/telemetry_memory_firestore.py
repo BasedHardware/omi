@@ -33,12 +33,16 @@ class MemoryDocument:
 
 
 class MemoryCollection:
-    def __init__(self, database: TelemetryMemoryFirestore, name: str):
+    def __init__(self, database: TelemetryMemoryFirestore, name: str, *, limit: int | None = None):
         self._database = database
         self._name = name
+        self._limit = limit
 
     def document(self, name: str) -> MemoryDocument:
         return MemoryDocument(self._database, (self._name, name))
+
+    def limit(self, size: int) -> MemoryCollection:
+        return MemoryCollection(self._database, self._name, limit=size)
 
     def stream(self) -> list["MemoryStreamSnapshot"]:
         out: list[MemoryStreamSnapshot] = []
@@ -46,6 +50,8 @@ class MemoryCollection:
             if collection != self._name:
                 continue
             out.append(MemoryStreamSnapshot(self._database, (collection, document_id), deepcopy(data)))
+            if self._limit is not None and len(out) >= self._limit:
+                break
         return out
 
 
