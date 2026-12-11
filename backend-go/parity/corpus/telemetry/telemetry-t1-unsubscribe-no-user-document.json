@@ -1,0 +1,33 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-t1-unsubscribe-no-user-document",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "unsubscribe-write",
+  "T1"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [],
+  "method": "POST",
+  "path": "/email/unsubscribe",
+  "query": [
+   [
+    "token",
+    "dWlkLXRlc3Qtb3duZXI.ZVo6zwFzKdEW7n5dDxaODUuDKQCJMFKxpBz0zPPwAHg"
+   ]
+  ]
+ }
+}

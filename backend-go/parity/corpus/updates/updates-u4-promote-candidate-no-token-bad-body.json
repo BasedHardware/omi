@@ -1,0 +1,31 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-u4-promote-candidate-no-token-bad-body",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "U4",
+    "beta-token"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "json": {
+      "tag": 7
+    },
+    "method": "POST",
+    "path": "/v2/desktop/beta/promote-candidate",
+    "query": []
+  }
+}

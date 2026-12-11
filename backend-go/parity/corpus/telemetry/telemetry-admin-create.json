@@ -1,0 +1,50 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-admin-create",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "announcements-admin"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "secret-key",
+    "test-admin-key-"
+   ]
+  ],
+  "json": {
+   "content": {
+    "body": "text",
+    "title": "New"
+   },
+   "display": {
+    "priority": 3
+   },
+   "expires_at": "2027-01-01T00:00:00Z",
+   "id": "new-1",
+   "targeting": {
+    "platforms": [
+     "ios"
+    ],
+    "trigger": "app_launch"
+   },
+   "type": "announcement"
+  },
+  "method": "POST",
+  "path": "/v1/announcements",
+  "query": []
+ }
+}

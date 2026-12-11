@@ -1,0 +1,22 @@
+# Exact repo-relative Python paths the phone-calls unit ports, for the port-drift hook.
+# Read at origin/main e9e08bd04a0. A change to one of these means the Go unit and its
+# corpus must be re-checked against Python.
+unit: phone-calls
+python_commit: e9e08bd04a0830f85bf77a0f7e02686989cde551
+sources:
+  - backend/routers/phone_calls.py
+  - backend/database/phone_calls.py
+  - backend/database/phone_call_usage.py
+  - backend/database/phone_call_config.py
+  - backend/utils/phone_calls.py
+  - backend/utils/twilio_service.py
+# Read to decide, not ported here. A change to one of these can change this unit's behaviour.
+depends_on:
+  - backend/config/plan_catalog.json             # allocation_profiles.phone_calls and each plan's phone_calls_profile
+  - backend/database/helpers.py                  # set_data_protection_level, prepare_for_write / prepare_for_read
+  - backend/utils/encryption.py                  # the sealed phone_number envelope
+  - backend/utils/other/endpoints.py             # get_current_user_uid, the deletion gate, rate_limit_dependency
+  - backend/utils/multipart.py                   # parse_multipart_form on the TwiML route
+  - backend/database/users.py                    # get_user_valid_subscription (the Entitlements port)
+  - backend/models/users.py                      # PlanType, Subscription
+  - backend/services/users/account_deletion.py   # releases every caller id before the wipe

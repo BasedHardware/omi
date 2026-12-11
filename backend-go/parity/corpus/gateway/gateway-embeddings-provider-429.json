@@ -1,0 +1,102 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-01-02T03:04:05Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [
+   {
+    "lane": "llm.embeddings",
+    "match": {
+     "path": "/v1/embeddings"
+    },
+    "respond": {
+     "json": {
+      "error": {
+       "message": "synthetic"
+      }
+     },
+     "status": 429
+    }
+   },
+   {
+    "lane": "llm.embeddings",
+    "match": {
+     "path": "/v1/embeddings"
+    },
+    "respond": {
+     "json": {
+      "error": {
+       "message": "synthetic"
+      }
+     },
+     "status": 429
+    }
+   },
+   {
+    "lane": "llm.embeddings",
+    "match": {
+     "path": "/v1/embeddings"
+    },
+    "respond": {
+     "json": {
+      "error": {
+       "message": "synthetic"
+      }
+     },
+     "status": 429
+    }
+   },
+   {
+    "lane": "llm.embeddings",
+    "match": {
+     "path": "/v1/embeddings"
+    },
+    "respond": {
+     "json": {
+      "error": {
+       "message": "synthetic"
+      }
+     },
+     "status": 429
+    }
+   }
+  ],
+  "redis": {}
+ },
+ "id": "gateway-embeddings-provider-429",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "errors.provider-429",
+  "ledger.attempt"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "gateway",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-gateway-service-token"
+   ],
+   [
+    "x-omi-service-caller",
+    "backend"
+   ],
+   [
+    "x-omi-user-uid",
+    "uid-test-1"
+   ]
+  ],
+  "json": {
+   "input": "synthetic text",
+   "model": "omi:auto:openai-embeddings"
+  },
+  "method": "POST",
+  "path": "/v1/embeddings",
+  "query": []
+ }
+}

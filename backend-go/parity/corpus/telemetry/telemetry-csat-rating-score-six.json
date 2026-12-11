@@ -1,0 +1,36 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-csat-rating-score-six",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "csat-rating"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ]
+  ],
+  "json": {
+   "platform": "macos",
+   "score": 6
+  },
+  "method": "POST",
+  "path": "/v1/csat/ratings",
+  "query": []
+ }
+}

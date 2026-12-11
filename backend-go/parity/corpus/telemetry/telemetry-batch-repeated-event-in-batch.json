@@ -1,0 +1,80 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30.250000Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-batch-repeated-event-in-batch",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "batches"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ]
+  ],
+  "json": {
+   "batch_id": "00000000-0000-4000-8000-000000000900",
+   "observations": [
+    {
+     "attributes": {
+      "latency_basis": "request_started",
+      "latency_ms": 60000,
+      "operation_id": "00000000-0000-4000-8000-000000000063",
+      "outcome": "completed"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000004",
+     "family": "conversation_processing",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "latency_basis": "request_started",
+      "latency_ms": 60000,
+      "operation_id": "00000000-0000-4000-8000-000000000063",
+      "outcome": "completed"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000004",
+     "family": "conversation_processing",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "area": "nowhere",
+      "from": "hub",
+      "latency_ms": 10,
+      "operation_id": "00000000-0000-4000-8000-000000000070",
+      "outcome": "recovered",
+      "reason": "timeout",
+      "to": "nope"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000016",
+     "family": "fallback",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    }
+   ],
+   "schema_version": 1
+  },
+  "method": "POST",
+  "path": "/v1/telemetry/client/batches",
+  "query": []
+ }
+}

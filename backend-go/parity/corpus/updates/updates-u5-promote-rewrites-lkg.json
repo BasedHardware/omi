@@ -1,0 +1,142 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "desktop_release_manifests/v0.11.250+11250-macos": {
+        "fields": {
+          "app_source_sha": {
+            "stringValue": "1111111111111111111111111111111111111111"
+          },
+          "backend_mode": {
+            "stringValue": "app_only"
+          },
+          "build_number": {
+            "integerValue": "11250"
+          },
+          "changelog": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "Fixed a crash"
+                },
+                {
+                  "stringValue": "New & improved <search>"
+                }
+              ]
+            }
+          },
+          "compatibility_contract": {
+            "mapValue": {
+              "fields": {
+                "app_build_number": {
+                  "integerValue": "11250"
+                },
+                "app_release_id": {
+                  "stringValue": "v0.11.250+11250-macos"
+                },
+                "app_version": {
+                  "stringValue": "0.11.250"
+                },
+                "backend_mode": {
+                  "stringValue": "app_only"
+                },
+                "environment_contract_version": {
+                  "stringValue": "desktop-backend-env-v1"
+                },
+                "schema_version": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "stringValue": "2026-12-01T10:00:00Z"
+          },
+          "dmg_sha256": {
+            "stringValue": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "dmg_url": {
+            "stringValue": "https://github.com/BasedHardware/omi/releases/download/v0.11.250+11250-macos/omi.dmg"
+          },
+          "ed_signature": {
+            "stringValue": "sig=="
+          },
+          "environment_contract_version": {
+            "stringValue": "desktop-backend-env-v1"
+          },
+          "mandatory": {
+            "booleanValue": true
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "published_at": {
+            "stringValue": "2026-12-03T00:00:00Z"
+          },
+          "qualification_evidence_asset": {
+            "stringValue": "desktop-smoke-result-beta.json"
+          },
+          "qualification_evidence_sha256": {
+            "stringValue": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "qualification_passed": {
+            "booleanValue": false
+          },
+          "qualification_tier": {
+            "stringValue": "signed-smoke"
+          },
+          "release_id": {
+            "stringValue": "v0.11.250+11250-macos"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "version": {
+            "stringValue": "0.11.250"
+          },
+          "zip_sha256": {
+            "stringValue": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "zip_url": {
+            "stringValue": "https://github.com/BasedHardware/omi/releases/download/v0.11.250+11250-macos/Omi.zip"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "cache:ZGVza3RvcF91cGRhdGVfcG9pbnRlcjptYWNvczpzdGFibGU=": "{}"
+    }
+  },
+  "id": "updates-u5-promote-rewrites-lkg",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "U5",
+    "pointer-transition"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "channel": "stable",
+      "expected_generation": 0,
+      "platform": "macos",
+      "release_id": "v0.11.250+11250-macos"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/channels/promote",
+    "query": []
+  }
+}

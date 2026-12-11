@@ -1,0 +1,85 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "desktop_update_policy/current": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "can_dismiss": {
+            "booleanValue": false
+          },
+          "cta_text": {
+            "stringValue": "Get it"
+          },
+          "download_url": {
+            "stringValue": "https://omi.me/download"
+          },
+          "id": {
+            "stringValue": " recover "
+          },
+          "latest_build_number": {
+            "integerValue": "11300"
+          },
+          "maximum_build_number": {
+            "stringValue": "11000"
+          },
+          "message": {
+            "stringValue": "Please update."
+          },
+          "platforms": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "macos"
+                },
+                {
+                  "stringValue": " "
+                },
+                {
+                  "integerValue": "5"
+                },
+                {
+                  "stringValue": " windows "
+                }
+              ]
+            }
+          },
+          "severity": {
+            "stringValue": "required"
+          },
+          "title": {
+            "stringValue": " Update required "
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-update-policy-build-above-maximum",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "policy"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/update-policy",
+    "query": [
+      [
+        "current_build",
+        "11200"
+      ]
+    ]
+  }
+}

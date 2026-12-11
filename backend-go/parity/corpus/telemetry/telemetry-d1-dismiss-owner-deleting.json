@@ -1,0 +1,409 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {
+   "account_deletions/uid-test-owner": {
+    "fields": {
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "wipe_status": {
+      "stringValue": "pending_deletion"
+     }
+    }
+   },
+   "announcements/changelog-1.0.5": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "app_version": {
+      "stringValue": "1.0.5"
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "changelog-1.0.5"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "id": {
+      "stringValue": "changelog-1.0.5"
+     },
+     "type": {
+      "stringValue": "changelog"
+     }
+    }
+   },
+   "announcements/changelog-1.0.6": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "app_version": {
+      "stringValue": "1.0.6"
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "changelog-1.0.6"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "id": {
+      "stringValue": "changelog-1.0.6"
+     },
+     "type": {
+      "stringValue": "changelog"
+     }
+    }
+   },
+   "announcements/changelog-retired": {
+    "fields": {
+     "active": {
+      "booleanValue": false
+     },
+     "app_version": {
+      "stringValue": "1.0.4"
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "changelog-retired"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "id": {
+      "stringValue": "changelog-retired"
+     },
+     "type": {
+      "stringValue": "changelog"
+     }
+    }
+   },
+   "announcements/feature-app": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "app_version": {
+      "stringValue": "1.0.6"
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "feature-app"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "id": {
+      "stringValue": "feature-app"
+     },
+     "type": {
+      "stringValue": "feature"
+     }
+    }
+   },
+   "announcements/feature-firmware": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "feature-firmware"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "device_models": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "Omi DevKit 2"
+        }
+       ]
+      }
+     },
+     "firmware_version": {
+      "stringValue": "2.1.0"
+     },
+     "id": {
+      "stringValue": "feature-firmware"
+     },
+     "type": {
+      "stringValue": "feature"
+     }
+    }
+   },
+   "announcements/general-1": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "general-1"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T00:00:00Z"
+     },
+     "id": {
+      "stringValue": "general-1"
+     },
+     "type": {
+      "stringValue": "announcement"
+     }
+    }
+   },
+   "announcements/general-expired": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "general-expired"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "expires_at": {
+      "timestampValue": "2026-12-05T00:00:00Z"
+     },
+     "id": {
+      "stringValue": "general-expired"
+     },
+     "type": {
+      "stringValue": "announcement"
+     }
+    }
+   },
+   "announcements/launch-android": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "launch-android"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "display": {
+      "mapValue": {
+       "fields": {
+        "dismissible": {
+         "booleanValue": true
+        },
+        "priority": {
+         "integerValue": "9"
+        },
+        "show_once": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "id": {
+      "stringValue": "launch-android"
+     },
+     "targeting": {
+      "mapValue": {
+       "fields": {
+        "platforms": {
+         "arrayValue": {
+          "values": [
+           {
+            "stringValue": "android"
+           }
+          ]
+         }
+        },
+        "trigger": {
+         "stringValue": "app_launch"
+        }
+       }
+      }
+     },
+     "type": {
+      "stringValue": "announcement"
+     }
+    }
+   },
+   "announcements/launch-ios": {
+    "fields": {
+     "active": {
+      "booleanValue": true
+     },
+     "content": {
+      "mapValue": {
+       "fields": {
+        "body": {
+         "stringValue": "text"
+        },
+        "title": {
+         "stringValue": "launch-ios"
+        }
+       }
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T08:30:00Z"
+     },
+     "display": {
+      "mapValue": {
+       "fields": {
+        "dismissible": {
+         "booleanValue": true
+        },
+        "priority": {
+         "integerValue": "5"
+        },
+        "show_once": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "id": {
+      "stringValue": "launch-ios"
+     },
+     "targeting": {
+      "mapValue": {
+       "fields": {
+        "app_version_min": {
+         "stringValue": "1.0.0"
+        },
+        "platforms": {
+         "arrayValue": {
+          "values": [
+           {
+            "stringValue": "ios"
+           }
+          ]
+         }
+        },
+        "trigger": {
+         "stringValue": "app_launch"
+        }
+       }
+      }
+     },
+     "type": {
+      "stringValue": "announcement"
+     }
+    }
+   },
+   "users/uid-test-owner": {
+    "fields": {
+     "email_preferences": {
+      "mapValue": {
+       "fields": {
+        "digest": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "name": {
+      "stringValue": "Test Owner"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-d1-dismiss-owner-deleting",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "announcements-dismiss",
+  "D1"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ]
+  ],
+  "json": {},
+  "method": "POST",
+  "path": "/v1/announcements/general-1/dismiss",
+  "query": []
+ }
+}

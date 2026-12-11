@@ -1,0 +1,37 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-t11-admin-create-malformed-and-unauthenticated",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "announcements-admin",
+  "auth",
+  "T11"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "secret-key",
+    "nope"
+   ]
+  ],
+  "json": {
+   "type": "rumour"
+  },
+  "method": "POST",
+  "path": "/v1/announcements",
+  "query": []
+ }
+}

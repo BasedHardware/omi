@@ -1,0 +1,30 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-reserve-candidate-no-token",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "beta-token"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "json": {
+      "tag": "v0.11.300+11300-macos"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/beta/candidates/reserve",
+    "query": []
+  }
+}

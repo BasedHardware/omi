@@ -1,0 +1,43 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {
+   "csat_config/product": {
+    "fields": {
+     "comment_max_score": {
+      "integerValue": "2"
+     },
+     "title": {
+      "stringValue": "How is Omi?"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-csat-config-stored",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "csat-config"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ]
+  ],
+  "method": "GET",
+  "path": "/v1/csat/config",
+  "query": []
+ }
+}

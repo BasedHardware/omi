@@ -1,0 +1,291 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30.250000Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-batch-every-family",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "batches"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ]
+  ],
+  "json": {
+   "batch_id": "00000000-0000-4000-8000-000000000900",
+   "observations": [
+    {
+     "attributes": {
+      "attempt_id": "00000000-0000-4000-8000-000000000060",
+      "phase": "started",
+      "source": "pendant"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000001",
+     "family": "upload",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "attempt_id": "00000000-0000-4000-8000-000000000060",
+      "http_status": 202,
+      "latency_ms": 800,
+      "operation_id": "00000000-0000-4000-8000-000000000061",
+      "phase": "accepted",
+      "source": "pendant"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000002",
+     "family": "upload",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "attempt_id": "00000000-0000-4000-8000-000000000062",
+      "failure_class": "timeout",
+      "http_status": 504,
+      "phase": "failed",
+      "source": "phone"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000003",
+     "family": "upload",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "latency_basis": "request_started",
+      "latency_ms": 60000,
+      "operation_id": "00000000-0000-4000-8000-000000000063",
+      "outcome": "completed"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000004",
+     "family": "conversation_processing",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "operation_id": "00000000-0000-4000-8000-000000000051",
+      "phase": "actionRequired",
+      "reason": "no_audio",
+      "reconnect_spent": true,
+      "recovery_outcome": "attempted",
+      "recovery_spent": false,
+      "subscription_confirmed": true,
+      "unverified_duration_ms": 1500
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000005",
+     "family": "capture_ingress",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "latency_ms": 0,
+      "operation_id": "00000000-0000-4000-8000-000000000064",
+      "outcome": "pending",
+      "phase": "detected",
+      "trigger": "rapid_reconnects"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000007",
+     "family": "capture_wedge",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "disconnect_class": "link_loss",
+      "duration_ms": 604800000,
+      "hci_reason_code": 8,
+      "intentional": false,
+      "operation_id": "00000000-0000-4000-8000-000000000065",
+      "recovery_outcome": "recovered",
+      "vendor": "omi"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000008",
+     "family": "device_session",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "audit_sample": false,
+      "capture_to_terminal_ms": 4500,
+      "client_bypass": false,
+      "coalesced": 0,
+      "eligible_frames": 1,
+      "error_class": "none",
+      "extraction_attempts": 1,
+      "extractor": "gemini_3_8",
+      "failed": 0,
+      "fallback_reason": "none",
+      "feature_enabled_at_start": true,
+      "gate_attempts": 1,
+      "gate_ms": 0,
+      "gate_outcome": "passed",
+      "invalid_items": 0,
+      "legacy_attempts": 0,
+      "ocr_ms": 120,
+      "operation_id": "00000000-0000-4000-8000-000000000050",
+      "outbox_saved": 2,
+      "outcome": "completed",
+      "pending_delivered": 1,
+      "pipeline": "screen_task_v2",
+      "policy_rejected": 0,
+      "schema_version": 2
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000009",
+     "family": "screen_task",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "macos"
+    },
+    {
+     "attributes": {
+      "intent": "hold",
+      "operation_id": "00000000-0000-4000-8000-000000000066",
+      "phase": "started",
+      "population": "physical_shortcut",
+      "route": "hub"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000011",
+     "family": "voice_turn",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "macos"
+    },
+    {
+     "attributes": {
+      "intent": "hold",
+      "latency_ms": 1234,
+      "operation_id": "00000000-0000-4000-8000-000000000066",
+      "phase": "terminal",
+      "population": "physical_shortcut",
+      "reason": "success",
+      "route": "hub"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000012",
+     "family": "voice_turn",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "macos"
+    },
+    {
+     "attributes": {
+      "intent": "locked",
+      "latency_ms": 5,
+      "operation_id": "00000000-0000-4000-8000-000000000067",
+      "phase": "terminal",
+      "population": "floating_voice",
+      "reason": "too_short",
+      "route": "zzz"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000013",
+     "family": "voice_turn",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "macos"
+    },
+    {
+     "attributes": {
+      "intent": "unknown",
+      "operation_id": "00000000-0000-4000-8000-000000000068",
+      "phase": "terminal",
+      "population": "floating_voice",
+      "route": "none"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000014",
+     "family": "voice_turn",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "macos"
+    },
+    {
+     "attributes": {
+      "area": "nowhere",
+      "from": "hub",
+      "latency_ms": 10,
+      "operation_id": "00000000-0000-4000-8000-000000000070",
+      "outcome": "recovered",
+      "reason": "timeout",
+      "to": "nope"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000016",
+     "family": "fallback",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "event": "heartbeat"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000017",
+     "family": "device_signal",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "event": "local_wal_stuck",
+      "over_age": true,
+      "over_count": false
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000018",
+     "family": "device_signal",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "event": "capture_wedge_detected"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000019",
+     "family": "device_signal",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    },
+    {
+     "attributes": {
+      "block_reason": "count_cap",
+      "event": "capture_wedge_detected"
+     },
+     "channel": "production",
+     "event_id": "00000000-0000-4000-8000-000000000020",
+     "family": "device_signal",
+     "occurred_at": "2026-12-10T11:59:00Z",
+     "platform": "ios"
+    }
+   ],
+   "schema_version": 1
+  },
+  "method": "POST",
+  "path": "/v1/telemetry/client/batches",
+  "query": []
+ }
+}
