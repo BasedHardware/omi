@@ -14630,6 +14630,16 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Årsvis: $monthly/mån det första året';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Faktureras årsvis: $price första året, sedan $yearly per år';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Samma abonnemang, betalas en gång om året';
 
   @override
@@ -14641,10 +14651,23 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Första året';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mån, $price per år';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Att betala i dag';
 
   @override
   String get yearlySwitchRenews => 'Förnyas';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date för $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inkluderar kredit för resten av månaden.';
@@ -15606,6 +15629,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Beställningen är lagd. Bekräftelsen finns i din e-post.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Lös in en förbetald kod';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Endast helt förbetalda koder kan lösas in här.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kod?';
 
   @override
@@ -16036,7 +16065,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeLockedSubtitle => 'Sparas säkert · lås upp för att läsa';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sparas säkert tills din gräns nollställs';
+  String get homeLockedSubtitleNoPlans => 'Förvaras säkert · uppgradera för att bearbeta';
 
   @override
   String get homeTakingLonger => 'Tar längre tid än vanligt';
@@ -16438,6 +16467,18 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Väntar på bearbetning';
+
+  @override
+  String get heldAudioWaitingStatus => 'Väntar på bearbetning';
+
+  @override
+  String get heldAudioKeptNotice => 'Sparad på din telefon. Våra servrar behåller den i 60 dagar.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Uppgradera för att bearbeta nu';
+
+  @override
   String get cloudHeldAudioBody => 'Bearbeta nu använder månadens minuter, med de senaste inspelningarna först.';
 
   @override
@@ -16460,16 +16501,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Inget väntar på att bearbetas';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Väntar på att dina minuter förnyas';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bearbetas gratis när dina minuter förnyas den $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bearbetas gratis efter $date';
   }
 
   @override
@@ -17158,4 +17191,16 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Kontrollera API-nyckeln';
+
+  @override
+  String get captureSttAudioRefused => 'En del ljud har inte transkriberats';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen är varm, pausar';
 }

@@ -25941,6 +25941,18 @@ abstract class AppLocalizations {
   /// **'Save {amount} a year with yearly'**
   String yearlySwitchHomeTitle(String amount);
 
+  /// Headline of the switch-to-yearly row (Home, Settings, Plans & Billing) for a monthly subscriber offered the first year at a lower price; monthly is that first-year price divided by 12 with its currency, like US$16.58
+  ///
+  /// In en, this message translates to:
+  /// **'Yearly: {monthly}/mo for the first year'**
+  String yearlySwitchFirstYearHeadline(String monthly);
+
+  /// Second line under the first-year headline: the first year is one yearly charge of price, and the plan then renews at the regular yearly price; amounts with their currency, like US$199.00 and US$269.91
+  ///
+  /// In en, this message translates to:
+  /// **'Billed yearly: {price} for the first year, then {yearly} a year'**
+  String yearlySwitchFirstYearBilled(String price, String yearly);
+
   /// Second line of the Home row: nothing about the plan changes except billing once a year
   ///
   /// In en, this message translates to:
@@ -25959,6 +25971,18 @@ abstract class AppLocalizations {
   /// **'{plan}, {price} a year'**
   String yearlySwitchPlanValue(String plan, String price);
 
+  /// Label of the row in the switch-to-yearly preview that shows the lower price of the first year; the Plan row above shows the yearly price it renews at
+  ///
+  /// In en, this message translates to:
+  /// **'First year'**
+  String get yearlySwitchFirstYearLabel;
+
+  /// Value of the First year row in the switch-to-yearly preview: the first-year price per month and as the one yearly charge, like US$16.58/mo, US$199.00 billed yearly
+  ///
+  /// In en, this message translates to:
+  /// **'{monthly}/mo, {price} billed yearly'**
+  String yearlySwitchFirstYearValue(String monthly, String price);
+
   /// Label of the amount charged today when switching to yearly
   ///
   /// In en, this message translates to:
@@ -25970,6 +25994,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Renews'**
   String get yearlySwitchRenews;
+
+  /// Value of the Renews row in the switch-to-yearly preview when the first year is discounted: the renewal date and the regular yearly price charged then, like Dec 9, 2027 at US$269.91
+  ///
+  /// In en, this message translates to:
+  /// **'{date} at {price}'**
+  String yearlySwitchRenewsAt(String date, String price);
 
   /// Under the switch-to-yearly preview: today’s charge is lower because the unused part of the current month is credited
   ///
@@ -27507,6 +27537,18 @@ abstract class AppLocalizations {
   /// **'Order placed. Check your email for the confirmation.'**
   String get shopOrderPlacedCheckEmail;
 
+  /// Entry and title for the storefront, which accepts fully prepaid codes only, not discount coupons.
+  ///
+  /// In en, this message translates to:
+  /// **'Redeem a prepaid code'**
+  String get prepaidCodeOnlyEntry;
+
+  /// Storefront rejection of a valid discount coupon; there is no discount-code handoff in this screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Only fully prepaid codes can be redeemed here.'**
+  String get prepaidCodeOnlyDiscountError;
+
   /// Link on the paywall and plans sheet that opens the sheet to redeem a prepaid Omi Pro code
   ///
   /// In en, this message translates to:
@@ -28209,10 +28251,10 @@ abstract class AppLocalizations {
   /// **'Kept safe · unlock to read'**
   String get homeLockedSubtitle;
 
-  /// Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button).
+  /// Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'.
   ///
   /// In en, this message translates to:
-  /// **'Kept safe until your allowance resets'**
+  /// **'Kept safe · upgrade to process'**
   String get homeLockedSubtitleNoPlans;
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
@@ -28893,6 +28935,30 @@ abstract class AppLocalizations {
   /// **'{duration} waiting'**
   String cloudHeldAudioTitle(String duration);
 
+  /// Heading for a recording (or set of recordings) already uploaded on the free plan that has not been processed yet, on a conversation's Summary tab and on On the Way.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to process'**
+  String get heldAudioWaitingTitle;
+
+  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording is uploaded but not processed yet. No date is promised.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to process'**
+  String get heldAudioWaitingStatus;
+
+  /// One line under a waiting recording: the phone keeps its own copy, and the server keeps the unprocessed upload for 60 days. 'it' is the waiting audio. Keep the number and 'days' together (non-breaking space).
+  ///
+  /// In en, this message translates to:
+  /// **'Saved on your phone. Our servers keep it 60 days.'**
+  String get heldAudioKeptNotice;
+
+  /// Button (or trailing row label) when Upgrade is the only way offered: upgrading the plan processes the waiting audio right away. Keep it short; it is a compact button.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade to process now'**
+  String get heldAudioUpgradeToProcess;
+
   /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
   ///
   /// In en, this message translates to:
@@ -28929,23 +28995,11 @@ abstract class AppLocalizations {
   /// **'Nothing is waiting to process'**
   String get heldProcessNothingWaiting;
 
-  /// On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting for your minutes to renew'**
-  String get onTheWayCloudHeldTitle;
-
   /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
   ///
   /// In en, this message translates to:
   /// **'Processes free after your minutes renew on {date}'**
   String cloudHeldAudioStatus(String date);
-
-  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.
-  ///
-  /// In en, this message translates to:
-  /// **'Processes free after {date}'**
-  String heldProcessesFreeAfter(String date);
 
   /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
   ///
@@ -30014,6 +30068,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
+
+  /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Download all'**
+  String get phoneOnlyDownloadAll;
+
+  /// Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept.
+  ///
+  /// In en, this message translates to:
+  /// **'Check API key'**
+  String get captureCheckSttKey;
+
+  /// Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues.
+  ///
+  /// In en, this message translates to:
+  /// **'Some audio not transcribed'**
+  String get captureSttAudioRefused;
+
+  /// Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone warm, pausing'**
+  String get capturePhoneWarm;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

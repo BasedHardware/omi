@@ -28,13 +28,14 @@ lint:
 arch:
 	$(GO) run ./tools/archcheck .
 
-# Every test, with the race detector, against Postgres 16 and the Firestore emulator. Each
-# script uses the server named in its variable (TEST_DATABASE_URL, FIRESTORE_EMULATOR_HOST)
+# Every test, with the race detector, against Postgres 16, the Firestore emulator and Redis.
+# Each script uses the server named in its variable (TEST_DATABASE_URL, FIRESTORE_EMULATOR_HOST,
+# REDIS_TEST_ADDR)
 # when set and otherwise starts a private one for the run. A run with no Postgres fails: it is
 # never reported as a pass with the database tests skipped. Firestore tests skip with a notice
 # on a machine without the emulator; CI always runs them.
 test:
-	./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./...
+	./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh $(GO) test -race -count=1 ./...
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.

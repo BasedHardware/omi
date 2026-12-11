@@ -14655,6 +14655,16 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Tahunan: $monthly/bln untuk tahun pertama';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Dibilkan setahun sekali: $price untuk tahun pertama, kemudian $yearly setahun';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Pelan yang sama, dibayar setahun sekali';
 
   @override
@@ -14666,10 +14676,23 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Tahun pertama';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/bln, $price setahun';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Perlu dibayar hari ini';
 
   @override
   String get yearlySwitchRenews => 'Diperbaharui';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date pada $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Termasuk kredit untuk baki bulan ini.';
@@ -15633,6 +15656,13 @@ class AppLocalizationsMs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Semak e-mel anda untuk pengesahan.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Tebus kod prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kod yang telah dibayar penuh terlebih dahulu boleh ditebus di sini.';
+
+  @override
   String get prepaidCodeEntry => 'Ada kod?';
 
   @override
@@ -16066,7 +16096,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get homeLockedSubtitle => 'Disimpan dengan selamat · buka kunci untuk baca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat sehingga had anda ditetapkan semula';
+  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · naik taraf untuk diproses';
 
   @override
   String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';
@@ -16469,6 +16499,18 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Menunggu untuk diproses';
+
+  @override
+  String get heldAudioWaitingStatus => 'Menunggu untuk diproses';
+
+  @override
+  String get heldAudioKeptNotice => 'Disimpan dalam telefon anda. Pelayan kami menyimpannya selama 60 hari.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Naik taraf untuk memproses sekarang';
+
+  @override
   String get cloudHeldAudioBody => 'Proses sekarang menggunakan minit bulan ini, bermula dengan rakaman terkini.';
 
   @override
@@ -16491,16 +16533,8 @@ class AppLocalizationsMs extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Tiada apa-apa yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Menunggu minit anda diperbaharui';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Diproses secara percuma selepas minit anda diperbaharui pada $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Diproses secara percuma selepas $date';
   }
 
   @override
@@ -17189,4 +17223,16 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Semak kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebahagian audio tidak ditranskrip';
+
+  @override
+  String get capturePhoneWarm => 'Telefon panas, dijeda';
 }

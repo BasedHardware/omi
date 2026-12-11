@@ -14615,6 +14615,16 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Ročne: $monthly/mes. prvý rok';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Účtované ročne: $price za prvý rok, potom $yearly ročne';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Rovnaký plán, platba raz ročne';
 
   @override
@@ -14626,10 +14636,23 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Prvý rok';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes., $price ročne';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Na úhradu dnes';
 
   @override
   String get yearlySwitchRenews => 'Obnovenie';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zahŕňa kredit za zvyšok tohto mesiaca.';
@@ -15591,6 +15614,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Objednávka bola odoslaná. Potvrdenie nájdete v e-maile.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Uplatniť predplatený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tu je možné uplatniť iba plne predplatené kódy.';
+
+  @override
   String get prepaidCodeEntry => 'Máte kód?';
 
   @override
@@ -16024,7 +16053,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečne uložené · odomknite na prečítanie';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečne uložené do obnovenia vášho limitu';
+  String get homeLockedSubtitleNoPlans => 'Bezpečne uložené · upgradujte pre spracovanie';
 
   @override
   String get homeTakingLonger => 'Trvá to dlhšie ako zvyčajne';
@@ -16429,6 +16458,18 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Čaká na spracovanie';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čaká na spracovanie';
+
+  @override
+  String get heldAudioKeptNotice => 'Uložené vo vašom telefóne. Naše servery ju uchovávajú 60 dní.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Inovujte pre okamžité spracovanie';
+
+  @override
   String get cloudHeldAudioBody => 'Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.';
 
   @override
@@ -16451,16 +16492,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nič nečaká na spracovanie';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čaká sa na obnovenie minút';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bezplatne sa spracuje po obnovení minút $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bezplatné spracovanie po $date';
   }
 
   @override
@@ -17143,4 +17176,16 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'Skontrolujte kľúč API';
+
+  @override
+  String get captureSttAudioRefused => 'Časť zvuku nebola prepísaná';
+
+  @override
+  String get capturePhoneWarm => 'Telefón sa zahrieva, pauza';
 }

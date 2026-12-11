@@ -47,6 +47,9 @@ enum SettingsDestination {
 
   /// Opens the web developer home (agent setup prompts, MCP and Developer API keys).
   connectAgent,
+
+  /// Opens the Intercom messenger: a support conversation that carries the signed-in user.
+  contactSupport,
   feedback,
   helpCenter,
   whatsNew,
@@ -61,6 +64,7 @@ class SettingsSearchScope {
     required this.supportLinks,
     required this.android,
     this.rememberedDevice = false,
+    this.supportChat = false,
   });
 
   /// The Device row is shown only while a device is connected.
@@ -72,6 +76,9 @@ class SettingsSearchScope {
 
   /// Feedback and Help Center are shown only where Intercom is supported.
   final bool supportLinks;
+
+  /// Contact Support is shown only where the Intercom messenger is configured and can open.
+  final bool supportChat;
 
   /// Background Mode is an Android-only row.
   final bool android;
@@ -115,6 +122,7 @@ const _developer = 'lib/pages/settings/developer.dart';
 bool _whenDeviceConnected(SettingsSearchScope s) => s.deviceConnected;
 bool _whenDeviceConnectedOrRemembered(SettingsSearchScope s) => s.deviceConnected || s.rememberedDevice;
 bool _whenSupportLinks(SettingsSearchScope s) => s.supportLinks;
+bool _whenSupportChat(SettingsSearchScope s) => s.supportChat;
 bool _whenAndroid(SettingsSearchScope s) => s.android;
 
 /// Every searchable Settings row, in the order Settings shows them: the sheet's rows, each group
@@ -222,7 +230,14 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   SettingsSearchEntry('whatsNew', (l) => l.whatsNew, SettingsDestination.whatsNew, _groups),
   SettingsSearchEntry('helpAndAbout', (l) => l.helpAndAbout, SettingsDestination.helpGroup, _drawer),
 
-  // Feedback (on the sheet, where Intercom is supported)
+  // Contact Support (where Intercom is configured) and Feedback (where it is supported), on the sheet
+  SettingsSearchEntry(
+    'contactSupportAction',
+    (l) => l.contactSupportAction,
+    SettingsDestination.contactSupport,
+    _drawer,
+    visible: _whenSupportChat,
+  ),
   SettingsSearchEntry(
     'feedbackBug',
     (l) => l.feedbackBug,

@@ -1,0 +1,157 @@
+# pushd
+
+A Go server for the listen→pusher WebSocket, meant to replace Python `prod-omi-pusher`
+(`backend/pusher/main.py`, `backend/routers/pusher.py`). It speaks the full
+`/v1/trigger/listen` wire protocol. The session engine is
+[`internal/pushd`](../../internal/pushd/README.md).
+
+**This build serves shadow only.** Every side effect goes through a port in `ports.go`. A
+port uses its `shadow` adapter, which returns fixed settings and accepts every dispatch
+without egress, unless its production adapter is selected (`adapters.go`). `PUSHD_MODE=serve`
+refuses to start while any port has no production adapter, naming each one, the same way
+Python's `_validate_static_capabilities` refuses a revision that cannot finalize.
+
+| Port | Production adapter | Selected by |
+| --- | --- | --- |
+| `settingsSource` | [`pushdsettings`](../../internal/adapters/pushdsettings/README.md): Python's Redis keys and Firestore documents, read once per socket | `PUSHD_SETTINGS=live` with `REDIS_DB_HOST`/`REDIS_DB_PORT`/`REDIS_DB_PASSWORD`, `FIRESTORE_PROJECT`, `FIRESTORE_DATABASE_ID` |
+| `transcriptSink` `transcript_webhook`, `audioSink` `audio_webhook` | [`devwebhook`](../../internal/adapters/devwebhook/README.md): the developer realtime transcript and audio-bytes webhooks, with Python's retries, breaker, Redis health, auto-disable and dead letters. Its notifications go to a counting stand-in until an FCM adapter exists. | `PUSHD_DEV_WEBHOOKS=live`, accepted only with `PUSHD_MODE=serve` and live settings: in shadow mode it would deliver twice beside Python |
+| `custodian` (opcode `203` windows) | [`pushdcustody`](../../internal/adapters/pushdcustody/README.md): the GCS window writer, behind the [`pushdowner`](../../internal/adapters/pushdowner/README.md) account-deletion and legal-hold fence. The settings read then goes through `pushdowner` first, so a deleting owner is closed 1008, and takes `private_cloud_sync_enabled` and `data_protection_level` from that fenced read. The session does not drive the writer yet (item 6 below), so custody stays in the serve refusal. | `PUSHD_CUSTODY=live` with `BUCKET_PRIVATE_CLOUD_SYNC` and a 32-byte `ENCRYPTION_SECRET`, accepted only with `PUSHD_MODE=serve` and live settings: a shadow pod never writes audio |
+| `transcriptSink` `realtime_integrations`, `audioSink` `audio_app`, `finalizer`, `speakerLearner` | none yet: shadow only | |
+
+## What runs today
+
+| Area | Behavior | Test |
+| --- | --- | --- |
+| Admission | A bad query gets 403 before the upgrade. A bad sample rate, custody version or timeline version gets 1008 after accept. v2 gets the `202` ack first. A draining pod acks, then closes 1001. Over `PUSHD_MAX_SESSIONS` closes 1013. A settings read failure closes 1011. | `TestListenRefusesBadQueryBeforeUpgradeAndClosesAfterAcceptLikePython`, `TestListenRefusesOverCapacityWith1013`, `TestSettingsFailureClosesWith1011` |
+| Dispatch | Transcripts flush every 1 s, in order, to realtime integrations and the transcript webhook concurrently. Optional audio wakes its consumer at once. Speaker samples age 120 s. After the peer closes, the queues keep draining. | `TestFramesReachEverySinkAndQueuesDrainAfterPeerClose` |
+| Replies | A close control answers `206 unsupported`. A finalization runs at process scope and may answer `201`. | `TestCloseControlAnswersAndFinalizationRepliesWith201` |
+| Failure closes | An invalid frame or a text frame closes 1003. A frame over `PUSHD_MAX_FRAME_BYTES` closes 1009. No frame for `PUSHD_RECEIVE_TIMEOUT` (300 s) closes 1011. | `TestInvalidFrameClosesWith1003`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
+| Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
+| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, drains their queues and waits up to `PUSHD_FINALIZE_TIMEOUT` for finalizations. | `TestShutdownRefusesNewSocketsClosesOpenOnes1012AndWaitsForFinalization`, `TestShutdownReportsAStuckFinalization`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains` |
+| Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. | `TestHundredsOfSessionsFitTheMemoryBudget` |
+| Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
+| Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks and live custody, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeIsRefusedUntilEveryPortHasAProductionAdapter`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
+| Live adapters | Live settings and developer webhooks are wired to their ports and measured: `omi_pushd_settings_reads_total{result}`, `omi_pushd_firestore_reads_total{op}`, `omi_pushd_dev_webhook_deliveries_total{webhook,outcome}`, `omi_pushd_dev_webhook_attempts_total{webhook,result}`, `omi_pushd_port_seconds{port,result}`. | `TestLiveAdaptersAreWiredAndMeasured` |
+| Shadow custody | Without `PUSHD_CUSTODY=live` the custody port is nil: a shadow pod never writes audio. | `TestShadowSinksNeverWriteCustody` |
+| Deleting owner | With live custody the settings read goes through the owner fence once per socket and takes its custody switches. An owner whose deletion marker forbids access is closed 1008 before any other read or dispatch; an unreadable marker is a settings failure (1011). | `TestFencedSettingsReadTheOwnerOnceAndTakeItsCustodySwitches`, `TestADeletingOwnerIsClosedWithPolicyBeforeAnyDispatch` |
+| Custody fence | The GCS writer is wired to the Firestore owner fence: a deleting owner never reaches storage. | `TestLiveCustodyFenceStopsADeletingOwnerBeforeStorage` |
+
+Metrics are served at `/metrics`. Python's names are in parentheses:
+`omi_pushd_active_ws_connections` (`pusher_active_ws_connections`),
+`omi_pushd_queue_drops_total` and `omi_pushd_queue_dropped_bytes_total` (same `queue`
+labels), `omi_pushd_sessions_total{outcome,reason}`, `omi_pushd_frames_total{opcode}`,
+`omi_pushd_dispatch_total{sink,result}`, `omi_pushd_unported_sessions_total{capability}` and
+`omi_pushd_finalizations_inflight`. Logs are JSON with closed causes. They never carry uids,
+conversation ids or remote text.
+
+Deliberate differences from Python: a protocol error closes the socket at once, where
+Python leaves it open until the 30 s drain ends. A text frame closes 1003, where Python
+closes 1011. permessage-deflate is declined, and listen's `websockets` client falls back to
+uncompressed frames.
+
+## Before `serve` can exist
+
+Each item below is one adapter behind an existing port, plus its test. `integrationfanout`
+is not reused for realtime fanout. It delivers a *finalized* conversation revision under a
+queue guard with durable receipts. Realtime transcripts and audio have no revision and no
+receipt. Its SSRF-safe dialer and Python query encoding now live in
+[`internal/platform/safehttp`](../../internal/platform/safehttp/dial.go), shared by the
+delivery adapters below.
+
+1. **Settings** (`settingsSource`): done, `pushdsettings`. Python caches none of these
+   reads, so neither does pushd: per socket, 1–2 Redis `GET`s, one `SMEMBERS`, one
+   Firestore read for `users/{uid}`, and one count query per 30 enabled apps until a hit.
+   `omi_pushd_firestore_reads_total` measures it against Python during the mirror step.
+2. **Developer webhooks** (`transcript_webhook`, `audio_webhook`): done, `devwebhook`,
+   except the push notifications it raises (`message` replies and auto-disable), which go to
+   a `Notifier` port that only counts until an FCM `send_notification` adapter exists.
+   See the DESIGN note below for its Redis writes.
+3. **App delivery** (`realtime_integrations`, `audio_app`): `trigger_realtime_integrations`
+   and `trigger_realtime_audio_bytes`. Not started. They need `get_available_apps` (Redis
+   and Firestore app catalogue, private apps, personas), the account-deletion gate,
+   per-app transport signing (`plugin_transport`), app webhook health in Redis with the
+   graduated warn/disable actions, `record_app_usage`, `add_app_message` and the
+   `proactive_message:listen` publish, and proactive notifications, which call an LLM,
+   embeddings and the vector index. This is the second-largest piece after custody.
+4. **Finalization** (`finalizer`): not started. Python's `process_conversation_task` is not
+   an enqueue: it claims the Firestore finalization job (`claim_finalization_job`, keyed by
+   `finalization_job_id`/`dispatch_generation`), runs `finalize_persisted_conversation`
+   inline (LLM processing, BYOK keys), then marks the job completed, retryable or
+   dead-lettered and answers `201`. pushd should hand the claimed job to the Go finalization
+   owner (`internal/finalization`, run by `cmd/workerd`) rather than port the pipeline; that
+   handoff, its result protocol and a DESIGN note for the job-state writes come first.
+5. **Speaker learning** (`speakerLearner`): not started. `run_authorized_person_learning`
+   reads conversation audio and calls the speaker-embedding service; it belongs with the
+   same owner as finalization.
+6. **Private-cloud custody**: the window writer (`custodian`) is done:
+   [`pushdcustody`](../../internal/adapters/pushdcustody/README.md) commits one immutable
+   media object and one manifest per window, behind the
+   [`pushdowner`](../../internal/adapters/pushdowner/README.md) fence (deletion marker,
+   legal-hold gate, conversation tombstone), and its receipt encodes as a byte-identical
+   `203`. With live custody the owner fence adds 2 Firestore reads per socket (marker and
+   `users/{uid}`, which `pushdsettings` also reads) and 10 per window; compare against the
+   Firestore read budget before ramping. Still to come, in the session engine and binary:
+   buffering windows (60 s of audio or of wall time, conversation switch, discontinuity,
+   process request, tail), the pod PCM admission budget, sending `203` when
+   `audio_custody=1`, the record barrier, record-close v2 (`204`/`206`), the projection queue
+   that writes the legacy chunk index and the storage budget. Until it lands, pushd must not
+   serve a user with private cloud sync on — and `get_user_private_cloud_sync_enabled`
+   defaults to **true** for a user without the field, so most users have it on. Its sessions
+   are counted in `omi_pushd_unported_sessions_total{capability="private_cloud_custody"}`.
+7. **Deploy**: done for the shadow steps. The workerd image carries `/pushd`; the chart is
+   [`deploy/pushd`](../../deploy/pushd/README.md) (off by default; enabled, zero replicas, no
+   Service, shadow mode, PodMonitoring on `/metrics`, preStop `/pushd drain`). Not done: the
+   release workflow entry that installs it, and the listen-side mirror and route.
+
+## DESIGN: developer webhook delivery (`devwebhook`)
+
+Scope: the developer realtime transcript and audio-bytes webhooks, only when
+`PUSHD_MODE=serve` and `PUSHD_DEV_WEBHOOKS=live`. Neither is reachable in this build:
+`serve` is refused while any port is unported.
+
+- **Reads, per delivery** (Python reads the same, uncached): Redis `GET` of the toggle, and
+  when on, `GET` of the URL setting. No Firestore.
+- **Writes** (all Redis, all Python's existing keys and shapes; no new key):
+  `dev_webhook_health:{uid}:{type}` — `HSET`+`EXPIRE 7d` on success, the unchanged
+  `_DEV_RECORD_FAILURE_LUA` via `EVAL` on failure; `users:{uid}:developer:webhook_status:{type}`
+  — `SET false` once, at the 100th consecutive failure; `dev_webhook_dlq:{uid}` —
+  `LPUSH`/`LTRIM 0 99`/`EXPIRE 7d` of Python's JSON entry, which holds the URL and the
+  transcript payload (audio entries hold none), after the last retry fails.
+- **External effects**: one HTTP POST per transcript batch (1 s cadence) or per second of
+  audio, plus up to 3 retries at 1/5/30 s; the same receivers Python posts to today. Moving a
+  user from Python to pushd moves the delivery; it never doubles it, because live delivery
+  is refused in shadow mode.
+- **Cost per unit**: per delivered transcript batch, 2 Redis reads and 2 Redis writes; per
+  failed one, 2 reads, 1 `EVAL` and 3 DLQ writes. No Firestore reads or writes. Egress is the
+  payload Python already sends. Production number that proves it: the per-session
+  `omi_pushd_dev_webhook_attempts_total` against Python's delivery logs for the same cohort
+  at canary, before any ramp.
+- **Implicit state**: the circuit breaker (`safehttp.Breakers`) and the per-uid audio lock
+  are process-local, as in Python, so two pods (or a Python pod and a pushd pod during a
+  ramp) each count their own breaker and may post one user's audio concurrently; safe because
+  Python already runs 35 independent pods with the same property. Health counting is atomic in
+  Redis (the Lua script), so pods share one failure count and one disable transition. The
+  Idempotency-Key is per delivery, not durable: a pod that dies mid-retry loses the delivery,
+  as Python's does. No write is fenced by the account deletion marker — the same as Python;
+  the DLQ entry expires in 7 days and the health hash in 7 days.
+- **Rollback**: route the cohort back to Python at listen (the canary kill switch). Setting
+  `PUSHD_DEV_WEBHOOKS=shadow` makes `serve` refuse to start. Nothing pushd writes needs
+  cleanup: every key is Python's, with Python's TTLs.
+
+## Rollout
+
+1. **Shadow load**: deploy one pushd pod in shadow mode with no traffic. Drive it with a
+   replay of recorded listen frames (no user audio leaves the cluster) and record CPU, RSS
+   and the drop counters at 100, 300 and 600 sockets.
+2. **Mirror**: listen tees frames to pushd behind a default-off listen flag, for a named
+   cohort. pushd stays in shadow mode. Compare per-session `omi_pushd_dispatch_total` and
+   drop counts with Python's for the same sessions.
+3. **Canary**: once adapters 1–5 land and `serve` is enabled for sessions without private
+   cloud sync, listen routes a cohort's `HOSTED_PUSHER_API_URL` to pushd. Ramp 1% → 10% →
+   50% → 100% of eligible sessions. The kill switch is the listen-side route back to Python.
+4. **Custody**: after adapter 6, admit private-cloud sessions and retire the Python pods.
+
+Savings: none until step 3. At step 4 the target is a few pods at 500m CPU / 256 MiB, in
+place of the current 35 × 450m / 2 GiB (15.75 vCPU / 70 GiB), to be confirmed by the shadow
+load numbers. The Firestore reads saved depend on the settings adapter's caching and are
+not claimed here.

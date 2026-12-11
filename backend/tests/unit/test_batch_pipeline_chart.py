@@ -76,6 +76,25 @@ def test_shadow_settings_render_for_the_leads_activation(percent, cap):
     assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR'] == str(cap)
 
 
+def test_privacy_redis_username_is_an_optional_key_of_the_same_secret():
+    def bindings(*extra):
+        result = render(*enabled_arguments(), *extra)
+        assert result.returncode == 0, result.stderr
+        deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get('kind') == 'Deployment')
+        return {
+            entry['name']: entry['valueFrom']['secretKeyRef']
+            for entry in deployment['spec']['template']['spec']['containers'][0]['env']
+            if entry['name'].startswith('BPP_WRITE_REDIS_')
+        }
+
+    # No secret named: the worker gets no dedicated-store binding at all.
+    assert bindings() == {}
+    assert bindings('--set', 'privacyDecisionRedisSecret=synthetic-redis') == {
+        f'BPP_WRITE_REDIS_{suffix}': {'name': 'synthetic-redis', 'key': f'REDIS_DB_{suffix}', 'optional': True}
+        for suffix in ('HOST', 'PORT', 'USERNAME', 'PASSWORD')
+    }
+
+
 def test_default_chart_has_no_resources_or_admission():
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
@@ -276,6 +295,10 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     project_env = {item['name']: item for item in container['env']}
     lever_manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     integration_levers = lever_manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']['explicit']
+    # SCA-6348: the late-erasure share is for reconciler hosts; the worker inherits its default 0.
+    integration_levers = {
+        lever: value for lever, value in integration_levers.items() if lever != 'bpp_late_erasure_execute'
+    }
     for candidate in deployments:
         for worker in candidate['spec']['template']['spec']['containers']:
             if worker['name'] != 'worker':
@@ -1132,8 +1155,12 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
     manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     worker = manifest['surfaces']['chart/prod/batch-pipeline-worker']
     integration = manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']
+    # SCA-6348: the late-erasure share is for reconciler hosts; the worker inherits its default 0.
+    integration_explicit = {
+        lever: value for lever, value in integration['explicit'].items() if lever != 'bpp_late_erasure_execute'
+    }
     assert worker['explicit'] == dict(
-        integration['explicit'],
+        integration_explicit,
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,
@@ -1147,6 +1174,7 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
         bpp_decision_cache=0,
         privacy_checks_shadow=0,
         bpp_owner_memo_enforce=0,
+        bpp_late_erasure_execute=0,
     )
     assert 'inheritance' not in worker
 

@@ -1,3 +1,4 @@
+import importlib
 import os
 import sys
 import types
@@ -135,6 +136,41 @@ class TestPluginDb(unittest.TestCase):
         result = db.get_upsert_segment_to_transcript_plugin("test_plugin", "test_session", [])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].text, "byte text")
+
+
+class TestPluginRedisUsername(unittest.TestCase):
+    """REDIS_DB_USERNAME names an ACL user; unset or blank still logs in as "default"."""
+
+    ENV = {'REDIS_DB_HOST': 'main.example', 'REDIS_DB_PORT': '13151', 'REDIS_DB_PASSWORD': 'synthetic-main'}
+
+    def _client_kwargs(self, username):
+        env = dict(self.ENV) if username is None else dict(self.ENV, REDIS_DB_USERNAME=username)
+        self.addCleanup(importlib.reload, db)
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys.modules['redis'], 'Redis') as client:
+            if username is None:
+                os.environ.pop('REDIS_DB_USERNAME', None)
+            importlib.reload(db)
+        client.assert_called_once()
+        return client.call_args.kwargs
+
+    def _expected(self, username):
+        return {
+            'host': 'main.example',
+            'port': 13151,
+            'username': username,
+            'password': 'synthetic-main',
+            'health_check_interval': 30,
+        }
+
+    def test_unset_logs_in_as_default(self):
+        self.assertEqual(self._client_kwargs(None), self._expected('default'))
+
+    def test_blank_logs_in_as_default(self):
+        self.assertEqual(self._client_kwargs(''), self._expected('default'))
+        self.assertEqual(self._client_kwargs('  '), self._expected('default'))
+
+    def test_named_user_is_passed_through(self):
+        self.assertEqual(self._client_kwargs('omi-app'), self._expected('omi-app'))
 
 
 if __name__ == '__main__':

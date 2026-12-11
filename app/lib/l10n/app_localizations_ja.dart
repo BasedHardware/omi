@@ -14411,6 +14411,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '年払い: 初年度は月あたり$monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '年払い: 初年度$price、以降は年額$yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同じプランを年1回のお支払いで';
 
   @override
@@ -14422,10 +14432,23 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '初年度';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '月あたり$monthly、年額$price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '本日のお支払い';
 
   @override
   String get yearlySwitchRenews => '次回更新';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateに$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '今月の残り期間分のクレジットを含みます。';
@@ -15370,6 +15393,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ご注文を受け付けました。確認メールをご確認ください。';
 
   @override
+  String get prepaidCodeOnlyEntry => 'プリペイドコードを利用する';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ここでは全額支払い済みのプリペイドコードのみ利用できます。';
+
+  @override
   String get prepaidCodeEntry => 'コードをお持ちですか？';
 
   @override
@@ -15787,7 +15816,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLockedSubtitle => '安全に保管中 · ロック解除して読む';
 
   @override
-  String get homeLockedSubtitleNoPlans => '利用枠がリセットされるまで安全に保管されます';
+  String get homeLockedSubtitleNoPlans => '安全に保管 · 処理にはアップグレード';
 
   @override
   String get homeTakingLonger => '通常より時間がかかっています';
@@ -16181,6 +16210,18 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '処理待ち';
+
+  @override
+  String get heldAudioWaitingStatus => '処理待ち';
+
+  @override
+  String get heldAudioKeptNotice => 'お使いの端末に保存されています。サーバーでは60日間保管されます。';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'アップグレードして今すぐ処理';
+
+  @override
   String get cloudHeldAudioBody => '今すぐ処理すると今月分を使い、新しい録音から順に処理します。';
 
   @override
@@ -16203,16 +16244,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get heldProcessNothingWaiting => '処理待ちの録音はありません';
 
   @override
-  String get onTheWayCloudHeldTitle => '今月の利用分の更新待ち';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$dateに今月の利用分が更新された後、無料で処理されます';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date以降、無料で処理されます';
   }
 
   @override
@@ -16887,4 +16920,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'APIキーを確認してください';
+
+  @override
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
+
+  @override
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
 }

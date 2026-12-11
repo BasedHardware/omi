@@ -75,6 +75,8 @@ _STUBBED = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'langchain_core',
     'langchain_core.output_parsers',
     'langchain_core.callbacks',

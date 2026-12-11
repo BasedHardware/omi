@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,11 +18,11 @@ import (
 
 const chunkColumns = `c.uid,c.chunk_key,COALESCE(c.session_id,''),c.capture_start_s,c.capture_end_s,c.received_at,
 c.state,COALESCE(c.route,''),COALESCE(c.object_uri,''),COALESCE(c.object_generation,0),
-c.metadata,c.result,c.speech_seconds,c.paid`
+c.metadata,c.result,c.speech_seconds,c.paid,c.kind`
 
 func chunkFields(c *session.Chunk) []any {
 	return []any{&c.UID, &c.Key, &c.SessionID, &c.CaptureStart, &c.CaptureEnd, &c.ReceivedAt,
-		&c.State, &c.Route, &c.Object.URI, &c.Object.Generation, &c.Metadata, &c.Result, &c.SpeechSeconds, &c.Paid}
+		&c.State, &c.Route, &c.Object.URI, &c.Object.Generation, &c.Metadata, &c.Result, &c.SpeechSeconds, &c.Paid, &c.Kind}
 }
 
 // ValidKey reports whether a chunk key has the expected digest format.
@@ -82,10 +83,12 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	if err := a.Err(); err != nil {
 		return nil, false, err
 	}
+	kind, known := details.Kind.Normalize()
 	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
-		(details.Lane != "fresh" && details.Lane != "backfill") {
+		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !validRecord(kind, details, chunks) {
 		return nil, false, session.ErrInvalid
 	}
+	details.Kind = kind
 	for _, c := range chunks {
 		if !validChunk(a, c) {
 			return nil, false, session.ErrInvalid
@@ -102,6 +105,28 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	return out.chunks, out.inserted && err == nil, err
+}
+
+// validRecord checks the record evidence of an admission. An external upload
+// carries none. A record kind's chunks must each lie inside one sealed range,
+// and a Finish must name the seal of one of them.
+func validRecord(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) bool {
+	if kind == session.ExternalUpload {
+		return len(details.RecordRanges) == 0 && details.Finish == nil
+	}
+	if _, ok := rules.MergeRanges(nil, details.RecordRanges); !ok || len(details.RecordRanges) == 0 {
+		return false
+	}
+	if f := details.Finish; f != nil && (kind != session.NativeRecord || !f.Valid() ||
+		!slices.ContainsFunc(details.RecordRanges, func(r session.RecordRange) bool { return r.Revision == f.UploadRevision })) {
+		return false
+	}
+	for _, c := range chunks {
+		if len(details.RecordRanges) > 0 && !rules.Covered(details.RecordRanges, c.CaptureStart, c.CaptureEnd) {
+			return false
+		}
+	}
+	return true
 }
 
 type admittedUpload struct {
@@ -142,7 +167,92 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			out.silent++
 		}
 	}
+	if details.Kind == session.ExternalUpload {
+		return out, nil
+	}
+	if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
+		return out, err
+	}
 	return out, nil
+}
+
+// applyRecordChunks applies record evidence once per session across every bound chunk.
+func applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
+	var applied []string
+	for _, c := range chunks {
+		if c.SessionID == "" || slices.Contains(applied, c.SessionID) {
+			continue
+		}
+		applied = append(applied, c.SessionID)
+		if err := applyRecord(ctx, tx, uid, c.SessionID, details); err != nil {
+			return err
+		}
+	}
+	if len(applied) == 0 {
+		return session.ErrInvalid
+	}
+	return nil
+}
+
+// applyRecord merges sealed ranges into the session and orders its Finish.
+// A replacement Finish clears the published promotion of the one it replaces.
+func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session.UploadDetails) error {
+	var rawRanges, rawFinish []byte
+	var deleted bool
+	err := tx.QueryRow(ctx, `SELECT record_ranges,finish,deleted_at IS NOT NULL FROM sessions
+		WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE`, uid, id).Scan(&rawRanges, &rawFinish, &deleted)
+	if err != nil || deleted {
+		return err
+	}
+	var ranges []session.RecordRange
+	var current *session.Finish
+	if json.Unmarshal(rawRanges, &ranges) != nil || (rawFinish != nil && json.Unmarshal(rawFinish, &current) != nil) {
+		return session.ErrInvalid
+	}
+	merged, ok := rules.MergeRanges(ranges, details.RecordRanges)
+	if !ok {
+		return session.ErrInvalid
+	}
+	rangesChanged := !slices.Equal(merged, ranges)
+	next, replace := current, false
+	if details.Finish != nil {
+		switch session.AcceptFinish(current, *details.Finish) {
+		case session.FinishReplace:
+			next, replace = details.Finish, true
+		case session.FinishConflict:
+			return session.ErrInvalid
+		case session.FinishKeep:
+		}
+	}
+	if next != nil && ((rangesChanged && !replace) ||
+		slices.ContainsFunc(merged, func(r session.RecordRange) bool { return r.Revision > next.UploadRevision })) {
+		next, replace = nil, true
+	}
+	if !rangesChanged && !replace {
+		return nil
+	}
+	encodedRanges, err := json.Marshal(append([]session.RecordRange{}, merged...))
+	if err != nil {
+		return err
+	}
+	var encodedFinish []byte
+	if next != nil {
+		if encodedFinish, err = json.Marshal(next); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE sessions SET record_ranges=$3::jsonb,finish=$4::jsonb,
+		finished_at=CASE WHEN $5 THEN NULL ELSE finished_at END WHERE uid=$1 AND session_id=$2`,
+		uid, id, string(encodedRanges), nullable(encodedFinish), replace)
+	return err
+}
+
+func nullable(raw []byte) *string {
+	if raw == nil {
+		return nil
+	}
+	value := string(raw)
+	return &value
 }
 
 func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
@@ -178,6 +288,8 @@ func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error 
 func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
+	case err == nil && out.Kind != details.Kind:
+		return session.Chunk{}, false, session.ErrInvalid
 	case err == nil:
 		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
  upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
@@ -191,21 +303,30 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
-		if bindErr := bindSession(ctx, tx, &c); bindErr != nil {
+		if bindErr := bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
 			return session.Chunk{}, false, bindErr
 		}
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
-		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,allowance_deadline)
+		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,allowance_deadline,kind)
 		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),
- CASE WHEN $6='pending' AND $7='gpu' AND (SELECT entitlement_check_at IS NOT NULL FROM queue_tenants WHERE uid=$1)
- THEN statement_timestamp()+interval '7 days' END)
+ CASE WHEN $6='pending' AND $7='gpu' AND NOT COALESCE($10::jsonb->>'funding'='byok',false)
+ AND (SELECT entitlement_check_at IS NOT NULL FROM queue_tenants WHERE uid=$1)
+ THEN statement_timestamp()+interval '7 days' END,$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
-		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane).Scan(chunkFields(&out)...)
+		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind).Scan(chunkFields(&out)...)
 	return out, err == nil, err
 }
 
-func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk) error {
+type sessionCandidate struct {
+	rules.CaptureRange
+	Kind session.Kind
+}
+
+// bindSession picks the chunk's session. Capture-gap binding joins only
+// sessions of the chunk's kind. A native recording must name its recording
+// conversation, and a conversation is owned by sessions of one kind.
+func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return session.ErrInvalid
@@ -214,23 +335,36 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk) error {
 	if meta.UntrustedCapture {
 		target = ""
 	}
+	if kind == session.NativeRecord && target == "" {
+		return session.ErrInvalid
+	}
 	gap := session.CaptureGap.Seconds()
-	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s FROM sessions
+	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
 		WHERE uid=$1 AND empty_at IS NULL AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
-         OR ($4='' AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
+         OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target)
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind)
 	if err != nil {
 		return err
 	}
-	candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[rules.CaptureRange])
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionCandidate, error) {
+		var out sessionCandidate
+		return out, row.Scan(&out.ID, &out.Start, &out.End, &out.Kind)
+	})
 	if err != nil {
 		return err
+	}
+	candidates := make([]rules.CaptureRange, len(found))
+	for i, f := range found {
+		candidates[i] = f.CaptureRange
 	}
 	id := rules.SelectSession(c.CaptureStart, c.CaptureEnd, gap, candidates)
-	if target != "" && len(candidates) > 0 {
-		id = candidates[0].ID
+	if target != "" && len(found) > 0 {
+		if found[0].Kind != kind {
+			return session.ErrInvalid
+		}
+		id = found[0].ID
 	}
 	if id == "" {
 		id = "bss_" + string(c.Key)
@@ -239,13 +373,13 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk) error {
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
-	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id)
-		VALUES ($1,$2,$3,$4,$5)
+	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind)
+		VALUES ($1,$2,$3,$4,$5,$6)
 		ON CONFLICT (uid,session_id) DO UPDATE SET
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target).Scan(&deleted)
+		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

@@ -14390,6 +14390,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '按年付费：首年每月 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '按年计费：首年 $price，之后每年 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同一计划，每年付费一次';
 
   @override
@@ -14401,10 +14411,23 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '首年';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '每月 $monthly，按年 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '今日应付';
 
   @override
   String get yearlySwitchRenews => '续订日期';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date，$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '已包含本月剩余天数的抵扣。';
@@ -15345,6 +15368,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '订单已提交。请查收确认邮件。';
 
   @override
+  String get prepaidCodeOnlyEntry => '兑换预付费代码';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的代码。';
+
+  @override
   String get prepaidCodeEntry => '有兑换码？';
 
   @override
@@ -15761,7 +15790,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitle => '已妥善保存 · 解锁后可阅读';
 
   @override
-  String get homeLockedSubtitleNoPlans => '已妥善保存，直到您的额度重置';
+  String get homeLockedSubtitleNoPlans => '已妥善保存 · 升级后处理';
 
   @override
   String get homeTakingLonger => '耗时比平时更长';
@@ -16155,6 +16184,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '等待处理';
+
+  @override
+  String get heldAudioWaitingStatus => '等待处理';
+
+  @override
+  String get heldAudioKeptNotice => '已保存在您的手机上。我们的服务器会保留 60 天。';
+
+  @override
+  String get heldAudioUpgradeToProcess => '升级以立即处理';
+
+  @override
   String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';
 
   @override
@@ -16177,16 +16218,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get heldProcessNothingWaiting => '没有待处理内容';
 
   @override
-  String get onTheWayCloudHeldTitle => '等待分钟数续订';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '您的分钟数将于 $date 续订，之后录音会免费处理';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 后免费处理';
   }
 
   @override
@@ -16861,4 +16894,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => '请检查 API 密钥';
+
+  @override
+  String get captureSttAudioRefused => '部分音频未转写';
+
+  @override
+  String get capturePhoneWarm => '手机发热，已暂停';
 }

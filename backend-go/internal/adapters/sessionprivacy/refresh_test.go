@@ -80,3 +80,31 @@ func TestRefreshSelectsOnlyInflightOwners(t *testing.T) {
 		t.Fatalf("refreshed cleanup = %v, want %v, paid calls = %d, err = %v", due, deferred, paidCalls, err)
 	}
 }
+
+func TestPublicationTargetsIncludesFinishedDrainedSessionWithoutDebounce(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('u')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,dirty_since,last_result_at,revision,flushed,kind,finish)
+			VALUES
+				('u','finished-drained','c1',1,2,$1,$1,1,0,'native_record','{"job_id":"j","revision":1,"upload_revision":1,"sealed_at":1}'::jsonb),
+				('u','finished-active','c2',3,4,$1,$1,1,0,'native_record','{"job_id":"j","revision":1,"upload_revision":1,"sealed_at":1}'::jsonb),
+				('u','unfinished','c3',5,6,$1,$1,1,0,'external_upload',NULL)
+	`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,object_uri,object_generation)
+			VALUES ('u','k-active','finished-active',3,4,'pending','gs://fixture/a',1)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	targets, err := s.PublicationTargets(ctx, now, 10)
+	if err != nil || len(targets) != 1 || targets[0].ID != "finished-drained" {
+		t.Fatalf("targets = %+v, %v; want only finished-drained", targets, err)
+	}
+}

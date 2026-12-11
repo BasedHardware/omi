@@ -983,7 +983,7 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                unsupported=bool(repair_job_id or _coalescing_group is not None),
+                unsupported=bool(repair_job_id or _coalescing_group is not None or target.get('record_lane_owner')),
                 user=user,
                 content_id=content_id,
             )
