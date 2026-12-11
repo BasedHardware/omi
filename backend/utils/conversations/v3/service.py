@@ -80,7 +80,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language, retitle
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -314,12 +314,14 @@ async def _derive_outline(
     flex_owner_deadline,
     end_watch=None,
     tz: tzinfo = timezone.utc,
+    call_labels=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
 
     def record_attempt():
         metrics.MODEL_CALLS.labels('outline').inc()
+        metrics.outline_called(call_labels)
         report['outline_calls'] = report.get('outline_calls', 0) + 1
 
     async def claim_background_attempt():
@@ -729,6 +731,7 @@ async def _outlines_by_lines(
     unlocked_page,
     retry_failed_outlines,
     preserve_open_cache,
+    evidence,
     flex_owner_deadline,
     clock,
     end_watch,
@@ -761,7 +764,8 @@ async def _outlines_by_lines(
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
-        lines_key = context.lines_key(group, messages, [] if policy_name == 'key_np' else preceding)
+        said = messages, [] if policy_name == 'key_np' else preceding
+        lines_key = context.lines_key(group, *said)
         hit = stored.get(lines_key)
         preview = previews.get(preview_key) if preview_key else None
         if preview_key and preview is None and hit is None:
@@ -802,10 +806,12 @@ async def _outlines_by_lines(
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
                     tz=tz,
+                    call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
             entries = [dict(PLACEHOLDER_OUTLINE)]
+        evidence.visited(not hit and preview is None and asked)
         outlines.append(entries)
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
@@ -841,7 +847,9 @@ async def _reconcile_outlines(
     clock=None,
     end_watch=None,
     derive=False,
+    existing=None,
 ):
+    evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)
     by_lines = outline_policy()
     if by_lines != 'off':
         return await _outlines_by_lines(
@@ -860,6 +868,7 @@ async def _reconcile_outlines(
             unlocked_page=unlocked_page,
             retry_failed_outlines=retry_failed_outlines,
             preserve_open_cache=preserve_open_cache,
+            evidence=evidence,
             flex_owner_deadline=flex_owner_deadline,
             clock=clock,
             end_watch=end_watch,
@@ -897,7 +906,7 @@ async def _reconcile_outlines(
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
-        lines_key = context.lines_key(group, messages, preceding) if on_demand else None
+        said, lines_key = (messages, preceding), context.lines_key(group, messages, preceding) if on_demand else None
         hit = by_lines.get(lines_key) if on_demand else None
         fingerprint = hit['fingerprint'] if hit else None
         if hit is None and not (every_row_keyed and not (group['outline_ready'] or on_open or preview_key)):
@@ -949,6 +958,7 @@ async def _reconcile_outlines(
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
                     tz=tz,
+                    call_labels=evidence.labels(group, fingerprint, lines_key, said, on_open),
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
@@ -963,6 +973,7 @@ async def _reconcile_outlines(
                     'emoji': '💬',
                 }
             ]
+        evidence.visited(not hit and preview is None and (group['outline_ready'] or on_open))
         outlines.append(entries)
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (group['outline_ready'] or on_open or preview is not None) and (
@@ -1893,6 +1904,7 @@ async def reconcile(
             preserve_open_cache=promote_outline,
             end_watch=end_watch,
             derive=derive,
+            existing=existing,
             **({'clock': clock} if lean else {}),
         )
         pass_timing.mark('outline')
