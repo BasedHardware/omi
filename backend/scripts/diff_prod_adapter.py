@@ -41,7 +41,7 @@ RECORD_SEAL_RULE: dict[str, Any] = {
     '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
 }
 # Pin the additive shadow rule independently of both renders. No HPA uses it.
-CLAIMABLE_RULE = {
+CLAIMABLE_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     'name': {'matches': '^omi_batch_pipeline_claimable_ready_units$', 'as': 'omi_batch_pipeline_claimable_ready_units'},

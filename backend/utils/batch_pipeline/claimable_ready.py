@@ -152,7 +152,7 @@ class _Snapshot:
     def check_privacy(self, uid, conversation_ids=(), expected_generation=None):
         # Reuse the live fence including tombstones and redirects. Supply a
         # snapshot reader, bypassing all decision caches and token minting.
-        return privacy._live_walk(
+        return privacy.live_walk(
             self.client,
             None,
             uid,
@@ -252,7 +252,7 @@ def classify(tx, jobs, queue, control, now, ceiling, protect):
         if is_admissible_ready(job, now):
             result[reason or ('shard_backoff' if backed_off else None)] += 1
         previous, current = job, job['next']
-    if previous['segment_id'] != queue['tail']:
+    if previous is None or previous['segment_id'] != queue['tail']:
         raise Incomplete('tail mismatch')
     result['unlinked'] += sum(is_admissible_ready(jobs[k], now) for k in jobs.keys() - seen)
     yield result
