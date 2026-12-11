@@ -416,7 +416,7 @@ class ProviderSttStore:
 
         retirement = bool(result_uri) and result_attach_retirement_enabled()
 
-        def commit(tx):
+        def commit(tx) -> Literal['settled', 'failover', False]:
             job, _ = self.fence.checked(tx, segment_id)
             if (
                 job.get('state') != RUNNING
@@ -428,7 +428,7 @@ class ProviderSttStore:
             attempts = self._settle_attempt(job, token, attempt_outcome, now, audio_seconds)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['provider_intent']['settled_at'] = now
-            if closed_failure is not None:
+            if result_uri is None:
                 job['provider_intent']['failure'] = closed_failure
                 if (
                     attempts is not None
@@ -451,7 +451,7 @@ class ProviderSttStore:
                 _record_held_vad(job, measured_held_vad_speech_seconds)
             else:
                 retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
-                job.update(state='result_ready', result=WorkResult(segment_id, result_uri or '', outcome).to_dict())
+                job.update(state='result_ready', result=WorkResult(segment_id, result_uri, outcome).to_dict())
                 if provider_merge_membership_enabled():
                     # As Scheduler.complete stamps it: the merge's head wait orders by ready_at, and
                     # a row without one can never commit past an unready head.

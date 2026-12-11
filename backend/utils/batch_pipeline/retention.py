@@ -1091,15 +1091,13 @@ def _prepare_one(
             if needed:
                 return _keep_receipt(artifact, now, None)
             return _Prepared('delete')
-        invalid_reason = 'missing_uri'
-    elif not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
-        invalid_reason = 'owner_mismatch'
-    else:
-        invalid_reason = None
-    if invalid_reason:
         # A malformed receipt is not delete authority. Park and flag it so it cannot starve every
         # subsequent due page.
-        if _flag_invalid_cleanup_receipt(artifact, now, invalid_reason):
+        if _flag_invalid_cleanup_receipt(artifact, now, 'missing_uri'):
+            return _Prepared('parked', touched=True)
+        return _Prepared('stuck')
+    if not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
+        if _flag_invalid_cleanup_receipt(artifact, now, 'owner_mismatch'):
             return _Prepared('parked', touched=True)
         return _Prepared('stuck')
     if not erasure_requested and data.get('kind') != 'voice_evidence':

@@ -1,10 +1,11 @@
 """Reap abandoned pre-admission staging without expiring accepted audio."""
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 import hashlib
 import re
 import time
-from typing import Any
+from typing import Any, TypeVar
 
 from prometheus_client import Counter, Histogram
 
@@ -12,6 +13,8 @@ from config.reliability_experiments import BATCH_RESULT_ATTACH_RETIREMENT_FLAG_K
 from database.batch_engine_pin import InvalidEnginePin, read_pin
 from database.batch_pipeline_store import Store, Transaction
 from database.guarded_scan import GuardedScan
+
+T = TypeVar('T')
 
 # Cloud Run requests have a one-hour maximum; allow an additional hour for
 # detached bounded storage/transaction leaves after an interrupted upload.
@@ -81,7 +84,9 @@ def retire_upload_reservation(receipt: dict[str, Any]) -> None:
         receipt['late_erasure_pending_until'] = deadline
 
 
-def check_result_reservation(receipt: dict, segment_id: str, uri: str, owner_id: str, privacy_generation: int) -> None:
+def check_result_reservation(
+    receipt: dict, segment_id: str, uri: str, owner_id: str, privacy_generation: int | None
+) -> None:
     if (
         receipt.get('kind') not in {'result', 'results'}
         or receipt.get('segment_id') != segment_id
@@ -123,7 +128,13 @@ def retire_attached_result(tx: Transaction, job: dict, segment_id: str, uri: str
     tx.put('artifacts', key, receipt)
 
 
-def run_result_attach(run, commit, uri: str | None, *, enabled: bool):
+def run_result_attach(
+    run: Callable[[Callable[[Transaction], T]], T],
+    commit: Callable[[Transaction], T],
+    uri: str | None,
+    *,
+    enabled: bool,
+) -> T:
     if not uri or not uri.startswith('gs://'):
         return run(commit)
     mode = 'enabled' if enabled else 'legacy'
