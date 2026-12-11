@@ -1,0 +1,72 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "redis": {
+      "cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI=": "[{\"id\":\"app-public-chat\",\"name\":\"Slack Notes\",\"uid\":\"uid-test-owner\",\"private\":false,\"approved\":true,\"status\":\"approved\",\"category\":\"other\",\"author\":\"Test Author\",\"description\":\"Chat with your notes\",\"image\":\"https://img.example.test/app-public-chat.png\",\"capabilities\":[\"chat\"],\"created_at\":\"2026-12-01 10:00:00+00:00\",\"deleted\":false}]"
+    }
+  },
+  "go_only_headers": {
+    "x-omi-catalog-age": "0"
+  },
+  "id": "apps-catalog-legacy-cache-only-misses",
+  "normalize": [],
+  "python": {
+    "commit": "a75e2897cb2490ab4e5221801e783b11a2a31cbd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "cache.shared",
+    "visibility.public"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "capability": {
+        "id": "chat",
+        "title": "Chat Assistants"
+      },
+      "category": null,
+      "data": [],
+      "groups": [],
+      "meta": null,
+      "pagination": {
+        "count": 0,
+        "hasNext": false,
+        "hasPrevious": false,
+        "limit": 20,
+        "links": {
+          "next": null,
+          "previous": null
+        },
+        "offset": 0,
+        "total": 0
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/apps",
+    "query": [
+      [
+        "capability",
+        "chat"
+      ]
+    ]
+  }
+}

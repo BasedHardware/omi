@@ -10,19 +10,19 @@
     },
     {
       "id": "apps-catalog-approved-apps-basic",
-      "sha256": "425cdc6a7a83986bfb8b8540bf84845972af75ad5df4814f738378ed4cb4795e"
+      "sha256": "86a066a48a419a8c92c7401d571226823026d58fbe25b4ec66666f581ff0ed07"
     },
     {
       "id": "apps-catalog-approved-apps-include-reviews",
-      "sha256": "c661a90f64f9a508197d3128471fc9868a5e2d50751b190c658e302feec5d10c"
+      "sha256": "70b3c92464e6cef0af4850f24744c8bd09ddbd27eb0d07010fc811144e5d208b"
     },
     {
       "id": "apps-catalog-approved-apps-play-build-keeps-links-by-default",
-      "sha256": "fc8bd7553bc4ee7cf0230133eb9757dab14a09b50169cf6d0084958d58dc1afa"
+      "sha256": "44ddac26ee615136398e26c46cf0b9df4ebd1eccca148bcedeffc06fa18b5787"
     },
     {
       "id": "apps-catalog-cache-hit-reads-no-app-document",
-      "sha256": "14f1f4948be29040cacb83e9d0deb69a30794263a98262ff4fc2ff81c197c332"
+      "sha256": "0e3d7fbc22c91b8f067fc1ac58d78fb53fc60d128c1f85785d89bcfa0c4f224f"
     },
     {
       "id": "apps-catalog-capabilities",
@@ -39,6 +39,10 @@
     {
       "id": "apps-catalog-detail-approved-private-as-tester-forbidden",
       "sha256": "3b0b8120d3a8e58164d39ef2851a4be9fa574e62fd7488c8bb40625d32318fe0"
+    },
+    {
+      "id": "apps-catalog-detail-chat-tool-and-thumbnail-defaults",
+      "sha256": "02b5dbc20287865a79349680547d20a31c1c82f0024cf9d5f8009adb4bcba678"
     },
     {
       "id": "apps-catalog-detail-creator-deleting-not-found",
@@ -98,7 +102,7 @@
     },
     {
       "id": "apps-catalog-enabled-ids",
-      "sha256": "d94dee484a76f96011d47dfc96612558f00c615540c2607fd4cfee3b5133ebb5"
+      "sha256": "6335c7733f6653af71c285e6100b14a2a682568ec2526e780df7b0ec55fe52a8"
     },
     {
       "id": "apps-catalog-enabled-none",
@@ -119,6 +123,10 @@
     {
       "id": "apps-catalog-grouped-unknown-capability",
       "sha256": "fe60124e4c34c491c15da381eda1128aa055eb9304daeedcac45d4b306e81118"
+    },
+    {
+      "id": "apps-catalog-legacy-cache-only-misses",
+      "sha256": "6eed6030258cf64644c89b34f47172d9cdbf4afde6c4f8fb4ba47b2293ef2d21"
     },
     {
       "id": "apps-catalog-notification-scopes",
@@ -154,7 +162,7 @@
     },
     {
       "id": "apps-catalog-search-default-by-name",
-      "sha256": "4d2acb3be6327c582947c76271e0eac3e4035f8e4a0c49ee126a0e6c29877d73"
+      "sha256": "1092889879885aedaa22a0f0037fc1911647e873a9a176bd3963a88e5ce16603"
     },
     {
       "id": "apps-catalog-search-installed-nothing-enabled",
@@ -182,7 +190,7 @@
     },
     {
       "id": "apps-catalog-search-my-apps",
-      "sha256": "b2758fa486cba1de25417811b22c11f0dad5c12f3494c4f1d5c2226afbd80e7c"
+      "sha256": "a67fa4155457ee4d3b838e2661a28d7e099f3106537da3ddfc3993c7779b2f56"
     },
     {
       "id": "apps-catalog-search-page",
@@ -190,7 +198,7 @@
     },
     {
       "id": "apps-catalog-search-query-blank",
-      "sha256": "ab970ce9818ef2d57854affa0d99b5f63e02bb6d166e26e6d3a783700722ef6c"
+      "sha256": "e5374c850a033f6051eff29e04be691f1aa763b5c2d63b151eb191fb7d15ec05"
     },
     {
       "id": "apps-catalog-search-query-description-only",
@@ -210,7 +218,7 @@
     },
     {
       "id": "apps-catalog-search-sort-installs-desc",
-      "sha256": "73a9357bf1ce007d041c99cf5ba8101dda36ea714207430f303b881bb127d2fd"
+      "sha256": "33620d6f826d9ec79fa991069b92528239c73c68c8e5beefe46850419becf183"
     },
     {
       "id": "apps-catalog-search-sort-name-desc",
@@ -218,11 +226,11 @@
     },
     {
       "id": "apps-catalog-search-sort-rating-desc",
-      "sha256": "88125357752ac9d49ed9d23edd4372d8153c77958dacb254118759011bbe65c6"
+      "sha256": "cd80bfb1f11d2a42085b35659c3c4efe2092ba8932817baf51c983d79586dcf5"
     },
     {
       "id": "apps-catalog-search-sort-unknown-is-default",
-      "sha256": "1f204302211620d67d3dc985166b42a695f263bbafe4847513c9fa3e49200d40"
+      "sha256": "c1ad4ae1dc3f694516850888511f22fa40e3f6508bf5604651ccf06c1109c2de"
     },
     {
       "id": "apps-catalog-tester-check-false",
@@ -234,19 +242,19 @@
     },
     {
       "id": "apps-catalog-user-list-new-user",
-      "sha256": "3f4b7e10c1f0b18761769ac1f7a3f9de6d44c7bd9b3176e710c77f321443cf2e"
+      "sha256": "716b7dfb11ef2444a9bb8ca3965980401594a4a6986af8f58d95c66caefa3be2"
     },
     {
       "id": "apps-catalog-user-list-other-sees-only-public",
-      "sha256": "1f528886fc4d1e91b0505253f6b8100f729fbfd91150470d7effd3968e6a2ec7"
+      "sha256": "e9b508d6b9d86a5c5ffa9ea8c5ea26f68e7af8d25b2b2687a76160f42cdfb49b"
     },
     {
       "id": "apps-catalog-user-list-owner-sees-own-private-and-pending",
-      "sha256": "13963c98ca187e770a13819eed2ca17999d5d75f9be48f85ede361e0f4ff83ed"
+      "sha256": "3a1525fea088b88d624305d2cafe92765e3b4229fec270cf6e55b8aa50cdab18"
     },
     {
       "id": "apps-catalog-user-list-tester-sees-granted-pending",
-      "sha256": "c33ea3131f98b8ec5ec9257f1e78f5688738021bf91dd9e468c9cd6b9fe2d01b"
+      "sha256": "d2c10af2600dc4b295819f9a4dde57771c803905ab71b9dcaaf1e1ccbdf94cbb"
     },
     {
       "id": "apps-catalog-user-list-without-credentials",
@@ -254,7 +262,7 @@
     },
     {
       "id": "apps-catalog-user-list-without-reviews",
-      "sha256": "a3bdeb7aad8ef4b15f9d4e7c7dc447c238a8af84a880e1a06e8e9712fdb17382"
+      "sha256": "20b6fa6225d72cddbb8da4666d0758eadb2cb2d1bf0a8fe83b4770c241702015"
     },
     {
       "id": "apps-catalog-v2-capability-chat",
@@ -294,7 +302,7 @@
     },
     {
       "id": "apps-catalog-v2-groups-include-reviews",
-      "sha256": "f88be8e8e004c130023e38253123a1b4c998b0d3aa28d0cc9e96bb757539cf31"
+      "sha256": "d96244bd1eca4ca8ce201c85d5b923f0acf748f9c13d2b7fe50212f9debaa0bb"
     },
     {
       "id": "apps-catalog-v2-include-reviews-not-a-bool",

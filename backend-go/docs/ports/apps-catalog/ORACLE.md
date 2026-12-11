@@ -4,6 +4,57 @@ The parity factory serves the fifteen routes through the HTTP shell and appsstor
 on local Firestore and Redis. Fixtures seed enabled IDs through `given.redis_sets`
 and simulate outages with `given.redis_down`.
 
+## Round 13 public cache catch-up
+
+The live Python oracle ran on the `backend/` tree from
+`0725878499fa81a9f58b2ef1b93dfe998dfd5ada`, including `e8ee3ec94a2` and
+`backend/database/apps_catalog_cache.py`. The recorder labels the manifest
+`a75e2897cb2490ab4e5221801e783b11a2a31cbd`, its last change to the registered
+Python sources.
+
+Go reads and writes `cache:public_approved_apps:v3:zlib`. A fill writes
+`omi-zlib-json:1:` followed by zlib-compressed compact JSON with a 600-second
+Redis TTL. Both runtimes accept plain JSON on the new key and treat malformed
+payloads and empty lists as misses. Python's writers clear both Redis keys and
+publish invalidations for the raw catalog and both review views. Python keeps
+the raw catalog in memory for 600 seconds and the review views for 30 seconds.
+Go rechecks Redis when its 30-second snapshot expires.
+
+The cache-hit HTTP case supplies plain JSON under the new key, the format the
+recorder's string-only Redis fixtures can seed. The legacy-only case records an
+empty catalog with no app documents. A Redis adapter test reads binary output
+from Python's encoder. The cold-fill test decodes Go's Redis write and verifies
+the TTL, reduced records and credential redaction. A second store instance
+reads the value Go writes after a corrupt-cache miss.
+
+Each recorded request starts a fresh Python interpreter, Firestore project and
+fake Redis instance. The order drift comes from Python's hash iteration order
+for capabilities, notification scopes and enabled IDs. The recorder preserves
+that order in the case files even where replay uses `set-order`. Record and
+reverse-record with the same `PYTHONHASHSEED=48`. The seeded order of the
+capability and scope arrays in the affected fixtures preserves the published
+outcomes while leaving their set membership intact.
+
+```sh
+PYTHONHASHSEED=48 make parity-record UNIT=apps-catalog
+PYTHONHASHSEED=48 make parity-rerecord UNIT=apps-catalog
+```
+
+The live refresh preserves all 80 previously published outcomes and adds the
+legacy miss and a detail with an omitted chat tool method and a stored thumbnail
+URL. On the Round 12 harness with the pinned main merge
+(`b048878cb44f`), replay passed 82/82 (1.00) with zero errors, unexplained
+differences or cost overruns. The comparator detected 354/354 changes, and the
+token self-test detected 8/8. Reverse recording matched 83/83 files, including
+the manifest. The official Go mutation gate at seed 1 killed 17/20 (85%), with
+zero unbuilt mutants and zero must-kill survivors.
+
+`go build ./...`, `go vet ./...`, `make arch`, and `make lint` passed with
+zero lint issues. The Firestore and Redis race run passed for appsstore,
+appscatalog, and the production and parity mount packages. `lanecheck`
+reported zero violations on the lane diff and on a trial merge into the
+published integration base plus pinned main.
+
 ## Round 12 verification
 
 Integration base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`, merged into
@@ -43,7 +94,7 @@ encoding. Earlier results are in the
 
 ## Corpus
 
-The corpus has 80 `parity-case/v1` files in `parity/corpus/apps-catalog/`
+The corpus has 82 `parity-case/v1` files in `parity/corpus/apps-catalog/`
 (floor: 40). All IDs are synthetic. The cases were generated from a shared fixture.
 
 The fixture is sixteen `plugins_data` documents, one of each visibility class: four approved
@@ -59,14 +110,14 @@ By route:
 
 | Route | Cases |
 | --- | --- |
-| `GET /v2/apps` | 18 |
+| `GET /v2/apps` | 19 |
 | `GET /v2/apps/capability/{capability_id}/grouped` | 3 |
 | `GET /v1/approved-apps` | 4 |
 | `GET /v1/apps/popular` | 1 |
 | `GET /v1/apps` | 7 |
 | `GET /v1/apps/enabled` | 2 |
 | `GET /v2/apps/search` | 19 |
-| `GET /v1/apps/{app_id}` | 16 |
+| `GET /v1/apps/{app_id}` | 17 |
 | `GET /v1/apps/{app_id}/reviews` | 3 |
 | `GET /v1/apps/tester/check` | 2 |
 | the five static lists | 5 |
@@ -89,10 +140,10 @@ By rule id (a case can carry several):
 | `search.match`, `search.filter`, `search.sort` | 4, 2, 6 | trimmed and case-folded query, name before description, blank and unmatched queries; category, capability and rating filters; the named sorts and an unknown sort |
 | `reviews.rating`, `reviews.listed` | 4, 4 | averages with a fractional and a missing-text review; the reviews route for an app with reviews, without, and unknown |
 | `billing` | 2 | payment link with the viewer as client reference; headers of a Play build with Play billing off |
-| `signals.usage`, `model.build`, `creators.deleting` | 2, 1, 1 | detail with no cached usage, a document the model refuses, a deleting creator on detail |
+| `signals.usage`, `model.build`, `creators.deleting` | 2, 2, 1 | detail with no cached usage, a refused document, a detail with a default chat tool method and stored thumbnail URL, a deleting creator on detail |
 | `viewer.enabled`, `viewer.tester`, `static` | 2, 2, 5 | enabled ids, tester check, the fixed lists |
 | `decode` | 6 | FastAPI's 422 for an out-of-range, non-numeric and non-boolean parameter, and for two at once |
-| `cache.shared` | 1 | the shared Redis list present and no `plugins_data` document: the catalog is served from the cache alone |
+| `cache.shared` | 2 | current cache key alone serves the list, legacy cache key alone misses |
 | `shell.gate`, `shell.auth` | 1, 1 | a deleting viewer on a user route; a user route with no credentials |
 | `A1` | 2 | `apps-catalog-a1-redis-down-v2`, `apps-catalog-a1-redis-down-approved` |
 | `A3`, `A4` | 1, 1 | `apps-catalog-v2-groups-basic` |

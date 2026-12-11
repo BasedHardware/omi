@@ -687,10 +687,10 @@
             "arrayValue": {
               "values": [
                 {
-                  "stringValue": "external_integration"
+                  "stringValue": "chat"
                 },
                 {
-                  "stringValue": "chat"
+                  "stringValue": "external_integration"
                 }
               ]
             }
@@ -980,8 +980,8 @@
           "approved": true,
           "author": "Test Author",
           "capabilities": [
-            "external_integration",
-            "chat"
+            "chat",
+            "external_integration"
           ],
           "category": "other",
           "description": "About app-public-integration",

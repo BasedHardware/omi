@@ -687,10 +687,10 @@
             "arrayValue": {
               "values": [
                 {
-                  "stringValue": "external_integration"
+                  "stringValue": "chat"
                 },
                 {
-                  "stringValue": "chat"
+                  "stringValue": "external_integration"
                 }
               ]
             }
@@ -823,10 +823,10 @@
                   "arrayValue": {
                     "values": [
                       {
-                        "stringValue": "user_name"
+                        "stringValue": "user_chat"
                       },
                       {
-                        "stringValue": "user_chat"
+                        "stringValue": "user_name"
                       }
                     ]
                   }
@@ -1037,8 +1037,8 @@
         "approved": true,
         "author": "Test Author",
         "capabilities": [
-          "external_integration",
-          "chat"
+          "chat",
+          "external_integration"
         ],
         "category": "other",
         "chat_tools": [],
@@ -1131,8 +1131,8 @@
         "private": false,
         "proactive_notification": {
           "scopes": [
-            "user_name",
-            "user_chat"
+            "user_chat",
+            "user_name"
           ]
         },
         "rating_avg": null,

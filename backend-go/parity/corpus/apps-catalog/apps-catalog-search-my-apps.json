@@ -1127,8 +1127,8 @@
           "approved": true,
           "author": "Test Author",
           "capabilities": [
-            "chat",
-            "external_integration"
+            "external_integration",
+            "chat"
           ],
           "category": "other",
           "description": "About app-public-integration",

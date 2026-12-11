@@ -22,7 +22,7 @@ import (
 const (
 	appsCollection    = "plugins_data"
 	testersCollection = "testers"
-	publicCacheName   = "get_public_approved_apps_data:v2"
+	publicCacheKey    = "cache:public_approved_apps:v3:zlib"
 	popularCacheName  = "get_popular_apps_data:v2"
 )
 
@@ -69,7 +69,7 @@ func New(docs *docstore.Store, redis *redisx.Client, c clock.Clock) *Store {
 	return &Store{
 		docs: docs, redis: redis, clock: c, markers: map[string]marker{},
 		public: newSlot(slotSpec{
-			cacheKey: cacheKey(publicCacheName), ttl: publicCacheTTL,
+			cacheKey: publicCacheKey, ttl: publicCacheTTL,
 			filters: []docstore.Filter{{Field: "approved", Operator: "==", Value: true}, {Field: "private", Operator: "==", Value: false}},
 		}),
 		popular: newSlot(slotSpec{

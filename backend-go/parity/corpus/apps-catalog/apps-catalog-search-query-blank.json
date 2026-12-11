@@ -687,10 +687,10 @@
             "arrayValue": {
               "values": [
                 {
-                  "stringValue": "external_integration"
+                  "stringValue": "chat"
                 },
                 {
-                  "stringValue": "chat"
+                  "stringValue": "external_integration"
                 }
               ]
             }

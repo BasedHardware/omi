@@ -823,10 +823,10 @@
                   "arrayValue": {
                     "values": [
                       {
-                        "stringValue": "user_name"
+                        "stringValue": "user_chat"
                       },
                       {
-                        "stringValue": "user_chat"
+                        "stringValue": "user_name"
                       }
                     ]
                   }
@@ -1308,8 +1308,8 @@
         "private": false,
         "proactive_notification": {
           "scopes": [
-            "user_name",
-            "user_chat"
+            "user_chat",
+            "user_name"
           ]
         },
         "rating_avg": 0.0,

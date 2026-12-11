@@ -954,8 +954,8 @@
   ],
   "then": {
     "body": [
-      "app-public-chat",
-      "app-private-owner"
+      "app-private-owner",
+      "app-public-chat"
     ],
     "cost": {
       "firestore_deletes": 0,
