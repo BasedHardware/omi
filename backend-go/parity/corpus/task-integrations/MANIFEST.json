@@ -5,6 +5,10 @@
       "sha256": "d07d027752c1254558adede80cd943e6b96b487a4702a939d1d741cd3e6f39a6"
     },
     {
+      "id": "task-integrations-context-meeting-signal",
+      "sha256": "c0062d6939ba61e65ff3648cd26c2db906d6ef0ac401a04ad364da187f07787d"
+    },
+    {
       "id": "task-integrations-context-missing-device",
       "sha256": "11701870a1d208ce579f3db54e14e69608563f84cdfb92615368a6cd10efa8f1"
     },
@@ -19,6 +23,10 @@
     {
       "id": "task-integrations-context-timestamp-conflict",
       "sha256": "f246878a696e9525c9890896aba2db91c25da829a242c6c0760198c4d3043ffd"
+    },
+    {
+      "id": "task-integrations-context-too-many-signals",
+      "sha256": "da4f4e1d3069dd7fca62d82f0aa0bebbc7f936574c6e35319c7882a6cd8275d0"
     },
     {
       "id": "task-integrations-context-window-too-long",
@@ -77,6 +85,10 @@
       "sha256": "842947d975efb73b349e0b392d988870e75414b1161cc6b7a25eb73d1427a0b6"
     },
     {
+      "id": "task-integrations-feedback-recover-completion-link",
+      "sha256": "8468e1866efb6a33f5adb24d6143dc310429aa79e341a94c36c128e615bbd818"
+    },
+    {
       "id": "task-integrations-feedback-wrong-subject",
       "sha256": "6533649044e6551fe8558d3a029e237e876108f622ce29188685ca34549cade3"
     },
@@ -99,6 +111,10 @@
     {
       "id": "task-integrations-intervention-generation-conflict",
       "sha256": "3ef025a071c4d37fdbc774d374fb0d54ecbe878cadc606198df1619051e7cadf"
+    },
+    {
+      "id": "task-integrations-intervention-missing-account-generation",
+      "sha256": "7eea14135e14ebe578b0b92fc63ddc83edc1eac7209ea6608a437b7d738df825"
     },
     {
       "id": "task-integrations-intervention-missing-idempotency-key",
@@ -131,6 +147,10 @@
     {
       "id": "task-integrations-outcome-missing-chain",
       "sha256": "e2bee50b8ea10ffc4f5a2314559e0f62efcc856e3285e127c63a04fb324dfc26"
+    },
+    {
+      "id": "task-integrations-outcome-workstream-reachable-from-candidate",
+      "sha256": "657839eb59eb6b0af4835f58181cb1e8e7db6ca304928734177862b42aaf75fc"
     },
     {
       "id": "task-integrations-outcome-wrong-code",
