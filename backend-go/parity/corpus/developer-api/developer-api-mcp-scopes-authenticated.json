@@ -1,0 +1,58 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 34,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-api-mcp-scopes-authenticated",
+  "normalize": [],
+  "python": {
+    "commit": "428ff7a588aaa7ec03f9255dfdb43cd52c6ed636",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer-api.key-inventory"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "client_ids": [],
+      "default_scopes": [
+        "memories.read",
+        "conversations.read",
+        "action_items.read",
+        "goals.read"
+      ],
+      "required_scopes": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "developer-api",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJhdWQiOiJkZW1vLXBhcml0eS1kZXZlbG9wZXItYXV0aCIsImlzcyI6Imh0dHBzOi8vc2VjdXJldG9rZW4uZ29vZ2xlLmNvbS9kZW1vLXBhcml0eS1kZXZlbG9wZXItYXV0aCIsInN1YiI6InVpZC10ZXN0LWRldmVsb3BlciIsImlhdCI6MTc2NzMyMzA0NSwiZXhwIjoxNzY3MzI2NjQ1LCJhdXRoX3RpbWUiOjE3NjczMjMwNDUsImZpcmViYXNlIjp7InNpZ25faW5fcHJvdmlkZXIiOiJjdXN0b20ifX0."
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/mcp/keys/scopes",
+    "query": []
+  }
+}
