@@ -55,8 +55,8 @@ type builder struct {
 // envKey is one configuration key a unit read. The value is never kept: it may be a secret.
 type envKey struct{ unit, key string }
 
-func newBuilder(lookup lookupEnv, c clock.Clock, log *slog.Logger) *builder {
-	return &builder{Clock: c, Log: log, lookup: lookup, unit: ownUnit}
+func newBuilder(lookup lookupEnv, log *slog.Logger) *builder {
+	return &builder{Clock: clock.System{}, Log: log, lookup: lookup, unit: ownUnit}
 }
 
 // Env reads one configuration key and records that the unit being mounted read it. It is the

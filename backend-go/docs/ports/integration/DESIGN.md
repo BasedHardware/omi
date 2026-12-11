@@ -115,8 +115,8 @@ the Python baseline. For the branch itself the number is local: merge rounds who
 | State | Why it is safe, or what makes it explicit |
 | --- | --- |
 | **The integration branch.** Who may write it is a convention, not a server rule: GitHub does not protect `go-port/integration` | Explicit record: every commit on it is a commit of `lane/gp-00-captain` (ancestor-or-equal), pushed second. A round begins by fetching it and refusing to continue if `origin/go-port/integration` is not an ancestor of the local lane branch: a foreign commit is then visible, named in the round file, and merged or reported, never overwritten (no force) |
-| **A half-finished round.** A merge is local until pushed | Nothing is pushed until the round's last step. `origin/go-port/integration` therefore only ever moves from one fully checked state to the next. What a dead round leaves is local: an in-progress merge (`MERGE_HEAD`) or unpushed merge commits on the lane branch. The next round starts with `git status` and `git log origin/lane/gp-00-captain..HEAD`; an in-progress merge is aborted, unpushed commits are re-checked before any push |
-| **Each lane's last seen head.** Detecting a rewritten branch needs the previous head | Two records. The remote-tracking ref `refs/remotes/origin/lane/<lane>`, which the round's fetch updates with a non-forcing refspec, so Git itself rejects a non-fast-forward update; and the `seen` column of `docs/ports/README.md`, committed each round, which survives a lost worktree. A lane whose `seen` SHA is not an ancestor of its new head is refused |
+| **A half-finished round.** A merge is local until pushed | Nothing is pushed until every lane of the round has been merged or refused on its checks (build, archcheck, quick tests), so `origin/go-port/integration` only moves between states that passed them; the full `make check` follows the push (see "Merge procedure"). What a dead round leaves is local: an in-progress merge (`MERGE_HEAD`) or unpushed merge commits on the lane branch. The next round starts with `git status` and `git log origin/lane/gp-00-captain..HEAD`; an in-progress merge is aborted, unpushed commits are re-checked before any push |
+| **Each lane's last seen head.** Detecting a rewritten branch needs the previous head | The record is `docs/ports/integration/seen.tsv`, committed each round, which survives a lost worktree: a lane whose seen SHA is not an ancestor of its new head is refused (`ownscheck.sh`). The round's fetch also uses a non-forcing refspec, but that is only a second line: every lane's worktree on this host shares the same remote-tracking refs, and another session's ordinary fetch force-updates them |
 | **`units_gen.go` freshness.** A generated file can lag the mount files | `TestMountListIsFresh` runs `mountgen -check` and fails `make check`; the round regenerates after every merge. Lanes never commit the file, so there is one writer |
 | **`go.sum` drift against `origin/main`.** Another program can add a dependency on `main` | Every round merges `origin/main` first, then `go build ./...`; a dependency this lane adds is one commit with its reason. `go.mod`/`go.sum` are never hand-merged: on conflict take both requirement sets and run `go mod tidy`, then build |
 | **`mount` order.** Units mount in generated order | Sorted by function name; `apix.Server.Mount` refuses duplicate method+pattern, so order cannot change which handler serves a route |
@@ -257,29 +257,44 @@ nothing and exits 1 when the file on disk differs; `TestMountListIsFresh` runs i
 ### Merge procedure
 
 A round runs when the coordinating thread asks, and once after the shared additions land.
+The mechanical steps are `docs/ports/integration/round.sh`; the numbers are its subcommands.
 
-1. `git status` clean and no merge in progress; `git fetch origin main go-port/integration`;
-   `origin/go-port/integration` must be an ancestor of `HEAD`.
-2. `git fetch origin 'refs/heads/lane/gp-*:refs/remotes/origin/lane/gp-*'` and the same for
-   `lane/wave0-cloud-harness`, without `+`: a rewritten branch is rejected by Git and recorded.
-3. `git merge origin/main` (never a rebase). `git diff --name-only origin/main HEAD` must list
-   only swarm paths (`docs/ports/integration/lanes.tsv` is the list).
-4. For each lane with new commits, in wave-table order: the `seen` SHA must be an ancestor of
-   the new head; ownership check (`go run ./tools/parity lanecheck -base HEAD -head
-   origin/lane/<lane> -unit <unit>` once the harness is merged, `docs/ports/integration/ownscheck.sh
-   <lane>` before that and for lanes with no registry entry); `git merge --no-ff`;
-   `go run ./tools/mountgen ./cmd/apid`; `go build ./...`; `make arch`; the lane's package
-   tests; `make parity UNIT=<unit>` and `make parity-rerecord UNIT=<unit>` once the harness
-   exists, through `omi-heavy`. On any failure: `git merge --abort`, or revert that one merge,
-   write `rounds/<UTC timestamp>.md` saying what the owner must change, and go on. A lane is
-   never fixed here.
-5. Act on new `docs/ports/*/requests/*.md`: make the shared-file change the contracts allow,
-   or answer in `answers/<unit>-<name>.md`.
-6. Rebuild `docs/port-map.yaml` (append each unit's `sources.yaml` under its unit name; the
-   `finalization` and `batch` families stay byte-identical) and `docs/ports/README.md` (one
-   row per unit).
-7. `omi-heavy run -- make check` once; record the outcome in the round file.
-8. Push `lane/gp-00-captain`, then the same commit to `go-port/integration`. Never force.
+1. `round.sh begin`: the worktree is clean and no merge is in progress; fetch `origin/main` and
+   `origin/go-port/integration`, which must be an ancestor of `HEAD`; fetch the lane branches
+   with a non-forcing refspec; `git merge origin/main` (never a rebase); every path that
+   differs from `origin/main` must be inside some lane's Owns (`lanes.tsv`).
+2. `round.sh lane <lane>`, in `lanes.tsv` order (the wave table's). The lane's last seen head
+   (`seen.tsv`) must be an ancestor of its new head, and every path it changed must be inside
+   its Owns (`ownscheck.sh`; `go run ./tools/parity lanecheck` as well once the harness is
+   merged). Then `git merge --no-ff --no-commit`, regenerate `cmd/apid/units_gen.go` into the
+   same merge, `go build ./...`, archcheck, `go vet` and the quick tests of the lane's packages
+   and of `cmd/apid`. Only then is the merge committed. Any failure aborts the merge, so a
+   refused lane leaves no commit to revert, and the verdict line says what failed.
+3. Read new `docs/ports/*/requests/*.md`: make the shared-file change the contracts allow, or
+   answer in `answers/<unit>-<name>.md`. An answer that does not close its request says
+   `Status: open`.
+4. `round.sh finish`: `seen.tsv`, `docs/ports/README.md` (one row per lane) and
+   `docs/port-map.yaml` (the file as on `origin/main`, then each unit's `sources.yaml` list
+   under its unit name).
+5. Write `rounds/<UTC timestamp>.md`: merged, refused with what the owner must change,
+   requests, notes. A lane is never fixed here.
+6. Push `lane/gp-00-captain`, then the same commit to `go-port/integration`, from a clean
+   worktree checked out at that commit. Never force.
+7. `make -k check` through `omi-heavy` on exactly the pushed commit, in a worktree used for
+   nothing else, and append the outcome to the round file. With the harness merged,
+   `make parity UNIT=<unit>` and `make parity-rerecord UNIT=<unit>` for each merged unit.
+
+Two things about this procedure were decided by the host, not by preference:
+
+- **The push comes before `make check` finishes.** On 2026-12-10 the host's heavy queue held
+  17 to 19 waiting jobs behind four slots; a round that waited for `make check` would have
+  kept the merged shell from every lane for an hour or more. So a round is pushed on the
+  per-lane checks of step 2, and `make check` is the audit that follows: if it fails in a
+  merged lane's package, that lane's merge is reverted in the next push and the round file
+  says so (re-merging that lane later starts by reverting the revert).
+- **`make check` on macOS needs `TMPDIR` in its resolved form** (`/private/var/...`):
+  `tools/replay`'s `TestFixtureDirectorySymlinkIsResolved`, unchanged from `origin/main`, fails
+  when `TMPDIR` is the `/var/...` symlink. That is an environment setting, not a skipped test.
 
 ### Corrections to the contracts found while building
 
