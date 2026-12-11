@@ -1415,6 +1415,22 @@ async def _plan_projection(
     return rows
 
 
+def _groups_for_open(groups, target, *, promote_outline, outline_retry):
+    # An earlier open may have recovered the row before this pass acquired the lease.
+    if target is None or (outline_retry and not policy.outline_recovery_target(target)):
+        return []
+    if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
+        return []
+    ids = set(target.get('v3_recording_ids') or [])
+    return [
+        group
+        for group in groups
+        if any(line['conversation_id'] in ids for line in group['lines'])
+        and group['lines'][0]['start'] <= target['finished_at']
+        and group['end'] >= target['started_at']
+    ]
+
+
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
@@ -1675,20 +1691,9 @@ async def reconcile(
                     # The forced boundary settles the prefix independently of that clock.
                     group['locked'] = True
         if on_open and conversation_id:
-            target = existing.get(conversation_id)
-            if target is None or (outline_retry and not policy.outline_recovery_target(target)):
-                return 'stored'
-            # An earlier open may have recovered the row before this pass acquired the lease.
-            if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
-                return 'stored'
-            ids = set(target.get('v3_recording_ids') or [])
-            groups = [
-                g
-                for g in groups
-                if any(l['conversation_id'] in ids for l in g['lines'])
-                and g['lines'][0]['start'] <= target['finished_at']
-                and g['end'] >= target['started_at']
-            ]
+            groups = _groups_for_open(
+                groups, existing.get(conversation_id), promote_outline=promote_outline, outline_retry=outline_retry
+            )
             if not groups:
                 return 'stored'
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):

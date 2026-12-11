@@ -173,14 +173,22 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
 
         if busy:
             with monkeypatch.context() as patch:
-                patch.setattr(leases, 'acquire', Mock(return_value=None))
+                acquire = Mock(return_value=None)
+                patch.setattr(leases, 'acquire', acquire)
                 response = await client.get(foreground, headers=opened)
+                acquire.assert_called_once_with('u', 'builder', promote_llm=True)
                 create_task.assert_called_once()
                 _, _, _, payload = create_task.call_args.args
                 assert payload == {'uid': 'u', 'stage': 'outline_open', 'cid': cid}
+                acquire.reset_mock()
                 locked = await client.post(triggers.RECONCILE_PATH, json=payload)
                 assert locked.status_code == 409
                 assert locked.json() == {'status': 'retry', 'reason': 'locked'}
+                acquire.assert_called_once_with('u', 'builder')
+                acquire.reset_mock()
+                patch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
+                assert (await client.post(triggers.RECONCILE_PATH, json=payload)).json() == {'outcome': 'stored'}
+                acquire.assert_not_called()
             prepare.assert_not_awaited()
             assert len(commits) == 1
             # Cloud Tasks redelivers the original conversation after the unrelated lease is released.

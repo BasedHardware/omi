@@ -1822,7 +1822,9 @@ def get_conversations_count(
 async def _reconcile_detail_open(uid, conversation_id, *, promote_llm=True, retry_outline=False):
     outcome = await v3_service.reconcile(uid, on_open=True, promote_llm=promote_llm, conversation_id=conversation_id)
     if outcome == 'busy' and retry_outline:
-        await run_blocking(db_executor, v3_triggers.enqueue, uid, source='on_open', outline_open_id=conversation_id)
+        await run_blocking(
+            db_executor, v3_triggers.enqueue, uid, source='outline_open', outline_open_id=conversation_id
+        )
     return outcome
 
 

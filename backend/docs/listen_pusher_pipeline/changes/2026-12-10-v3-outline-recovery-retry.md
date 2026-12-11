@@ -4,4 +4,4 @@ If the builder lease is busy when a user explicitly opens a failed outline, the 
 
 A scoped open keeps reusable cache entries outside its conversation even if its own retry falls back again. The existing cache size and lease fences still apply.
 
-See the [recording-derived conversations contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [recording-derived conversations contract](../conversations-v3.md#recording-derived-conversations-v3).
