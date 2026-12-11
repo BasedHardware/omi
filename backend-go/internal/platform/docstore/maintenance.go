@@ -3,6 +3,7 @@ package docstore
 import (
 	"context"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
@@ -54,12 +55,34 @@ type GroupScan struct {
 	After      []any
 	AfterPath  string
 	Limit      int
+	// Offset skips up to 500 rows. Offset and cursor paging are mutually exclusive.
+	Offset int
+	// DocumentIDDescending reverses the document-path tie break.
+	DocumentIDDescending bool
+	// FullDocument opts a child scan out of field projection.
+	FullDocument bool
+	// StartPath bounds an ascending document-key child scan inclusively.
+	StartPath string
+}
+
+func (s GroupScan) validPage() bool {
+	return s.Limit > 0 && s.Limit <= 500 && s.Offset >= 0 && s.Offset <= 500 &&
+		(s.AfterPath != "" || len(s.After) == 0) && (s.Offset == 0 || s.AfterPath == "")
+}
+
+func (s GroupScan) orderPage(query firestore.Query) firestore.Query {
+	direction := firestore.Asc
+	if s.DocumentIDDescending {
+		direction = firestore.Desc
+	}
+	return query.OrderBy(firestore.DocumentID, direction).Offset(s.Offset)
 }
 
 // ScanRow contains indexed metadata rather than an unrestricted document.
 type ScanRow struct {
-	Path   string
-	Fields map[string]any
+	Path       string
+	Fields     map[string]any
+	UpdateTime time.Time
 }
 
 // ScanGroup reads one bounded page of projected metadata.
@@ -73,7 +96,7 @@ func (s *Store) ScanCollection(ctx context.Context, scan GroupScan) ([]ScanRow, 
 }
 
 func (s *Store) scanProjected(ctx context.Context, scan GroupScan, group bool) ([]ScanRow, error) {
-	if scan.Limit <= 0 || scan.Limit > 500 || scan.Collection == "" || strings.Contains(scan.Collection, "/") || len(scan.Fields) == 0 {
+	if scan.FullDocument || scan.StartPath != "" || !scan.validPage() || scan.Collection == "" || strings.Contains(scan.Collection, "/") || len(scan.Fields) == 0 {
 		return nil, ErrPath
 	}
 	q := s.client.Collection(scan.Collection).Select(scan.Fields...)
@@ -90,7 +113,7 @@ func (s *Store) scanProjected(ctx context.Context, scan GroupScan, group bool) (
 		}
 		q = q.OrderBy(order.Field, direction)
 	}
-	q = q.OrderBy(firestore.DocumentID, firestore.Asc)
+	q = scan.orderPage(q)
 	if scan.AfterPath != "" {
 		ref := s.client.Doc(scan.AfterPath)
 		if ref == nil || len(scan.After) != len(scan.Orders) {
@@ -106,7 +129,7 @@ func (s *Store) scanProjected(ctx context.Context, scan GroupScan, group bool) (
 	result := make([]ScanRow, 0, len(rows))
 	for _, row := range rows {
 		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		result = append(result, ScanRow{Path: path, Fields: row.Data()})
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
 }
