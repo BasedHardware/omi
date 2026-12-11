@@ -28,6 +28,10 @@ type Call interface {
 	Err() error
 	// Tenant is the authenticated owner uid; "" for AuthNone and service principals.
 	Tenant() string
+	// AudienceUID lazily verifies an optional Firebase credential for audience selection.
+	// It returns "" when the route does not opt in or the credential cannot be verified.
+	// Use Tenant for tenant authorization.
+	AudienceUID() string
 	// Principal is who the shell authenticated.
 	Principal() Principal
 	// Operation is a stable id for a paid or external call this request makes at the step
@@ -147,7 +151,8 @@ func (u Unit) Series() int {
 
 // TestCall describes the Call that CallForTest mints.
 type TestCall struct {
-	Principal Principal
+	Principal   Principal
+	AudienceUID string
 	// IdempotencyKey is the client's Idempotency-Key header; empty means none was sent.
 	IdempotencyKey string
 	// Unit, Method and Pattern name the route the call pretends to serve.
@@ -158,7 +163,9 @@ type TestCall struct {
 // test ends. Production code gets a Call only from the shell.
 func CallForTest(tb testing.TB, spec TestCall) Call {
 	tb.Helper()
-	return newCall(tb.Context(), nil, spec.Principal, routeIdentity{
+	c := newCall(tb.Context(), nil, spec.Principal, routeIdentity{
 		unit: spec.Unit, method: spec.Method, pattern: spec.Pattern,
 	}, spec.IdempotencyKey, "test-request")
+	c.audienceUID = func() string { return spec.AudienceUID }
+	return c
 }

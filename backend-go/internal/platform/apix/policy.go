@@ -7,6 +7,8 @@ import "time"
 type Policy struct {
 	// Auth lists the accepted mechanisms, tried in order.
 	Auth []AuthClass
+	// OptionalFirebaseAudience lets a public route lazily look up a UID through Call.AudienceUID.
+	OptionalFirebaseAudience bool
 	// Deletion says what the account-deletion gate does for this route.
 	Deletion DeletionGate
 	// RateLimit names the shared counter this route spends from; NoRateLimit() when none.

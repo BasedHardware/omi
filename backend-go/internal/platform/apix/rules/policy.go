@@ -51,6 +51,7 @@ type AuthFact struct {
 type RouteFacts struct {
 	Method, Pattern           string
 	HasHandler, HasVerifier   bool
+	OptionalFirebaseAudience  bool
 	Auth                      []AuthFact
 	Gate                      string
 	GateKnown                 bool
@@ -118,6 +119,9 @@ func validateAuth(f RouteFacts) []string {
 	var problems []string
 	seen := map[string]bool{}
 	signed := false
+	if f.OptionalFirebaseAudience && (len(f.Auth) != 1 || !f.Auth[0].Public) {
+		problems = append(problems, "OptionalFirebaseAudience requires AuthNone as the sole mechanism")
+	}
 	for _, class := range f.Auth {
 		switch {
 		case class.Kind == "":

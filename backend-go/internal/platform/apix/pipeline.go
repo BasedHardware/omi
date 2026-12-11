@@ -143,7 +143,7 @@ func (x *exchange) run(request context.Context) {
 		x.write(x.orInterrupted(ctx, *refusal))
 		return
 	}
-	call := newCall(ctx, x.s.stoppedErr, x.principal, x.m.identity, x.r.Header.Get("Idempotency-Key"), x.requestID)
+	call := x.requestCall(ctx)
 	out, err := x.m.route.Handle(ctx, call, x.input(body))
 	if err != nil {
 		x.write(x.classify(ctx, err))
