@@ -86,8 +86,9 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 }
 
 func (s Store) readCommitted(ctx context.Context, call apix.Call, ref docstore.Ref, committed map[string]any) (conversationwrites.Committed, error) {
-	result := conversationwrites.Committed{Fields: committed}
+	var result conversationwrites.Committed
 	err := s.Docs.FencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+		result = conversationwrites.Committed{Fields: committed}
 		var row map[string]any
 		version, err := tx.GetVersion(ref, &row)
 		if err != nil {
