@@ -15633,6 +15633,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Sipariş verildi. Onay için e-postanızı kontrol edin.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Ön ödemeli kod kullan';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Burada yalnızca tamamı önceden ödenmiş kodlar kullanılabilir.';
+
+  @override
   String get prepaidCodeEntry => 'Kodunuz var mı?';
 
   @override
@@ -17190,6 +17196,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Tümünü indir';
+
+  @override
   String get captureCheckSttKey => 'API anahtarını kontrol edin';
 
   @override
@@ -17197,4 +17206,22 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
+
+  @override
+  String get deviceCalendarTitle => 'Cihaz Takvimi';
+
+  @override
+  String get deviceCalendarConnectBody => 'Toplantı notları ve sohbet için bu cihazdaki takvimleri senkronize edin.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Takvim erişimi kapalı. Ayarlar\'dan açın.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Bu cihazda takvim yok.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Bu cihazda';
+
+  @override
+  String get deviceCalendarSynced => 'Takvim senkronize edildi';
 }

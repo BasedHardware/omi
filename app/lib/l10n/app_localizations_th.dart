@@ -15547,6 +15547,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'สั่งซื้อแล้ว ตรวจสอบอีเมลเพื่อดูการยืนยัน';
 
   @override
+  String get prepaidCodeOnlyEntry => 'แลกรหัสแบบชำระล่วงหน้า';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ที่นี่สามารถแลกได้เฉพาะรหัสที่ชำระเงินล่วงหน้าเต็มจำนวนแล้วเท่านั้น';
+
+  @override
   String get prepaidCodeEntry => 'มีโค้ดไหม?';
 
   @override
@@ -17089,6 +17095,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
+  String get phoneOnlyDownloadAll => 'ดาวน์โหลดทั้งหมด';
+
+  @override
   String get captureCheckSttKey => 'ตรวจสอบ API key';
 
   @override
@@ -17096,4 +17105,22 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
+
+  @override
+  String get deviceCalendarTitle => 'ปฏิทินอุปกรณ์';
+
+  @override
+  String get deviceCalendarConnectBody => 'ซิงค์ปฏิทินจากอุปกรณ์นี้เพื่อใช้สำหรับโน้ตการประชุมและแชท';
+
+  @override
+  String get deviceCalendarAccessOff => 'การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ไม่มีปฏิทินในอุปกรณ์นี้';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ในอุปกรณ์นี้';
+
+  @override
+  String get deviceCalendarSynced => 'ซิงค์ปฏิทินแล้ว';
 }

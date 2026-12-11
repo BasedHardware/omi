@@ -15393,6 +15393,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ご注文を受け付けました。確認メールをご確認ください。';
 
   @override
+  String get prepaidCodeOnlyEntry => 'プリペイドコードを利用する';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ここでは全額支払い済みのプリペイドコードのみ利用できます。';
+
+  @override
   String get prepaidCodeEntry => 'コードをお持ちですか？';
 
   @override
@@ -16916,6 +16922,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 
   @override
+  String get phoneOnlyDownloadAll => 'すべてダウンロード';
+
+  @override
   String get captureCheckSttKey => 'APIキーを確認してください';
 
   @override
@@ -16923,4 +16932,22 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '端末が高温のため一時停止中';
+
+  @override
+  String get deviceCalendarTitle => 'デバイスカレンダー';
+
+  @override
+  String get deviceCalendarConnectBody => '会議メモとチャットのために、このデバイスのカレンダーを同期します。';
+
+  @override
+  String get deviceCalendarAccessOff => 'カレンダーへのアクセスがオフです。設定で有効にしてください。';
+
+  @override
+  String get deviceCalendarNoCalendars => 'このデバイスにカレンダーがありません。';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'このデバイス';
+
+  @override
+  String get deviceCalendarSynced => 'カレンダーを同期しました';
 }

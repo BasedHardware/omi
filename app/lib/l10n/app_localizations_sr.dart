@@ -15625,6 +15625,12 @@ class AppLocalizationsSr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Поруџбина је послата. Потврду потражите у е-пошти.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Искористи унапред плаћени код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Овде се могу искористити само у потпуности унапред плаћени кодови.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override
@@ -17183,6 +17189,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Преузми све';
+
+  @override
   String get captureCheckSttKey => 'Проверите API кључ';
 
   @override
@@ -17190,4 +17199,22 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Телефон се загрејао, пауза';
+
+  @override
+  String get deviceCalendarTitle => 'Календар уређаја';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизуј календаре са овог уређаја за белешке са састанака и ћаскање.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Приступ календару је искључен. Укључи га у подешавањима.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Нема календара на овом уређају.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На овом уређају';
+
+  @override
+  String get deviceCalendarSynced => 'Календар је синхронизован';
 }

@@ -15670,6 +15670,12 @@ class AppLocalizationsKn extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ಆರ್ಡರ್ ಮಾಡಲಾಗಿದೆ. ದೃಢೀಕರಣಕ್ಕಾಗಿ ನಿಮ್ಮ ಇಮೇಲ್ ನೋಡಿ.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'ಪ್ರಿಪೇಯ್ಡ್ ಕೋಡ್ ಬಳಸಿ';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ಇಲ್ಲಿ ಸಂಪೂರ್ಣವಾಗಿ ಮುಂಗಡ ಪಾವತಿಸಿದ ಕೋಡ್‌ಗಳನ್ನು ಮಾತ್ರ ಬಳಸಬಹುದು.';
+
+  @override
   String get prepaidCodeEntry => 'ಕೋಡ್ ಇದೆಯೇ?';
 
   @override
@@ -17231,6 +17237,9 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
 
   @override
+  String get phoneOnlyDownloadAll => 'ಎಲ್ಲವನ್ನೂ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';
+
+  @override
   String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
 
   @override
@@ -17238,4 +17247,22 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
+
+  @override
+  String get deviceCalendarTitle => 'ಸಾಧನ ಕ್ಯಾಲೆಂಡರ್';
+
+  @override
+  String get deviceCalendarConnectBody => 'ಸಭೆಯ ಟಿಪ್ಪಣಿಗಳು ಮತ್ತು ಚಾಟ್‌ಗಾಗಿ ಈ ಸಾಧನದ ಕ್ಯಾಲೆಂಡರ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿ.';
+
+  @override
+  String get deviceCalendarAccessOff => 'ಕ್ಯಾಲೆಂಡರ್ ಪ್ರವೇಶವು ಆಫ್ ಆಗಿದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅದನ್ನು ಆನ್ ಮಾಡಿ.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ಈ ಸಾಧನದಲ್ಲಿ ಕ್ಯಾಲೆಂಡರ್‌ಗಳಿಲ್ಲ.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ಈ ಸಾಧನದಲ್ಲಿ';
+
+  @override
+  String get deviceCalendarSynced => 'ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ';
 }

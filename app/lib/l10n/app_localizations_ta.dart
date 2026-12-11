@@ -15725,6 +15725,13 @@ class AppLocalizationsTa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ஆர்டர் செய்யப்பட்டது. உறுதிப்படுத்தலுக்கு உங்கள் மின்னஞ்சலைப் பாருங்கள்.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'முன்பணம் செலுத்திய குறியீட்டைப் பயன்படுத்தவும்';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'முழுமையாக முன்பணம் செலுத்திய குறியீடுகளை மட்டுமே இங்கே பயன்படுத்த முடியும்.';
+
+  @override
   String get prepaidCodeEntry => 'குறியீடு உள்ளதா?';
 
   @override
@@ -17317,6 +17324,9 @@ class AppLocalizationsTa extends AppLocalizations {
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
 
   @override
+  String get phoneOnlyDownloadAll => 'அனைத்தையும் பதிவிறக்கவும்';
+
+  @override
   String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';
 
   @override
@@ -17324,4 +17334,23 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
+
+  @override
+  String get deviceCalendarTitle => 'சாதன நாட்காட்டி';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'கூட்டக் குறிப்புகள் மற்றும் அரட்டைக்காக இந்தச் சாதனத்திலிருந்து நாட்காட்டிகளை ஒத்திசைக்கவும்.';
+
+  @override
+  String get deviceCalendarAccessOff => 'நாட்காட்டி அணுகல் முடக்கப்பட்டுள்ளது. அமைப்புகளில் அதை இயக்கவும்.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'இந்தச் சாதனத்தில் நாட்காட்டிகள் இல்லை.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'இந்தச் சாதனத்தில்';
+
+  @override
+  String get deviceCalendarSynced => 'நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது';
 }

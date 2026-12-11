@@ -15616,6 +15616,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'سفارش ثبت شد. ایمیل خود را برای تأییدیه بررسی کنید.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'استفاده از کد پیش‌پرداخت';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'اینجا فقط کدهایی قابل استفاده هستند که هزینهٔ آن‌ها کامل از قبل پرداخت شده است.';
+
+  @override
   String get prepaidCodeEntry => 'کد دارید؟';
 
   @override
@@ -17168,6 +17175,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
 
   @override
+  String get phoneOnlyDownloadAll => 'دانلود همه';
+
+  @override
   String get captureCheckSttKey => 'بررسی کلید API';
 
   @override
@@ -17175,4 +17185,22 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
+
+  @override
+  String get deviceCalendarTitle => 'تقویم دستگاه';
+
+  @override
+  String get deviceCalendarConnectBody => 'تقویم‌های این دستگاه را برای یادداشت‌های جلسات و گفتگو همگام‌سازی کنید.';
+
+  @override
+  String get deviceCalendarAccessOff => 'دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'هیچ تقویمی در این دستگاه وجود ندارد.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'در این دستگاه';
+
+  @override
+  String get deviceCalendarSynced => 'تقویم همگام‌سازی شد';
 }

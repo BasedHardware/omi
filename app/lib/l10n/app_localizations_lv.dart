@@ -15653,6 +15653,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pasūtījums veikts. Apstiprinājumu meklējiet e-pastā.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Izmantot priekšapmaksas kodu';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Šeit var izmantot tikai pilnībā iepriekš apmaksātus kodus.';
+
+  @override
   String get prepaidCodeEntry => 'Vai jums ir kods?';
 
   @override
@@ -17210,6 +17216,9 @@ class AppLocalizationsLv extends AppLocalizations {
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Lejupielādēt visu';
+
+  @override
   String get captureCheckSttKey => 'Pārbaudiet API atslēgu';
 
   @override
@@ -17217,4 +17226,22 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Tālrunis sakarsts, pauzē';
+
+  @override
+  String get deviceCalendarTitle => 'Ierīces kalendārs';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinhronizējiet šīs ierīces kalendārus sanāksmju piezīmēm un tērzēšanai.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Šajā ierīcē nav kalendāru.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Šajā ierīcē';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendārs sinhronizēts';
 }

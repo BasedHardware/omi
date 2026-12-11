@@ -15614,6 +15614,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Objednávka bola odoslaná. Potvrdenie nájdete v e-maile.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Uplatniť predplatený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tu je možné uplatniť iba plne predplatené kódy.';
+
+  @override
   String get prepaidCodeEntry => 'Máte kód?';
 
   @override
@@ -17172,6 +17178,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Stiahnuť všetko';
+
+  @override
   String get captureCheckSttKey => 'Skontrolujte kľúč API';
 
   @override
@@ -17179,4 +17188,22 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefón sa zahrieva, pauza';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendár zariadenia';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synchronizujte kalendáre z tohto zariadenia pre poznámky z porád a chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Prístup ku kalendáru je vypnutý. Zapnite ho v Nastaveniach.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Na tomto zariadení nie sú žiadne kalendáre.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tomto zariadení';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendár bol synchronizovaný';
 }

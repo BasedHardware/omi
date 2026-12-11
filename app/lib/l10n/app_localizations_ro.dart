@@ -15682,6 +15682,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda a fost plasată. Verifică e-mailul pentru confirmare.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Valorifică un cod preplătit';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aici pot fi valorificate doar codurile plătite integral în avans.';
+
+  @override
   String get prepaidCodeEntry => 'Ai un cod?';
 
   @override
@@ -17250,6 +17256,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Descarcă tot';
+
+  @override
   String get captureCheckSttKey => 'Verifică cheia API';
 
   @override
@@ -17257,4 +17266,23 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon cald, pauză';
+
+  @override
+  String get deviceCalendarTitle => 'Calendarul dispozitivului';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Accesul la calendar este dezactivat. Activează-l în Setări.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nu există calendare pe acest dispozitiv.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pe acest dispozitiv';
+
+  @override
+  String get deviceCalendarSynced => 'Calendar sincronizat';
 }

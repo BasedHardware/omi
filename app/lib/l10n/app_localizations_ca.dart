@@ -15696,6 +15696,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda feta. Consulta el correu per veure la confirmació.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Bescanvia un codi de prepagament';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí només es poden bescanviar codis pagats íntegrament per avançat.';
+
+  @override
   String get prepaidCodeEntry => 'Tens un codi?';
 
   @override
@@ -17269,6 +17275,9 @@ class AppLocalizationsCa extends AppLocalizations {
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Descarregar-ho tot';
+
+  @override
   String get captureCheckSttKey => 'Comproveu la clau API';
 
   @override
@@ -17276,4 +17285,23 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telèfon calent, en pausa';
+
+  @override
+  String get deviceCalendarTitle => 'Calendari del dispositiu';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronitza els calendaris d\'aquest dispositiu per a notes de reunions i xat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accés al calendari està desactivat. Activeu-lo a Configuració.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hi ha calendaris en aquest dispositiu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En aquest dispositiu';
+
+  @override
+  String get deviceCalendarSynced => 'Calendari sincronitzat';
 }

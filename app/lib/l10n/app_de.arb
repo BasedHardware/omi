@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Auf Android nicht verfügbar",
     "pageNotAvailableInApp": "Diese Seite ist in der App nicht verfügbar.",
     "shopOrderPlacedCheckEmail": "Bestellung aufgegeben. Die Bestätigung findest du in deinen E-Mails.",
+    "prepaidCodeOnlyEntry": "Einen vorausbezahlten Code einlösen",
+    "prepaidCodeOnlyDiscountError": "Hier können nur vollständig vorausbezahlte Codes eingelöst werden.",
     "prepaidCodeEntry": "Hast du einen Code?",
     "prepaidCodeTitle": "Code einlösen",
     "prepaidCodeFieldHint": "Code eingeben",
@@ -5141,11 +5143,18 @@
     "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
     "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
     "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.",
+    "phoneOnlyDownloadAll": "Alle herunterladen",
     "captureCheckSttKey": "API-Schlüssel prüfen",
     "captureSttAudioRefused": "Einige Audiodaten nicht transkribiert",
     "capturePhoneWarm": "Telefon warm, pausiert",
     "heldAudioWaitingTitle": "Wartet auf Verarbeitung",
     "heldAudioWaitingStatus": "Wartet auf Verarbeitung",
     "heldAudioKeptNotice": "Auf Ihrem Telefon gespeichert. Unsere Server behalten sie 60 Tage.",
-    "heldAudioUpgradeToProcess": "Zum sofortigen Verarbeiten upgraden"
+    "heldAudioUpgradeToProcess": "Zum sofortigen Verarbeiten upgraden",
+    "deviceCalendarTitle": "Gerätekalender",
+    "deviceCalendarConnectBody": "Kalender von diesem Gerät für Meeting-Notizen und Chat synchronisieren.",
+    "deviceCalendarAccessOff": "Der Kalenderzugriff ist deaktiviert. Aktivieren Sie ihn in den Einstellungen.",
+    "deviceCalendarNoCalendars": "Keine Kalender auf diesem Gerät.",
+    "deviceCalendarOnThisDevice": "Auf diesem Gerät",
+    "deviceCalendarSynced": "Kalender synchronisiert"
 }

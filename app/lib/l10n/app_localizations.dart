@@ -27537,6 +27537,18 @@ abstract class AppLocalizations {
   /// **'Order placed. Check your email for the confirmation.'**
   String get shopOrderPlacedCheckEmail;
 
+  /// Entry and title for the storefront, which accepts fully prepaid codes only, not discount coupons.
+  ///
+  /// In en, this message translates to:
+  /// **'Redeem a prepaid code'**
+  String get prepaidCodeOnlyEntry;
+
+  /// Storefront rejection of a valid discount coupon; there is no discount-code handoff in this screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Only fully prepaid codes can be redeemed here.'**
+  String get prepaidCodeOnlyDiscountError;
+
   /// Link on the paywall and plans sheet that opens the sheet to redeem a prepaid Omi Pro code
   ///
   /// In en, this message translates to:
@@ -30057,6 +30069,12 @@ abstract class AppLocalizations {
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
 
+  /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Download all'**
+  String get phoneOnlyDownloadAll;
+
   /// Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept.
   ///
   /// In en, this message translates to:
@@ -30074,6 +30092,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Phone warm, pausing'**
   String get capturePhoneWarm;
+
+  /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Calendar'**
+  String get deviceCalendarTitle;
+
+  /// One-line explanation under the title on the phone calendar connect screen, above the Connect button.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync calendars from this device for meeting notes and chat.'**
+  String get deviceCalendarConnectBody;
+
+  /// Shown when the user denied the phone's calendar permission; Settings means the phone's system settings app.
+  ///
+  /// In en, this message translates to:
+  /// **'Calendar access is off. Turn it on in Settings.'**
+  String get deviceCalendarAccessOff;
+
+  /// Shown on the phone calendar settings page when the phone has no calendars to choose from.
+  ///
+  /// In en, this message translates to:
+  /// **'No calendars on this device.'**
+  String get deviceCalendarNoCalendars;
+
+  /// Section header for phone calendars that belong to no named account (local calendars).
+  ///
+  /// In en, this message translates to:
+  /// **'On this device'**
+  String get deviceCalendarOnThisDevice;
+
+  /// Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Calendar synced'**
+  String get deviceCalendarSynced;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

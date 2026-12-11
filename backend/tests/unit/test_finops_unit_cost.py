@@ -352,3 +352,206 @@ def test_cohort_window_is_a_trailing_window_ending_on_the_usage_day():
 def test_cohort_window_can_be_pinned_to_reproduce_an_older_report():
     assert alloc.cohort_window_start_for("2026-09-07", 7, fixed="2026-08-31") == "2026-08-31"
     assert alloc.cohort_window_start_for("2026-09-01", 7, fixed="2026-08-31") == "2026-08-31"
+
+
+# ---------------------------------------------------------------- system buckets
+def test_system_bucket_keeps_measured_llm_and_takes_no_shared_pool():
+    """A no-uid ledger bucket pays its measured LLM and driver shares, never the shared split."""
+    users = [_fact(llm_openai=60.0, tx_sec=2400.0, attempts=300), _fact(llm_openai=30.0, tx_sec=1200.0, attempts=100)]
+    system = _fact(llm_openai=10.0, attempts=1_000_000)
+    totals = {
+        "openai": 100.0,
+        "gemini": 0.0,
+        "desktop": 0.0,
+        "tx_sec": 3600.0,
+        "attempts": 400,  # users only
+        "shared_tx_sec": 3600.0,
+    }
+    rows = [alloc.allocate_user_day(f, POOLS, totals, n_users=2) for f in users]
+    sys_row = alloc.allocate_user_day(system, POOLS, totals, n_users=2, system=True)
+    assert sys_row["shared_headcount"] == 0.0
+    assert sys_row["shared_activity"] == 0.0
+    assert sys_row["llm_openai_measured"] == 10.0
+    assert sys_row["llm_direct_residual"] == pytest.approx(POOLS["llm_direct_residual"] * 0.10)
+    # The users' shares still spend the whole shared pool, on both bases.
+    assert sum(r["shared_headcount"] for r in rows) == pytest.approx(POOLS["shared_gcp"])
+    assert sum(r["shared_activity"] for r in rows) == pytest.approx(POOLS["shared_gcp"])
+    assert sum(r["llm_direct_residual"] for r in rows + [sys_row]) == pytest.approx(POOLS["llm_direct_residual"])
+
+
+@pytest.mark.parametrize(
+    ("attempts", "seconds", "first_share"),
+    [(0, 1200, 7 / 12), (400, 0, 7 / 12), (0, 0, 1 / 2)],
+)
+def test_shared_activity_reconciles_when_a_driver_has_no_usage(attempts, seconds, first_share):
+    totals = {**TOTALS, "attempts": attempts, "tx_sec": seconds, "shared_tx_sec": seconds}
+    users = [
+        _fact(attempts=attempts * 3 // 4, tx_sec=seconds * 3 / 4),
+        _fact(attempts=attempts // 4, tx_sec=seconds / 4),
+    ]
+    rows = [alloc.allocate_user_day(fact, POOLS, totals, n_users=2) for fact in users]
+    system = alloc.allocate_user_day(_fact(attempts=1_000_000), POOLS, totals, n_users=2, system=True)
+    assert rows[0]["shared_activity"] == pytest.approx(first_share * POOLS["shared_gcp"])
+    assert sum(row["shared_activity"] for row in rows) == pytest.approx(POOLS["shared_gcp"])
+    assert system["shared_activity"] == 0
+
+
+def test_system_uid_list_is_named_and_matches_the_ledger_sentinel():
+    assert alloc.SYSTEM_UID_HASHES == frozenset({"anonymous"})
+    ledger = (_FINOPS / "pull_ledger.py").read_text()
+    assert 'else "anonymous"' in ledger  # pull_ledger's no-uid bucket is the listed sentinel
+
+
+# ---------------------------------------------------------------- trial status
+def _ts(day, hour=0):
+    import datetime as dt
+
+    d = dt.date.fromisoformat(day)
+    return int(dt.datetime(d.year, d.month, d.day, hour, tzinfo=dt.timezone.utc).timestamp())
+
+
+@pytest.mark.parametrize(
+    "window,expected",
+    [
+        ((_ts("2026-12-01"), _ts("2026-12-08"), None), True),  # starts exactly at day start
+        ((_ts("2026-11-28", 15), _ts("2026-12-03", 9), None), True),  # ends later the same day: still a trial day
+        ((_ts("2026-12-03", 6), _ts("2026-12-10"), None), False),  # starts mid-day: counted from the next day
+        ((_ts("2026-11-20"), _ts("2026-12-03"), None), False),  # ended exactly at day start
+        ((_ts("2026-11-28"), _ts("2026-12-05"), _ts("2026-12-02", 12)), False),  # ended (canceled now) before
+    ],
+)
+def test_trial_is_the_status_at_utc_day_start(window, expected):
+    assert alloc.trial_at_day_start({"u1": [window]}, "u1", "2026-12-03") is expected
+    assert alloc.trial_at_day_start({"u1": [window]}, "u2", "2026-12-03") is False
+
+
+def test_trial_is_null_without_the_stripe_artifact(tmp_path):
+    assert alloc.load_trial_windows(tmp_path) is None
+    (tmp_path / alloc.TRIAL_WINDOWS_FILE).write_text(json.dumps({"status": "skipped"}))
+    assert alloc.load_trial_windows(tmp_path) is None
+    assert alloc.trial_at_day_start(None, "u1", "2026-12-03") is None
+
+
+# ---------------------------------------------------------------- assemble end to end
+DAY = "2026-12-03"
+PAID, TRIAL, FREE = "a1" * 8, "b2" * 8, "c3" * 8
+
+
+def _write_raw(raw, with_trials=True):
+    import csv as _csv
+
+    raw.mkdir()
+    (raw / "gcp_components_daily.json").write_text(
+        json.dumps([{"usage_day": DAY, "component": k, "net": v} for k, v in COMPONENTS.items()])
+    )
+    (raw / "gcp_day_resource_top.json").write_text("[]")
+    (raw / "gcp_day_service_sku.json").write_text("[]")
+    (raw / "openai_cost_daily.json").write_text(
+        json.dumps(
+            {
+                "data": [
+                    {
+                        "end_time_iso": "2026-12-04T00:00:00Z",
+                        "results": [{"amount": {"value": 130.0}, "line_item": "x"}],
+                    }
+                ]
+            }
+        )
+    )
+    (raw / "anthropic_cost_daily.json").write_text(json.dumps({"data": []}))
+    with open(raw / "users_active_30d.csv", "w", newline="") as fh:
+        w = _csv.writer(fh)
+        w.writerow(["uid_hash", "plan", "last_active_at_desktop", "last_active_at_mobile", "last_active_at_web"])
+        w.writerow([PAID, "unlimited_v2", DAY, "", ""])
+        w.writerow([TRIAL, "unlimited_v2", "", DAY, ""])
+        w.writerow([FREE, "basic", "", DAY, ""])
+    ledger_cols = ["date", "uid_hash", "attempts", "cost_micro_usd_sum", "cost_openai", "cost_gemini"]
+    ledger_cols += ["cost_other_provider", "fc_desktop", "attempts_unpriced", "subscription_tier", "plan_id"]
+    with open(raw / "ledger_user_daily.csv", "w", newline="") as fh:
+        w = _csv.writer(fh)
+        w.writerow(ledger_cols)
+        for uid, attempts, openai_micro, tier in (
+            (PAID, 300, 40_000_000, "unlimited_v2"),
+            (TRIAL, 200, 30_000_000, "unlimited_v2"),
+            (FREE, 100, 20_000_000, "basic"),
+            ("anonymous", 900_000, 400_000, "unattributed"),
+        ):
+            w.writerow([DAY, uid, attempts, openai_micro, openai_micro, 0, 0, 0, 0, tier, ""])
+    with open(raw / "stt_usage_daily.csv", "w", newline="") as fh:
+        w = _csv.writer(fh)
+        w.writerow(["date", "uid_hash", "transcription_seconds"])
+        for uid, sec in ((PAID, 1800), (TRIAL, 1200), (FREE, 600)):
+            w.writerow([DAY, uid, sec])
+    if with_trials:
+        window = {"uid_hash": TRIAL, "trial_start": _ts("2026-11-30"), "trial_end": _ts("2026-12-07"), "ended_at": None}
+        (raw / alloc.TRIAL_WINDOWS_FILE).write_text(
+            json.dumps({"status": "ready", "rows": [window], "unmapped_trial_subs": 0})
+        )
+
+
+def test_assemble_routes_the_no_uid_bucket_to_system_and_conserves_every_pool(tmp_path):
+    _write_raw(tmp_path / "raw")
+    res = alloc.assemble(tmp_path / "raw", tmp_path / "out", DAY, DAY)
+    rows = {r["uid_hash"]: r for r in res["rows"]}
+    system = rows["anonymous"]
+    assert (system["plan"], system["cohort"]) == ("system", "system")
+    assert system["shared_headcount"] == 0.0 and system["shared_activity"] == 0.0
+    assert system["llm_openai_measured"] == pytest.approx(0.4)
+    assert res["day_summary"][DAY]["cost_active_users"] == 3
+    assert res["day_summary"][DAY]["system_attempts"] == 900_000
+    # Without the system bucket's 900k attempts the users split the attempts quarter among themselves.
+    assert rows[PAID]["shared_activity"] == pytest.approx(
+        alloc.day_pools(COMPONENTS, 0, 0, 0)["shared_gcp"] * (0.5 / 3 + 0.25 * 300 / 600 + 0.25 * 1800 / 3600)
+    )
+    recon = {r["pool"]: r for r in res["recon"]}
+    for pool in ("shared_gcp", "shared_gcp_activity", "audio_pipeline_gcp", "llm_openai", "gcp_total_export"):
+        assert abs(recon[pool]["delta_pct"]) < 1e-6, pool
+    total = {r["component"]: r["usd"] for r in res["long"] if r["segment_type"] == "total"}
+    plans = collections_sum(res["long"], "plan")
+    for component in ("variable_total", "variable_total_activity", "shared_activity"):
+        assert plans[component] == pytest.approx(total[component], abs=1e-5)
+
+
+def collections_sum(longs, segment_type):
+    out = {}
+    for r in longs:
+        if r["segment_type"] == segment_type:
+            out[r["component"]] = out.get(r["component"], 0.0) + r["usd"]
+    return out
+
+
+def test_assemble_propagates_measured_trial_status_to_user_days_and_plan_trial(tmp_path):
+    import csv as _csv
+    import importlib.util as _iu
+    import sys as _sys
+
+    _write_raw(tmp_path / "raw")
+    res = alloc.assemble(tmp_path / "raw", tmp_path / "out", DAY, DAY)
+    trial = {r["uid_hash"]: r["trial"] for r in res["rows"]}
+    assert trial == {PAID: False, TRIAL: True, FREE: False, "anonymous": False}
+    segs = {r["segment"] for r in res["long"] if r["segment_type"] == "plan_trial"}
+    assert segs == {"unlimited_v2", "unlimited_v2_trial", "basic", "system"}
+    plan_trial = collections_sum(res["long"], "plan_trial")
+    total = {r["component"]: r["usd"] for r in res["long"] if r["segment_type"] == "total"}
+    assert plan_trial["variable_total_activity"] == pytest.approx(total["variable_total_activity"], abs=1e-5)
+    assert res["day_summary"][DAY]["trial_user_days"] == 1
+    written = {r["uid_hash"]: r["trial"] for r in _csv.DictReader(open(tmp_path / "out" / "user_day_allocated.csv"))}
+    assert written[TRIAL] == "True" and written[PAID] == "False"
+
+    if str(_FINOPS) not in _sys.path:
+        _sys.path.insert(0, str(_FINOPS))
+    spec = _iu.spec_from_file_location("finops_load_bigquery_trial", _FINOPS / "load_bigquery.py")
+    loader = _iu.module_from_spec(spec)
+    spec.loader.exec_module(loader)
+    assert ("trial", "BOOL") in loader.SCHEMAS["unit_cost_user_day"]
+    tables, _ = loader.build_rows(tmp_path / "out", tmp_path / "raw", "run", "t", None, DAY)
+    loaded = {r["uid_hash"]: r["trial"] for r in tables["unit_cost_user_day"]}
+    assert loaded[TRIAL] is True and loaded[PAID] is False
+
+
+def test_assemble_without_trial_artifact_leaves_trial_null_and_no_plan_trial_rows(tmp_path):
+    _write_raw(tmp_path / "raw", with_trials=False)
+    res = alloc.assemble(tmp_path / "raw", tmp_path / "out", DAY, DAY)
+    assert {r["trial"] for r in res["rows"]} == {None}
+    assert not [r for r in res["long"] if r["segment_type"] == "plan_trial"]
+    assert res["day_summary"][DAY]["trial_user_days"] is None

@@ -15632,6 +15632,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Periksa email Anda untuk konfirmasinya.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Tukarkan kode prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kode yang sudah dibayar penuh di muka yang dapat ditukarkan di sini.';
+
+  @override
   String get prepaidCodeEntry => 'Punya kode?';
 
   @override
@@ -17196,6 +17203,9 @@ class AppLocalizationsId extends AppLocalizations {
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Unduh semua';
+
+  @override
   String get captureCheckSttKey => 'Periksa kunci API';
 
   @override
@@ -17203,4 +17213,22 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Ponsel hangat, dijeda';
+
+  @override
+  String get deviceCalendarTitle => 'Kalender Perangkat';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinkronkan kalender dari perangkat ini untuk catatan rapat dan chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalender nonaktif. Aktifkan di Pengaturan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tidak ada kalender di perangkat ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Di perangkat ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender tersinkronisasi';
 }

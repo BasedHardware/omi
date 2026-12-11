@@ -15750,6 +15750,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Commande passée. Consultez vos e-mails pour la confirmation.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Utiliser un code prépayé';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Seuls les codes entièrement prépayés peuvent être utilisés ici.';
+
+  @override
   String get prepaidCodeEntry => 'Vous avez un code ?';
 
   @override
@@ -17335,6 +17341,9 @@ class AppLocalizationsFr extends AppLocalizations {
       'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Tout télécharger';
+
+  @override
   String get captureCheckSttKey => 'Vérifier la clé API';
 
   @override
@@ -17342,4 +17351,23 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Téléphone chaud, en pause';
+
+  @override
+  String get deviceCalendarTitle => 'Calendrier de l\'appareil';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synchronisez les calendriers de cet appareil pour les notes de réunion et le chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accès au calendrier est désactivé. Activez-le dans les paramètres.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Aucun calendrier sur cet appareil.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Sur cet appareil';
+
+  @override
+  String get deviceCalendarSynced => 'Calendrier synchronisé';
 }

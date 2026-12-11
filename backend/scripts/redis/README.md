@@ -8,7 +8,9 @@ before claiming growth or savings.
 ## Usage
 
 Credentials come from env (`REDIS_DB_HOST`/`REDIS_DB_PORT`/`REDIS_DB_PASSWORD`)
-or hostctl secrets `omi-redis-db-*` (present on David's Macs).
+or hostctl secrets `omi-redis-db-*` (present on David's Macs). An optional
+`omi-redis-db-username` secret (env `OMI_REDIS_DB_USERNAME`) names an ACL user;
+without it the census logs in as `default`.
 
 ```bash
 cd backend

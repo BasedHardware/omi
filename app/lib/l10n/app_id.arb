@@ -4750,6 +4750,8 @@
     "playPaidAppUnavailable": "Tidak tersedia di Android",
     "pageNotAvailableInApp": "Halaman ini tidak tersedia di aplikasi.",
     "shopOrderPlacedCheckEmail": "Pesanan dibuat. Periksa email Anda untuk konfirmasinya.",
+    "prepaidCodeOnlyEntry": "Tukarkan kode prabayar",
+    "prepaidCodeOnlyDiscountError": "Hanya kode yang sudah dibayar penuh di muka yang dapat ditukarkan di sini.",
     "prepaidCodeEntry": "Punya kode?",
     "prepaidCodeTitle": "Tukarkan kode",
     "prepaidCodeFieldHint": "Masukkan kode Anda",
@@ -5176,11 +5178,18 @@
     "homeSampleConversationLine1": "Halo, ini dari klinik gigi. Kami perlu memindahkan jadwal pembersihan gigi Anda hari Kamis.",
     "homeSampleConversationLine2": "Jumat mungkin bisa. Saya cek dulu dan telepon balik.",
     "homeSampleConversationLine3": "Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.",
+    "phoneOnlyDownloadAll": "Unduh semua",
     "captureCheckSttKey": "Periksa kunci API",
     "captureSttAudioRefused": "Sebagian audio tidak ditranskripsi",
     "capturePhoneWarm": "Ponsel hangat, dijeda",
     "heldAudioWaitingTitle": "Menunggu pemrosesan",
     "heldAudioWaitingStatus": "Menunggu pemrosesan",
     "heldAudioKeptNotice": "Tersimpan di ponsel Anda. Server kami menyimpannya selama 60 hari.",
-    "heldAudioUpgradeToProcess": "Upgrade untuk memproses sekarang"
+    "heldAudioUpgradeToProcess": "Upgrade untuk memproses sekarang",
+    "deviceCalendarTitle": "Kalender Perangkat",
+    "deviceCalendarConnectBody": "Sinkronkan kalender dari perangkat ini untuk catatan rapat dan chat.",
+    "deviceCalendarAccessOff": "Akses kalender nonaktif. Aktifkan di Pengaturan.",
+    "deviceCalendarNoCalendars": "Tidak ada kalender di perangkat ini.",
+    "deviceCalendarOnThisDevice": "Di perangkat ini",
+    "deviceCalendarSynced": "Kalender tersinkronisasi"
 }

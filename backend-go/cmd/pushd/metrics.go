@@ -22,6 +22,7 @@ const (
 	reasonCapacity       = "capacity"
 	reasonShutdown       = "shutdown"
 	reasonFrameTooLarge  = "frame_too_large"
+	reasonOwnerDeleting  = "owner_deleting"
 )
 
 type metrics struct {
@@ -34,6 +35,15 @@ type metrics struct {
 	dispatch  *prometheus.CounterVec
 	unported  *prometheus.CounterVec
 	inflight  prometheus.Gauge
+
+	settingsReads     *prometheus.CounterVec
+	firestoreReads    *prometheus.CounterVec
+	firestoreWrites   *prometheus.CounterVec
+	portSeconds       *prometheus.HistogramVec
+	webhookDeliveries *prometheus.CounterVec
+	webhookAttempts   *prometheus.CounterVec
+	fcmNotifications  *prometheus.CounterVec
+	fcmDevices        *prometheus.CounterVec
 }
 
 func newMetrics() *metrics {
@@ -58,13 +68,41 @@ func newMetrics() *metrics {
 			Name: "omi_pushd_dispatch_total", Help: "Port calls by destination and result.",
 		}, []string{"sink", "result"}),
 		unported: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_unported_sessions_total", Help: "Sessions that needed a capability pushd does not own.",
+			Name: "omi_pushd_unported_sessions_total", Help: "Sessions, or webhook notifications, that needed a capability pushd does not own.",
 		}, []string{"capability"}),
 		inflight: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "omi_pushd_finalizations_inflight", Help: "Process-scoped finalization tasks running.",
 		}),
+		settingsReads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_settings_reads_total", Help: "Per-socket settings reads by result (ok, redis_error, firestore_error, error).",
+		}, []string{"result"}),
+		firestoreReads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_firestore_reads_total",
+			Help: "Firestore reads by operation: settings lookup and count calls; FCM token documents read (fcm_lookup, fcm_not_found, fcm_query).",
+		}, []string{"op"}),
+		firestoreWrites: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_firestore_writes_total", Help: "Committed Firestore writes by operation (fcm_delete).",
+		}, []string{"op"}),
+		portSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "omi_pushd_port_seconds", Help: "Production adapter call latency by port and result.",
+			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60},
+		}, []string{"port", "result"}),
+		webhookDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_dev_webhook_deliveries_total", Help: "Developer webhook deliveries by webhook and outcome.",
+		}, []string{"webhook", "outcome"}),
+		webhookAttempts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_dev_webhook_attempts_total",
+			Help: "Developer webhook HTTP attempts by status class, transport or unsafe target, and Redis bookkeeping errors.",
+		}, []string{"webhook", "result"}),
+		fcmNotifications: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_fcm_notifications_total", Help: "send_notification calls by outcome (pushdfcm.Outcome).",
+		}, []string{"outcome"}),
+		fcmDevices: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_fcm_device_sends_total", Help: "FCM device sends by final firebase_admin platform code, or OK.",
+		}, []string{"code"}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.inflight,
+		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
@@ -96,6 +134,11 @@ func (m *metrics) dispatched(sink string, err error) {
 		result = "error"
 	}
 	m.dispatch.WithLabelValues(sink, result).Inc()
+}
+
+// firestoreRead counts one Firestore read call; op is docstore's closed operation name.
+func (m *metrics) firestoreRead(op string) {
+	m.firestoreReads.WithLabelValues(op).Inc()
 }
 
 func (m *metrics) handler() http.Handler {

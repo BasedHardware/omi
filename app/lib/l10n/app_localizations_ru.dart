@@ -15666,6 +15666,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Заказ оформлен. Подтверждение придёт на вашу почту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активировать предоплаченный код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Здесь можно активировать только полностью предоплаченные коды.';
+
+  @override
   String get prepaidCodeEntry => 'Есть код?';
 
   @override
@@ -17227,6 +17233,9 @@ class AppLocalizationsRu extends AppLocalizations {
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Скачать всё';
+
+  @override
   String get captureCheckSttKey => 'Проверьте API-ключ';
 
   @override
@@ -17234,4 +17243,22 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Телефон нагрелся, пауза';
+
+  @override
+  String get deviceCalendarTitle => 'Календарь устройства';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизируйте календари с этого устройства для заметок о встречах и чата.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Доступ к календарю отключён. Включите его в настройках.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'На этом устройстве нет календарей.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На этом устройстве';
+
+  @override
+  String get deviceCalendarSynced => 'Календарь синхронизирован';
 }

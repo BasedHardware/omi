@@ -15621,6 +15621,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestillingen er sendt. Sjekk e-posten din for bekreftelsen.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Løs inn en forhåndsbetalt kode';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Bare fullt forhåndsbetalte koder kan løses inn her.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kode?';
 
   @override
@@ -17174,6 +17180,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Last ned alle';
+
+  @override
   String get captureCheckSttKey => 'Sjekk API-nøkkelen';
 
   @override
@@ -17181,4 +17190,22 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefonen er varm, pauser';
+
+  @override
+  String get deviceCalendarTitle => 'Enhetskalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synkroniser kalendere fra denne enheten for møtenotater og chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendertilgang er slått av. Slå den på i Innstillinger.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Ingen kalendere på denne enheten.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'På denne enheten';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenderen er synkronisert';
 }

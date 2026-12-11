@@ -462,7 +462,7 @@ Worker strict-silence disposition is separately dark behind
 Silero inspection after empty ASR, before quarantine; ONNX and the VAD asset
 are packaged in this image. Enable only with an approved worker image rollout
 and worker flag change; setting it back to false restores empty-ASR quarantine.
-See `docs/listen_pusher_pipeline.mdx` for payload and recovery semantics.
+See `docs/listen_pusher_pipeline/batch-pipeline.md` for payload and recovery semantics.
 
 
 ### Paid quarantine recovery request lifetime

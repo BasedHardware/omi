@@ -12221,6 +12221,8 @@
     "playPaidAppUnavailable": "Nije dostupno na Androidu",
     "pageNotAvailableInApp": "Ova stranica nije dostupna u aplikaciji.",
     "shopOrderPlacedCheckEmail": "Narudžba je poslana. Potvrdu potražite u e-pošti.",
+    "prepaidCodeOnlyEntry": "Iskoristi unaprijed plaćeni kod",
+    "prepaidCodeOnlyDiscountError": "Ovdje se mogu iskoristiti samo potpuno unaprijed plaćeni kodovi.",
     "prepaidCodeEntry": "Imate kod?",
     "prepaidCodeTitle": "Iskoristite kod",
     "prepaidCodeFieldHint": "Unesite svoj kod",
@@ -12647,11 +12649,18 @@
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "phoneOnlyDownloadAll": "Preuzmi sve",
     "captureCheckSttKey": "Provjerite API ključ",
     "captureSttAudioRefused": "Dio audija nije prepisan",
     "capturePhoneWarm": "Telefon topao, pauza",
     "heldAudioWaitingTitle": "Čeka obradu",
     "heldAudioWaitingStatus": "Čeka obradu",
     "heldAudioKeptNotice": "Sačuvano na vašem telefonu. Naši serveri ga čuvaju 60 dana.",
-    "heldAudioUpgradeToProcess": "Nadogradite da biste odmah obradili"
+    "heldAudioUpgradeToProcess": "Nadogradite da biste odmah obradili",
+    "deviceCalendarTitle": "Kalendar uređaja",
+    "deviceCalendarConnectBody": "Sinhronizujte kalendare sa ovog uređaja za bilješke sa sastanaka i chat.",
+    "deviceCalendarAccessOff": "Pristup kalendaru je isključen. Uključite ga u Postavkama.",
+    "deviceCalendarNoCalendars": "Nema kalendara na ovom uređaju.",
+    "deviceCalendarOnThisDevice": "Na ovom uređaju",
+    "deviceCalendarSynced": "Kalendar je sinhronizovan"
 }

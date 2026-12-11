@@ -15695,6 +15695,12 @@ class AppLocalizationsIt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Ordine effettuato. Controlla l\'email per la conferma.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Riscatta un codice prepagato';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Qui è possibile riscattare solo codici interamente prepagati.';
+
+  @override
   String get prepaidCodeEntry => 'Hai un codice?';
 
   @override
@@ -17268,6 +17274,9 @@ class AppLocalizationsIt extends AppLocalizations {
       'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Scarica tutto';
+
+  @override
   String get captureCheckSttKey => 'Verifica chiave API';
 
   @override
@@ -17275,4 +17284,22 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefono caldo, pausa';
+
+  @override
+  String get deviceCalendarTitle => 'Calendario del dispositivo';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sincronizza i calendari di questo dispositivo per note di riunione e chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accesso al calendario è disattivato. Attivalo in Impostazioni.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nessun calendario su questo dispositivo.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Su questo dispositivo';
+
+  @override
+  String get deviceCalendarSynced => 'Calendario sincronizzato';
 }

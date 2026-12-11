@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Inte tillgängligt på Android",
     "pageNotAvailableInApp": "Den här sidan är inte tillgänglig i appen.",
     "shopOrderPlacedCheckEmail": "Beställningen är lagd. Bekräftelsen finns i din e-post.",
+    "prepaidCodeOnlyEntry": "Lös in en förbetald kod",
+    "prepaidCodeOnlyDiscountError": "Endast helt förbetalda koder kan lösas in här.",
     "prepaidCodeEntry": "Har du en kod?",
     "prepaidCodeTitle": "Lös in en kod",
     "prepaidCodeFieldHint": "Ange din kod",
@@ -5141,11 +5143,18 @@
     "homeSampleConversationLine1": "Hej, det är från tandläkarmottagningen. Vi behöver flytta din tandrengöring på torsdag.",
     "homeSampleConversationLine2": "Fredag skulle kunna funka. Jag kollar och ringer tillbaka.",
     "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.",
+    "phoneOnlyDownloadAll": "Ladda ner alla",
     "captureCheckSttKey": "Kontrollera API-nyckeln",
     "captureSttAudioRefused": "En del ljud har inte transkriberats",
     "capturePhoneWarm": "Telefonen är varm, pausar",
     "heldAudioWaitingTitle": "Väntar på bearbetning",
     "heldAudioWaitingStatus": "Väntar på bearbetning",
     "heldAudioKeptNotice": "Sparad på din telefon. Våra servrar behåller den i 60 dagar.",
-    "heldAudioUpgradeToProcess": "Uppgradera för att bearbeta nu"
+    "heldAudioUpgradeToProcess": "Uppgradera för att bearbeta nu",
+    "deviceCalendarTitle": "Enhetens kalender",
+    "deviceCalendarConnectBody": "Synkronisera kalendrar från den här enheten för mötesanteckningar och chatt.",
+    "deviceCalendarAccessOff": "Kalenderåtkomst är avstängd. Slå på den i Inställningar.",
+    "deviceCalendarNoCalendars": "Inga kalendrar på den här enheten.",
+    "deviceCalendarOnThisDevice": "På den här enheten",
+    "deviceCalendarSynced": "Kalendern är synkroniserad"
 }

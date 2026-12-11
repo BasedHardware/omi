@@ -15674,6 +15674,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'A rendelés leadva. A visszaigazolást az e-mailjeidben találod.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Előre fizetett kód beváltása';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Itt csak teljes egészében előre fizetett kódok válthatók be.';
+
+  @override
   String get prepaidCodeEntry => 'Van kódod?';
 
   @override
@@ -17236,6 +17242,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Összes letöltése';
+
+  @override
   String get captureCheckSttKey => 'API-kulcs ellenőrzése';
 
   @override
@@ -17243,4 +17252,23 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon meleg, szünet';
+
+  @override
+  String get deviceCalendarTitle => 'Eszköznaptár';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Szinkronizáld az eszköz naptárait a megbeszélés-jegyzetekhez és a csevegéshez.';
+
+  @override
+  String get deviceCalendarAccessOff => 'A naptárhoz való hozzáférés ki van kapcsolva. Kapcsold be a Beállításokban.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nincs naptár ezen az eszközön.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Ezen az eszközön';
+
+  @override
+  String get deviceCalendarSynced => 'Naptár szinkronizálva';
 }

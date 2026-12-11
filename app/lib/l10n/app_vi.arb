@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Không có trên Android",
     "pageNotAvailableInApp": "Trang này không khả dụng trong ứng dụng.",
     "shopOrderPlacedCheckEmail": "Đã đặt hàng. Kiểm tra email để xem xác nhận.",
+    "prepaidCodeOnlyEntry": "Đổi mã trả trước",
+    "prepaidCodeOnlyDiscountError": "Chỉ có thể đổi mã đã được thanh toán đầy đủ trước tại đây.",
     "prepaidCodeEntry": "Bạn có mã?",
     "prepaidCodeTitle": "Đổi mã",
     "prepaidCodeFieldHint": "Nhập mã của bạn",
@@ -5141,11 +5143,18 @@
     "homeSampleConversationLine1": "Xin chào, đây là phòng khám nha khoa. Chúng tôi cần dời lịch cạo vôi răng thứ Năm của bạn.",
     "homeSampleConversationLine2": "Thứ Sáu có thể được. Để tôi xem rồi gọi lại.",
     "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.",
+    "phoneOnlyDownloadAll": "Tải xuống tất cả",
     "captureCheckSttKey": "Kiểm tra khóa API",
     "captureSttAudioRefused": "Một phần âm thanh chưa được phiên âm",
     "capturePhoneWarm": "Điện thoại nóng, tạm dừng",
     "heldAudioWaitingTitle": "Đang chờ xử lý",
     "heldAudioWaitingStatus": "Đang chờ xử lý",
     "heldAudioKeptNotice": "Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.",
-    "heldAudioUpgradeToProcess": "Nâng cấp để xử lý ngay"
+    "heldAudioUpgradeToProcess": "Nâng cấp để xử lý ngay",
+    "deviceCalendarTitle": "Lịch trên thiết bị",
+    "deviceCalendarConnectBody": "Đồng bộ lịch từ thiết bị này cho ghi chú cuộc họp và trò chuyện.",
+    "deviceCalendarAccessOff": "Quyền truy cập lịch đang tắt. Bật trong Cài đặt.",
+    "deviceCalendarNoCalendars": "Không có lịch trên thiết bị này.",
+    "deviceCalendarOnThisDevice": "Trên thiết bị này",
+    "deviceCalendarSynced": "Đã đồng bộ lịch"
 }

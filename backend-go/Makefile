@@ -1,14 +1,18 @@
 # backend-go: one command per job. `make check` is what CI runs and what you run before pushing.
 GO ?= go
 GOLANGCI_VERSION := v2.15.0
+GOLANGCI_MODULE := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
 # Pinned and run through the module cache, so every machine lints with the same binary.
-GOLANGCI ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
+GOLANGCI ?= $(GO) run $(GOLANGCI_MODULE)
+# A fetch-only command, retried when a download dies in transit: the go command
+# fetches each missing module once and does not retry it itself.
+RETRY_DOWNLOAD := ./scripts/retry-download.sh
 # The conformance kit (stub server, vectors, black-box suites). Optional.
 KIT ?=
 IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
-.PHONY: build image fmt vet lint arch test quick check test-public test-transcript-parity
+.PHONY: build image fmt vet lint arch test quick check deps linter test-public test-transcript-parity
 build:
 	$(GO) build -o bin/jobd ./cmd/jobd
 
@@ -18,27 +22,41 @@ image:
 fmt:
 	$(GOLANGCI) fmt ./...
 
-vet:
+vet: deps
 	$(GO) vet ./...
 
-lint:
+# Fetch every input the checks build from before a check runs, so a transient
+# download failure is retried instead of failing the check (scripts/retry-download.sh).
+# Each check declares this edge itself, so it also holds under `make -j`, and a
+# check run alone on a cold machine fetches the same way. Checks themselves are
+# never retried: a real finding still fails once, on its own output.
+deps:
+	$(RETRY_DOWNLOAD) $(GO) mod download
+
+# The linter is not a dependency of this module, so its own module graph is
+# fetched on a machine that has never linted. Only lint needs it.
+linter:
+	$(RETRY_DOWNLOAD) $(GO) run $(GOLANGCI_MODULE) --version
+
+lint: deps linter
 	$(GOLANGCI) run ./...
 
 # Structural rules a linter cannot express: see tools/archcheck.
-arch:
+arch: deps
 	$(GO) run ./tools/archcheck .
 
-# Every test, with the race detector, against Postgres 16 and the Firestore emulator. Each
-# script uses the server named in its variable (TEST_DATABASE_URL, FIRESTORE_EMULATOR_HOST)
+# Every test, with the race detector, against Postgres 16, the Firestore emulator and Redis.
+# Each script uses the server named in its variable (TEST_DATABASE_URL, FIRESTORE_EMULATOR_HOST,
+# REDIS_TEST_ADDR)
 # when set and otherwise starts a private one for the run. A run with no Postgres fails: it is
 # never reported as a pass with the database tests skipped. Firestore tests skip with a notice
 # on a machine without the emulator; CI always runs them.
-test:
-	./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./...
+test: deps
+	./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh $(GO) test -race -count=1 ./...
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.
-quick:
+quick: deps
 	$(GO) test -count=1 ./...
 	@echo "quick: database tests were skipped. Run 'make check' before pushing."
 

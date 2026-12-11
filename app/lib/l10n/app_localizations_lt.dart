@@ -15640,6 +15640,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Užsakymas pateiktas. Patvirtinimą rasite el. pašte.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Panaudoti iš anksto apmokėtą kodą';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Čia galima panaudoti tik visiškai iš anksto apmokėtus kodus.';
+
+  @override
   String get prepaidCodeEntry => 'Turite kodą?';
 
   @override
@@ -17201,6 +17207,9 @@ class AppLocalizationsLt extends AppLocalizations {
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Atsisiųsti viską';
+
+  @override
   String get captureCheckSttKey => 'Patikrinkite API raktą';
 
   @override
@@ -17208,4 +17217,23 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
+
+  @override
+  String get deviceCalendarTitle => 'Įrenginio kalendorius';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sinchronizuokite šio įrenginio kalendorius susitikimų užrašams ir pokalbiams.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Prieiga prie kalendoriaus išjungta. Įjunkite ją Nustatymuose.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Šiame įrenginyje nėra kalendorių.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Šiame įrenginyje';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendorius sinchronizuotas';
 }
