@@ -177,9 +177,11 @@ func (s *Store) UpdateSchedule(ctx context.Context, call apix.Call, patch userno
 	if patch.Enabled == nil && patch.Hour == nil && patch.Depth == nil {
 		return nil
 	}
+	owner := call.Tenant()
 	return s.write(ctx, call, func(tx *docstore.Tx, ref docstore.Ref) error {
 		var current map[string]any
-		if _, err := tx.Get(ref, &current); err != nil {
+		exists, err := tx.Get(ref, &current)
+		if err != nil {
 			return err
 		}
 		fields := scheduleDefaults(current)
@@ -192,15 +194,17 @@ func (s *Store) UpdateSchedule(ctx context.Context, call apix.Call, patch userno
 		if patch.Depth != nil {
 			fields[summaryDepth] = *patch.Depth
 		}
-		return tx.Merge(ref, fields)
+		return writeSchedule(tx, ref, owner, exists, fields)
 	})
 }
 
 // SyncTimeZone updates the timezone and seeds missing schedule fields when it changes.
 func (s *Store) SyncTimeZone(ctx context.Context, call apix.Call, zone string) error {
+	owner := call.Tenant()
 	err := s.write(ctx, call, func(tx *docstore.Tx, ref docstore.Ref) error {
 		var current map[string]any
-		if _, err := tx.Get(ref, &current); err != nil {
+		exists, err := tx.Get(ref, &current)
+		if err != nil {
 			return err
 		}
 		if current[zoneField] == zone {
@@ -208,7 +212,7 @@ func (s *Store) SyncTimeZone(ctx context.Context, call apix.Call, zone string) e
 		}
 		fields := scheduleDefaults(current)
 		fields[zoneField] = zone
-		return tx.Merge(ref, fields)
+		return writeSchedule(tx, ref, owner, exists, fields)
 	})
 	if err == nil || errors.Is(err, docstore.ErrOwnerDeleting) || ctx.Err() != nil || call.Err() != nil {
 		return err

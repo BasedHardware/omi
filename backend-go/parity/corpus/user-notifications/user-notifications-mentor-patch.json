@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "faults": [],
@@ -9,12 +10,54 @@
     "redis": {}
   },
   "id": "user-notifications-mentor-patch",
-  "normalize": [],
+  "normalize": [
+    "generated-id"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "user-notifications.mentor-notification-settings"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/4fd08e47459cec2338132f87978e85f4a1736c93b6825d1bca6c4ad375197ccb": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-user-notifications": {
+        "fields": {
+          "mentor_notification_frequency": {
+            "integerValue": "5"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "user-notifications",
   "when": {
     "headers": [

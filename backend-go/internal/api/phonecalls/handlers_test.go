@@ -230,6 +230,11 @@ func TestCheckReleasesTheCallerIDWhenTheRecordIsRefused(t *testing.T) {
 	w = &world{plan: paid(), standing: phonecalls.Standing{Claim: rules.Mine}, callerIDErr: phonecalls.ErrProviderUnavailable}
 	_, err = w.request(t, "POST", checkRoute, numberBody())
 	wantRefusal(t, "a failed lookup", err, 500, phonecalls.ReasonProviderUnavailable, `"Internal Server Error"`)
+	var failedLookup *apix.Error
+	if !errors.As(err, &failedLookup) || string(failedLookup.Raw) != "Internal Server Error" ||
+		failedLookup.Header["Content-Type"] != "text/plain; charset=utf-8" {
+		t.Fatalf("a failed lookup serves the plain-text error: %v", err)
+	}
 }
 
 func TestListServesTheWireModelAndEveryStoreRefusalHasAReason(t *testing.T) {

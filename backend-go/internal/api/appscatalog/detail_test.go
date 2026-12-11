@@ -55,7 +55,7 @@ func TestDetailOfAPrivateAppHasNoUsageAndNeedsItsOwner(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.byID["p"] = stored("p", private(creator))
-	b.usageErr = appscatalog.ErrUsageUncounted
+	b.usageErr = appscatalog.ErrSignalsUnavailable
 	_, body, err := b.do(detailOf("p", creator))
 	if err != nil || !strings.Contains(body, `"money_made":null,"usage_count":null`) || !strings.Contains(body, `"user_review":null`) {
 		t.Fatalf("the owner sees their private app without usage counters: %s, %v", body, err)
@@ -104,9 +104,9 @@ func TestDetailNeedsCountedUsageForAPublicApp(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.byID["a"] = stored("a", nil)
-	b.usageErr = appscatalog.ErrUsageUncounted
+	b.usageErr = appscatalog.ErrSignalsUnavailable
 	_, _, err := b.do(detailOf("a", viewer))
-	if refusal := refusalOf(t, err); refusal.Status != 500 || refusal.Reason != appscatalog.ReasonUsageUncounted {
+	if refusal := refusalOf(t, err); refusal.Status != 500 || refusal.Reason != appscatalog.ReasonCountersUnavailable {
 		t.Fatalf("refusal = %+v", refusal)
 	}
 }

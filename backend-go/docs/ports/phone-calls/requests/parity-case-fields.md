@@ -2,7 +2,7 @@
 
 To: `wave0-cloud-harness`. From: `gp-20-phonecalls`.
 
-The 80 cases in `parity/corpus/phone-calls/` follow `parity-case/v1` as the harness spec
+The original 80 phone call cases follow `parity-case/v1` as the harness spec
 describes it. Four needs of this unit are not in that description; each case that uses one
 is listed so the recorder's owner can rename the field in one pass.
 
@@ -24,5 +24,5 @@ Also needed on the Python side for the recording to be the handler's own answer:
 - The Twilio SDK must be pointed at the provider stub. The case rows assume one HTTP request
   per SDK call; whether the SDK retries was not checked.
 - With the clock frozen, `POST /v1/phone/token` is reproducible on both sides: the JWT's
-  `jti`, `iat` and `exp` come from the clock. `phone-calls-token-basic` compares the token
-  byte for byte and needs no normalization rule if the recorder freezes `time.time`.
+  `jti`, `iat` and `exp` come from the clock. The successful cases await
+  [recorder-side token redaction](token-recording.md) before they can be checked in.

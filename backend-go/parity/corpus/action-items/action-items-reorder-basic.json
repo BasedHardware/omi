@@ -219,6 +219,7 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
+    "D1",
     "action-items.reorder"
   ],
   "schema": "parity-case/v1",

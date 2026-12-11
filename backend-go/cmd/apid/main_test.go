@@ -133,8 +133,10 @@ func TestAPrintRunNeedsNoEnvironmentAndOpensNothing(t *testing.T) {
 	if err := run(t.Context(), []string{"-print-env", "-print-routes"}, envOf(nil), &out, quiet()); err != nil {
 		t.Fatalf("print run: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "apid\tFIRESTORE_PROJECT\n") {
-		t.Fatalf("the process's own keys are missing:\n%s", out.String())
+	for _, key := range []string{"FIRESTORE_PROJECT", "ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"} {
+		if !strings.Contains(out.String(), "apid\t"+key+"\n") {
+			t.Errorf("the process key %s is missing:\n%s", key, out.String())
+		}
 	}
 	b := newBuilder(envOf(nil), quiet())
 	if err := printOnly(b, []mount{{name: "invoices", build: invoicesMount}}, io.Discard, true, true); err != nil {
@@ -307,11 +309,53 @@ func TestTheFlagDatabaseIsOptionalAndNeverTheProductionDefault(t *testing.T) {
 	}
 }
 
+func TestUnfencedStartupFlags(t *testing.T) {
+	t.Parallel()
+	const cutover = "ACCOUNT_CUTOVER_ENFORCEMENT"
+	const directory = "DIRECTORY_ROUTING_MODE"
+	route := apix.Route{Method: "GET", Pattern: "/test", Policy: apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser}}}
+	units := []mounted{{unit: apix.Unit{Routes: []apix.Route{route}}}}
+	for _, test := range []struct {
+		key, value string
+		refuse     bool
+	}{
+		{},
+		{cutover, "", false},
+		{cutover, "off", false},
+		{cutover, "0", false},
+		{cutover, "false", false},
+		{cutover, "no", false},
+		{cutover, "on", true},
+		{cutover, "unexpected", true},
+		{directory, "off", false},
+		{directory, "", true},
+		{directory, "OFF", true},
+		{directory, "shadow", true},
+		{directory, "unexpected", true},
+	} {
+		env := validEnv()
+		if test.key != "" {
+			env[test.key] = test.value
+		}
+		cfg, err := readConfig(envOf(env))
+		if err != nil {
+			t.Fatalf("readConfig: %v", err)
+		}
+		err = refuseUnfencedCutover(cfg, units)
+		if test.refuse && (err == nil || !strings.Contains(err.Error(), test.key)) {
+			t.Errorf("%s=%q: expected startup refusal, got %v", test.key, test.value, err)
+		}
+		if !test.refuse && err != nil {
+			t.Errorf("%s=%q: startup refused: %v", test.key, test.value, err)
+		}
+	}
+}
+
 func TestCutoverEnforcementRefusesEachTenantCapableAuthClass(t *testing.T) {
 	t.Parallel()
 	for _, class := range apix.AuthClasses() {
 		route := apix.Route{Method: "GET", Pattern: "/test", Policy: apix.Policy{Auth: []apix.AuthClass{class}}}
-		err := refuseUnfencedCutover([]mounted{{unit: apix.Unit{Routes: []apix.Route{route}}}})
+		err := refuseUnfencedCutover(config{cutoverEnforced: true}, []mounted{{unit: apix.Unit{Routes: []apix.Route{route}}}})
 		switch class {
 		case apix.AuthNone, apix.AuthInternalOIDC, apix.AuthAdminKey:
 			if err != nil {

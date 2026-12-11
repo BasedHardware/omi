@@ -16,7 +16,8 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
-    "csat-rating"
+    "csat-rating",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {
@@ -42,7 +43,7 @@
             "stringValue": ""
           },
           "created_at": {
-            "integerValue": "1796962476"
+            "integerValue": "1765368030"
           },
           "platform": {
             "stringValue": "macos"

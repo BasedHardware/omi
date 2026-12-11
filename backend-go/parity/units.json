@@ -1096,10 +1096,6 @@
           "path": "/v1/focus-stats"
         },
         {
-          "method": "PATCH",
-          "path": "/v1/workstreams/{workstream_id}"
-        },
-        {
           "method": "GET",
           "path": "/v1/workstreams/{workstream_id}/artifacts"
         },
@@ -1129,13 +1125,16 @@
         }
       ],
       "rules": [
+        "workstreams.artifacts",
         "workstreams.attention-dismiss",
+        "workstreams.attention-list",
         "workstreams.attention-seen",
-        "workstreams.detail",
+        "workstreams.checkpoints",
+        "workstreams.events",
         "workstreams.focus-create",
         "workstreams.focus-delete",
-        "workstreams.focus-stats",
-        "workstreams.pending"
+        "workstreams.focus-list",
+        "workstreams.focus-stats"
       ]
     }
   },

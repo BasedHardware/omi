@@ -1,0 +1,69 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1/goal_history/2026-01-01": {
+        "fields": {
+          "date": {
+            "stringValue": "2026-01-01"
+          },
+          "recorded_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "value": {
+            "integerValue": "2"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-history",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.progress",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "date": "2026-01-01",
+        "recorded_at": "2026-01-01T14:00:00Z",
+        "value": 2.0
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/goals/g1/history",
+    "query": []
+  }
+}
