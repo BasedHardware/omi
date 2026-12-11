@@ -172,7 +172,7 @@ func (w *Workers) launch(r *Run) bool {
 // job stays blocked for the next caller. A nil error means the job was accepted; ErrStopped
 // means the workers are shutting down and nothing was accepted.
 func (w *Workers) Resume(ctx context.Context, key, secret string) error {
-	if secret == "" {
+	if key == "" || secret == "" {
 		return ErrState
 	}
 	if !w.beginResume() {

@@ -440,3 +440,29 @@ func TestWorkersLeaveKindsTheyHaveNoHandlerFor(t *testing.T) {
 		t.Fatalf("the workers must report the 1 due job they have no handler for, got %d (%v)", count, err)
 	}
 }
+
+func TestResumeRejectsMissingHandler(t *testing.T) {
+	t.Parallel()
+	ctx, s := workerStore(t)
+	w, err := Start(ctx, s, nil, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	if err := w.Resume(ctx, "job", "live-secret"); !errors.Is(err, ErrUndeclared) {
+		t.Errorf("resume without a handler = %v, want ErrUndeclared", err)
+	}
+	if j, err := s.Get(ctx, "job"); err != nil || j.State != StateBlocked || j.Attempts != 0 {
+		t.Fatalf("expected an untouched blocked job: %+v %v", j, err)
+	}
+}
+
+func TestResumeRejectsEmptyKey(t *testing.T) {
+	t.Parallel()
+	ctx, s := workerStore(t)
+	w, _ := run(t, ctx, s, terminalHandler{})
+	if err := w.Resume(ctx, "", "live-secret"); !errors.Is(err, ErrState) {
+		t.Fatalf("resume without a job key = %v, want ErrState", err)
+	}
+}
