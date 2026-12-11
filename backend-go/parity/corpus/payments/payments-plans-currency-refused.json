@@ -1,0 +1,146 @@
+{
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/subscriptions/sub_fixture"
+        },
+        "respond": {
+          "json": {
+            "currency": "jpy",
+            "current_period_start": 1768478000,
+            "customer": "cus_fixture",
+            "id": "sub_fixture",
+            "items": {
+              "data": [
+                {
+                  "id": "si_fixture",
+                  "price": {
+                    "active": true,
+                    "currency": "usd",
+                    "id": "price_fixture_month",
+                    "recurring": {
+                      "interval": "month",
+                      "interval_count": 1
+                    },
+                    "unit_amount": 2999
+                  },
+                  "quantity": 1
+                }
+              ]
+            },
+            "start_date": 1768478000,
+            "status": "active"
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_month",
+          "query_contains": {
+            "expand[0]": "currency_options"
+          }
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "currency_options": {
+              "jpy": {
+                "unit_amount": 3000
+              }
+            },
+            "id": "price_fixture_month",
+            "recurring": {
+              "interval": "month",
+              "interval_count": 1
+            },
+            "unit_amount": 2999
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/subscription_schedules",
+          "query_contains": {
+            "customer": "cus_fixture",
+            "limit": "2"
+          }
+        },
+        "respond": {
+          "json": {
+            "data": [
+              {
+                "phases": [
+                  {
+                    "items": [
+                      {
+                        "price": "price_fixture_month"
+                      }
+                    ]
+                  }
+                ],
+                "status": "active"
+              }
+            ]
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-plans-currency-refused",
+  "normalize": [],
+  "rules": [
+    "payments.currency"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/available-plans",
+    "query": []
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "architect"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-payments/llm_usage/2026-01-01": {
+        "fields": {
+          "desktop_chat": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "doubleValue": 401.25
+                },
+                "quota_questions": {
+                  "integerValue": "20"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-overage-cost-allowance",
+  "normalize": [],
+  "rules": [
+    "payments.overage"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/overage-info",
+    "query": []
+  }
+}

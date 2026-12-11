@@ -1,0 +1,37 @@
+{
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-yearly-query-validation",
+  "normalize": [],
+  "rules": [
+    "payments.yearly"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/yearly-switch",
+    "query": [
+      [
+        "preview",
+        "sometimes"
+      ],
+      [
+        "first_year_offer",
+        ""
+      ]
+    ]
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1768478399"
+                },
+                "plan": {
+                  "stringValue": "operator"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_month"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_month",
+            "recurring": {
+              "interval": "month",
+              "interval_count": 1
+            },
+            "unit_amount": 2999
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_year",
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 26991
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-plans-lapsed-operator",
+  "normalize": [],
+  "rules": [
+    "payments.plans"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ],
+      [
+        "X-App-Platform",
+        "ios"
+      ],
+      [
+        "X-App-Version",
+        "1.0.600"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/available-plans",
+    "query": []
+  }
+}

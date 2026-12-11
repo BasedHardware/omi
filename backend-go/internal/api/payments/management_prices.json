@@ -1,0 +1,130 @@
+{
+  "recognized": [
+    {
+      "id": "price_1RrxXL1F8wnoWYvwIddzR902",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1RrxXL1F8wnoWYvw3kDbWmjs",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1RtJPm1F8wnoWYvwhVJ38kLb",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1RtJQ71F8wnoWYvwKMPaGlGY",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1TNIHd1F8wnoWYvwkIrekcQZ",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1TNIHd1F8wnoWYvwlKywJ8TO",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1RrFym1F8wnoWYvwQgIFhRWD",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1RrG6k1F8wnoWYvwORsU26Mr",
+      "plan": "unlimited"
+    },
+    {
+      "id": "price_1TLFXK1F8wnoWYvwG1TaUkZ3",
+      "plan": "architect"
+    },
+    {
+      "id": "price_1TN7s21F8wnoWYvwG6JuEFm6",
+      "plan": "architect"
+    },
+    {
+      "id": "price_1TN7sF1F8wnoWYvwd0QaLZNA",
+      "plan": "architect"
+    },
+    {
+      "id": "price_1TAfBB1F8wnoWYvw8XBFM1dX",
+      "plan": "architect"
+    },
+    {
+      "id": "price_1TLFac1F8wnoWYvwtPxZhtzE",
+      "plan": "architect"
+    },
+    {
+      "id": "price_1TN7jS1F8wnoWYvwM5GqfxDw",
+      "plan": "operator"
+    },
+    {
+      "id": "price_1TN7jo1F8wnoWYvw6Xu1zAtC",
+      "plan": "operator"
+    },
+    {
+      "id": "price_1TMxVM1F8wnoWYvw9uaoYX7V",
+      "plan": "operator"
+    },
+    {
+      "id": "price_1TMxVM1F8wnoWYvwNfXdF6LW",
+      "plan": "operator"
+    },
+    {
+      "id": "price_1TuH6z1F8wnoWYvw7Siv61SX",
+      "plan": "plus"
+    },
+    {
+      "id": "price_1TuHCw1F8wnoWYvwZvKu86sI",
+      "plan": "plus"
+    },
+    {
+      "id": "price_1TuIa81F8wnoWYvw0iX0j5M8",
+      "plan": "unlimited_v2"
+    },
+    {
+      "id": "price_1TuIap1F8wnoWYvwHWq0EvNU",
+      "plan": "unlimited_v2"
+    },
+    {
+      "id": "price_1ULq501F8wnoWYvwwN56CHzO",
+      "plan": "unlimited_v2"
+    },
+    {
+      "id": "price_1ULq5e1F8wnoWYvwQT8XQ4Uw",
+      "plan": "unlimited_v2"
+    },
+    {
+      "id": "price_1ULq6b1F8wnoWYvwtchjjNqq",
+      "plan": "plus"
+    },
+    {
+      "id": "price_1ULq7H1F8wnoWYvwC1poOtd5",
+      "plan": "plus"
+    }
+  ],
+  "management": [
+    {
+      "id": "price_1ULq6b1F8wnoWYvwtchjjNqq",
+      "plan": "plus",
+      "interval": "month",
+      "currency": "jpy"
+    },
+    {
+      "id": "price_1ULq7H1F8wnoWYvwC1poOtd5",
+      "plan": "plus",
+      "interval": "year",
+      "currency": "jpy"
+    },
+    {
+      "id": "price_1ULq501F8wnoWYvwwN56CHzO",
+      "plan": "unlimited_v2",
+      "interval": "month",
+      "currency": "jpy"
+    },
+    {
+      "id": "price_1ULq5e1F8wnoWYvwQT8XQ4Uw",
+      "plan": "unlimited_v2",
+      "interval": "year",
+      "currency": "jpy"
+    }
+  ]
+}
