@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -303,5 +304,53 @@ func TestTheFlagDatabaseIsOptionalAndNeverTheProductionDefault(t *testing.T) {
 	prod["OMI_FLAGS_FIRESTORE_DATABASE"] = "omi-flags"
 	if cfg, err = readConfig(envOf(prod)); err != nil || cfg.flagStore.Database != "omi-flags" {
 		t.Fatalf("production with a named flag database: %+v %v", cfg.flagStore, err)
+	}
+}
+
+func TestCutoverEnforcementRefusesEachTenantCapableAuthClass(t *testing.T) {
+	t.Parallel()
+	for _, class := range apix.AuthClasses() {
+		route := apix.Route{Method: "GET", Pattern: "/test", Policy: apix.Policy{Auth: []apix.AuthClass{class}}}
+		err := refuseUnfencedCutover([]mounted{{unit: apix.Unit{Routes: []apix.Route{route}}}})
+		switch class {
+		case apix.AuthNone, apix.AuthInternalOIDC, apix.AuthAdminKey:
+			if err != nil {
+				t.Errorf("%s refused: %v", class, err)
+			}
+		case apix.AuthFirebaseUser, apix.AuthAdminKeyUID, apix.AuthDevAPIKey, apix.AuthMCPKey,
+			apix.AuthMCPOAuth, apix.AuthSupportCaller, apix.AuthSignedToken:
+			if err == nil {
+				t.Errorf("%s allowed during cutover", class)
+			}
+		}
+	}
+}
+
+func TestRoundTenUnitsMountTogether(t *testing.T) {
+	t.Parallel()
+	b := newBuilder(envOf(nil), quiet())
+	var list []mount
+	for _, m := range mounts() {
+		if oneOf(m.name, "entitlements", "phonecalls", "review", "stagedtasks", "usercontent", "workstreams") {
+			list = append(list, m)
+		}
+	}
+	units, err := b.mountAll(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(units) != 6 {
+		t.Fatalf("mounted %d Round 10 units, want 6", len(units))
+	}
+	kit, err := apitest.Mount(units[0].unit, apitest.Deps{
+		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, MaxSeries: defaultMaxSeries,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range units[1:] {
+		if err := kit.Server.Mount(m.unit); err != nil {
+			t.Error(err)
+		}
 	}
 }

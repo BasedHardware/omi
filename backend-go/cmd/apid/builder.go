@@ -8,6 +8,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -127,4 +128,29 @@ func (b *builder) envLines() []string {
 	}
 	sort.Strings(lines)
 	return lines
+}
+
+func (b *builder) phonePlans() *entitlementstore.Plans {
+	campaign, _ := b.Env("OMI_REFERRAL_CAMPAIGN_ENABLED")
+	retire, _ := b.Env("LADDER_V1_RETIRE_PRO_ALIAS_ENABLED")
+	return entitlementstore.NewPlans(b.Docs, b.Clock, entitlementstore.PlanConfig{
+		ReferralCampaign: oneOf(campaign, "true"),
+		RetireProAlias:   oneOf(retire, "true"),
+	})
+}
+
+func refuseUnfencedCutover(units []mounted) error {
+	for _, m := range units {
+		for _, route := range m.unit.Routes {
+			for _, class := range route.Policy.Auth {
+				if class.Kind() != apix.KindService {
+					return fmt.Errorf("ACCOUNT_CUTOVER_ENFORCEMENT forbids %s %s with auth class %s", route.Method, route.Pattern, class)
+				}
+			}
+			if route.Policy.OptionalFirebaseAudience {
+				return fmt.Errorf("ACCOUNT_CUTOVER_ENFORCEMENT forbids %s %s with optional Firebase audience", route.Method, route.Pattern)
+			}
+		}
+	}
+	return nil
 }

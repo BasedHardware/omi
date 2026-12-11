@@ -39,6 +39,7 @@ func scan(tx *docstore.Tx, owner docstore.Ref, query docstore.GroupScan, visit f
 		if len(rows) < pageSize {
 			return nil
 		}
+		query.StartPath = ""
 		query.AfterPath = rows[len(rows)-1].Path
 	}
 }
@@ -50,23 +51,9 @@ func (s *UsageStore) Summary(ctx context.Context, call apix.Call, cutoff string)
 	err := read(ctx, s.docs, call, func(tx *docstore.Tx, owner docstore.Ref) error {
 		summary = entitlements.Summary{Tokens: make(map[string]entitlements.Tokens)}
 		base := "users/" + tenant + "/llm_usage/"
-		group := docstore.GroupScan{Collection: "llm_usage", Fields: []string{"__name__"}, AfterPath: base + cutoff}
-		add := func(id string) error {
-			ref, err := docstore.Doc("users", tenant, "llm_usage", id)
-			if err != nil {
-				return err
-			}
-			var fields map[string]any
-			if _, err := tx.Get(ref, &fields); err != nil {
-				return err
-			}
-			return addFeatures(&summary, fields)
-		}
-		if err := add(cutoff); err != nil {
-			return err
-		}
-		return scan(tx, owner, group, func(row docstore.ScanRow) error {
-			return add(strings.TrimPrefix(row.Path, base))
+		query := docstore.GroupScan{Collection: "llm_usage", FullDocument: true, StartPath: base + cutoff}
+		return scan(tx, owner, query, func(row docstore.ScanRow) error {
+			return addFeatures(&summary, row.Fields)
 		})
 	})
 	return summary, usageError(err)

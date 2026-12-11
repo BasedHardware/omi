@@ -293,6 +293,61 @@
         "E4"
       ]
     },
+    "entitlements": {
+      "case_floor": 12,
+      "go_paths": [
+        "internal/api/entitlements/**",
+        "internal/adapters/entitlementstore/**",
+        "cmd/apid/mount_entitlements.go",
+        "docs/ports/entitlements/**",
+        "parity/corpus/entitlements/**",
+        "cmd/parityd/unit_entitlements.go"
+      ],
+      "kind": "http",
+      "lane": "gp-27-entitlements",
+      "python_sources": [
+        "backend/config/plan_catalog_generated.py",
+        "backend/database/llm_usage.py",
+        "backend/database/user_usage.py",
+        "backend/routers/users.py",
+        "backend/utils/subscription.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/users/me/llm-usage"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/me/llm-usage/top-features"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/me/llm-usage/total"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/me/paywall"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/me/trial"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/me/usage"
+        }
+      ],
+      "rules": [
+        "entitlements.llm-usage",
+        "entitlements.paywall",
+        "entitlements.top-features",
+        "entitlements.total",
+        "entitlements.trial",
+        "entitlements.usage"
+      ]
+    },
     "folders": {
       "case_floor": 25,
       "go_paths": [
@@ -524,6 +579,41 @@
       "routes": [],
       "rules": []
     },
+    "review": {
+      "case_floor": 2,
+      "go_paths": [
+        "internal/api/review/**",
+        "internal/adapters/reviewstore/**",
+        "cmd/apid/mount_review.go",
+        "docs/ports/review/**",
+        "parity/corpus/review/**",
+        "cmd/parityd/unit_review.go"
+      ],
+      "kind": "http",
+      "lane": "gp-32-review-entities",
+      "python_sources": [
+        "backend/database/open_loops.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/routers/review.py",
+        "backend/utils/entity_pages.py",
+        "backend/utils/open_loops/service.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/entities"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/review/open-loops"
+        }
+      ],
+      "rules": [
+        "review.open-loops.fallback",
+        "review.projects.generation"
+      ]
+    },
     "scheduled-jobs": {
       "case_floor": 12,
       "go_paths": [
@@ -543,6 +633,68 @@
       "recoverable": true,
       "routes": [],
       "rules": []
+    },
+    "staged-tasks": {
+      "case_floor": 4,
+      "go_paths": [
+        "internal/api/stagedtasks/**",
+        "internal/adapters/stagedtaskstore/**",
+        "cmd/apid/mount_stagedtasks.go",
+        "docs/ports/staged-tasks/**",
+        "parity/corpus/staged-tasks/**",
+        "cmd/parityd/unit_staged-tasks.go"
+      ],
+      "kind": "http",
+      "lane": "gp-31-staged-tasks",
+      "python_sources": [
+        "backend/database/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/routers/candidates.py",
+        "backend/routers/staged_tasks.py",
+        "backend/utils/task_intelligence/staged_migration.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/v1/action-items/restore-legacy-conversation-items"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/candidates"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/candidates/control"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/candidates/migrate-staged"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/candidates/{candidate_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/staged-tasks"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/staged-tasks/migrate"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/staged-tasks/migrate-conversation-items"
+        }
+      ],
+      "rules": [
+        "staged-tasks.candidates",
+        "staged-tasks.control",
+        "staged-tasks.list",
+        "staged-tasks.retired"
+      ]
     },
     "telemetry": {
       "case_floor": 30,
@@ -702,6 +854,108 @@
         "U10"
       ]
     },
+    "user-content": {
+      "case_floor": 16,
+      "go_paths": [
+        "internal/api/usercontent/**",
+        "internal/adapters/usercontentstore/**",
+        "cmd/apid/mount_usercontent.go",
+        "docs/ports/user-content/**",
+        "parity/corpus/user-content/**",
+        "cmd/parityd/unit_user-content.go"
+      ],
+      "kind": "http",
+      "lane": "gp-30-user-content",
+      "python_sources": [
+        "backend/database/chat.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/people.py",
+        "backend/database/person_aliases.py",
+        "backend/database/users.py",
+        "backend/routers/users.py",
+        "backend/utils/daily_summary_search.py",
+        "backend/utils/feedback.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/daily-summaries/{summary_id}/shared"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/ai-profile"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/ai-profile"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/users/analytics/chat_message"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/analytics/memory_summary"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/users/analytics/memory_summary"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/daily-summaries"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/daily-summaries/search"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/daily-summaries/{summary_id}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/daily-summaries/{summary_id}/visibility"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/users/desktop-usage/daily"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/people"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/users/people"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/people/{person_id}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/users/people/{person_id}/name"
+        }
+      ],
+      "rules": [
+        "user-content.chat-rating",
+        "user-content.desktop-usage",
+        "user-content.people-create",
+        "user-content.people-detail",
+        "user-content.people-list",
+        "user-content.people-rename",
+        "user-content.profile-read",
+        "user-content.profile-write",
+        "user-content.recap-detail",
+        "user-content.recap-list",
+        "user-content.recap-search",
+        "user-content.recap-shared",
+        "user-content.recap-visibility",
+        "user-content.summary-rating"
+      ]
+    },
     "user-notifications": {
       "case_floor": 19,
       "go_paths": [
@@ -790,6 +1044,99 @@
       "recoverable": true,
       "routes": [],
       "rules": []
+    },
+    "workstreams": {
+      "case_floor": 7,
+      "go_paths": [
+        "internal/api/workstreams/**",
+        "internal/adapters/workstreamstore/**",
+        "cmd/apid/mount_workstreams.go",
+        "docs/ports/workstreams/**",
+        "parity/corpus/workstreams/**",
+        "cmd/parityd/unit_workstreams.go"
+      ],
+      "kind": "http",
+      "lane": "gp-26-workstreams",
+      "python_sources": [
+        "backend/database/focus_sessions.py",
+        "backend/database/processing_attention.py",
+        "backend/database/workstreams.py",
+        "backend/routers/focus_sessions.py",
+        "backend/routers/pending_work.py",
+        "backend/routers/workstreams.py"
+      ],
+      "recoverable": false,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/attention-items"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/attention-items/seen"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/attention-items/{item_id}/dismiss"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/focus-sessions"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/focus-sessions"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/focus-sessions/{session_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/focus-stats"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/workstreams/{workstream_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/workstreams/{workstream_id}/artifacts"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/workstreams/{workstream_id}/artifacts"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/workstreams/{workstream_id}/artifacts/{artifact_id}/status"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/workstreams/{workstream_id}/checkpoints"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/workstreams/{workstream_id}/checkpoints/{runtime_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/workstreams/{workstream_id}/events"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/workstreams/{workstream_id}/events"
+        }
+      ],
+      "rules": [
+        "workstreams.attention-dismiss",
+        "workstreams.attention-seen",
+        "workstreams.detail",
+        "workstreams.focus-create",
+        "workstreams.focus-delete",
+        "workstreams.focus-stats",
+        "workstreams.pending"
+      ]
     }
   },
   "version": 1

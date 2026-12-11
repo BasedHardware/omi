@@ -43,6 +43,7 @@ type config struct {
 	rate            apiratelimit.Config
 	adminKey        string
 	adminKeyUID     bool
+	cutoverEnforced bool
 }
 
 // raw holds the process's keys exactly as read. readRaw reads all of them before anything is
@@ -60,6 +61,7 @@ type raw struct {
 	rateExemptSet                       bool
 	adminKey                            string
 	adminKeyUID                         bool
+	cutoverEnforced                     bool
 }
 
 func readRaw(env lookupEnv) raw {
@@ -71,7 +73,8 @@ func readRaw(env lookupEnv) raw {
 	adminKeyAuth, adminKeyAuthSet := env("ADMIN_KEY_AUTH_ENABLED")
 	rateExempt, rateExemptSet := env("RATE_LIMIT_BOOST_EXEMPT")
 	return raw{
-		adminKey: adminKey, adminKeyUID: !adminKeyAuthSet || strings.EqualFold(adminKeyAuth, "true"),
+		cutoverEnforced: oneOf(get("ACCOUNT_CUTOVER_ENFORCEMENT"), "1", "true", "on", "yes"),
+		adminKey:        adminKey, adminKeyUID: !adminKeyAuthSet || strings.EqualFold(adminKeyAuth, "true"),
 		rateBoost: get("RATE_LIMIT_BOOST"), rateShadow: get("RATE_LIMIT_SHADOW_MODE"),
 		rateExempt: rateExempt, rateExemptSet: rateExemptSet,
 		listen: get("APID_LISTEN_ADDR"), ops: get("APID_OPS_ADDR"),
@@ -129,6 +132,7 @@ func readConfig(env lookupEnv) (config, error) {
 	}
 	cfg.adminKey = r.adminKey
 	cfg.adminKeyUID = r.adminKeyUID
+	cfg.cutoverEnforced = r.cutoverEnforced
 	cfg.rate, err = readRateConfig(r)
 	return cfg, err
 }

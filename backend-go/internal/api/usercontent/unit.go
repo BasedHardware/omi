@@ -111,7 +111,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	const root = "/v1/users"
 	const recap = "Daily summary not found"
 	const person = "Person not found"
-	return apix.Unit{Name: "usercontent", Reasons: []apix.Reason{"content_missing", "content_unavailable", "invalid_visibility"}, Routes: []apix.Route{
+	return apix.Unit{Name: "user-content", Reasons: []apix.Reason{"content_missing", "content_unavailable", "invalid_visibility"}, Routes: []apix.Route{
 		{Method: "POST", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(rating("memory_id"), "", func(context.Context, apix.Call, Rating) (any, error) {
 			return status("ok"), nil
 		})},
