@@ -285,6 +285,10 @@
       "sha256": "06ef87b30e7ceb451b212024bfb0e5baa6f5289a16b25ae666bb6e680dfbc7af"
     },
     {
+      "id": "telemetry-feedback-client-activity-throttled",
+      "sha256": "f3f7f532f1cac094d27fd87a98f7f76fd0be5a28fab143ac2dcd4c1f585886a5"
+    },
+    {
       "id": "telemetry-feedback-conflicting-repeat",
       "sha256": "666aa07872edc1cad8a99c80c4045850f508b963cca1678c7dc730ccc8fbfe11"
     },
@@ -317,8 +321,12 @@
       "sha256": "add8e6471d88c92e956561634b64c533813f671ee10d0b81da2c4c6f28eba8e7"
     },
     {
+      "id": "telemetry-feedback-records-client-activity",
+      "sha256": "d81fca44c7d381e8a0ff4972d2983d496f672e0d4e1e1fcdff798fcd69e2aa3e"
+    },
+    {
       "id": "telemetry-feedback-summary-targeting-a-recording",
-      "sha256": "ec01e1dc330a8b9e5e6b37423010cd2d2bf9f66c40ac9f8ad568b7be5a07e4a6"
+      "sha256": "29280ab535e8686976a3f9d1013b796216199d7b18777c901de9a7f0c36aa6d9"
     },
     {
       "id": "telemetry-feedback-tombstoned-conversation",
@@ -326,11 +334,11 @@
     },
     {
       "id": "telemetry-feedback-unknown-kind",
-      "sha256": "aef7857d9a30f048de9e4f2c3c3fa963625cefdd635f181910be0807a9167561"
+      "sha256": "c866bf53cc328b9563f5f715cdc14e16f8aa2ec82181fb2df910e1d8f26f2a16"
     },
     {
       "id": "telemetry-feedback-value-zero",
-      "sha256": "36cb39ca90e27ff01361e24cabfbb94d92d4e92ed043e79bdba5ae3cd3fdaba0"
+      "sha256": "68d1eca0e9a4239a5f7515a3806a2e13aad817e2b8c03b8800e3757587ce53d6"
     },
     {
       "id": "telemetry-fleet-accepted",
@@ -478,7 +486,7 @@
     },
     {
       "id": "telemetry-unsubscribe-write-already-opted-out",
-      "sha256": "76e97f4d9cc1f7e86d25fbc0305d65903c9e3fdc1fa79c22a89ad8c2ee0c70b8"
+      "sha256": "bee6a930e76c238642b878679d7a252d34e8a4b58b5b387ef2c2866fc70176aa"
     },
     {
       "id": "telemetry-unsubscribe-write-missing-token",
@@ -494,7 +502,7 @@
     },
     {
       "id": "telemetry-unsubscribe-write-token-has-no-expiry",
-      "sha256": "449cd3cd5aee8f5475ab4e140a9bf67d609618f9d323609fe71d52bc2bdb6c87"
+      "sha256": "f66e01201c84fdb801f0849dfb9201364f375931630e61044208d59afba843a5"
     },
     {
       "id": "telemetry-unsubscribe-write-token-without-a-dot",
@@ -502,7 +510,7 @@
     },
     {
       "id": "telemetry-unsubscribe-write-valid-token",
-      "sha256": "878380ce555d0f27eda95f86c6b5b829470956b14543344da7d04ff7cc39a249"
+      "sha256": "c97c88b89b407ee44186d5605f49f54be3d28ce0f26bea3d9729e29642192eb9"
     }
   ],
   "python": {

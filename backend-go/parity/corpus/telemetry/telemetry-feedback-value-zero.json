@@ -11,7 +11,8 @@
   },
   "id": "telemetry-feedback-value-zero",
   "normalize": [
-    "validation-message"
+    "validation-message",
+    "generated-id"
   ],
   "python": {
     "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",

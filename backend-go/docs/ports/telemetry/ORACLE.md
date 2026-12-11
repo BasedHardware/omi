@@ -2,24 +2,34 @@
 
 Lane `gp-14-telemetry`, 2026-12-10. Unit `telemetry`, 22 routes.
 
-## State
+## Round 11 replay
 
-The Python recorder and Go parity daemon are available at integration base
-`ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The telemetry factory mounts the 22
-routes through the shared HTTP shell. The Captain owns the
-[daemon registration](requests/parityd-registration.md).
+Captain base `f310f4d4638fcf73928501fa81200e942e4993c4` scored 103/126 (0.82).
+This lane restores fenced account and device activity for feedback, avoids a
+conversation read for an explicit recording without a binding, and rotates
+the privacy memo in the same commit as an existing user's opt-out. Six cases
+apply the existing generated-ID rule to the opaque memo token. Two new
+Python recordings cover device registration, preserving signup metadata and
+Redis throttling.
+
+Round 11 already includes the T3/T14 roster, T10 enrollment and T12 blank-ID
+outcomes and the three re-recorded CSAT cases. The
+[admin denial request](requests/round-11-admin-denials.md) contains the four
+T11 pins and five operator denial bodies still owned by the Captain and apix.
+H8 remains pending for announcement routes 16 and 17. The serving mount uses
+`NoNotices` while the shared flag reader is absent.
+
+Feedback body syntax has focused coverage in
+`TestFeedbackActivityFollowsJSONParsing`. An authenticated malformed body
+returns 422 with no writes in both runtimes. Python checks syntax before
+dependencies and records zero reads. Go performs one account-admission read
+before the telemetry handler. That separate shell cost was observed in a
+local recorder experiment outside the 128-case corpus.
 
 Record on the local Firestore emulator with the synthetic unsubscribe key:
 
 ```bash
 LIFECYCLE_EMAIL_SIGNING_SECRET=test-signing-key make parity-record UNIT=telemetry
-```
-
-With the registration temporarily present, the public corpus produced:
-
-```text
-PARITY unit=telemetry score=0.70 passed=88 total=125 failed=37 errors=0 unexplained=87 cost_over=3 rules_uncovered=0 stale=0 executed=125 comparisons=3712 python=7fda5858eb81 harness=6b9ddd129506
-SELFTEST unit=telemetry mutations=8 cases=127 applied=502 detected=502 missed=0
 ```
 
 ## Python vectors
@@ -44,7 +54,7 @@ is what the corpus is for.
 
 ## The cases
 
-126 public files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
+128 public files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
 the tree; the files are the source from here on. Seeds that are client-telemetry documents
 are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), not typed.
 
@@ -57,7 +67,7 @@ are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), n
 | `purge-expired` | 5 | 3 |
 | `enroll-channel` | 6 | 4 |
 | `fleet` | 7 | 7 |
-| `feedback` | 8 | 13 |
+| `feedback` | 8 | 15 |
 | `csat-config`, `csat-rating` | 9, 10 | 3, 8 |
 | `unsubscribe-page`, `unsubscribe-write` | 11, 12 | 3, 7 |
 | `announcements-public` | 13, 14, 15 | 11 |
@@ -101,10 +111,10 @@ write. `n` events, `u` upload attempts, `d` days, `s` shards, `h` signal hours.
 | 1 batch, rate limited | R as above, W 0 | R 2, W 0 |
 | 1 batch, stored conflict | R as above, W 1 (rate) | the same + R 1 |
 | 3 aggregates over `D` days | R `D` + shards + up to 256 rate documents + 1 + hinted owners | R `D` + shards; with voice rows + 1 + distinct actors |
-| 8 feedback | R 1 to 3, W 1 | R 1 (marker) + 1 to 3, W 0 or 1 |
+| 8 feedback | R 1 to 3, W 0 or 1 for feedback, plus client activity | R 1 (feedback marker) + 1 to 3, W 0 or 1 for feedback. Each unthrottled activity transaction adds one marker read, one document read and one document write. Creating a user document also writes a privacy memo |
 | 9 CSAT config | R 0 or 1 | R 0 or 1 |
 | 10 CSAT rating | R 0 or 1, W 1 | R 2 (marker, rating) + 1 with a cold cache, W 0 or 1 |
-| 12 unsubscribe write | W 1 | R 1 (marker), W 0 or 1 |
+| 12 unsubscribe write | W 2 (user and privacy memo) | R 1 (marker), W 2 on an existing user |
 | 13 to 15, 18 lists | R one per matching document | the same, in pages of 500 |
 | 16 pending | R dismissals + active announcements | R 1 (marker) + the same |
 | 17 dismiss | R 1, W 1 | R 1 (marker) + 1, W 1 |
@@ -118,40 +128,20 @@ store reads stay in the comparison. The unsubscribe update uses the store's
 existence precondition in the fenced transaction, so it needs no user document
 lookup and cannot recreate an absent account.
 
-## Round 9 replay
-
-At integration `08132ca50cdc`, the lane replay passed 96 of 126 cases (0.76).
-All 126 executed, with zero setup errors, stale sources, uncovered rules, or
-read-cost overruns. The comparator selftest detected 512 of 512 injected
-changes. The Go mutation gate requires a 1.00 baseline.
-
-| Remaining cases | Count | Difference |
-| --- | ---: | --- |
-| Admin denials | 9 | Shell 403 shape or authentication before validation (T11) |
-| Aggregates | 2 | Go returns voice rows using the approved T3/T14 roster rules |
-| Enrollment | 1 | Approved T10 receipt |
-| Blank announcement create ID | 1 | Approved T12 rejection |
-| CSAT ratings | 3 | Existing goldens use the pre-H5 timestamp |
-| Feedback | 11 | Account activity metadata, with privacy memo writes in three cases |
-| Unsubscribe writes | 3 | Privacy memo document only |
-
-
-- The unsubscribe pages use apix verbatim HTML for success and error. The mounted
-  vector test checks the status, body, content type and byte length.
-- The Captain owns updates to existing Python goldens and approved Go outcomes.
-  H5 gives the recorder a case-local CSAT clock. The three CSAT cases were
-  re-recorded in scratch in forward and reverse order. Each pair was byte-identical
-  and stored `1765368030`. Lanecheck rejects replacements
-  of existing `then` outcomes, including recorder-generated ones.
-- The shared shell's admin denials and feedback account metadata effects still
-  require integration handling. The existing Go roster, enrollment, auth-first
-  and announcement error behavior follows the H6 rulings.
-- H8 remains pending for release of announcement routes 16 and 17. The serving
-  mount keeps `NoNotices` while the shared flag reader is absent.
-
 SECURITY-FINDING: count=1 (redacted — see private tracker SCA-8351)
 
-## Mutation coverage
+## Verification
 
-The focused Go verifier tests cover invalid unsubscribe signatures. Go mutant
-scoring remains gated on full replay parity.
+Replay on the local Firestore and Redis emulators:
+
+```text
+PARITY unit=telemetry score=0.93 passed=119 total=128 failed=9 errors=0 unexplained=13 cost_over=0 rules_uncovered=0 stale=0 executed=128 comparisons=3960 python=7fda5858eb81 harness=150508ba082e
+SELFTEST unit=telemetry mutations=11 cases=131 applied=521 detected=521 missed=0
+```
+
+The nine misses are the admin denials in the Captain request above. Go mutant
+scoring requires a 1.00 replay baseline.
+
+`go build ./...`, `go vet ./...`, `make arch` and `make lint` passed.
+Lint reported zero issues. Firestore and Redis emulator `-race` tests passed
+for the telemetry API, rules, store, apid and parityd.

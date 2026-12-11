@@ -135,13 +135,22 @@ func FeedbackUsesBinding(r FeedbackRequest) bool {
 	return r.Kind != FeedbackSummary && r.TargetKind != TargetConversation
 }
 
-// FeedbackConversationID is the conversation to read for a request: the binding's when
-// one was found, otherwise the target itself.
+// FeedbackConversationID returns the conversation to read, or an empty id when the
+// recording request must be refused based on its binding alone.
 func FeedbackConversationID(r FeedbackRequest, binding BindingFacts) string {
-	if FeedbackUsesBinding(r) && binding.Found {
-		return binding.ConversationID
+	if !FeedbackUsesBinding(r) {
+		return r.TargetID
 	}
-	return r.TargetID
+	switch {
+	case binding.Mismatch:
+		return ""
+	case binding.Found:
+		return binding.ConversationID
+	case r.TargetKind == "":
+		return r.TargetID
+	default:
+		return ""
+	}
 }
 
 // FeedbackTarget is the resolved target of a feedback event.
