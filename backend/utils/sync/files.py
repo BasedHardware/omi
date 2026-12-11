@@ -16,6 +16,7 @@ from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.capture_clock import capture_time_rejection
 from utils.sync import playback as sync_playback
 from utils.sync.input_limits import BackfillStoragePressure, raise_sync_storage_pressure, sync_pcm_format
+from utils.sync.opus_decode_diagnostics import log_opus_decode_failure
 
 try:
     from opuslib import Decoder
@@ -66,6 +67,7 @@ def decode_opus_file_to_wav(
 
     decoder = _get_opus_decoder_class()(sample_rate, channels)
     frame_count = 0
+    first_frame: Optional[bytes] = None
     corrupt_stream = False
     raw_frame_writes = _opus_raw_frame_writes_enabled()
 
@@ -97,6 +99,8 @@ def decode_opus_file_to_wav(
                     logger.warning('Opus decode: truncated frame')
                     corrupt_stream = True
                     break
+                if first_frame is None:
+                    first_frame = opus_data
                 try:
                     pcm_frame = decoder.decode(opus_data, frame_size=frame_size)
                     write_frame(pcm_frame)
@@ -108,6 +112,15 @@ def decode_opus_file_to_wav(
                     # keeping the decoded prefix would complete a truncated recording.
                     raise_sync_storage_pressure(e)
                     logger.warning('Opus decode: frame failed exception_type=%s', type(e).__name__)
+                    log_opus_decode_failure(
+                        logger,
+                        error=e,
+                        filename=os.path.basename(opus_file_path),
+                        frame_index=frame_count,
+                        frame=opus_data,
+                        first_frame=first_frame,
+                        decoded_frames=frame_count,
+                    )
                     corrupt_stream = True
                     break
 
