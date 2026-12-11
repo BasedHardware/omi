@@ -14,7 +14,7 @@ os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 import fakeredis  # noqa: E402
-import lupa  # noqa: E402
+from lupa import lua51  # noqa: E402  # Redis runs Lua 5.1; a second Lua runtime in-process can segfault
 import pytest  # noqa: E402
 
 from database import fsr_read_cache as cache  # noqa: E402
@@ -24,7 +24,7 @@ FAMILY = 'subscription_cache'
 
 def _run_read_script(store, writers=0, now=(1_700_000_000, 123_456)):
     """Run `_READ` in Lua against a stub `redis.call` that records each command."""
-    runtime = lupa.LuaRuntime(unpack_returned_tuples=True)
+    runtime = lua51.LuaRuntime(unpack_returned_tuples=True)
     calls = []
 
     def call(command, *args):
