@@ -16,6 +16,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/payments"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
@@ -27,17 +28,21 @@ const (
 	stripeBodyLimit = 2 << 20
 )
 
-var errStripe = errors.New("payments: Stripe read unavailable")
+var (
+	errStripe      = errors.New("payments: Stripe read unavailable")
+	errRetryStripe = errors.New("payments: Stripe requested a retryable read")
+)
 
 // Stripe is a deliberately read-only transport using the Python SDK's API version.
 type Stripe struct {
 	origin, key string
 	client      *http.Client
 	cache       *redisx.Client
+	clock       clock.Clock
 }
 
 // NewStripe binds the Stripe read surface. Redirects are never followed.
-func NewStripe(origin, key string, cache *redisx.Client) (*Stripe, error) {
+func NewStripe(origin, key string, cache *redisx.Client, clk clock.Clock) (*Stripe, error) {
 	if origin != "" && !validStripeOrigin(origin) {
 		return nil, errors.New("payments: Stripe origin must be the Stripe API or a loopback fixture")
 	}
@@ -49,7 +54,7 @@ func NewStripe(origin, key string, cache *redisx.Client) (*Stripe, error) {
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Stripe{origin: strings.TrimRight(origin, "/"), key: key, client: client, cache: cache}, nil
+	return &Stripe{origin: strings.TrimRight(origin, "/"), key: key, client: client, cache: cache, clock: clk}, nil
 }
 
 func validStripeOrigin(raw string) bool {
@@ -70,12 +75,22 @@ var (
 )
 
 // Subscription reads a subscription with only the requested expansions.
-func (s *Stripe) Subscription(ctx context.Context, call apix.Call, id string, expand ...string) (payments.Subscription, error) {
+func (s *Stripe) Subscription(ctx context.Context, call apix.Call, id string, retry bool, expand ...string) (payments.Subscription, error) {
 	query := make(url.Values, len(expand))
 	for i, field := range expand {
 		query.Set(fmt.Sprintf("expand[%d]", i), field)
 	}
-	return stripeGet[payments.Subscription](ctx, call, s, "subscriptions", id, query)
+	sub, err := stripeGet[payments.Subscription](ctx, call, s, "subscriptions", id, query)
+	// The offer routes use Stripe's default two retries. The catalog's shared budget uses one attempt.
+	for delay := 500 * time.Millisecond; retry && errors.Is(err, errRetryStripe) && delay <= time.Second; delay *= 2 {
+		select {
+		case <-ctx.Done():
+			return payments.Subscription{}, ctx.Err()
+		case <-s.clock.After(delay):
+		}
+		sub, err = stripeGet[payments.Subscription](ctx, call, s, "subscriptions", id, query)
+	}
+	return sub, err
 }
 
 // Price reads a Stripe Price.
@@ -147,7 +162,9 @@ func (s *Stripe) Preview(ctx context.Context, call apix.Call, args payments.Prev
 		form = append(form, safehttp.QueryParam{Name: "discounts[0][coupon]", Value: args.Coupon})
 	}
 	var result payments.Invoice
-	err := s.request(ctx, call, http.MethodPost, "/v1/invoices/create_preview", safehttp.AppendQueryParams("", form...), &result)
+	// Stripe's SDK serializes nested form keys with literal brackets.
+	encoded := strings.NewReplacer("%5B", "[", "%5D", "]").Replace(safehttp.AppendQueryParams("", form...))
+	err := s.request(ctx, call, http.MethodPost, "/v1/invoices/create_preview", encoded, &result)
 	return result, err
 }
 
@@ -195,7 +212,12 @@ func (s *Stripe) request(ctx context.Context, call apix.Call, method, path, form
 		return errStripe
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w (status %d)", errStripe, resp.StatusCode)
+		err := fmt.Errorf("%w (status %d)", errStripe, resp.StatusCode)
+		retry := resp.Header.Get("Stripe-Should-Retry")
+		if retry == "true" || (retry != "false" && (resp.StatusCode == http.StatusConflict || resp.StatusCode >= 500)) {
+			return errors.Join(err, errRetryStripe)
+		}
+		return err
 	}
 	if json.Unmarshal(raw, dst) != nil {
 		return errStripe

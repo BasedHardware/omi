@@ -137,7 +137,7 @@ func (p Ports) billingPlan(ctx context.Context, call apix.Call, account Account)
 		return billingPlan{}, nil
 	}
 	badCurrency := refusal(503, reasonCurrency, "Could not verify your billing currency. Please try again.")
-	sub, err := p.Stripe.Subscription(ctx, call, account.StripeSubscription)
+	sub, err := p.Stripe.Subscription(ctx, call, account.StripeSubscription, false)
 	if err != nil {
 		return billingPlan{}, badCurrency
 	}

@@ -18,7 +18,7 @@ func mountPayments(k *Kit) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
-	stripe, err := paymentstore.NewStripe(k.Providers["stripe"], "fixture-stripe-read-key", k.Redis)
+	stripe, err := paymentstore.NewStripe(k.Providers["stripe"], "fixture-stripe-read-key", k.Redis, k.Clock)
 	if err != nil {
 		return Mount{}, err
 	}

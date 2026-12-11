@@ -36,7 +36,7 @@ func mountPayments(b *builder) (apix.Unit, error) {
 	}
 	flags := edgestore.NewFlags(flagConfig, b.Clock, b.Log)
 	// The demo mount uses no live payment provider. parityd supplies the loopback fixture.
-	stripe, err := paymentstore.NewStripe("", "", b.Redis)
+	stripe, err := paymentstore.NewStripe("", "", b.Redis, b.Clock)
 	if err != nil {
 		return apix.Unit{}, err
 	}

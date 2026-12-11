@@ -1,10 +1,12 @@
 package paymentstore_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/payments"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -69,7 +72,7 @@ func TestAvailablePlansLocalizesFromSharedReadOnlyPriceCache(t *testing.T) {
 		}
 		return ""
 	})
-	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", redis)
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", redis, clock.Fixed{T: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +140,7 @@ func TestYearlyPreviewAndRetentionUseOnlyProviderReads(t *testing.T) {
 			return ""
 		}
 	})
-	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", nil)
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", nil, clock.Fixed{T: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,5 +186,86 @@ func TestYearlyFlagArmUsesPersistedCohortHash(t *testing.T) {
 		if got := access.YearlyArm(t.Context(), call); got != want {
 			t.Errorf("%s: got %s, want %s", uid, got, want)
 		}
+	}
+}
+
+func TestExpandedStripePriceReadsACacheMissOnce(t *testing.T) {
+	redis := redistest.Open(t, os.Getenv)
+	addr := os.Getenv(redistest.AddrEnv)
+	host, _, err := net.SplitHostPort(addr)
+	if ip := net.ParseIP(host); err != nil || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {
+		t.Fatal("the Redis monitor needs a loopback test server")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	deadline, _ := ctx.Deadline()
+	if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
+	reader := bufio.NewReader(conn)
+	command := func(line string) {
+		t.Helper()
+		if _, writeErr := fmt.Fprint(conn, line+"\r\n"); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		if ack, readErr := reader.ReadString('\n'); readErr != nil || !strings.HasPrefix(ack, "+OK") {
+			t.Fatal("Redis refused the monitor setup", readErr)
+		}
+	}
+	if password := os.Getenv(redistest.PasswordEnv); password != "" {
+		command(fmt.Sprintf("AUTH %q", password))
+	}
+	command("MONITOR")
+	priceID := redistest.Unique(t, "price_fixture_")
+	key := "cache:" + base64.StdEncoding.EncodeToString([]byte("stripe_price_currency_options:"+priceID))
+	provider := stripeFixture(t, func(req *http.Request) string {
+		if req.URL.Path == "/v1/prices/"+priceID && req.URL.Query().Get("expand[0]") == "currency_options" {
+			return strings.Replace(withJPY(month, 3000), "price_fixture_month", priceID, 1)
+		}
+		return ""
+	})
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", redis, clock.Fixed{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	price, err := stripe.PriceOptions(ctx, apitest.CallForTest(t, owner), priceID, true)
+	if err != nil || price.ID != priceID {
+		t.Fatalf("price fallback = %q, %v", price.ID, err)
+	}
+
+	// Use a second unique GET as the end of the stream for this request.
+	end := redistest.Unique(t, "monitor_end_")
+	if _, _, err := redis.Get(ctx, end); err != nil {
+		t.Fatal(err)
+	}
+	gets := 0
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, entry, _ := strings.Cut(line, "] ")
+		verb, argument, _ := strings.Cut(strings.TrimSpace(entry), " ")
+		if !strings.EqualFold(verb, `"GET"`) {
+			continue
+		}
+		if argument == fmt.Sprintf("%q", end) {
+			break
+		}
+		if argument == fmt.Sprintf("%q", key) {
+			gets++
+		}
+	}
+	if gets != 1 {
+		t.Errorf("expanded price cache looked up %d times, want one", gets)
 	}
 }

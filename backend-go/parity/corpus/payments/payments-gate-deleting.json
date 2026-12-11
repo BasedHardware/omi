@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-15T12:00:00Z",
     "firestore": {
@@ -38,11 +39,36 @@
   },
   "id": "payments-gate-deleting",
   "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "payments.deletion"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "wipe_in_progress"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
   "unit": "payments",
   "when": {
     "headers": [

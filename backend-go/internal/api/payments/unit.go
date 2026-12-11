@@ -60,7 +60,7 @@ type Access interface {
 
 // Stripe exposes only queries. Preview calculates an invoice without creating one.
 type Stripe interface {
-	Subscription(context.Context, apix.Call, string, ...string) (Subscription, error)
+	Subscription(context.Context, apix.Call, string, bool, ...string) (Subscription, error)
 	ScheduledPrice(context.Context, apix.Call, string) (string, error)
 	Price(context.Context, apix.Call, string) (Price, error)
 	PriceOptions(context.Context, apix.Call, string, bool) (Price, error)

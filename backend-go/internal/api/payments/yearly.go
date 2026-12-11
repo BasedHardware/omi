@@ -100,7 +100,7 @@ func (p Ports) yearlySwitch(ctx context.Context, call apix.Call, req yearlyReque
 
 func (p Ports) switchOffer(ctx context.Context, call apix.Call, subID string, preview, firstYear bool) yearlyResponse {
 	unavailable := yearlyResponse{Reason: "unavailable"}
-	sub, err := p.Stripe.Subscription(ctx, call, subID, "items.data.price")
+	sub, err := p.Stripe.Subscription(ctx, call, subID, true, "items.data.price")
 	if err != nil {
 		return unavailable
 	}

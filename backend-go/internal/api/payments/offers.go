@@ -96,7 +96,7 @@ func (p Ports) retentionQuote(ctx context.Context, call apix.Call, subscription 
 	if subscription == "" {
 		return offer
 	}
-	sub, err := p.Stripe.Subscription(ctx, call, subscription, "items.data.price", "discounts")
+	sub, err := p.Stripe.Subscription(ctx, call, subscription, true, "items.data.price", "discounts")
 	if err != nil {
 		return offer
 	}
