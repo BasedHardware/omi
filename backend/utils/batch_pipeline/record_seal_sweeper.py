@@ -8,7 +8,6 @@ from pathlib import Path
 import ssl
 import time
 from typing import TypedDict
-from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -25,11 +24,11 @@ from utils.batch_pipeline.record_producer_proof import (
     NAMESPACE,
     parse_queried_pod_proof,
     DUAL_COVERAGE,
-    PRODUCER_PROOF_CONTRACT,
+    inventory_receipt,
     proof_coverage,
-    pod_selector,
+    pod_list_path,
     producer_proof_coverage,
-    producer_tokens_dead,
+    require_fresh_proof,
 )
 from utils.other.local_storage import create_storage_client
 
@@ -115,10 +114,6 @@ def _exact_page(job_ids, limit):
     return job_ids
 
 
-def pod_list_path(coverage):
-    return f'/api/v1/namespaces/{NAMESPACE}/pods?labelSelector=' + quote(pod_selector(coverage), safe='')
-
-
 def read_producer_pod_proof():
     """One TLS-verified, consistent PodList. Partial lists never prove absence.
 
@@ -187,14 +182,6 @@ class SweepReadStore:
         snapshot = ref.get(timeout=self.budget.timeout(), retry=None)
         self.budget.check()
         return snapshot.to_dict() or {}
-
-
-def require_fresh_proof(proof):
-    # The shared predicate also validates namespace and shape even with no tokens.
-    if proof is None or not producer_tokens_dead({}, proof):
-        raise ValueError('fresh authoritative inventory required')
-    if not proof.get('resource_version'):
-        raise ValueError('authoritative inventory required')
 
 
 def sweep(
@@ -472,25 +459,6 @@ def collect_pushd_inventory(client, proof, budget, *, reconcile):
     except Exception:
         # A missed receipt breaks the zero window. The ordinary sweep can continue.
         return None
-
-
-def inventory_receipt(receipt, proof):
-    require_fresh_proof(proof)
-    if proof_coverage(proof) != DUAL_COVERAGE:
-        raise ValueError('dual producer inventory required')
-    return {
-        **receipt,
-        'captured_at': min(receipt['captured_at'], proof['captured_at']),
-        'event': 'record_pushd_token_inventory',
-        'pushd_pods': proof['pushd_pods'],
-        'resource_version': proof['resource_version'],
-        'contract': PRODUCER_PROOF_CONTRACT,
-    }
-
-
-def parse_operator_inventory(payload, captured_at):
-    # Operator evidence is counted only. The operator script never passes it to repair.
-    return parse_queried_pod_proof(payload, captured_at, DUAL_COVERAGE)
 
 
 def run(*, progress=lambda _: None):

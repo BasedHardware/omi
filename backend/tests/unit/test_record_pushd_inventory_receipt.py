@@ -2,13 +2,23 @@
 
 from datetime import datetime, timezone
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 import time
 from unittest.mock import Mock
 
 import pytest
 
 from utils.batch_pipeline import record_seal_sweeper as sweeper
-from utils.batch_pipeline.record_producer_proof import NAMESPACE, POD_ENGINE_LABEL
+from utils.batch_pipeline.record_producer_proof import (
+    DUAL_COVERAGE,
+    NAMESPACE,
+    POD_ENGINE_LABEL,
+    operator_inventory_receipt,
+    parse_queried_pod_proof,
+)
 
 
 def _payload(engine_names=(), **metadata):
@@ -30,11 +40,13 @@ def _capture():
 
 
 def test_count_uses_labels_from_same_authoritative_list():
-    proof = sweeper.parse_operator_inventory(_payload(('pushd', 'pusher')), _capture())
-    receipt = sweeper.inventory_receipt({'captured_at': time.time(), 'count': 0}, proof)
+    captured = _capture()
+    receipt = operator_inventory_receipt(
+        {'captured_at': time.time(), 'count': 0}, _payload(('pushd', 'pusher')), captured
+    )
     assert receipt == {
         'event': 'record_pushd_token_inventory',
-        'captured_at': proof['captured_at'],
+        'captured_at': datetime.fromisoformat(captured).timestamp(),
         'count': 0,
         'pushd_pods': 1,
         'resource_version': '42',
@@ -44,16 +56,32 @@ def test_count_uses_labels_from_same_authoritative_list():
 
 def test_partial_or_hand_built_list_cannot_produce_receipt():
     with pytest.raises(ValueError, match='authoritative'):
-        sweeper.parse_operator_inventory(_payload(**{'continue': 'next-page'}), _capture())
-    proof = sweeper.parse_operator_inventory(_payload(), _capture())
+        operator_inventory_receipt(
+            {'captured_at': time.time(), 'count': 0}, _payload(**{'continue': 'next-page'}), _capture()
+        )
+    proof = parse_queried_pod_proof(_payload(), _capture(), DUAL_COVERAGE)
     proof['coverage'] = frozenset({'pushd', 'pusher'})
     with pytest.raises(ValueError, match='dual'):
         sweeper.inventory_receipt({'captured_at': time.time(), 'count': 0}, proof)
 
 
 def test_count_failure_yields_no_receipt(monkeypatch):
-    proof = sweeper.parse_operator_inventory(_payload(), _capture())
+    proof = parse_queried_pod_proof(_payload(), _capture(), DUAL_COVERAGE)
     count = Mock(side_effect=TimeoutError)
     monkeypatch.setattr(sweeper, 'count_receipt', count)
     assert sweeper.collect_pushd_inventory(None, proof, sweeper.SweepBudget(30), reconcile=True) is None
     count.assert_called_once()
+
+
+def test_operator_cli_requires_only_read_only_identity():
+    env = {key: value for key, value in os.environ.items() if key not in {'ENCRYPTION_SECRET', 'GCP_AGENT_TIER'}}
+    cli = Path(__file__).resolve().parents[2] / 'scripts/record_pushd_token_inventory.py'
+    result = subprocess.run(
+        [sys.executable, str(cli), '--context', 'synthetic'],
+        env=env,
+        timeout=10,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert 'select ro-prod' in result.stderr
