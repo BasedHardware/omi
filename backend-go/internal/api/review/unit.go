@@ -14,8 +14,13 @@ const (
 	malformedProjection apix.Reason = "review_projection_malformed"
 )
 
-// Reasons lists Review-specific admission refusals.
-func Reasons() []apix.Reason { return []apix.Reason{disabled, malformedProjection} }
+// Reasons lists Review's serving and staging refusals.
+func Reasons() []apix.Reason {
+	return []apix.Reason{
+		disabled, malformedProjection, invalidChangeCursor, reviewGateBusy, spacesDisabled, spaceNotFound, spaceNotCellServed,
+		directoryUnavailable, cellUnavailable, cellContention, resyncRequired,
+	}
+}
 
 // Unit binds the implemented Review reads to the API shell.
 func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
@@ -26,7 +31,7 @@ func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
 		Timeout:   apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations,
 	}
-	return apix.Unit{Name: "review", Reasons: Reasons(), Routes: []apix.Route{
+	return apix.Unit{Name: "review", Reasons: []apix.Reason{disabled, malformedProjection}, Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v1/entities", Policy: policy, Handle: apix.Typed(
 			func(in apix.Input) (struct{}, *apix.Error) {
 				if !enabled {
