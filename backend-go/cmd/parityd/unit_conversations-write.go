@@ -1,0 +1,39 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationwritestore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversationwrites"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+type writeFixturePorts struct{}
+
+func (writeFixturePorts) Heal(context.Context, apix.Call, string) conversationwrites.HealResult {
+	return conversationwrites.NotEligible
+}
+
+func (writeFixturePorts) Plan(context.Context, *docstore.Tx, apix.Call) (conversationwritestore.DirtyPlan, error) {
+	return nil, nil
+}
+
+func (writeFixturePorts) Visibility(context.Context, apix.Call, string, string) {}
+func (writeFixturePorts) PeopleStats(context.Context, apix.Call)                {}
+
+func mountConversationsWrite(k *Kit) (Mount, error) {
+	gate, err := apigate.New(k.Docs, time.Second)
+	if err != nil {
+		return Mount{}, err
+	}
+	fixture := writeFixturePorts{}
+	store := conversationwritestore.Store{Docs: k.Docs, Clock: k.Clock, Dream: fixture, SearchIntents: true}
+	unit := conversationwrites.Unit(conversationwrites.Ports{
+		Store: store, Heal: fixture, Hints: fixture, IndexedEdits: store.IndexedEditsReady(),
+	})
+	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
+}

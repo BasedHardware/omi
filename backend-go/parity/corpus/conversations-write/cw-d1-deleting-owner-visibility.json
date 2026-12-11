@@ -1,0 +1,73 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "account_deletions/uid-test-conversation-write": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "pending"
+          }
+        }
+      },
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "cw-d1-deleting-owner-visibility",
+  "normalize": [],
+  "rules": [],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": null,
+    "method": "PATCH",
+    "path": "/v1/conversations/note/visibility",
+    "query": [
+      [
+        "value",
+        "shared"
+      ]
+    ]
+  }
+}
