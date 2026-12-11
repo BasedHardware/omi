@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from google.api_core.exceptions import AlreadyExists
 from pydantic import BaseModel
 
 from database.announcements import (
@@ -302,11 +303,6 @@ def create_announcement_endpoint(
     """
     _verify_admin_key(secret_key)
 
-    # Check if announcement with this ID already exists
-    existing = get_announcement_by_id(data.id)
-    if existing:
-        raise HTTPException(status_code=409, detail=f"Announcement with ID '{data.id}' already exists")
-
     announcement = Announcement(
         id=data.id,
         type=data.type,
@@ -321,8 +317,10 @@ def create_announcement_endpoint(
         content=data.content,
     )
 
-    created = create_announcement(announcement)
-    return created
+    try:
+        return create_announcement(announcement)
+    except AlreadyExists as error:
+        raise HTTPException(status_code=409, detail=f"Announcement with ID '{data.id}' already exists") from error
 
 
 @router.put("/v1/announcements/{announcement_id}", response_model=Announcement, tags=["admin"])
