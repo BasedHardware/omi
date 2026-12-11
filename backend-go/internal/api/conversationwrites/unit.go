@@ -81,11 +81,14 @@ const (
 	reasonLength     apix.Reason = "conversation_write_event_length"
 )
 
+// Reasons lists the response labels emitted by this unit.
+func Reasons() []apix.Reason {
+	return []apix.Reason{reasonMissing, reasonLocked, reasonRecovery, reasonAppMissing, reasonAmbiguous, reasonLength}
+}
+
 // Unit registers the routes whose staging dependencies are available.
 func Unit(p Ports) apix.Unit {
-	u := apix.Unit{Name: "conversations-write", Reasons: []apix.Reason{
-		reasonMissing, reasonLocked, reasonRecovery, reasonAppMissing, reasonAmbiguous, reasonLength,
-	}}
+	u := apix.Unit{Name: "conversations-write", Reasons: Reasons()}
 	if p.Store == nil || p.Heal == nil {
 		return u
 	}

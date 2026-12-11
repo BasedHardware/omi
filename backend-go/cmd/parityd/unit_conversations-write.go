@@ -18,7 +18,7 @@ func (writeFixturePorts) Heal(context.Context, apix.Call, string) conversationwr
 	return conversationwrites.NotEligible
 }
 
-func (writeFixturePorts) Plan(context.Context, *docstore.Tx, apix.Call) (conversationwritestore.DirtyPlan, error) {
+func (writeFixturePorts) Plan(context.Context, *docstore.Tx, string) (conversationwritestore.DirtyPlan, error) {
 	return nil, nil
 }
 

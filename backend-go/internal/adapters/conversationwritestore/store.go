@@ -25,7 +25,7 @@ type DirtyPlan interface {
 
 // DreamDirty plans in the read phase. A nil plan represents a cohort no-op.
 type DreamDirty interface {
-	Plan(context.Context, *docstore.Tx, apix.Call) (DirtyPlan, error)
+	Plan(context.Context, *docstore.Tx, string) (DirtyPlan, error)
 }
 
 // Store owns the fenced edit and search intent.
@@ -66,7 +66,7 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 		if refusal := rules.Valid(row, !version.IsZero(), tombstoned); refusal != nil {
 			return refusal
 		}
-		fields, stageErr := s.stage(ctx, tx, call, edit, ref, version, row)
+		fields, stageErr := s.stage(ctx, tx, owner, edit, ref, version, row)
 		if stageErr != nil {
 			return stageErr
 		}
@@ -82,19 +82,19 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 	return committed, nil
 }
 
-func (s Store) stage(ctx context.Context, tx *docstore.Tx, call apix.Call, edit conversationwrites.Edit, ref docstore.Ref, version time.Time, row map[string]any) (map[string]any, error) {
+func (s Store) stage(ctx context.Context, tx *docstore.Tx, owner string, edit conversationwrites.Edit, ref docstore.Ref, version time.Time, row map[string]any) (map[string]any, error) {
 	dream := edit.Kind == conversationwrites.Title || edit.Kind == conversationwrites.Summary || edit.Kind == conversationwrites.Events
 	if dream && !s.IndexedEditsReady() {
 		return nil, errors.New("conversation write effects unavailable")
 	}
 	now := s.Clock.Now().UTC()
-	fields, err := patch(edit, call.Tenant(), row, now)
+	fields, err := patch(edit, owner, row, now)
 	if err != nil {
 		return nil, err
 	}
 	var plan DirtyPlan
 	if dream {
-		plan, err = s.Dream.Plan(ctx, tx, call)
+		plan, err = s.Dream.Plan(ctx, tx, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +109,7 @@ func (s Store) stage(ctx context.Context, tx *docstore.Tx, call apix.Call, edit 
 	}
 	if edit.Kind == conversationwrites.Title || edit.Kind == conversationwrites.Events ||
 		(edit.Kind == conversationwrites.Summary && edit.AppID == nil) {
-		if err := stageIntent(tx, call.Tenant(), edit.ID, now); err != nil {
+		if err := stageIntent(tx, owner, edit.ID, now); err != nil {
 			return nil, err
 		}
 	}

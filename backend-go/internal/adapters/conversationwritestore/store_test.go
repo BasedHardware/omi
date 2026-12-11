@@ -22,8 +22,8 @@ const notePath = "users/" + owner + "/conversations/note"
 type testDream struct{ fail bool }
 type dirtyFixture struct{ fail bool }
 
-func (d testDream) Plan(_ context.Context, tx *docstore.Tx, call apix.Call) (DirtyPlan, error) {
-	ref, err := docstore.Doc("users", call.Tenant())
+func (d testDream) Plan(_ context.Context, tx *docstore.Tx, uid string) (DirtyPlan, error) {
+	ref, err := docstore.Doc("users", uid)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,7 @@ func TestStaleVersionRejectsWriteAfterConcurrentEdit(t *testing.T) {
 
 	edit.Starred = false
 	err = s.Docs.Fenced(t.Context(), call, owner, func(tx *docstore.Tx) error {
-		_, stageErr := s.stage(t.Context(), tx, call, edit, ref, stale, nil)
+		_, stageErr := s.stage(t.Context(), tx, owner, edit, ref, stale, nil)
 		return stageErr
 	})
 	if err == nil {
