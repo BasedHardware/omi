@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from database import conversations_v3 as store
+from database import _client, account_deletion_marker, conversations_v3 as store
 from database.conversations_v3_row_codec import HARD_DOCUMENT_LIMIT
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, outline, receipt_copy, service, sync_repeats
 from utils.metrics import OMI_FALLBACK_TOTAL
@@ -667,7 +667,13 @@ async def test_with_the_switch_off_the_head_keeps_the_owner_parked(frozen):
 @pytest.mark.asyncio
 async def test_a_pending_account_deletion_keeps_blocking_all_work(frozen, switched_on, monkeypatch):
     rows = frozen.rows
-    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a, **kw: True)
+    # Both the initial guard and the fresh conflict check must see the same pending wipe.
+    rows['/account_deletions/u'] = {'wipe_status': 'pending_deletion'}
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: frozen.client)
+    monkeypatch.setattr(account_deletion_marker, 'get_user_deletion_wipe_status', service.get_user_deletion_wipe_status)
+    monkeypatch.setattr(
+        store, 'account_deletion_blocks_user_work', account_deletion_marker.account_deletion_blocks_user_work
+    )
     assert await frozen.run(PASSES + 2) == ['blocked'] * (PASSES + 2)
     assert rows[LEASE]['v3_blocked_reason'] == 'account_deletion'
     assert not rows[LEASE].get(LIST) and not rows[LEASE].get(RUN)
