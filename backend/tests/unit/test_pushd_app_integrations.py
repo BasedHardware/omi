@@ -1,0 +1,294 @@
+"""Pushd app integration authorization, ownership races and accepted-worker lifetime."""
+
+import asyncio
+import concurrent.futures
+import threading
+from types import SimpleNamespace
+
+import fakeredis
+import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
+
+import database.chat as chat_db
+import database.pushd_app_integration_claims as claims
+import routers.pushd_app_integrations as pushd_route
+import utils.app_integrations as app_integrations
+
+
+@pytest.fixture
+def claim_redis(monkeypatch):
+    redis = fakeredis.FakeRedis()
+    now = [1_000_000]
+    monkeypatch.setattr(claims.redis_db, 'r', redis)
+    monkeypatch.setattr(claims, '_now_ms', lambda: now[0])
+    monkeypatch.setattr(claims, 'account_deletion_blocks_user_work', lambda _uid, fresh: not fresh)
+    return redis, now
+
+
+def test_competing_claim_and_takeover_preserve_started_effects(claim_redis):
+    _redis, now = claim_redis
+    first = claims.claim('uid-1', 'request-1')
+    competing = claims.claim('uid-1', 'request-1')
+
+    assert first.claim is not None
+    assert competing.duplicate
+    assert claims.begin_effect(first.claim, 'app:app-1:proactive_fcm')
+
+    now[0] += claims.LEASE_SECONDS * 1000 + 1
+    takeover = claims.claim('uid-1', 'request-1')
+    assert takeover.claim is not None
+    assert takeover.claim.token != first.claim.token
+    assert not claims.begin_effect(takeover.claim, 'app:app-1:proactive_fcm')
+    with pytest.raises(claims.AppIntegrationOwnershipLost):
+        claims.check_live(first.claim)
+    assert not claims.finish_request(first.claim)
+
+
+def test_deletion_recheck_fails_closed_before_effect_start(claim_redis, monkeypatch):
+    first = claims.claim('uid-1', 'request-deleted')
+    assert first.claim is not None
+    monkeypatch.setattr(claims, 'account_deletion_blocks_user_work', lambda _uid, fresh: True)
+
+    with pytest.raises(claims.AppIntegrationAccountBlocked):
+        claims.begin_effect(first.claim, 'app:app-1:proactive_fcm')
+
+
+def test_late_old_token_cannot_reach_durable_or_redis_sink(claim_redis, monkeypatch):
+    redis, now = claim_redis
+    subscriber = redis.pubsub()
+    subscriber.subscribe('proactive_message:listen')
+    subscriber.get_message(timeout=0.05)
+    first = claims.claim('uid-1', 'request-write')
+    assert first.claim is not None
+    assert claims.begin_effect(first.claim, 'app:app-1:chat_message')
+    now[0] += claims.LEASE_SECONDS * 1000 + 1
+    takeover = claims.claim('uid-1', 'request-write')
+    assert takeover.claim is not None
+
+    called = []
+    monkeypatch.setattr(chat_db, 'get_chat_session', lambda *_args, **_kwargs: called.append('session'))
+    with pytest.raises(claims.AppIntegrationOwnershipLost):
+        chat_db.add_app_message('message', 'app-1', 'uid-1', request_id='request-write', owner_token=first.claim.token)
+    assert called == []
+    with pytest.raises(claims.AppIntegrationOwnershipLost):
+        claims.publish_proactive_message(first.claim, 'app-1', 'App', 'message', None)
+    assert subscriber.get_message(timeout=0.05) is None
+    subscriber.close()
+
+
+def test_processor_checks_token_before_llm_fcm_and_counters(monkeypatch):
+    class Owner:
+        def check_sync(self):
+            return None
+
+        def begin_sync(self, effect_id):
+            assert effect_id == 'app:app-1:proactive_processor'
+            return False
+
+    app = SimpleNamespace(
+        id='app-1',
+        name='App',
+        has_capability=lambda capability: capability == 'proactive_notification',
+        filter_proactive_notification_scopes=lambda params: [],
+    )
+    monkeypatch.setattr(app_integrations, 'generated_compute_allowed', lambda *_args: True)
+    monkeypatch.setattr(app_integrations, '_hit_proactive_notification_rate_limits', lambda *_args: False)
+    monkeypatch.setattr(app_integrations, '_proactive_daily_cap_reached', lambda *_args: False)
+    monkeypatch.setattr(app_integrations, 'get_llm', lambda *_args: pytest.fail('LLM must be fenced'))
+    monkeypatch.setattr(app_integrations, 'send_app_notification', lambda *_args: pytest.fail('FCM must be fenced'))
+    monkeypatch.setattr(
+        app_integrations, 'incr_daily_notification_count', lambda *_args: pytest.fail('counter must be fenced')
+    )
+
+    assert (
+        app_integrations._process_proactive_notification(
+            'uid-1', app, {'prompt': 'A sufficiently long prompt'}, Owner()
+        )
+        is None
+    )
+
+
+def test_deletion_after_webhook_stops_processor_before_generated_effects(monkeypatch):
+    class Owner:
+        def check_sync(self):
+            raise claims.AppIntegrationAccountBlocked('account deletion blocks app integration work')
+
+    app = SimpleNamespace(id='app-1', name='App')
+    monkeypatch.setattr(
+        app_integrations,
+        'generated_compute_allowed',
+        lambda *_args: pytest.fail('generated compute must not start for a deleting account'),
+    )
+    monkeypatch.setattr(
+        app_integrations,
+        'get_llm',
+        lambda *_args: pytest.fail('LLM must not start for a deleting account'),
+    )
+    with pytest.raises(claims.AppIntegrationAccountBlocked):
+        app_integrations._process_proactive_notification(
+            'uid-1', app, {'prompt': 'a sufficiently long prompt'}, Owner()
+        )
+
+
+def test_disabled_route_fails_closed_and_caller_identity_isolated(monkeypatch):
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_ENABLED', 'true')
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_AUDIENCE', 'pushd-audience')
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', 'pushd@app.iam.gserviceaccount.com')
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED', 'true')
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', 'true')
+    monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'legacy@app.iam.gserviceaccount.com')
+    monkeypatch.setenv('PUSHD_SPEAKER_TASKS_INVOKER_SA', 'speaker@app.iam.gserviceaccount.com')
+    seen = {}
+
+    def verify(request, *, audience, invoker_sa, log_failure):
+        seen.update(audience=audience, invoker_sa=invoker_sa, log_failure=log_failure)
+        assert request.headers.get('authorization') == 'Bearer pushd-token'
+        return 0
+
+    monkeypatch.setattr(pushd_route, 'verify_configured_cloud_tasks_oidc', verify)
+    scope = {'type': 'http', 'method': 'POST', 'path': '/', 'headers': [(b'authorization', b'Bearer pushd-token')]}
+    request = Request(scope, receive=lambda: None)
+    pushd_route._authorize_pushd_app_integrations(request)
+    assert seen == {
+        'audience': 'pushd-audience',
+        'invoker_sa': 'pushd@app.iam.gserviceaccount.com',
+        'log_failure': False,
+    }
+
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', 'legacy@app.iam.gserviceaccount.com')
+    with pytest.raises(HTTPException) as rejected:
+        pushd_route._authorize_pushd_app_integrations(request)
+    assert rejected.value.status_code == 503
+
+
+def test_deletion_between_delivery_and_revalidation_stops_before_catalogue(monkeypatch):
+    monkeypatch.setattr(pushd_route, 'account_deletion_blocks_user_work', lambda _uid, fresh: fresh)
+    monkeypatch.setattr(
+        'utils.apps.get_available_apps', lambda *_args, **_kwargs: pytest.fail('catalogue read after deletion')
+    )
+
+    with pytest.raises(HTTPException) as rejected:
+        pushd_route._revalidate_before_claim('uid-deleting')
+    assert rejected.value.status_code == 410
+    assert rejected.value.detail == 'account_blocked'
+
+
+@pytest.mark.asyncio
+async def test_late_executor_keeps_slot_until_real_completion_and_discards_result(monkeypatch):
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    entered = threading.Event()
+    release = threading.Event()
+    writes = []
+    started = asyncio.Event()
+    original_slots = pushd_route._slots
+    pushd_route._slots = threading.BoundedSemaphore(1)
+    assert pushd_route._slots.acquire(blocking=False)
+    monkeypatch.setattr(claims, 'check_live', lambda _claim: None)
+    monkeypatch.setattr(claims, 'refresh', lambda _claim: False)
+    monkeypatch.setattr(claims, 'finish_request', lambda *_args, **_kwargs: True)
+
+    async def direct(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(pushd_route, 'run_blocking', direct)
+
+    async def delayed_integrations(_uid, _segments, _conversation_id, **kwargs):
+        owner = kwargs['ownership']
+        loop = asyncio.get_running_loop()
+
+        def non_cancellable_executor():
+            entered.set()
+            release.wait(timeout=5)
+            return 'late-result'
+
+        future = loop.run_in_executor(executor, non_cancellable_executor)
+        started.set()
+        result = await asyncio.shield(future)
+        await owner.check()
+        writes.append(result)
+
+    monkeypatch.setattr(pushd_route, 'trigger_realtime_integrations', delayed_integrations)
+    monkeypatch.setattr(pushd_route.claims, 'LEASE_SECONDS', 0)
+    owner = pushd_route.RequestOwner(claims.Claim('uid-1', 'late', 'token-1'))
+    payload = pushd_route.RealtimeIntegrationsRequest(request_id='late', uid='uid-1', segments=[{'text': 'x'}])
+    worker = asyncio.create_task(pushd_route._run_accepted(owner, payload))
+
+    async def wait_for_worker():
+        await asyncio.shield(worker)
+
+    waiter = asyncio.create_task(wait_for_worker())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        assert await asyncio.to_thread(entered.wait, 1)
+        await asyncio.sleep(0)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert not worker.done()
+        assert not pushd_route._slots.acquire(blocking=False)
+        release.set()
+        await asyncio.wait_for(worker, timeout=2)
+        assert writes == []
+        assert pushd_route._slots.acquire(blocking=False)
+        pushd_route._slots.release()
+    finally:
+        release.set()
+        if not worker.done():
+            await worker
+        executor.shutdown(wait=True)
+        pushd_route._slots = original_slots
+
+
+@pytest.mark.asyncio
+async def test_route_returns_accepted_while_worker_retains_slot(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    workers = []
+    original_slots = pushd_route._slots
+    pushd_route._slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(pushd_route, '_revalidate_before_claim', lambda _uid: None)
+    monkeypatch.setattr(
+        pushd_route.claims,
+        'claim',
+        lambda uid, request_id: claims.ClaimResult(claims.Claim(uid, request_id, 'token-1'), False),
+    )
+    monkeypatch.setattr(pushd_route.claims, 'check_live', lambda _claim: None)
+    monkeypatch.setattr(pushd_route.claims, 'finish_request', lambda *_args, **_kwargs: True)
+
+    async def direct(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(pushd_route, 'run_blocking', direct)
+
+    def start(coro, **_kwargs):
+        task = asyncio.create_task(coro)
+        workers.append(task)
+        return task
+
+    monkeypatch.setattr(pushd_route, 'start_background_task', start)
+
+    async def held_integrations(*_args, **_kwargs):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(pushd_route, 'trigger_realtime_integrations', held_integrations)
+    raw = b'{"request_id":"request-1","uid":"uid-1","segments":[]}'
+    receives = iter(({'type': 'http.request', 'body': raw, 'more_body': False},))
+
+    async def receive():
+        return next(receives)
+
+    request = Request(
+        {'type': 'http', 'method': 'POST', 'path': '/', 'headers': [(b'content-type', b'application/json')]},
+        receive=receive,
+    )
+    try:
+        result = await asyncio.wait_for(pushd_route.run_realtime_integrations(request), timeout=0.5)
+        assert result == {'outcome': 'accepted'}
+        await asyncio.wait_for(started.wait(), timeout=0.5)
+        assert not pushd_route._slots.acquire(blocking=False)
+    finally:
+        release.set()
+        await asyncio.gather(*workers, return_exceptions=True)
+        pushd_route._slots = original_slots

@@ -41,6 +41,7 @@ from routers import (
     app_review_config_sweep,
     review,
     proactivity,
+    pushd_app_integrations,
     chat,
     chat_video,
     firmware,
@@ -192,6 +193,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(budget_choice),
     Mount(messaging),
     Mount(proactivity),
+    Mount(pushd_app_integrations, roles=API_WORKERS),
     Mount(dream_cohort),
     Mount(dream_report),
     Mount(dream_sweep, roles=API_WORKERS),  # Scheduler: /v2/dream-agent/sweep, canary

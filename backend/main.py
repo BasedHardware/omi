@@ -50,6 +50,7 @@ from utils.observability import listen_rollout
 from app_roles import AppRole, mount_routers, role_from_env
 from database.batch_account_authority import ErasedAccountMutationRefused
 from routers import messaging  # also used directly for the adapter runtime below
+from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import mcp_daily_rollup
@@ -188,6 +189,7 @@ paths_timeout = {
     # Same queue and dispatch deadline; a heavy owner's batch scan runs for minutes.
     "/v1/conversations/deletion-batch-purges/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
     "/v1/conversation-finalization-jobs/run": os.environ.get('HTTP_LISTEN_FINALIZATION_RUN_TIMEOUT', 1500),
+    "/internal/pushd/realtime-integrations": 60,
     # One v3 backfill step: a partition's outline pass, then notes until a 20-minute step deadline.
     "/v1/conversations-v3/backfill": 1500,
     # STT proxy: 30s slot wait + 300s parakeet client budget (get_stt_proxy_client)
@@ -290,6 +292,7 @@ async def startup_event():
     if not directory:
         start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
+    validate_pushd_app_integrations_config()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
     if directory:

@@ -79,8 +79,9 @@ func (r *Ring[T]) Len() int {
 // TranscriptItem is one queued opcode-102 dispatch. MemoryID is the frame's memory_id or,
 // when absent, the session's conversation id at enqueue time; empty means None.
 type TranscriptItem struct {
-	Segments []json.RawMessage
-	MemoryID string
+	RequestID string
+	Segments  []json.RawMessage
+	MemoryID  string
 }
 
 // SpeakerItem is one queued opcode-105 request.

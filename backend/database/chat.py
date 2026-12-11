@@ -36,6 +36,7 @@ from .helpers import prepare_for_read, prepare_for_write, set_data_protection_le
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.pushd_app_integration_claims import Claim, check_live
 
 logger = logging.getLogger(__name__)
 
@@ -154,10 +155,14 @@ def decrypt_message_payload(message_data: Dict[str, Any], uid: str) -> Dict[str,
 
 @set_data_protection_level(data_arg_name='message_data')
 @prepare_for_write(data_arg_name='message_data', prepare_func=_prepare_data_for_write)
-def add_message(uid: str, message_data: Dict[str, Any]) -> Dict[str, Any]:
+def add_message(uid: str, message_data: Dict[str, Any], *, document_id: Optional[str] = None) -> Dict[str, Any]:
     del message_data['memories']
     user_ref = db.collection('users').document(uid)
-    user_ref.collection('messages').add(message_data)
+    messages = user_ref.collection('messages')
+    if document_id:
+        messages.document(document_id).create(message_data)
+    else:
+        messages.add(message_data)
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -175,15 +180,25 @@ def add_app_message(
     conversation_id: Optional[str] = None,
     *,
     proactivity_item_id: Optional[str] = None,
+    request_id: Optional[str] = None,
+    owner_token: Optional[str] = None,
 ) -> Message:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
     a message stored without one is never returned on that path."""
+    document_id = None
+    if request_id is not None or owner_token is not None:
+        if not request_id or not owner_token:
+            raise ValueError('request_id and owner_token must be supplied together')
+        claim = Claim(uid, request_id, owner_token)
+        check_live(claim)
+        document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
+
     chat_session = get_chat_session(uid, app_id=app_id)
     chat_session_id = chat_session['id'] if chat_session else None
 
     ai_message = Message(
-        id=str(uuid.uuid4()),
+        id=document_id or str(uuid.uuid4()),
         text=text,
         created_at=datetime.now(timezone.utc),
         sender='ai',  # type: ignore[reportArgumentType]  # pydantic accepts str for MessageSender enum
@@ -196,8 +211,14 @@ def add_app_message(
     payload = ai_message.model_dump()
     if proactivity_item_id:
         payload['proactivity_item_id'] = proactivity_item_id
-    add_message(uid, payload)
+    if request_id is not None and owner_token is not None:
+        check_live(claim)
+        add_message(uid, payload, document_id=document_id)
+    else:
+        add_message(uid, payload)
     if chat_session_id:
+        if request_id is not None and owner_token is not None:
+            check_live(claim)
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message
 

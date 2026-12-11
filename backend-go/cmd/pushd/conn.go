@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -76,7 +77,7 @@ func (c *connection) run(ctx context.Context) {
 	if settings.PrivateCloudSync {
 		s.m.unported.WithLabelValues("private_cloud_custody").Inc()
 	}
-	c.session = pushd.NewSession(c.params, c.timelineV2, settings, s.m)
+	c.session = pushd.NewSession(c.params, uuid.NewString(), c.timelineV2, settings, s.m)
 	defer c.session.Close()
 
 	stop := make(chan struct{})
