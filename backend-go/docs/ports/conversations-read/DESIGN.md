@@ -54,11 +54,11 @@ Python reference `BasedHardware/omi origin/main` at `27e89f32a434a2118b38613f0d9
 | POST | `/v1/conversations/task-presence` | conversation_tasks.py:25 | Firebase / admin impersonation | Read |
 | POST | `/v1/conversations/with-tasks/page` | conversation_tasks.py:45 | Firebase / admin impersonation | Read |
 
-Start with owner detail and the folder move view. Stage list, counts and folder paging after confirming the bounded query and index contract. Transcript variants, media, live and admission projections, recipient access, shared access, analytics, recording speakers, and task-presence reads need dedicated follow-up slices. Search needs an existing compatible index client. Finalization and generation stay with their current owners. Stream work stays in Python. The detail route policy is first stated in Go from the Firebase user dependency.
+Pass 2 stages owner detail, bounded list, count and noise buckets, photos, diagnostic transcripts, recording presence, shared reads and both folder views. Live and admission projections, recipient access, analytics, recording speakers and task-presence reads remain with Python. Transcript search needs the serving index client and fenced reauthorization. Finalization, generation and streams stay with their current owners.
 
 ## Reads and writes
 
-The first slice reads `account_deletions/{uid}`, `users/{uid}/deleted_conversations/{id}` and `users/{uid}/conversations/{id}` inside one read-only transaction. No writes, Redis, paid calls, queue work, or external calls in that slice. The same transaction will cover Firestore transcript parts when that decoder lands.
+The first slice reads `account_deletions/{uid}`, `users/{uid}/deleted_conversations/{id}` and `users/{uid}/conversations/{id}` inside one read-only transaction. No writes, Redis, paid calls, queue work, or external calls in that slice. Standard multipart detail reads referenced Firestore parts inside the same transaction and verifies each content address before decoding.
 
 | Field or group | Stored type | Presence and protection | Writer |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ The first slice reads `account_deletions/{uid}`, `users/{uid}/deleted_conversati
 | finalization_job_id, finalization_revision, sync_content_revision | string, integers | optional revision and ownership metadata | finalization, sync |
 | updated_at | clock timestamp | wire projection from Firestore snapshot update time | Firestore |
 
-Deferred fields need their own storage and wire review before projection. Transcript pointers and multipart reads are described by `backend/database/transcript_pointer.py:213,295,588` and `backend/database/transcript_multipart.py:116`. The initial implementation refuses unsupported shapes.
+Deferred fields need their own storage and wire review before projection. Transcript pointers and multipart reads are described by `backend/database/transcript_pointer.py:213,295,588` and `backend/database/transcript_multipart.py:116`. The draft refuses unsupported protection, codecs and object pointers.
 
 ## Cost per unit
 
@@ -99,14 +99,14 @@ Detail can heal a locked record, enrich on open, recover an outline in a backgro
 | Finalization advances while reading | parent snapshot and finalization receipt | initial slice only serves completed supported rows; pending rows need the hold projection |
 | Deletion between list and detail | tenant tombstone plus parent soft-delete state | detail reads a new snapshot and returns 404 |
 | Account deletion starts mid-read | account marker and transaction snapshot | denied if marker blocks at snapshot; retry observes the new marker |
-| Part retires or rewrites | manifest revision and part snapshots | multipart slice stays unserved until these can be validated together |
+| Part retires or rewrites | manifest and named parts in one snapshot | an in-flight read sees one revision and a retry sees the new snapshot |
 | Parent revision moves before transcript read | parent revision and same snapshot | inline data cannot mix revisions; verify multipart separately |
 | Locked row | persisted lock | 402; entitlement repair remains with its owner |
-| Shared visibility revoked | current sharing authority | shared route waits for a revocation-aware read design |
+| Shared visibility revoked | current visibility in the fenced owner snapshot | the next read refuses the stale Redis candidate |
 
 ## Departures from Python
 
-- `conversations-read-detail-protection-unavailable` (D5). Detail refuses protected forms the staged decoder cannot open. SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
+- `conversations-read-detail-protection-unavailable` (D5). Detail refuses protected forms the staged decoder cannot open.
 - `conversations-read-detail-locked`. The draft uses the persisted lock without a GET repair at `backend/routers/conversations.py:320`.
 - `conversations-read-detail-unsupported-shape`. The draft fails closed on shapes needing a projection or side effect from `backend/routers/conversations.py:1852-1910`.
 
@@ -114,4 +114,4 @@ Detail can heal a locked record, enrich on open, recover an outline in a backgro
 
 Use a shared typed renderer over one Firestore snapshot, called by both the route and folder embedding. Rendering independently in the two route families would duplicate defaults and make safety rules diverge. Keep protected decoding behind the adapter and pass only supported read-model fields to the wire renderer. No frozen routes or generated code are moved.
 
-ETA: 5 hours for the initial detail slice and its evidence. Remaining slices require separate estimates after the query and storage review.
+The draft is ready for integration review after recording the remaining replay differences. The [oracle](ORACLE.md) tracks replay and adapter evidence.
