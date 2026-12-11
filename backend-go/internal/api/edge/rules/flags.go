@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -48,8 +49,8 @@ func RuleFromDoc(key string, doc map[string]any) (FlagRule, error) {
 		return FlagRule{}, err
 	}
 	rule := FlagRule{Key: key, Active: doc["active"] == true, Rollout: rollout, Platforms: platforms}
-	rule.Variant, _ = doc["variant"].(string)
-	rule.Payload, _ = doc["payload"].(string)
+	rule.Variant = text(doc["variant"])
+	rule.Payload = text(doc["payload"])
 	if rule.AllowUIDs, err = pyStrList(doc["allow_uids"]); err != nil {
 		return FlagRule{}, err
 	}
@@ -193,13 +194,13 @@ func pyStr(value any) (string, error) {
 // when the request carried none. bucket is the account's rollout position in [0, 1] for
 // this key; the caller computes it, because hashing is not a decision.
 func Evaluate(rule FlagRule, uid, platform string, bucket float64) Resolved {
-	if len(rule.Platforms) > 0 && !contains(rule.Platforms, platform) {
+	if len(rule.Platforms) > 0 && !slices.Contains(rule.Platforms, platform) {
 		return Resolved{}
 	}
-	if !rule.Active || contains(rule.DenyUIDs, uid) {
+	if !rule.Active || slices.Contains(rule.DenyUIDs, uid) {
 		return Resolved{}
 	}
-	if !contains(rule.AllowUIDs, uid) {
+	if !slices.Contains(rule.AllowUIDs, uid) {
 		if rule.Rollout <= 0 {
 			return Resolved{}
 		}
@@ -222,11 +223,10 @@ func RolloutBucket(hex15 string) float64 {
 	return float64(n) / float64(0xFFFFFFFFFFFFFFF)
 }
 
-func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
+// text is a stored string field, or "" when the field is absent or another type.
+func text(value any) string {
+	if s, isString := value.(string); isString {
+		return s
 	}
-	return false
+	return ""
 }

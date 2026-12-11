@@ -30,13 +30,13 @@ var ErrNoChildScan = errors.New("edgestore: no reader for a non-tenant child col
 // and kind, each with a topics collection under it. The collection holds no account's
 // documents; a topic's memory_ids are only counted, never returned.
 type Trends struct {
-	docs     RootScanner
+	docs     GlobalScanner
 	children ChildScanner
 }
 
 // NewTrends returns the store. children may be nil until docstore can read a non-tenant
 // child collection; Topics then fails and the route answers 500.
-func NewTrends(docs RootScanner, children ChildScanner) *Trends {
+func NewTrends(docs GlobalScanner, children ChildScanner) *Trends {
 	return &Trends{docs: docs, children: children}
 }
 
@@ -50,15 +50,15 @@ func (t *Trends) Categories(ctx context.Context, call apix.Call) ([]rules.TrendC
 		Collection: trendsCollection, Fields: []string{"id", "category", "type", "created_at"}, Limit: scanPage,
 	}
 	for {
-		rows, err := t.docs.ScanCollection(ctx, scan)
+		rows, err := t.docs.ScanGlobal(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
 			category := rules.TrendCategory{}
-			category.ID, _ = row.Fields["id"].(string)
-			category.Category, _ = row.Fields["category"].(string)
-			category.Type, _ = row.Fields["type"].(string)
+			category.ID = text(row.Fields["id"])
+			category.Category = text(row.Fields["category"])
+			category.Type = text(row.Fields["type"])
 			if at, isTime := row.Fields["created_at"].(time.Time); isTime {
 				category.CreatedAt = rules.PyISOTime(at, "+00:00")
 			}
@@ -95,8 +95,8 @@ func (t *Trends) Topics(ctx context.Context, call apix.Call, categoryID string) 
 		}
 		for _, row := range rows {
 			topic := rules.TrendTopic{Memories: mentions(row.Fields["memory_ids"])}
-			topic.ID, _ = row.Fields["id"].(string)
-			topic.Topic, _ = row.Fields["topic"].(string)
+			topic.ID = text(row.Fields["id"])
+			topic.Topic = text(row.Fields["topic"])
 			out = append(out, topic)
 		}
 		if len(rows) < scanPage {
@@ -108,6 +108,14 @@ func (t *Trends) Topics(ctx context.Context, call apix.Call, categoryID string) 
 
 // mentions is len(memory_ids or []): a missing field, written by an interrupted save, is
 // zero (database/trends.py:38-43).
+// text is a stored string field, or "" when the field is absent or another type.
+func text(value any) string {
+	if s, isString := value.(string); isString {
+		return s
+	}
+	return ""
+}
+
 func mentions(value any) int {
 	switch v := value.(type) {
 	case []any:

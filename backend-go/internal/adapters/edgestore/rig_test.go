@@ -37,17 +37,25 @@ func (m *manual) advance(d time.Duration) {
 // outage wraps the real store and refuses reads while down is set, and counts the reads it
 // lets through. The data path is the emulator; only the outage is injected.
 type outage struct {
-	RootScanner
+	FlagDocs
 	down  atomic.Bool
 	reads atomic.Int64
 }
 
 var errOutage = errors.New("flag store unreachable")
 
-func (o *outage) ScanCollection(ctx context.Context, scan docstore.GroupScan) ([]docstore.ScanRow, error) {
+func (o *outage) ReadGlobal(ctx context.Context, ref docstore.Ref, dst any) (bool, error) {
+	if o.down.Load() {
+		return false, errOutage
+	}
+	o.reads.Add(1)
+	return o.FlagDocs.ReadGlobal(ctx, ref, dst)
+}
+
+func (o *outage) ScanGlobal(ctx context.Context, scan docstore.GroupScan) ([]docstore.ScanRow, error) {
 	if o.down.Load() {
 		return nil, errOutage
 	}
 	o.reads.Add(1)
-	return o.RootScanner.ScanCollection(ctx, scan)
+	return o.FlagDocs.ScanGlobal(ctx, scan)
 }

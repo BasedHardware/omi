@@ -4,7 +4,9 @@
 and `"expect_go": null`. No `then` was typed by hand. The harness that records and replays
 (`cmd/parityd/main.go`, `tools/parity`, `backend/testing/port_goldens`, `make parity`) was not
 on `origin/go-port/integration` when this lane finished (checked at `72203ffa5ca`,
-2026-12-10 23:07 UTC, and again before the final report), so:
+2026-12-10 23:07 UTC, and at `d65a463fd8c`, 23:50 UTC: the integration lane's round record
+`docs/ports/integration/rounds/2026-12-10T2246Z.md` says the harness branch was refused in
+round 1; unchanged at 2026-12-11 00:14 UTC), so:
 
 - `make parity UNIT=edge` has never run. There is no PARITY line, no score and no mutant count.
 - `cmd/parityd/unit_edge.go` is not written: the file it registers with does not exist.
@@ -21,6 +23,18 @@ on `origin/go-port/integration` when this lane finished (checked at `72203ffa5ca
 | Unit tests | 60 tests (140 with subtests) over the rules and over every route's `Handle` with in-test ports | `internal/api/edge/...` |
 | Adapter tests | 26 tests: flags and trends on the Firestore emulator, the map cache and lock on Redis, the provider on a local HTTP stub | `internal/adapters/edgestore` |
 | Mount | `apid -print-routes` lists the 16 routes with their policies and `-print-env` the 5 keys, with a locally generated `units_gen.go` | `cmd/apid/mount_edge.go` |
+
+Runs through the workspace queue (`omi-heavy`), with the race detector:
+
+| Command, from `backend-go/` | Head | Result |
+| --- | --- | --- |
+| `./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 -v ./internal/adapters/edgestore/...` | `3098475f060`, clean tree, 2026-12-11 00:13 UTC | pass: 26 tests, none skipped |
+| the same over `./internal/api/edge/...` | `88de895a7af`, 2026-12-10 23:57 UTC | pass: both packages |
+| `make lint arch` | `88de895a7af` | **fails**: 13 findings. 9 are in `internal/platform/apix` (another lane's). 2 are `gosec` G401 and G505 on `internal/api/edge/hash.go` (`requests/lint-sha1-rollout-bucket.md`). 2 are `unused` on `cmd/apid/mount_edge.go`, which nothing calls until the integration lane regenerates `units_gen.go`. `make` stops at `lint`, so `arch` was run by itself: `go run ./tools/archcheck .` exits 0 |
+
+The first emulator run (at `88de895a7af`) passed 25 of 26: one flags test made the
+emulator's first request inside the snapshot's 3 s bound and timed out. The test rig now asks
+the emulator once first; the bound is unchanged.
 
 Not verified by anything: the unit behind the shell (authentication, the deletion gate, the
 rate limiter and routing are `apix`'s, and `Server.Mount` and `apitest.Handler` are not built).

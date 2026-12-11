@@ -61,8 +61,11 @@ func (h handlers) feed(context.Context, apix.Call, nothing) (string, error) {
 func decodeOutcome(in apix.Input) (string, *apix.Error) {
 	errs := rules.ValidateOutcome(in.Header("Content-Type"), in.Body)
 	if len(errs) == 1 && errs[0].Type == "json_invalid" {
-		offset, _ := errs[0].Loc[1].(int)
-		return "", apix.BadJSON(int64(offset))
+		offset := int64(0)
+		if at, isInt := errs[0].Loc[1].(int); isInt {
+			offset = int64(at)
+		}
+		return "", apix.BadJSON(offset)
 	}
 	if errs != nil {
 		return "", invalid(errs)

@@ -7,8 +7,8 @@ imports it but the mount file, `cmd/apid/mount_edge.go`.
 
 | File | Port | Leaves the process by |
 | --- | --- | --- |
-| `flags.go` | `edge.FlagStore` | `docstore` scans of `omi_flags_meta` and `omi_flags`; one Redis `GET` of the version hint |
-| `trends.go` | `edge.TrendStore` | a `docstore` scan of `trends`; topics through `ChildScanner` |
+| `flags.go` | `edge.FlagStore` | `docstore.ReadGlobal` of `omi_flags_meta/state` and `ScanGlobal` of `omi_flags`; one Redis `GET` of the version hint |
+| `trends.go` | `edge.TrendStore` | `docstore.ScanGlobal` of `trends`; topics through `ChildScanner` |
 | `mapcache.go` | `edge.MapCache` | Redis `GET`, `SETEX`, `SET NX`, `DEL` through `redisx` |
 | `maps.go`, `pins.go` | `edge.MapRenderer` | one HTTPS `GET` to the map provider; the pins are drawn in process |
 | `metrics.go` | `edge.Exposition` | nothing: it gathers the registry it was given |

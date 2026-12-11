@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,10 +15,12 @@ const (
 	legacyReceiptFinishedNote = "receipt_finished_note"
 	maxBuildDigits            = 4300
 
-	// RedisCheckEvery and StorePollEvery are the snapshot's two refresh cadences
-	// (utils/omi_flags.py:33-34).
+	// RedisCheckEvery is how often the snapshot asks Redis for the version hint
+	// (utils/omi_flags.py:33).
 	RedisCheckEvery = 15 * time.Second
-	StorePollEvery  = 60 * time.Second
+	// StorePollEvery is how often the snapshot asks the store for its version whatever the
+	// hint says (utils/omi_flags.py:34).
+	StorePollEvery = 60 * time.Second
 )
 
 // Surface is the client surface a flags request names. The set is closed.
@@ -66,7 +69,7 @@ func ResolveSurface(rules []FlagRule, req ResolveRequest) []ClientFlag {
 	flags := make([]ClientFlag, 0, len(sorted))
 	var longPoll *Resolved
 	for _, rule := range sorted {
-		if !contains(rule.Surfaces, string(req.Surface)) || rule.Key == legacyReceiptFinishedNote {
+		if !slices.Contains(rule.Surfaces, string(req.Surface)) || rule.Key == legacyReceiptFinishedNote {
 			continue
 		}
 		resolved := Evaluate(rule, req.UID, req.Platform, req.Buckets[rule.Key])
