@@ -16348,7 +16348,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingPairNewDevice => 'కొత్త పరికరాన్ని జత చేయండి';
 
   @override
-  String get pairingNewDeviceHint => 'జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర ఉంచి, కొత్త పరికరంగా జత చేయండి.';
+  String get pairingNewDeviceHint =>
+      'ఈ ఫోన్‌లో ఇప్పటికే సెటప్ చేసిన పరికరాలు పైన జాబితాలో ఉంటాయి మరియు మీరు కొత్త పరికరాన్ని పెయిర్ చేసినప్పుడు కనిపించవు. జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్‌కు దగ్గరగా పట్టుకుని, ఆపై పెయిర్ చేయండి.';
 
   @override
   String get voiceSetupTitle => 'Omiకి స్వరాలను గుర్తించడం నేర్పండి';

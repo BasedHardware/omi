@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Elimină din Omi",
     "pairingRemoveDeviceFailed": "Nu s-a putut elimina acest dispozitiv. Încearcă din nou sau elimină-l din Setări > Omi > Accesorii.",
     "pairingPairNewDevice": "Asociază un dispozitiv nou",
-    "pairingNewDeviceHint": "Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.",
+    "pairingNewDeviceHint": "Dispozitivele deja configurate pe acest telefon sunt enumerate mai sus și nu vor apărea când asociezi unul nou. Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l.",
     "voiceSetupTitle": "Învață-o pe Omi să recunoască vocile",
     "voiceSetupProgress": "{done}/{total} gata",
     "voiceSetupReadyTitle": "Recunoașterea vocală este activată",

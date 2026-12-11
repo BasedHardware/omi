@@ -16423,7 +16423,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Il n\'apparaît pas dans la liste ? Allumez-le, gardez-le près de votre téléphone, puis associez-le comme nouvel appareil.';
+      'Les appareils déjà configurés sur ce téléphone sont répertoriés ci-dessus et n\'apparaîtront pas lorsque vous jumelerez un nouvel appareil. Il n\'apparaît pas dans la liste ? Allumez-le, maintenez-le près de votre téléphone, puis jumelez-le.';
 
   @override
   String get voiceSetupTitle => 'Apprenez à Omi à reconnaître les voix';

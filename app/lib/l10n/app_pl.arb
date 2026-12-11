@@ -4936,7 +4936,7 @@
     "pairingRemoveDevice": "Usuń z Omi",
     "pairingRemoveDeviceFailed": "Nie udało się usunąć tego urządzenia. Spróbuj ponownie lub usuń je w Ustawieniach > Omi > Akcesoria.",
     "pairingPairNewDevice": "Sparuj nowe urządzenie",
-    "pairingNewDeviceHint": "Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie.",
+    "pairingNewDeviceHint": "Urządzenia już skonfigurowane na tym telefonie znajdują się na liście powyżej i nie pojawią się podczas parowania nowego urządzenia. Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj.",
     "voiceSetupTitle": "Naucz Omi rozpoznawać głosy",
     "voiceSetupProgress": "{done}/{total} ukończono",
     "voiceSetupReadyTitle": "Rozpoznawanie głosu jest włączone",

@@ -16286,7 +16286,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
+      'Các thiết bị đã thiết lập trên điện thoại này sẽ hiển thị ở phía trên và không xuất hiện khi bạn ghép nối một thiết bị mới. Không có trong danh sách? Hãy bật thiết bị, giữ gần điện thoại của bạn, rồi ghép nối.';
 
   @override
   String get voiceSetupTitle => 'Dạy Omi nhận biết giọng nói';

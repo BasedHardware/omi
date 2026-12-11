@@ -4936,7 +4936,7 @@
     "pairingRemoveDevice": "Omi'den Kaldır",
     "pairingRemoveDeviceFailed": "Bu cihaz kaldırılamadı. Tekrar deneyin veya Ayarlar > Omi > Aksesuarlar bölümünden kaldırın.",
     "pairingPairNewDevice": "Yeni Cihaz Eşleştir",
-    "pairingNewDeviceHint": "Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin.",
+    "pairingNewDeviceHint": "Bu telefonda zaten kurulu cihazlar yukarıda listelenir ve yeni bir cihaz eşleştirdiğinizde görünmez. Listede yok mu? Cihazı açın, telefonunuza yakın tutun ve ardından eşleştirin.",
     "voiceSetupTitle": "Omi’ye sesleri tanımayı öğretin",
     "voiceSetupProgress": "{done}/{total} tamamlandı",
     "voiceSetupReadyTitle": "Ses tanıma açık",

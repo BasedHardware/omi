@@ -16329,7 +16329,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.';
+      'Apparaten die al op deze telefoon zijn ingesteld, staan in de lijst hierboven en verschijnen niet wanneer je een nieuw apparaat koppelt. Staat het niet in de lijst? Zet het aan, houd het dicht bij je telefoon en koppel het vervolgens.';
 
   @override
   String get voiceSetupTitle => 'Leer Omi stemmen herkennen';
