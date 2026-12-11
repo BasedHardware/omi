@@ -1,0 +1,58 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases"
+        },
+        "respond": {
+          "json": {
+            "message": "Service Unavailable"
+          },
+          "status": 503
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "updates-u1-firmware-latest-upstream-down-no-lkg",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "U1",
+    "release-list"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/firmware/latest",
+    "query": [
+      [
+        "device_model",
+        "Omi CV 1"
+      ],
+      [
+        "firmware_revision",
+        "3.0.10"
+      ],
+      [
+        "hardware_revision",
+        "rev-4"
+      ],
+      [
+        "manufacturer_name",
+        "Omi"
+      ]
+    ]
+  }
+}

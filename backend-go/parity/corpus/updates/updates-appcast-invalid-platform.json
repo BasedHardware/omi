@@ -1,0 +1,32 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-appcast-invalid-platform",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "desktop-decode"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/appcast.xml",
+    "query": [
+      [
+        "platform",
+        "ios"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-update-policy-absent-is-default",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "policy"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/update-policy",
+    "query": []
+  }
+}

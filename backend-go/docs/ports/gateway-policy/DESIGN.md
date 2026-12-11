@@ -307,7 +307,7 @@ what the caller must hold.
 | Two policy calls within one request (resolve, then serving route, then fallback) | Python: the config object is process-global and never reloads, so both calls agree by accident of there being no reload | nothing | — | Go: the request takes one `*Snapshot` and every rule receives it; a different snapshot cannot be mixed in because the rules take the resolved value, not the store | not involved |
 | Process dies after the primary provider failed and before the fallback was tried | the failed attempt may or may not be in the ledger (best-effort write) | whatever the caller's idempotency store holds | the client's retry | a fresh decision from the same snapshot; without an idempotency key the paid attempt can repeat (unchanged from Python; D7 in the contracts is gp-11's) | not involved |
 | Failure after part of a stream was sent | a fallback would send a second, different answer | the bytes already sent | nobody: the stream ends with an error | Go: `NextStep` takes the phase; `AfterOutput` is terminal for every failure class, by an exhaustive switch | not involved |
-| Flex attempt timed out | usage is unknown; trying Standard could pay twice | nothing | the caller | terminal (`FlexStop`); only a confirmed 429 rejection spends the Standard reserve | not involved |
+| Flex attempt timed out | usage is unknown; trying Standard could pay twice | nothing | the caller | terminal (`FlexTerminal`, decided by `AfterFlexFailure`); only a confirmed 429 rejection spends the Standard reserve | not involved |
 | Budget read, then spent by a concurrent request (proactivity envelope, output cap) | two requests both see room | the reservation document, written by the budget authority | the authority's transaction | this unit returns a worst-case amount; it never reads a balance. The caller must reserve that amount atomically before the provider call and settle after; the unit does not decide "there is room" | the authority's fence |
 | Reservation state changes between the attempt plan and dispatch | an order moves while a request is in flight | the evidence store (Redis, not ours) | the next request | Python re-runs the guard at dispatch (`vertex_pt_policy.py:124-141`); Go exposes the same guard as its own rule so the adapter calls it at both points with the then-current states | not involved |
 | Rate card changes at a date boundary during a request | attempts either side of midnight UTC | the ledger event carries `rate_card_id` | — | each attempt is priced with the `at` its caller passes; re-pricing a stored event uses its stored id, never today's card | not involved |
@@ -328,8 +328,11 @@ unit (`GP-n`).
   loads one JSON document produced by `export_config.py` and refuses to start on any invalid or
   unknown value. Healthier: one validated artifact with one digest, no YAML parser and no
   generator in the serving path, and a configuration error fails the deploy instead of the
-  first request that touches it. Asserted by `TestLoadRefuses*` and by
-  `TestCompiledConfigMatchesPython` (every lane and route field against `config.json` vectors).
+  first request that touches it. Asserted by `TestLoadRefusesUnknownField`,
+  `TestLoadRefusesUnknownClosedValue`, `TestLoadRefusesUnknownSchema` and
+  `TestLoadRefusesTrailingData`. The document is itself Python's output
+  (`export_config.py --check` fails when it is stale), and `TestCompiledConfigLoads` pins what
+  the Go loader makes of it.
 - **GP-2 route-versus-lane mismatch is a start-up error only.** Python re-checks on every
   request and can answer `invalid_route_config` at request time (`resolver.py:80-81`, `185-194`,
   rows R6 and R7). Go checks at load; a loaded snapshot cannot produce R6 or R7, so the resolver
@@ -342,21 +345,42 @@ unit (`GP-n`).
 - **GP-4 lane traits are data.** Python tests lane ids against literals in five modules (see
   Implicit state). Go reads traits from the document. Healthier: adding a Dream-like lane is a
   configuration change that the loader validates, not five code edits. Asserted by every vector
-  file (the outcomes are Python's) and `TestCompiledConfigMatchesPython`.
+  file (the outcomes are Python's) and `TestCompiledConfigLoads`.
 - **GP-5 switches are parsed once and refuse nonsense.** Python ignores an unparsable
   `LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS` (`executor.py:549-554`) and accepts any lane name in
-  `LLM_GATEWAY_FLEX_FIRST_LANES` (`executor.py:543`). Go returns an error at start-up.
-  Asserted by `TestParseSwitchesRefuses*`; the accepted values are covered by vectors.
+  `LLM_GATEWAY_FLEX_FIRST_LANES` (`executor.py:543`). It reads any word outside a short list as
+  "on" for two switches and as "off" for two others (`cache_policy.py:89`, `executor.py:595`,
+  `600`, `dream_lanes.py:95`). It reads a malformed `OMI_VERTEX_RESERVATION_STATES` as "every
+  order unknown" (`vertex_reservation_state.py:569-583`), and with an `OMI_VERTEX_PT_MODEL` that
+  names no reserved order it answers `invalid_config` to every desktop Gemini request
+  (`vertex_pt_routing.py:692-693`). Go returns an error at start-up for each, so a typing
+  mistake stops the roll-out while the previous revision keeps serving. A flex-first timeout
+  must be a positive whole number: Python turns zero or a negative number into a 1 ms cap.
+  Asserted by `TestParseSwitchesRefusesNonsense`; the accepted values are covered by
+  `TestParseSwitches` and the `flex`, `pt_states` and `pt_plan` vectors. The reserved-capacity
+  rules themselves still answer for a pin outside the reserved orders exactly as Python does
+  (`pt_action`, `pt_plan` vectors), so a caller that builds switches by hand gets Python's
+  outcome.
 - **GP-6 rates must be present.** Python turns a missing or non-integer rate into 0
   (`accounting.py:1032-1034`, `1136-1143`). Go refuses the document. Asserted by
   `TestLoadRefusesMissingRate`.
 - **GP-7 bounded integers.** Python integers are unbounded. Go refuses a rate above 2^28
   micro-USD per million at load and prices a usage field above 2^32 tokens (2^40 token-seconds)
-  as `unpriced` with basis `usage_out_of_range`, never as zero and never by overflowing.
-  Asserted by `TestEstimateRefusesOutOfRangeUsage`. No request can reach these bounds today.
+  as `unpriced` with basis `usage_out_of_range`, never as zero and never by overflowing. A
+  reported count is held at 2^60 when it is normalised, and an integer literal of more than 18
+  digits is not a complete count. Asserted by `TestEstimateRefusesOutOfRangeUsage` and
+  `TestUsageNormalisationBoundsHugeCounts`. No request can reach these bounds today.
 - **GP-8 fallback after output is impossible by construction.** Python gets this from the shape
   of the streaming loop (`routers/openai_compatible.py:626-665`). Go makes the phase an
   argument and switches on it. Asserted by `TestNoFallbackAfterOutput` (every failure class).
+- **GP-9 a capped stream reports its own failure.** On the streaming path Python moves to the
+  route's next provider after an eligible failure even when the request has a provider-attempt
+  cap, and the next iteration then answers `invalid_request` "provider attempt budget
+  exhausted" in place of the provider's failure (`routers/openai_compatible.py:611-612`,
+  `659-662`). The non-streaming path returns the failure itself (`executor.py:766-772`). Go has
+  one rule for both: a capped request stops with the failure that happened. Healthier: the
+  caller sees why the attempt failed and can tell a provider outage from its own bad request.
+  Asserted by `TestCappedStreamReportsItsOwnFailure`.
 
 Not a departure: cost arithmetic. Python is already integer micro-USD. The vectors compare
 cost, savings, status, card id and basis exactly, including float token counts in provider
@@ -386,21 +410,27 @@ backend/testing/go_port_vectors/gateway_policy/
 backend-go/internal/gatewaypolicy/
     policy.json          # the compiled document (embedded; also what the vectors were made from)
     load.go wire.go      # strict decode (unknown field = error), validation, Snapshot
-    switches.go          # ParseSwitches(map[string]string) (rules.Switches, error)
-    pyjson.go hash.go    # Python-compatible JSON bytes; canary bucket; cache keys
+    switches.go          # ParseSwitches(config, lookup) (rules.Switches, error)
+    hash.go              # SHA256Hex (the digest the rules take), DecodeBody, QuestionOrder
     policy.go            # the port gp-11 calls: methods on *Snapshot that gather facts and call rules
+    testdata/vectors/*.json
     rules/
-        types.go         # closed sets: FailureClass, CredentialMode, CacheMode, Surface, …
-        config.go        # Lane, Route, RateCard, CachePolicies, PTPolicy; ValidateConfig
-        resolve.go fallback.go validate.go validate_shapes.go budget.go
-        cost.go usage.go cache.go ptpolicy.go
-        testdata/vectors/*.json
+        types.go dyn.go  # closed sets; how a decoded JSON value is read the way Python reads it
+        config.go        # Lane, Route, RateCard, CachePolicies, PTPolicy
+        config_validate.go
+        resolve.go fallback.go validate.go validate_shapes.go budget.go flex.go
+        cost.go usage.go cache.go pyjson.go ptpolicy.go
 ```
 
 - The closed sets and value types live in `rules`, not in the root, because `tools/archcheck`
   allows a `rules` package to import nothing from the module. The root imports `rules`. The
   brief's "root holds the domain types" is honoured in spirit: the root adds only the snapshot,
   the loader and the two things `rules` may not do (hashing, embedding the document).
+- As built, two things moved from this sketch. The `json.dumps`-compatible encoder is
+  `rules/pyjson.go`, not a root file: the cacheable-prefix estimate is a rule and needs it, and
+  it uses only the standard library. A rule that hashes takes a `Digest` function and the root
+  passes SHA-256. The vectors sit under the root package's `testdata/`, because the tests that
+  read them need the loader and `rules` tests may not import it.
 - No JSON tags on domain types. `wire.go` holds the unexported tagged structs for the document;
   the vector tests hold theirs.
 - Dynamic request bodies (the validators, usage normalisers, cache boundary) are

@@ -1,0 +1,37 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-proactivity-outcome-missing-and-extra-fields",
+  "normalize": [],
+  "rules": [
+    "edge.outcome.body"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "json": {
+      "action": "clicked",
+      "event_id": "not-a-uuid",
+      "surface": "ios",
+      "x": 1
+    },
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-1/outcomes",
+    "query": []
+  }
+}

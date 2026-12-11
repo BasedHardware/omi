@@ -232,12 +232,12 @@ Shared departures this unit instantiates: D1, D2, D3, D6, D7, D9, D10 of the con
 | D7 | The keyed route makes one provider call per key (`openai_compatible.py:220`, `idempotency_store.py:137-158`). This is already Python's behaviour on the keyed route; the unkeyed routes repeat the call on a client retry | The same on the keyed route, asserted from outside by counting calls on the fake provider. Unkeyed routes are unchanged (they refuse a key, `openai_compatible.py:109`) | The assertion did not exist as a black-box case | `gateway-keyed-replay-one-dispatch`, `gateway-keyed-concurrent-one-dispatch` |
 | D1 / SCA-4851 | Attributed ledger writes are fenced (`llm_gateway_accounting.py:127-137`); unattributed ones are not, and the fence is opted into per call site (`accounting_sink.py:68`) | Every write for an owner goes through `docstore.Fenced`; there is no unfenced path for an attributed write to take | The fence is the store's, not the caller's | `gateway-accounting-refused-for-deleting-account` |
 | D3 | Unhandled failures are `500 {"detail":"internal server error"}` with a free-form log line (`main.py:57-68`); error classes are strings assembled at call sites (`openai_compatible.py:832`) | Every response carries one declared `Reason`; `unknown` is alertable; the wire body is unchanged | Closed sets | `gateway-injected-fault-is-unknown-500` |
-| D2 | Ledger writes are background tasks that outlive the request, bounded at 1,000 pending with a `dropped` outcome (`accounting_sink.py:23-41`) | The write is part of the request: it runs after the body is flushed and before the request ends | No drop class, no work lost on a graceful shutdown beyond the drain deadline, back-pressure is the request itself | `gateway-chat-success-writes-one-attempt` (the attempt is present when the response returns, with no quiesce wait) |
+| D2 | Ledger writes are background tasks that outlive the request, bounded at 1,000 pending with a `dropped` outcome (`accounting_sink.py:23-41`) | The write is part of the request. As built it runs before the response is returned (the shell has no after-flush hook yet, `requests/apix-gateway-shell.md`); the keyed route writes it in the settle transaction | No drop class, no work lost on a graceful shutdown beyond the drain deadline, back-pressure is the request itself | `gateway-chat-success-writes-one-attempt` (the attempt is present when the response returns, with no quiesce wait) |
 | G1 | On the keyed route the result is settled in one transaction and the ledger attempt is written later by the background sink under a random id (`idempotency.py:184-203`, `openai_compatible.py:162-164`) | One transaction commits the sealed result, the claim state, the attempt and the rollup. A keyed result is delivered only if its attempt is recorded | "Paid result committed" and "paid call recorded" cannot disagree; two fewer reads and one fewer transaction | `gateway-keyed-first-post-commits-result-and-attempt` |
 | G2 | `users/{uid}` is read twice outside the ledger transaction (`llm_gateway_accounting.py:98-100`) | Read once, inside it | One read fewer per attributed attempt; tier and plan come from one snapshot | cost counters of `gateway-chat-success-writes-one-attempt` |
 | G3 | N attempts of one request are N concurrent transactions (`accounting_sink.py:59`) | One transaction for the trace | All attempts of a request are recorded or none; the rollup increments once per attempt in the same commit | `gateway-chat-retry-then-success-writes-two-attempts` |
 | G4 | `LLM_GATEWAY_EXPOSE_PROVIDER_ERROR_DETAILS=true` puts sanitised provider error text into the client-visible message (`executor.py:1332-1339`, `providers.py:1355-1359`) | Not ported: the message is always `provider request failed: <class>` | Remote text never reaches a response or a log (pattern 8). The flag is absent from the prod values file (dev sets it) | `gateway-provider-4xx-message-is-bounded` |
-| G5 | A blank or malformed `X-Omi-User-Uid` that fails validation is `403 invalid service caller`; a uid containing `/` passes auth and is refused later only on the keyed route (`idempotency_store.py:55-56`) and in the fenced write (`llm_gateway_accounting.py:86-87`, raising inside the sink) | A uid that cannot be a document id (`/`, `\`, `.`, `..`, `__x__`) is refused at the boundary as `403 invalid service caller` | One place decides what an owner id is; the ledger never sees one it cannot fence | `gateway-auth-uid-not-a-document-id` |
+| G5 | Uid shape is checked where a document is addressed (`idempotency_store.py:55-56`, `llm_gateway_accounting.py:86-87`); `auth.py:81-87` checks presence and length | A uid that cannot be a document id (`/`, `\`, `.`, `..`, `__x__`) is refused at the boundary as `403 invalid service caller` | One place decides what an owner id is; the ledger never sees one it cannot fence | `gateway-auth-uid-not-a-document-id` |
 
 Not departures (parity required): every status code and body above, header names, the claim and result documents, the fingerprint and sealing bytes, the attempt document fields this lane writes.
 
@@ -309,6 +309,20 @@ type Entropy interface { UUID() string }
 
 `Call` is `apix.Call`. Until `internal/platform/apix` is on `go-port/integration`, the family declares the two methods it uses (`Err() error`, `Tenant() string`) as a local interface with a `CLEANUP-NOTE`; the swap is one line.
 
+### As built (2026-12-10, slices 1 and 2)
+
+The sketch above was written before `internal/platform/apix` existed. What is in the tree differs in these ways; the code and the package READMEs are the reference.
+
+- Files: `unit.go` (routes, policies, reply helpers), `request.go` (service auth, credentials, request id), `chat.go` (chat and embeddings), `keyed.go`, `execute.go` (executor, pricing, ledger hand-off), `types.go`, `ports.go`, `reasons.go`. There is no `wire.go`: bodies are passed through as order-preserving `rules.Value`, never re-modelled.
+- Ports take `apix.Call` (the real sealed type). `Resolver` returns data-only plans (`ChatPlan`, `PlanRoute`, `Step` with the finished provider request and the failure classes after which the next step may be tried); there are no predicate callbacks. `Providers` has `Known`, `Chat`, `Embed` (no `StreamChat` yet). `Operations.Settle` returns whether the result was committed. `Ledger.Record` returns a `Delivery`. `Entropy` also supplies the backoff jitter. `Observer` counts outcomes by route and reason and ledger deliveries.
+- Service authentication is `apix.AuthSignedToken` with `Route.Verify`: the closed auth-class set has no service-token class. The tenant of the call is the asserted user. The shell's deletion gate is `GateNone`; the unit's own writes are fenced.
+- A handler returns `apix.Output` with a `gateway.Body` (finished bytes). Gateway error bodies are `{"error":…}`, not `{"detail":…}`, so they are outputs, not `*apix.Error`; the reason is reported through `Observer` until the shell can carry one on an output.
+- The unkeyed ledger write runs before the response is returned. An attempt with no owner is counted (`unowned_unsupported`) and not written: the fenced store has no unowned write (`requests/docstore-create-unowned.md`).
+- A request with a proactivity envelope, and a streaming request, are refused (`capability_not_supported`) rather than served without their budget or stream.
+- The apix shell is type stubs only (`Server.Mount` returns "not built yet"), so `cmd/gatewayd` builds and wires but does not serve. End-to-end tests serve the unit through a test-only front in `cmd/gatewayd/shell_test.go`.
+- The policy plane (gp-10) is not on the integration branch: `gatewaypolicybridge.Unavailable` refuses every request; tests use the table resolver `internal/api/gateway/gatewaytest`.
+- The settle transaction writes the attempts whatever it decides about the claim (commit, hold, lost, expired), so a paid attempt is recorded even when its result cannot be kept.
+
 ### Shape B (rejected): split the executor and the ledger into their own families
 
 `internal/gatewayexec` and `internal/gatewayledger` as separate packages, with the API family calling them. Rejected: the contracts say one unit, one directory, and nothing else calls the executor. The split would add two port layers with one implementation each and move the crash table across three packages. If a second consumer appears (a batch embeddings job), the executor moves then.
@@ -321,7 +335,7 @@ type Entropy interface { UUID() string }
 | After the body is flushed, inside the request (`Reply.Settle`) | none | the window between flush and commit | none (back-pressure) | for unkeyed routes |
 | Background task set (Python) | none | everything pending | `dropped` | no |
 
-`Settle` needs two things from the shell that the contracts do not state: a hook that runs after the body is written, and a capability whose `Err()` does not turn non-nil just because the client disconnected (row 13 must still write). Both are in `requests/apix-settle-and-service-auth.md`. If the shell cannot offer them, `unit.go` runs `Settle` before returning the `Output`: correct, slower.
+`Settle` needs two things from the shell that the contracts do not state: a hook that runs after the body is written, and a capability whose `Err()` does not turn non-nil just because the client disconnected (row 13 must still write). Both are in `requests/apix-gateway-shell.md`. If the shell cannot offer them, `unit.go` runs `Settle` before returning the `Output`: correct, slower.
 
 ### Policy boundary
 
@@ -333,8 +347,8 @@ Each slice ends green (build, vet, tests on the emulator).
 
 | Slice | Content | State in this lane |
 | --- | --- | --- |
-| 1 | `/health`, `/ready`, `/metrics`, service auth, request id, `POST /v1/embeddings` on the OpenAI-compatible provider, ledger write | coded |
-| 2 | `POST /v1/chat/completions` non-streaming, `POST` and `GET /v1/chat/completions/operations`, idempotency, G1 settle, retries and in-route fallback through the plan | coded |
+| 1 | `/health`, `/ready`, service auth, request id, `POST /v1/embeddings` on the OpenAI-compatible provider, ledger write | done: unit, emulator and loopback tests. `/metrics` is the shell's (request filed) |
+| 2 | `POST /v1/chat/completions` non-streaming, `POST` and `GET /v1/chat/completions/operations`, idempotency, G1 settle, retries and in-route fallback through the plan | done: unit, emulator and loopback tests, consumer-contract test with the existing Go client |
 | 3 | SSE streaming on the OpenAI-compatible provider | rules (decoder, terminal classification) coded; handler not done |
 | 4 | `POST /v1/messages` (Anthropic pass-through, streaming) | not done |
 | 5 | Vertex Gemini provider, wire translation, caches, provisioned-throughput ladder | not done |

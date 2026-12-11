@@ -1,0 +1,6 @@
+{
+  "code": 20404,
+  "message": "synthetic: the requested resource was not found",
+  "more_info": "https://www.twilio.com/docs/errors/20404",
+  "status": 404
+}

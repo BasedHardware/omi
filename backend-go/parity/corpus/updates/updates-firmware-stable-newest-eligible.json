@@ -1,0 +1,236 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases"
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.15"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.16.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: v3.0.16\nminimum_firmware_required: 3.0.10\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-10T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.16"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.17.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.17\nrollout_percent: 50\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-17T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.17"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.18.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.18\nchannels: beta\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-20T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.18"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.19.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.19\nallow_uid_sha256: 6a911c666d7f4be322894452b47b514f94f2286f507464f62bd80c255c2ccf87\nrollout_percent: 0\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-21T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.19"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.20.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.20\nblocked: true\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-22T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.20"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.21.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.21\nKEY_VALUE_END -->",
+              "draft": true,
+              "prerelease": false,
+              "published_at": "2026-11-23T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.21"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.22.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.22\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": true,
+              "published_at": "2026-11-24T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.22"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.23.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: garbage\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-25T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.23"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/omi_cv1_V2.9.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 2.9\nota_update_steps: a,b\nis_legacy_secure_dfu: false\nchangelog: one|two\nminimum_app_version: 1.0.50\nminimum_app_version_code: 300\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-10-01T00:00:00Z",
+              "tag_name": "omi_cv1_V2.9"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_DK2_v2.0.10.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 2.0.10\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-01T00:00:00Z",
+              "tag_name": "Omi_DK2_v2.0.10"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/g.zip",
+                  "name": "fw.zip"
+                },
+                {
+                  "browser_download_url": "https://example.com/g.bin",
+                  "name": "firmware.bin"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 2.3.2\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-02T00:00:00Z",
+              "tag_name": "OmiGlass_v2.3.2"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/n.txt",
+                  "name": "notes.txt"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 1.0.4\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-09-01T00:00:00Z",
+              "tag_name": "Friend_v1.0.4"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "",
+                  "name": "OTA-package.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 1.1\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-09-02T00:00:00Z",
+              "tag_name": "OpenGlass_v1.1"
+            },
+            {
+              "assets": [],
+              "body": "",
+              "published_at": "2026-11-30T00:00:00Z",
+              "tag_name": "v0.11.300+11300-macos"
+            }
+          ],
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "updates-firmware-stable-newest-eligible",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "firmware-candidate"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/firmware/stable",
+    "query": [
+      [
+        "device_model",
+        "Omi CV 1"
+      ]
+    ]
+  }
+}

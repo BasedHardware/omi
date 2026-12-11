@@ -1,0 +1,24 @@
+# Exact repo-relative Python paths the apps-catalog unit ports, for the port-drift hook.
+# Read at origin/main 85a89e28c9e. A change to one of these means the Go unit and its
+# corpus must be re-checked against Python.
+unit: apps-catalog
+python_commit: 85a89e28c9e26e3a5c234d19191ebcbe0ccba88e
+sources:
+  - backend/routers/apps.py                     # the 15 read routes; the other 46 are classified in DESIGN.md
+  - backend/utils/apps.py                       # catalog layers, visibility, sections, ranking, pagination
+  - backend/database/apps.py                    # plugins_data queries, tester document, search candidates
+  - backend/models/app.py                       # App, AppCatalogItem, reduce_dict, redact_app_credentials
+  - backend/database/cache.py                   # the two catalog cache names and their invalidation
+# Read to decide, not ported here. A change to one of these can change this unit's behaviour.
+depends_on:
+  - backend/database/redis_db.py                # generic cache key form, installs, reviews, enabled ids, paid apps, usage caches
+  - backend/database/cache_manager.py           # the 30 s process cache this unit's snapshot replaces
+  - backend/database/redis_pubsub.py            # cache_invalidation publish this unit does not hear
+  - backend/database/account_deletion_marker.py # creator marker read and its 30 s memory
+  - backend/database/account_deletion_policy.py # which marker states block access
+  - backend/config/play_billing.py              # hide_payment_links, minimum build, account key
+  - backend/config/rollout_cohorts.py           # Play cohort (not ported: ConfigFrom refuses the configuration)
+  - backend/utils/plugin_transport.py           # signed setup links (not ported: ConfigFrom refuses the configuration)
+  - backend/utils/marketplace_reviewers.py      # MARKETPLACE_APP_REVIEWERS parsing
+  - backend/utils/other/storage.py              # thumbnail URL form
+  - backend/utils/other/endpoints.py            # get_current_user_uid and the deletion gate

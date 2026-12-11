@@ -1,0 +1,181 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases"
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi.dmg",
+                  "name": "omi.dmg"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.Beta.zip",
+                  "name": "Omi.Beta.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi-beta.dmg",
+                  "name": "omi-beta.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: betasig==\nbetaEdSignature: betaidsig==\nchangelog: Fixed sync|Improve speed|New \"thing\" <b>&</b>\nmandatory: true\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-12-05T00:00:00Z",
+              "tag_name": "v0.11.300+11300-macos"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.200+11200-macos/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.200+11200-macos/omi.dmg",
+                  "name": "omi.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: stablesig==\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-12-01T00:00:00Z",
+              "tag_name": "v0.11.200+11200-macos"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.100+11100-macos-cm/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.100+11100-macos-cm/omi.dmg",
+                  "name": "omi.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: old==\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-01T00:00:00Z",
+              "tag_name": "v0.11.100+11100-macos-cm"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.50+11050-macos/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.50+11050-macos/omi.dmg",
+                  "name": "omi.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: false\nchannel: stable\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-12-06T00:00:00Z",
+              "tag_name": "v0.11.50+11050-macos"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.60+11060-macos/Omi.zip",
+                  "name": "Omi.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: nightly\nedSignature: n==\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-10-01T00:00:00Z",
+              "tag_name": "v0.11.60+11060-macos"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.70+11070-desktop-auto/Omi.zip",
+                  "name": "Omi.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-09-01T00:00:00Z",
+              "tag_name": "v0.11.70+11070-desktop-auto"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.80+11080-macos/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.80+11080-macos/omi.dmg",
+                  "name": "omi.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nKEY_VALUE_END -->",
+              "draft": true,
+              "prerelease": false,
+              "published_at": "2026-12-07T00:00:00Z",
+              "tag_name": "v0.11.80+11080-macos"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.90-macos/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.90-macos/omi.dmg",
+                  "name": "omi.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-12-08T00:00:00Z",
+              "tag_name": "v0.11.90-macos"
+            }
+          ],
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "updates-download-latest-linux-no-installer",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "download",
+    "U3"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/download/latest",
+    "query": [
+      [
+        "platform",
+        "linux"
+      ]
+    ]
+  }
+}

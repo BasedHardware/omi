@@ -1,0 +1,21 @@
+{
+  "end": 0,
+  "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
+  "next_page_uri": null,
+  "outgoing_caller_ids": [
+    {
+      "account_sid": "ACtest00000000000000000000000000",
+      "date_created": "Thu, 10 Dec 2026 21:38:49 +0000",
+      "date_updated": "Thu, 10 Dec 2026 21:38:49 +0000",
+      "friendly_name": "+15550100001",
+      "phone_number": "+15550100001",
+      "sid": "PNtest00000000000000000000000001",
+      "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
+    }
+  ],
+  "page": 0,
+  "page_size": 50,
+  "previous_page_uri": null,
+  "start": 0,
+  "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
+}

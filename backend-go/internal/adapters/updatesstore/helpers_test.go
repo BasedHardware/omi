@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -84,7 +85,7 @@ func newBench(t *testing.T) *bench {
 func newBenchOn(t *testing.T, redis *redisx.Client) *bench {
 	t.Helper()
 	b := &bench{t: t, redis: redis, namespace: redistest.Unique(t, "updatesstore-") + ":", github: &lister{}, events: &events{}}
-	lists, err := updatesstore.NewReleaseLists(redis, b.github, clock.Fixed{T: now}, b.namespace, func(_ updatesstore.Feed, e updatesstore.Event) {
+	lists, err := updatesstore.NewReleaseLists(redis, b.github, clock.Fixed{T: now}, b.namespace, func(_ updates.Feed, e updatesstore.Event) {
 		b.events.add(e)
 	})
 	if err != nil {
@@ -143,8 +144,8 @@ func (b *bench) wantAbsent(path string) {
 	}
 }
 
-func (b *bench) load(feed updatesstore.Feed) (updatesstore.Loaded, error) {
-	return b.lists.Load(context.Background(), live{}, feed)
+func (b *bench) load(feed updates.Feed) (updatesstore.Loaded, error) {
+	return b.lists.Read(context.Background(), live{}, feed)
 }
 
 func release(tag string) json.RawMessage {
@@ -202,3 +203,7 @@ func manifest(t *testing.T, edit func(map[string]any)) rules.Manifest {
 }
 
 var errEnded = errors.New("request ended")
+
+var fixed = clock.Fixed{T: now}
+
+func number(text string) json.Number { return json.Number(text) }

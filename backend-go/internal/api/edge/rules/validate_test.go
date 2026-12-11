@@ -1,13 +1,28 @@
 package rules
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
 
 type errorVector struct {
-	Loc  []any  `json:"loc"`
-	Type string `json:"type"`
+	Loc   []any  `json:"loc"`
+	Type  string `json:"type"`
+	Input any    `json:"input"`
+}
+
+// sameJSON reports whether a rule's echoed input encodes to the value FastAPI echoed.
+func sameJSON(got, want any) bool {
+	raw, err := json.Marshal(got)
+	if err != nil {
+		return false
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(decoded, want)
 }
 
 type validationVectors struct {
@@ -71,7 +86,7 @@ func sameErrors(got []FieldError, want []errorVector, ignoreOffset bool) bool {
 		if ignoreOffset && got[i].Type == "json_invalid" {
 			gotLoc, wantLoc = gotLoc[:1], wantLoc[:1]
 		}
-		if got[i].Type != want[i].Type || !reflect.DeepEqual(gotLoc, wantLoc) {
+		if got[i].Type != want[i].Type || !reflect.DeepEqual(gotLoc, wantLoc) || !sameJSON(got[i].Input, want[i].Input) {
 			return false
 		}
 	}

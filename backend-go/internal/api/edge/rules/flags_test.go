@@ -259,6 +259,8 @@ func TestRefreshCadenceRules(t *testing.T) {
 		{"the Redis check is due after 15 s", RefreshDue(15*time.Second, 0), true},
 		{"the store poll is due after 60 s", RefreshDue(0, 60*time.Second), true},
 		{"a cold process is due", RefreshDue(never, never), true},
+		{"Redis is asked only when its cadence has elapsed", RedisCheckDue(14 * time.Second), false},
+		{"Redis is asked after 15 s", RedisCheckDue(15 * time.Second), true},
 		{"the store is read when the poll is due", StoreReadDue(60*time.Second, false, 0, true, 3), true},
 		{"the store is read when the hint differs from the held version", StoreReadDue(0, true, 4, true, 3), true},
 		{"the store is read when a hint arrives and nothing is held", StoreReadDue(0, true, 3, false, 0), true},

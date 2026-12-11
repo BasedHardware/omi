@@ -1,5 +1,5 @@
 {
-  "note": "Seed written by the swarm planner 2026-12-10 from the lane briefs. The captain lane commits it as backend-go/parity/units.json and is its only editor; routes are filled from backend/scripts/route_policy_inventory.py, rules from each unit's DESIGN note.",
+  "note": "Seed written by the swarm planner 2026-12-10 from the lane briefs. The captain lane commits it as backend-go/parity/units.json and is its only editor; routes are filled from backend/scripts/route_policy_inventory.py, rules from each unit's DESIGN note. The wave 2 units (conversations-read, conversations-write, memories, users) were added to this seed 2026-12-10T23:50Z: the captain copies those four entries into its file before merging their lanes.",
   "units": {
     "action-items": {
       "case_floor": 40,
@@ -46,7 +46,68 @@
         "backend/models/app.py"
       ],
       "recoverable": false,
-      "routes": [],
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/app-capabilities"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/app-categories"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/app/payment-plans"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/app/plans"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/app/proactive-notification-scopes"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/approved-apps"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps/enabled"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps/popular"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps/tester/check"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps/{app_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/apps/{app_id}/reviews"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/apps"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/apps/capability/{capability_id}/grouped"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/apps/search"
+        }
+      ],
       "rules": []
     },
     "authsession": {
@@ -64,6 +125,62 @@
       "lane": "gp-15-authsession",
       "python_sources": [
         "backend/routers/auth.py"
+      ],
+      "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "conversations-read": {
+      "case_floor": 50,
+      "go_paths": [
+        "internal/api/conversations/**",
+        "internal/adapters/conversationviews/**",
+        "cmd/apid/mount_conversations.go",
+        "docs/ports/conversations-read/**",
+        "parity/corpus/conversations-read/**",
+        "cmd/parityd/unit_conversations-read.go"
+      ],
+      "kind": "http",
+      "lane": "gp-21-conversations-read",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/routers/recording_speakers.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/utils/conversations/render.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/utils/conversations/list_filters.py",
+        "backend/utils/conversations/projection_payload.py",
+        "backend/database/conversation_scan.py",
+        "backend/database/transcript_pointer.py",
+        "backend/database/transcript_multipart.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "conversations-write": {
+      "case_floor": 50,
+      "go_paths": [
+        "internal/api/conversationwrites/**",
+        "internal/adapters/conversationwritestore/**",
+        "cmd/apid/mount_conversationwrites.go",
+        "docs/ports/conversations-write/**",
+        "parity/corpus/conversations-write/**",
+        "cmd/parityd/unit_conversations-write.go"
+      ],
+      "kind": "http",
+      "lane": "gp-22-conversations-write",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/routers/conversation_mutations.py",
+        "backend/routers/conversation_tasks.py",
+        "backend/routers/recording_speakers.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_mutations.py",
+        "backend/database/conversation_revisions.py",
+        "backend/database/conversation_epoch.py",
+        "backend/database/conversation_tombstones.py"
       ],
       "recoverable": true,
       "routes": [],
@@ -96,7 +213,72 @@
         "backend/config/proactivity_v2.py"
       ],
       "recoverable": false,
-      "routes": [],
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/metrics"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/flags"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/frame-requests/temporary/{request_id}/image"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/health"
+        },
+        {
+          "method": "HEAD",
+          "path": "/v1/health"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/jit/knowledge-ledger/mirror-snapshot"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/jit/knowledge-ledger/prompt-snapshot"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/jit/proactivity/reservations"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/jit/rollout-decision"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/jit/trigger-feedback"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/jit/trigger-snapshot"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/proactivity/feed"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/proactivity/items/{item_id}/outcomes"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/static-map"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/trends"
+        },
+        {
+          "method": "POST",
+          "path": "/v3/memories/{memory_id}/use"
+        }
+      ],
       "rules": []
     },
     "folders": {
@@ -144,6 +326,34 @@
       "repo_paths_outside_backend_go": [
         "backend/testing/go_port_vectors/gateway_http"
       ],
+      "routes": [],
+      "rules": []
+    },
+    "memories": {
+      "case_floor": 40,
+      "go_paths": [
+        "internal/api/memories/**",
+        "internal/adapters/memorystore/**",
+        "cmd/apid/mount_memories.go",
+        "docs/ports/memories/**",
+        "parity/corpus/memories/**",
+        "cmd/parityd/unit_memories.go"
+      ],
+      "kind": "http",
+      "lane": "gp-23-memories",
+      "python_sources": [
+        "backend/routers/memories.py",
+        "backend/routers/memory_product.py",
+        "backend/routers/memory_admin.py",
+        "backend/database/memories.py",
+        "backend/database/memory_ledger.py",
+        "backend/database/memory_apply_store.py",
+        "backend/models/memories.py",
+        "backend/utils/memory/memory_api_contract.py",
+        "backend/utils/memory/memory_api_response.py",
+        "backend/utils/memory/universal_list_cursor.py"
+      ],
+      "recoverable": true,
       "routes": [],
       "rules": []
     },
@@ -237,7 +447,96 @@
         "backend/utils/email/lifecycle.py"
       ],
       "recoverable": false,
-      "routes": [],
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/email/unsubscribe"
+        },
+        {
+          "method": "POST",
+          "path": "/email/unsubscribe"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/announcements"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/announcements/all"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/announcements/changelogs"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/announcements/features"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/announcements/general"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/announcements/pending"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/announcements/{announcement_id}"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/announcements/{announcement_id}"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/announcements/{announcement_id}"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/announcements/{announcement_id}/dismiss"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/csat/config"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/csat/ratings"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/mobile/feedback"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/telemetry/client/aggregates"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/telemetry/client/batches"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/telemetry/client/ops/enroll-channel"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/telemetry/client/ops/purge-expired"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/telemetry/client/ops/seal-day"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/telemetry/fleet"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/telemetry/home-rows"
+        }
+      ],
       "rules": []
     },
     "updates": {
@@ -265,6 +564,32 @@
         "backend/database/desktop_beta_breakglass.py"
       ],
       "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "users": {
+      "case_floor": 40,
+      "go_paths": [
+        "internal/api/users/**",
+        "internal/adapters/userstore/**",
+        "cmd/apid/mount_users.go",
+        "docs/ports/users/**",
+        "parity/corpus/users/**",
+        "cmd/parityd/unit_users.go"
+      ],
+      "kind": "http",
+      "lane": "gp-24-users",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/routers/budget_choice.py",
+        "backend/routers/notifications.py",
+        "backend/routers/dream_cohort.py",
+        "backend/routers/dream_report.py",
+        "backend/database/users.py",
+        "backend/models/users.py",
+        "backend/utils/user_language.py"
+      ],
+      "recoverable": true,
       "routes": [],
       "rules": []
     }

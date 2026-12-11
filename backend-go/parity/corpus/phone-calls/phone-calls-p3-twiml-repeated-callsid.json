@@ -1,0 +1,139 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-p3-twiml-repeated-callsid",
+ "rules": [
+  "P3",
+  "phone-calls.usage"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "basic"
+        },
+        "status": {
+         "stringValue": "active"
+        }
+       }
+      }
+     }
+    }
+   },
+   "phone_call_config/default": {
+    "fields": {
+     "free_plan": {
+      "mapValue": {
+       "fields": {
+        "monthly_call_limit": {
+         "integerValue": "1"
+        },
+        "max_duration_seconds": {
+         "integerValue": "120"
+        },
+        "allowed_countries": {
+         "arrayValue": {
+          "values": []
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "users/uid-test-1/phone_numbers/number-a": {
+    "fields": {
+     "id": {
+      "stringValue": "number-a"
+     },
+     "phone_number": {
+      "stringValue": "+15550100001"
+     },
+     "friendly_name": {
+      "stringValue": "My phone"
+     },
+     "twilio_sid": {
+      "stringValue": "PNtest00000000000000000000000001"
+     },
+     "verified_at": {
+      "stringValue": "2026-12-10T20:38:49+00:00"
+     },
+     "is_primary": {
+      "booleanValue": true
+     },
+     "data_protection_level": {
+      "stringValue": "standard"
+     }
+    }
+   }
+  },
+  "redis": {
+   "phone_call_usage:uid-test-1:2026-12": "1",
+   "phone_call_twiml:CA00000000000000000000000000000001": "reserved"
+  },
+  "objects": {},
+  "providers": [
+   {
+    "lane": "twilio.caller-id.read",
+    "match": {
+     "method": "GET",
+     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
+     "query_contains": [
+      "PhoneNumber=%2B15550100001"
+     ]
+    },
+    "respond": {
+     "status": 200,
+     "json": {
+      "end": 0,
+      "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
+      "next_page_uri": null,
+      "outgoing_caller_ids": [
+       {
+        "account_sid": "ACtest00000000000000000000000000",
+        "date_created": "Thu, 10 Dec 2026 21:30:00 +0000",
+        "date_updated": "Thu, 10 Dec 2026 21:30:00 +0000",
+        "friendly_name": "+15550100001",
+        "phone_number": "+15550100001",
+        "sid": "PNtest00000000000000000000000001",
+        "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
+       }
+      ],
+      "page": 0,
+      "page_size": 50,
+      "previous_page_uri": null,
+      "start": 0,
+      "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
+     }
+    }
+   }
+  ],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/twiml",
+  "query": [],
+  "headers": [
+   [
+    "content-type",
+    "application/x-www-form-urlencoded"
+   ],
+   [
+    "x-twilio-signature",
+    "Edenu/K80AzEFOrAQPp61N/FSE4="
+   ]
+  ],
+  "text": "AccountSid=ACtest00000000000000000000000000&CallId=call-1&CallSid=CA00000000000000000000000000000001&From=client%3Auid-test-1&To=%2B15550100002"
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

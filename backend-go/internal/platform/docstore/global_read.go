@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"cloud.google.com/go/firestore"
+	firestorepb "cloud.google.com/go/firestore/apiv1/firestorepb"
 )
 
 // ReadGlobal reads one document that belongs to no account: an app catalog entry, an
@@ -58,6 +59,81 @@ func (s *Store) ScanGlobal(ctx context.Context, scan GroupScan) ([]ScanRow, erro
 		}
 	}
 	return s.scanProjected(ctx, scan, false)
+}
+
+// ScanGlobalChildren reads one bounded, projected page of a collection directly under a
+// document that belongs to no account, such as trends/{id}/topics. scan.Collection is the
+// child collection's id. It keeps ScanGlobal's bounds and refusals: the parent may not be, or
+// be under, users or account_deletions, and a cursor must name a document of the scanned
+// collection.
+func (s *Store) ScanGlobalChildren(ctx context.Context, parent Ref, scan GroupScan) ([]ScanRow, error) {
+	if parent.path == "" || tenantScoped(parent.path) {
+		return nil, fmt.Errorf("%w: a global scan cannot address tenant data", ErrPath)
+	}
+	if scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 ||
+		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
+		return nil, ErrPath
+	}
+	collection := s.client.Doc(parent.path).Collection(scan.Collection)
+	query := collection.Select(scan.Fields...)
+	for _, filter := range scan.Filters {
+		query = query.Where(filter.Field, filter.Operator, filter.Value)
+	}
+	for _, order := range scan.Orders {
+		direction := firestore.Asc
+		if order.Descending {
+			direction = firestore.Desc
+		}
+		query = query.OrderBy(order.Field, direction)
+	}
+	query = query.OrderBy(firestore.DocumentID, firestore.Asc)
+	if scan.AfterPath == "" && len(scan.After) != 0 {
+		return nil, ErrPath
+	}
+	if scan.AfterPath != "" {
+		cursor := s.client.Doc(scan.AfterPath)
+		if cursor == nil || cursor.Parent.Path != collection.Path || len(scan.After) != len(scan.Orders) {
+			return nil, fmt.Errorf("%w: a cursor names a document of the scanned collection", ErrPath)
+		}
+		query = query.StartAfter(append(append([]any(nil), scan.After...), cursor)...)
+	}
+	rows, err := query.Limit(scan.Limit).Documents(ctx).GetAll()
+	if err != nil {
+		return nil, classify(err)
+	}
+	result := make([]ScanRow, 0, len(rows))
+	for _, row := range rows {
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		result = append(result, ScanRow{Path: path, Fields: row.Data()})
+	}
+	return result, nil
+}
+
+// CountGlobalChildren counts the documents of a collection directly under a document that
+// belongs to no account, such as plugins/{id}/usage_history, that match every filter. It runs
+// one aggregation query and transfers no document: Firestore bills one read per batch of up
+// to 1000 matched index entries. The parent may not be, or be under, users or
+// account_deletions.
+func (s *Store) CountGlobalChildren(ctx context.Context, parent Ref, collection string, filters ...Filter) (int64, error) {
+	if parent.path == "" || tenantScoped(parent.path) {
+		return 0, fmt.Errorf("%w: a global count cannot address tenant data", ErrPath)
+	}
+	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
+		return 0, ErrPath
+	}
+	query := s.client.Doc(parent.path).Collection(collection).Query
+	for _, filter := range filters {
+		query = query.Where(filter.Field, filter.Operator, filter.Value)
+	}
+	result, err := query.NewAggregationQuery().WithCount("count").Get(ctx)
+	if err != nil {
+		return 0, classify(err)
+	}
+	value, ok := result["count"].(*firestorepb.Value)
+	if !ok {
+		return 0, &CallError{Kind: KindRejected, Code: "Undecodable"}
+	}
+	return value.GetIntegerValue(), nil
 }
 
 // tenantScoped reports whether a document or collection path is, or is under, a root

@@ -1,0 +1,35 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-preview-delist-wrong-key",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "preview-key"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "not-the-key"
+      ]
+    ],
+    "json": {
+      "expected_generation": 1
+    },
+    "method": "DELETE",
+    "path": "/v2/desktop/previews/new-onboarding",
+    "query": []
+  }
+}
