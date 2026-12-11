@@ -1,0 +1,92 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "UTC"
+          }
+        }
+      },
+      "users/uid-test-users/desktop_daily_usage/2026-01-02__device": {
+        "fields": {
+          "watching_seconds": {
+            "integerValue": "12"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-usage-counter-over-limit",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-content.desktop-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "le": 10000
+          },
+          "input": 10001,
+          "loc": [
+            "body",
+            "proactive_cards_shown"
+          ],
+          "msg": "Input should be less than or equal to 10000",
+          "type": "less_than_equal"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "client_device_id": "device",
+      "date": "2026-01-02",
+      "listening_seconds": 2,
+      "proactive_cards_acted": 0,
+      "proactive_cards_shown": 10001,
+      "ptt_turns": 0,
+      "timezone": "UTC",
+      "watching_seconds": 8
+    },
+    "method": "POST",
+    "path": "/v1/users/desktop-usage/daily",
+    "query": []
+  }
+}

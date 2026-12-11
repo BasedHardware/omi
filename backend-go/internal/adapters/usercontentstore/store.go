@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -159,7 +160,7 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 		if parentExists {
 			return tx.Update(parent, schedule)
 		}
-		return tx.Create(parent, schedule)
+		return createScheduledOwner(tx, parent, owner, schedule)
 	})
 	if err == nil && !scheduleKnown && s.cache != nil && c.Err() == nil {
 		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\":"+strconv.Quote(u.Zone)+"}", 6*time.Hour)
@@ -215,6 +216,28 @@ func scheduleDefaults(tx *docstore.Tx, parent docstore.Ref, zone string) (record
 		patch["daily_summary_hour_local"] = 22
 	}
 	return patch, exists, nil
+}
+
+func createScheduledOwner(tx *docstore.Tx, parent docstore.Ref, owner string, schedule record) error {
+	if err := tx.Create(parent, schedule); err != nil {
+		return err
+	}
+	control, err := child(owner, "episode_links", "home_feed_control")
+	if err != nil {
+		return err
+	}
+	generation, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	epoch, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
+	return tx.Merge(control, record{
+		"ready": false, "policy_dirty": true,
+		"generation": hex.EncodeToString(generation[:]), "policy_epoch": hex.EncodeToString(epoch[:]),
+	})
 }
 
 // Profile reads the owner’s profile projection.

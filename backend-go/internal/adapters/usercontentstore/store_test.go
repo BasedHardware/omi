@@ -40,7 +40,7 @@ func TestFencedWrites(t *testing.T) {
 		t.Fatal(stepErr)
 	}
 	profile, err := store.PatchProfile(ctx, call, usercontent.Record{"data_sources_used": int64(1)})
-	if err != nil || profile["profile_text"] != "example" {
+	if err != nil || profile["profile_text"] != "example" || profile["source"] != "user_edit" {
 		t.Fatalf("partial patch lost existing profile: %v", err)
 	}
 	person, err := store.CreatePerson(ctx, call, "Sample Person")
@@ -113,6 +113,25 @@ func TestSharedProjection(t *testing.T) {
 	docs.Mark(t, "owner", map[string]any{"status": "deleting"})
 	if _, err := store.Shared(ctx, public, id); !errors.Is(err, usercontent.ErrMissing) {
 		t.Fatalf("deletion fence returned %v", err)
+	}
+}
+
+func TestSummaryRatingUsesLegacyDocumentID(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	ctx := t.Context()
+	call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	store := usercontentstore.New(docs.Store, nil, clock.Fixed{}, nil)
+	if _, err := docs.Raw.Doc("users/owner/conversations/summary").Set(ctx, map[string]any{"id": "summary"}); err != nil {
+		t.Fatal(err)
+	}
+	// Python's document_id_from_seed("memory_summarysummary").
+	if _, err := docs.Raw.Doc("analytics/f848ba34-e564-438f-8ddf-c18d86987e25").Set(ctx, map[string]any{"uid": "owner", "value": 1}); err != nil {
+		t.Fatal(err)
+	}
+	rating, err := store.SummaryRating(ctx, call, "summary")
+	if err != nil || rating == nil || *rating != 1 {
+		t.Fatalf("legacy summary rating = %v, err = %v", rating, err)
 	}
 }
 

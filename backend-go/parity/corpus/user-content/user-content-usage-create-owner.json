@@ -1,0 +1,136 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-usage-create-owner",
+  "normalize": [
+    "validation-message",
+    "generated-id"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-content.desktop-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "ok": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 4,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/5dde532fdb98112606a26465009b9ffd35b3d6d35b57ba01856c1607cf3e795b": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "aaae1618f9cf4c858b511321a8f43376"
+          }
+        }
+      },
+      "users/uid-test-users": {
+        "fields": {
+          "daily_summary_enabled": {
+            "booleanValue": true
+          },
+          "daily_summary_hour_local": {
+            "integerValue": "22"
+          },
+          "time_zone": {
+            "stringValue": "UTC"
+          }
+        }
+      },
+      "users/uid-test-users/desktop_daily_usage/2026-01-02__device": {
+        "fields": {
+          "client_device_id": {
+            "stringValue": "device"
+          },
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "listening_seconds": {
+            "integerValue": "2"
+          },
+          "proactive_cards_acted": {
+            "integerValue": "0"
+          },
+          "proactive_cards_shown": {
+            "integerValue": "0"
+          },
+          "ptt_turns": {
+            "integerValue": "0"
+          },
+          "timezone": {
+            "stringValue": "UTC"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "watching_seconds": {
+            "integerValue": "8"
+          }
+        }
+      },
+      "users/uid-test-users/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "policy_dirty": {
+            "booleanValue": true
+          },
+          "policy_epoch": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "client_device_id": "device",
+      "date": "2026-01-02",
+      "listening_seconds": 2,
+      "proactive_cards_acted": 0,
+      "proactive_cards_shown": 0,
+      "ptt_turns": 0,
+      "timezone": "UTC",
+      "watching_seconds": 8
+    },
+    "method": "POST",
+    "path": "/v1/users/desktop-usage/daily",
+    "query": []
+  }
+}
