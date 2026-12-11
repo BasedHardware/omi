@@ -41,6 +41,7 @@ class PhaseMetrics:
         self.observed = Gauge(
             prefix + '_observed_at_seconds', 'Last successful lifecycle observation', registry=registry
         )
+        self._stage = prefix
         self._lock = threading.Lock()
         self._due = 0.0
 
@@ -54,9 +55,23 @@ class PhaseMetrics:
             try:
                 rows = sample()
             except Exception as error:
-                logging.getLogger(__name__).warning(
-                    'event=lifecycle_sample outcome=unavailable exception_type=%s', type(error).__name__
-                )
+                if isinstance(error, AttributeError):
+                    attribute = getattr(error, 'name', None)
+                    if not isinstance(attribute, str) or not attribute.isascii() or not attribute.isidentifier():
+                        attribute = 'unknown'
+                    attribute = attribute[:64]
+                    logging.getLogger(__name__).warning(
+                        'event=lifecycle_sample outcome=unavailable stage=%s exception_type=%s missing_attribute=%s',
+                        self._stage,
+                        type(error).__name__,
+                        attribute,
+                    )
+                else:
+                    logging.getLogger(__name__).warning(
+                        'event=lifecycle_sample outcome=unavailable stage=%s exception_type=%s',
+                        self._stage,
+                        type(error).__name__,
+                    )
                 return
             for label, (age, count, truncated) in rows.items():
                 self.age.labels(label).set(age)

@@ -5143,12 +5143,18 @@
     "homeSampleConversationLine1": "Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.",
     "homeSampleConversationLine2": "Vrijdag zou kunnen. Ik kijk het na en bel u terug.",
     "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Alles downloaden",
     "captureCheckSttKey": "API-sleutel controleren",
     "captureSttAudioRefused": "Deel van de audio niet getranscribeerd",
     "capturePhoneWarm": "Telefoon warm, gepauzeerd",
     "heldAudioWaitingTitle": "Wacht op verwerking",
     "heldAudioWaitingStatus": "Wacht op verwerking",
     "heldAudioKeptNotice": "Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.",
-    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken"
+    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken",
+    "deviceCalendarTitle": "Apparaatagenda",
+    "deviceCalendarConnectBody": "Synchroniseer agenda's van dit apparaat voor vergadernotities en chat.",
+    "deviceCalendarAccessOff": "Agendatoegang staat uit. Zet deze aan in Instellingen.",
+    "deviceCalendarNoCalendars": "Geen agenda's op dit apparaat.",
+    "deviceCalendarOnThisDevice": "Op dit apparaat",
+    "deviceCalendarSynced": "Agenda gesynchroniseerd"
 }

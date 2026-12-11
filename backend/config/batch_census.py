@@ -934,6 +934,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_allowance_hold.py',
     'utils/batch_pipeline/scheduler.py',
     'utils/batch_pipeline/live.py',
+    'utils/batch_pipeline/go_native_record.py',
     'utils/batch_pipeline/retry_policy.py',
     'utils/batch_pipeline/provider_stt.py',
     'utils/batch_pipeline/provider_stt_admission.py',
