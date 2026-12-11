@@ -49,6 +49,12 @@ RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and proce
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
 )
+SET_ASIDE = Counter(
+    'omi_conversations_v3_set_aside_total',
+    'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
+    'outcome full is a park whose list had no room',
+    ['reason', 'outcome'],
+)
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '

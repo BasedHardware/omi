@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -738,6 +738,7 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         if contract.count('--commit-sha "${{ inputs.admitted_sha }}"') != 3:
             errors.append("manual deployment must bind every release vector to the admitted SHA")
     errors.extend(validate_manual_build_only_job(text))
+    errors.extend(validate_listend_publish_job(text))
     errors.extend(validate_workerd_publish_job(text))
     errors.extend(validate_workerd_helm_job(text))
     return errors
@@ -819,6 +820,36 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:
             errors.append(f"workerd helm must not touch Cloud Run: {fragment}")
+    return errors
+
+
+def validate_listend_publish_job(text: str) -> list[str]:
+    job = mapping_block(text, "publish-listend", 2)
+    if job is None:
+        return ["manual backend workflow is missing its listend image-only job"]
+
+    errors: list[str] = []
+    condition = "\n".join((
+        "github.ref == 'refs/heads/main' &&",
+        "inputs.mode == 'listend-image-only' &&",
+        "inputs.environment == 'prod' &&",
+        "needs.firestore_readiness.outputs.break_glass == 'false'",
+    ))
+    if folded_job_condition(job) != condition:
+        errors.append("listend publish must run only for the normal admitted main-ref production image-only mode")
+    for fragment in (
+        "needs: [validate-production-boundary, firestore_readiness]",
+        MANUAL_BUILD_ONLY_ADMITTED_CHECKOUT,
+        f"ADMITTED_SHA: {MANUAL_ADMITTED_SHA}",
+        "environment: prod",
+        'repository="gcr.io/based-hardware/listend"',
+        "--file backend-go/Dockerfile.listend .",
+        '--platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA"',
+    ):
+        require_fragment(errors, job, fragment, f"listend publish must retain {fragment}")
+    for fragment in MANUAL_BUILD_ONLY_FORBIDDEN:
+        if fragment in job:
+            errors.append(f"listend publish must not touch a serving surface: {fragment}")
     return errors
 
 
