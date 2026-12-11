@@ -85,8 +85,8 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 				return false, nil
 			}
 		}
-		if err := s.checkSources(tx, owner, order.Sources); err != nil {
-			return false, err
+		if sourceErr := s.checkSources(tx, owner, order.Sources); sourceErr != nil {
+			return false, sourceErr
 		}
 		documents := order.Build(rules.Stamp{Now: order.Now, IdempotencyKey: order.IdempotencyKey, AccountGeneration: generation})
 		rows, err := stage(tx, owner, ids, documents)
