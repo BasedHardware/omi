@@ -357,8 +357,9 @@ func (v *actionItemVectorFixture) reserve(ctx context.Context, guard queue.Guard
 	scopeDigest := sha256.Sum256(encoded)
 
 	var primary string
-	err = v.docs.Fenced(ctx, guard, guard.Tenant(), func(tx *docstore.Tx) error {
-		route, err := readActionItemVectorRoute(tx, mutation.ref, guard.Tenant())
+	owner := guard.Tenant()
+	err = v.docs.Fenced(ctx, guard, owner, func(tx *docstore.Tx) error {
+		route, err := readActionItemVectorRoute(tx, mutation.ref, owner)
 		if err != nil {
 			return err
 		}
@@ -408,8 +409,9 @@ func (v *actionItemVectorFixture) checkAdmission(ctx context.Context, guard queu
 }
 
 func (v *actionItemVectorFixture) settle(ctx context.Context, guard queue.Guarded, mutation actionItemVectorMutation, lsn int64) error {
-	return v.docs.Fenced(ctx, guard, guard.Tenant(), func(tx *docstore.Tx) error {
-		route, err := readActionItemVectorRoute(tx, mutation.ref, guard.Tenant())
+	owner := guard.Tenant()
+	return v.docs.Fenced(ctx, guard, owner, func(tx *docstore.Tx) error {
+		route, err := readActionItemVectorRoute(tx, mutation.ref, owner)
 		if err != nil {
 			return err
 		}

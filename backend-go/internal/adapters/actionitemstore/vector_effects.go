@@ -77,10 +77,11 @@ func (v VectorEffects) changes(ctx context.Context, guard queue.Guarded, meta Ef
 		ids = meta.VectorIDs
 	}
 	changes := make([]VectorChange, 0, len(ids))
-	err := v.Docs.FencedRead(ctx, guard, guard.Tenant(), func(tx *docstore.Tx) error {
+	owner := guard.Tenant()
+	err := v.Docs.FencedRead(ctx, guard, owner, func(tx *docstore.Tx) error {
 		changes = changes[:0]
 		for _, id := range ids {
-			fields, found, err := getItem(tx, guard.Tenant(), id)
+			fields, found, err := getItem(tx, owner, id)
 			if err != nil {
 				return err
 			}
