@@ -1,3 +1,5 @@
+Rev 2 (2026-12-11): addresses the `REVISE BEFORE CODE` review of `78ab0696bb01`. It scrubs public-doc hygiene in the key-custody, level-vocabulary and crash-matrix text, and adds the 2a-1 gate (retention predicate, kill switch and legacy projection, missing-user creation) and the 2b gate (no streaming inside the fenced transaction, 422 oracle case).
+
 DESIGN: Move the consent toggles that have owner ports to Go, keep every data-protection writer single-writer in Python, and move only the migration status scan.
 
 Python reference: `a09850cd62d` (`backend/routers/users.py` line numbers match Slice 1's `27e89f32a434`). Integration base: `08132ca50cdc4c366d2d6e3e55a9dea72c2f53aa`. Production configuration, data and traffic were not read.
@@ -31,11 +33,24 @@ Result: 2a = 8 routes (6 already in the Slice 1 Go draft, 2 new, both gated on p
 | Step | Routes | Precondition | Oracle cases | ETA |
 | --- | --- | --- | --- | --- |
 | 2a-0 | 1, 2, 4, 6, 8, 9 | Slice 1 review; no new code | existing Slice 1 corpus | 0h |
-| 2a-1 | 5 | `AccountAuthority.SetPrivateCloudSync` port (request A1) | `users-private-sync-optin`, `-optout-clears-pools`, `-deleting`, `-replay-same-op` | 6h after port |
+| 2a-1 | 5 | `AccountAuthority.SetPrivateCloudSync` port (request A1) meeting the A1 gate below | `users-private-sync-optin`, `-optout-clears-pools`, `-optin-voice-profiles-off-clears-pools`, `-missing-user`, `-erased`, `-writer-switch-off`, `-deleting`, `-replay-same-op` | 6h after port |
 | 2a-2 | 7 | 2a-1 plus `Notify.TrainingSubmitted` dispatch port (request N1) | `users-training-optin`, `-with-sync`, `-missing-user`, `-deleting` | 4h after ports |
-| 2b | 11 | captain mounts a fenced-read route | `users-migration-scan-empty`, `-mixed`, `-shared-skipped`, `-bad-level` | 4h |
+| 2b | 11 | captain mounts a fenced-read route; 2b gate below | `users-migration-scan-empty`, `-mixed`, `-shared-skipped`, `-bad-level`, `-missing-level`, `-deleting` | 4h |
 
 2a-1 is first because route 7 calls route 5's writer when the user opts in with `enable_cloud_sync=true`. If Go owns route 7 and Python owns route 5, one consent action would be split between two writers.
+
+### Gate before A1 (2a-1)
+
+The A1 port request and the 2a-1 code must carry all three of these:
+
+1. **Pool clearing follows the retention predicate, not the toggle.** Python clears the people pools, the owner index and the recurring-voice index whenever `not auto_enroll.retained(following)` (`database/speaker_auto_enroll.py:226–242`), where `following = {**owner, **updates}`. `retained` (`utils/speakers/auto_enroll.py:40`) needs a non-empty user doc, `private_cloud_sync_enabled is True` *and* `save_other_voice_profiles is True`, strict identity with both defaulting to true. So enabling sync for a user whose `save_other_voice_profiles` is false still clears pools, and a non-bool stored value counts as not retained. The port evaluates the same predicate on the merged document. An opt-out check alone is wrong.
+2. **The kill switch applies to Go.** `BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED` (`database/batch_account_authority.py:46`, `config/policy/kill_switches.py:13`) selects the writer (`database/speaker_auto_enroll.py:210,244–262`). When it is on, the write is certified through `mutate_account_authority` (epoch, receipt, erased refusal). When it is off, Python writes the user doc directly. If `legacy_projection_enabled()` (`database/batch_go_privacy.py:63`) and the uid is in privacy scope, it also writes the legacy projection (`project_legacy_authority`, `speaker_auto_enroll.py:257–262`). The A1 port reads the same switch and implements both branches, including the legacy projection. Flipping the switch off has to change Go's behaviour exactly as it changes Python's. Go does not get its own flag.
+3. **Route 5 can create the user doc.** See Implicit state. Oracle case `users-private-sync-missing-user` covers it, and `users-private-sync-erased` covers the refusal.
+
+### Gate before 2b (route 11)
+
+- **Do not stream from inside `FencedRead`.** A Firestore read-only transaction can be retried or can expire mid-scan. Bytes already written to the client cannot be taken back, so a retry would duplicate or truncate the JSON. The Go handler does one of two things. (a) It runs the fenced scan to completion inside the transaction, buffers the id list, and writes the response after commit. Or (b) it performs the `FencedRead` marker check as its own short transaction, then streams the projected scans outside any transaction, with no retry once the first byte is written (a failure after the first byte aborts the connection). (a) is the default. (b) is allowed only if the buffered size measured on the corpus requires it, and the PR names which it uses.
+- **Missing `target_level`.** `target_level` is a required query parameter (`routers/users.py:1136`). When it is absent, FastAPI returns 422 with its validation body, before the 400 check runs. Oracle case `users-migration-scan-missing-level` pins it.
 
 ### Why the migration writers stay in Python
 
@@ -48,8 +63,8 @@ Route 11 moves because it only reads. It projects `data_protection_level` and `v
 
 ## Encryption, consent audit and deletion-fence invariants
 
-- **Key custody.** Enhanced protection is server-side AES with a per-user key derived by HKDF from one process secret, salted with the uid (`utils/encryption.py:25`). No KMS envelope exists and no rotation API exists, so key rotation is not a state in this slice. Go code in 2a/2b never decrypts or encrypts. Route 11 returns ids and types only.
-- **Level vocabulary.** User level is `enhanced` (default) or `e2ee` (`database/users.py:2231,2283`). Document level is `standard` (missing) or `enhanced`. Only target `enhanced` is accepted on routes 10 (target form), 11 and 13. Go route 11 keeps the exact 400 text for any other `target_level`.
+- **Key custody.** Key derivation and rotation are Python-owned; Go 2a/2b never encrypts, decrypts or handles keys. Route 11 returns ids and types only.
+- **Level vocabulary.** User level is `enhanced` (default) or `e2ee` (`database/users.py:2231,2283`). Document level is `standard` (missing) or `enhanced`. Go route 11 accepts only `target_level=enhanced` and returns Python's exact 400 text for any other value.
 - **Migration state machine.** `none → in_progress{target_level, started_at, batch_purge_binding{started_at, generation}} → none + data_protection_level=target`. A new start re-binds to a new purge generation. Finalize raises 409 when the target changed or the purge generation moved. It also raises 409 when leaving `e2ee` with no active migration. Go adds no transition.
 - **Consent toggles versus migration.** Route 5 goes through `mutate_account_authority` without `begin_purge`. It bumps the account epoch, not the purge `generation`, so a sync toggle mid-migration does not supersede finalize. Go 2a-1 must keep that distinction: the port must not start a purge for a sync toggle.
 - **Consent audit.** Location consent stores `granted_at`, `expires_at` and `revoked_at` in the record (`database/users.py:2697`). Training stores `requested_at` and overwrites any earlier `approved`/`rejected` status. Private sync leaves an account-authority receipt keyed by `sha256(family/operation_id)` (`batch_account_authority.py:93`). Python allocates the operation ID per request, so an HTTP retry is a new operation. Go allocates one ID per request before the transaction and reuses it across transaction retries.
@@ -60,6 +75,7 @@ Route 11 moves because it only reads. It projects `data_protection_level` and `v
 ## Implicit state
 
 - Route 4's default is true when the field is absent. Route 1's default is false when absent. Route 6 reports `opted_in:true` for any present map, including `rejected`.
+- Route 5 creates a missing user document. With the writer switch on, the certified write uses `merge=False` (`speaker_auto_enroll.py:253`), unless the account was permanently erased (`ErasedAccountMutationRefused`, `batch_account_authority.py:103`). With the switch off, it uses a plain `set` (`speaker_auto_enroll.py:274`). The created document holds the toggle, `speaker_auto_enroll_privacy_version: 1`, and, when not retained, empty pool fields. Oracle: `users-private-sync-missing-user` (created) and `users-private-sync-erased` (switch on: refused, nothing written).
 - Route 7 uses `update`, so a missing user document fails. It must not create one. Calling it again resets a reviewed status to `pending_review`.
 - Route 7's notification looks up the Firebase Auth display name. Its failure falls back to "there" and never fails the request.
 - Route 3 runs in two non-transactional steps: Firestore first, then GCS. When a run fails, the client retries the DELETE, and the GCS listing proves the prefix empty.
@@ -74,7 +90,7 @@ Route 11 moves because it only reads. It projects `data_protection_level` and `v
 | 7 | 1 marker + 1 user (only when `enable_cloud_sync`) | 1 user + route 5 when enabling | 1 Auth lookup + 1 push through N1 |
 | 11 | 1 marker + C + M + K (projected; 1 per empty query) | 0 | none |
 
-Route 11 has no upper bound: its cost grows with the user's history, and chat messages dominate. Go keeps the field projection, decodes nothing and streams the JSON. Paging it would change the wire format and needs the app owner (request P1). Metrics: `omi_api_requests_total`, `omi_api_request_seconds` per route, and Firestore reads per request for route 11 with a p99 alert.
+Route 11 has no upper bound: its cost grows with the user's history, and chat messages dominate. Go keeps the field projection, decodes nothing, and writes the JSON outside the fenced transaction (see the 2b gate). Paging it would change the wire format and needs the app owner (request P1). Metrics: `omi_api_requests_total`, `omi_api_request_seconds` per route, and Firestore reads per request for route 11 with a p99 alert.
 
 ## Crash and race matrix
 
@@ -84,11 +100,11 @@ Route 11 has no upper bound: its cost grows with the user's history, and chat me
 | Training opt-in with sync enable, crash after training write | Go 2a-2 | Training `pending_review` durable, sync unchanged; client retry repeats both (sync write is idempotent on value); notification may repeat |
 | Two migration starts concurrently | Python | Last start re-binds; finalize validates against the latest binding; per-object writers skip documents already at target |
 | Finalize racing a new start with another target | Python | 409 `Migration is no longer current.` |
-| Crash mid re-encryption (route 10/12) | Python | Each conversation row commits alone; client re-runs scan (route 11) and batch; see SECURITY-FINDING for residue cases |
-| Crash between finalize commit and Redis set | Python | Firestore level authoritative; see SECURITY-FINDING for cache residue |
+| Crash mid re-encryption (route 10/12) | Python | Python-owned; out of Go scope |
+| Crash between finalize commit and Redis set | Python | Python-owned; out of Go scope |
 | Account deletion starts during route 5/7 | Go fenced txn | Marker read in-txn aborts and refuses; no partial consent write |
 | Account deletion starts during route 11 scan | Go | Point-in-time read; ids returned grant nothing; next request 403 |
-| Account deletion during an object migration | Python | Out of Go scope; see SECURITY-FINDING |
+| Account deletion during an object migration | Python | Python-owned; out of Go scope |
 | Location revoke commits, Redis DEL fails | Go (Slice 1) | Revocation blocks disclosure; cached geolocation expires ≤30 min |
 | Two devices toggle sync opposite values | port | Firestore transaction serializes; last commit wins; each leaves a receipt |
 
