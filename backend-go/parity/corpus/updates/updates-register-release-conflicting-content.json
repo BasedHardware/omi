@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {
       "desktop_release_manifests/v0.11.250+11250-macos": {
@@ -112,13 +112,33 @@
   },
   "id": "updates-register-release-conflicting-content",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "manifest",
     "U9"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "invalid_update_immutable_conflict"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
   "unit": "updates",
   "when": {
     "headers": [

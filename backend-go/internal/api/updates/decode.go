@@ -11,7 +11,16 @@ import (
 // query reads query parameters the way FastAPI does for a scalar: the last value wins.
 type query struct {
 	in     apix.Input
-	issues []apix.Issue
+	issues []queryIssue
+}
+
+// queryIssue includes the constraint metadata returned by FastAPI.
+type queryIssue struct {
+	Type    string         `json:"type"`
+	Loc     []any          `json:"loc"`
+	Msg     string         `json:"msg"`
+	Input   any            `json:"input"`
+	Context map[string]any `json:"ctx,omitempty"`
 }
 
 func (q *query) last(name string) (string, bool) {
@@ -26,7 +35,7 @@ func (q *query) last(name string) (string, bool) {
 func (q *query) required(name string) string {
 	value, ok := q.last(name)
 	if !ok {
-		q.issues = append(q.issues, apix.Issue{Type: "missing", Loc: []any{"query", name}, Msg: "Field required"})
+		q.issues = append(q.issues, queryIssue{Type: "missing", Loc: []any{"query", name}, Msg: "Field required"})
 	}
 	return value
 }
@@ -48,9 +57,11 @@ func (q *query) oneOf(name, fallback string, allowed ...string) string {
 	if slices.Contains(allowed, value) {
 		return value
 	}
-	q.issues = append(q.issues, apix.Issue{
+	pattern := "^(" + strings.Join(allowed, "|") + ")$"
+	q.issues = append(q.issues, queryIssue{
 		Type: "string_pattern_mismatch", Loc: []any{"query", name},
-		Msg: "String should match pattern '^(" + strings.Join(allowed, "|") + ")$'", Input: value,
+		Msg: "String should match pattern '" + pattern + "'", Input: value,
+		Context: map[string]any{"pattern": pattern},
 	})
 	return fallback
 }
@@ -63,15 +74,16 @@ func (q *query) build(name string) *int64 {
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 	if err != nil {
-		q.issues = append(q.issues, apix.Issue{
+		q.issues = append(q.issues, queryIssue{
 			Type: "int_parsing", Loc: []any{"query", name},
 			Msg: "Input should be a valid integer, unable to parse string as an integer", Input: value,
 		})
 		return nil
 	}
 	if n < 0 {
-		q.issues = append(q.issues, apix.Issue{
+		q.issues = append(q.issues, queryIssue{
 			Type: "greater_than_equal", Loc: []any{"query", name}, Msg: "Input should be greater than or equal to 0", Input: value,
+			Context: map[string]any{"ge": 0},
 		})
 		return nil
 	}
@@ -82,5 +94,5 @@ func (q *query) refused() *apix.Error {
 	if len(q.issues) == 0 {
 		return nil
 	}
-	return apix.Invalid(q.issues...)
+	return &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: q.issues}
 }

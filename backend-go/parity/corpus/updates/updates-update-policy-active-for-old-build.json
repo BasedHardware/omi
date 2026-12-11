@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {
       "desktop_update_policy/current": {
@@ -64,12 +64,45 @@
   },
   "id": "updates-update-policy-active-for-old-build",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "policy"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "active": true,
+      "can_dismiss": false,
+      "cta_text": "Get it",
+      "download_url": "https://omi.me/download",
+      "id": "recover",
+      "latest_build_number": 11300,
+      "maximum_build_number": 11000,
+      "message": "Please update.",
+      "platforms": [
+        "macos",
+        "windows"
+      ],
+      "severity": "required",
+      "title": "Update required"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [],

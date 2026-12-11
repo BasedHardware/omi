@@ -34,3 +34,7 @@ type Output struct {
 `GET /v2/firmware/latest` is public, and reads the caller's account only to place it in a release's audience; an absent or unverifiable token is an anonymous caller, never a 401 (`backend/routers/firmware.py:462-494`). The unit declares `Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthNone}` and reads `call.Tenant()`.
 
 This relies on: classes are tried in order; a class that refuses falls through to the next; `AuthNone` accepts every request with tenant `""`; and when Firebase is unreachable (`auth_unavailable`) the request also falls through to `none` rather than failing. If any of these is not the shell's behaviour, the route needs an `AuthOptional` wrapper or its own authenticator port. Test that pins the declaration: `TestTheNewestFirmwareCheckAcceptsAnAccountOrNoneAndReadsOnlyTheChannelHeader`.
+
+At integration `ca5edc7eeac4`, `apitest.Handler` rejects the whole updates unit. The shell refuses
+`AuthNone` alongside another mechanism and requires a deletion-gate policy when a tenant
+class is declared. The optional-account declaration needs to address both checks.

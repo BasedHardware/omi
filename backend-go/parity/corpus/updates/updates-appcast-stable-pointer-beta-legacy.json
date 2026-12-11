@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {
       "desktop_release_manifests/v0.11.250+11250-macos": {
@@ -285,13 +285,41 @@
   },
   "id": "updates-appcast-stable-pointer-beta-legacy",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "desktop-pointer",
     "desktop-live"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "$text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 0.11.300+11300</title>\n      <sparkle:version>11300</sparkle:version>\n      <sparkle:shortVersionString>0.11.300+11300</sparkle:shortVersionString>\n      <description><![CDATA[<ul><li>&#128027; Fixed sync</li><li>&#9889; Improve speed</li><li>&#10024; New \"thing\" &lt;b&gt;&amp;&lt;/b&gt;</li></ul>]]></description>\n      <pubDate>2026-12-05T00:00:00Z</pubDate>\n      <enclosure url=\"https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.Beta.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"betaidsig==\" />\n      <sparkle:channel>beta</sparkle:channel>\n      <sparkle:criticalUpdate />\n    </item>\n  </channel>\n</rss>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "github.releases",
+        "method": "GET",
+        "path": "/repos/BasedHardware/omi/releases"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "max-age=300",
+      "content-type": "application/xml"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [],

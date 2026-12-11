@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {},
     "id_seed": 1,
@@ -11,12 +11,59 @@
   },
   "id": "updates-beta-admission-pause-with-key",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "admission"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "generation": 1,
+      "promotion_enabled": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "desktop_beta_admission/control": {
+        "fields": {
+          "admission_updated_at": {
+            "timestampValue": "2026-12-13T21:00:00Z"
+          },
+          "control_generation": {
+            "integerValue": "1"
+          },
+          "latest_reserved_at": {
+            "nullValue": null
+          },
+          "latest_reserved_build_number": {
+            "nullValue": null
+          },
+          "latest_reserved_tag": {
+            "nullValue": null
+          },
+          "promotion_enabled": {
+            "booleanValue": false
+          },
+          "schema_version": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [

@@ -1,0 +1,325 @@
+{
+  "cases": [
+    {
+      "id": "updates-appcast-invalid-platform",
+      "sha256": "e54780b72397fe02b60c346a09f5053d817575011470dda336272ec81989bb18"
+    },
+    {
+      "id": "updates-appcast-macos-legacy-beta-identity",
+      "sha256": "0d0e69f8cddd7bb46666f92394ef6e69ee6039a8f376ab74a9b22d7cdabeb98d"
+    },
+    {
+      "id": "updates-appcast-macos-legacy-stable",
+      "sha256": "3c5827ae0f0307ade85009b52848968409d0b2120ed8495c408160e06d9eb83a"
+    },
+    {
+      "id": "updates-appcast-pointer-cached-by-python",
+      "sha256": "bed24dafd9d0ef680a8d9935cf2eb78215cedda795d0edb186555dd2e96f78e6"
+    },
+    {
+      "id": "updates-appcast-stable-pointer-beta-legacy",
+      "sha256": "42a713518a9c6087ad5f1e28e532021074c331e226ab60d8e3ecd8c4ee205ecb"
+    },
+    {
+      "id": "updates-appcast-windows",
+      "sha256": "0d9d09f37b92682fa5d71803bdf961277334ba348dce756d8b2f04e5f0bf3f80"
+    },
+    {
+      "id": "updates-beta-admission-pause-with-key",
+      "sha256": "47514ce5144b0e5c3edd625c6f666c98d48438aa3d012d8d3369c1d4efe127cc"
+    },
+    {
+      "id": "updates-beta-admission-wrong-key",
+      "sha256": "301694c3097b771c61a3fd278bd0fcf0ad11dff8b5f778f14f3d8ec0d8c3f24f"
+    },
+    {
+      "id": "updates-breakglass-wrong-key",
+      "sha256": "fda9f73f86a44eba4a06c1454be57a0119b1dcba7756676f9fe372600308c5f7"
+    },
+    {
+      "id": "updates-clear-cache-with-key",
+      "sha256": "c72ccf1a770c351e55a33aaf9eebb7da03570eb639a95fd45f1afe32753ab5eb"
+    },
+    {
+      "id": "updates-clear-cache-wrong-key",
+      "sha256": "acfaa3ed0c14dc5f1627ec1724b08d0f2786355c54cb31511cea91192e34b69d"
+    },
+    {
+      "id": "updates-download-beta-macos",
+      "sha256": "43e7f6226b79cdbe074955fc14eec1ad6cdaa2124280ed389d86d95226fcb56d"
+    },
+    {
+      "id": "updates-download-latest-beta-channel-implies-beta-identity",
+      "sha256": "b76b90f88075201d1c103ffd0ecf29ce91cb906464b7f50c1c7060998c898e47"
+    },
+    {
+      "id": "updates-download-latest-from-pointer",
+      "sha256": "3adaac13d9089bd5c5898aa2784bbdbfc058f5c45183981ca9605d1f08b3d089"
+    },
+    {
+      "id": "updates-download-latest-linux-no-installer",
+      "sha256": "bb1d8ea546a58625e6d8120b5b25eeeb2d20e86e681cbb316427a7677a64c79d"
+    },
+    {
+      "id": "updates-download-latest-macos-stable",
+      "sha256": "3615cfa5be11ce7a5db88568f2175686972c9f89809b565157a906211b3e1765"
+    },
+    {
+      "id": "updates-download-latest-stable-identity-of-beta-channel",
+      "sha256": "822517aa475e628d2ff69843ae460c3279cc8f7f3b169b06f9d1bd84beb4ea3c"
+    },
+    {
+      "id": "updates-download-windows-beta-falls-back-with-notice",
+      "sha256": "68c965ce6cd793113a6784f0bc57edc06df4aa3c7e1665e855edb07c7cffe7de"
+    },
+    {
+      "id": "updates-download-windows-stable",
+      "sha256": "6653b0f5c8884c1a4d72f42c0a88f8dd0e9a2354713e07e3a0893232b8df2ca4"
+    },
+    {
+      "id": "updates-firmware-latest-allow-listed-account",
+      "sha256": "0ae029f218338930da3a3ac6ae31791123b1b281e4732d815593ee61aae21d6f"
+    },
+    {
+      "id": "updates-firmware-latest-already-current",
+      "sha256": "dfaf5c4d7346004a60d84fac513c3ef850b4f58d56cd05cce23d0f7a84d3a61b"
+    },
+    {
+      "id": "updates-firmware-latest-below-minimum-required",
+      "sha256": "8b9da1b27fc93c5632be40747a84460997522bcd5ca09266668377d687a6c31e"
+    },
+    {
+      "id": "updates-firmware-latest-beta-app-channel",
+      "sha256": "630e3bf9d5f67fa396ad39c6a5c414a7c42e289060fcd1176d7c4ae4a7a90b93"
+    },
+    {
+      "id": "updates-firmware-latest-build-suffix-version",
+      "sha256": "2ee7826ae5ad61dd730b77d05fbf07f5962fb7d94a40762ebd6c7ad2b55796ec"
+    },
+    {
+      "id": "updates-firmware-latest-cache-hit-no-github-call",
+      "sha256": "379184cf3e4a6c1b8cb2cc11b84cf16a08ebcd2f3a9b5d208458beaa54b2b63f"
+    },
+    {
+      "id": "updates-firmware-latest-glass-takes-bin",
+      "sha256": "16f71cc633a456f74dcf3fa71e6fab95cdbc4fa5bf8b75a90ea046e6bae33bf9"
+    },
+    {
+      "id": "updates-firmware-latest-missing-parameters",
+      "sha256": "91e34e94bd589b7c1490c67a09b534d886c58301b27a1e8de91cb19d130c47e2"
+    },
+    {
+      "id": "updates-firmware-latest-newer-available",
+      "sha256": "5b04bf74f3c8e079c3fd25887b13f7c591ebd6c7f752aae07768a9f2db8fffeb"
+    },
+    {
+      "id": "updates-firmware-latest-no-releases",
+      "sha256": "ad5d8d221b4049a70eb9a2adca4bcee78df4bf5e0382eb5223935a4b631f3f75"
+    },
+    {
+      "id": "updates-firmware-latest-rate-limited-serves-lkg",
+      "sha256": "f147349e9d88b2f6e40c7d40f867e277a747058e344bf92ad8686d1fcdde0a13"
+    },
+    {
+      "id": "updates-firmware-latest-release-without-ota-zip",
+      "sha256": "31bf9e4be493a300809b3a9e69e62fc182caaffb28e804a7bad79ceb3d6ddd53"
+    },
+    {
+      "id": "updates-firmware-latest-rollout-by-device-id",
+      "sha256": "2cc6fc52de6feee3a26be8048c70ec699c147d2711fec798376fc381213e5347"
+    },
+    {
+      "id": "updates-firmware-latest-rollout-other-device-id",
+      "sha256": "32128231f2b9586263623ffcaeb9fb126e308753c19f8783ac69fb86d61277a3"
+    },
+    {
+      "id": "updates-firmware-latest-rollout-without-identity",
+      "sha256": "67acd71bb98b7a100be178f7ba2f3e31a56bc55fadd5b9dbbde408cf2fba00dc"
+    },
+    {
+      "id": "updates-firmware-latest-store-app-channel",
+      "sha256": "c9c2bd40e25b78d930b3ce474c3accfa6a787d51604eeeb440453b2f93c785fc"
+    },
+    {
+      "id": "updates-firmware-latest-unknown-device",
+      "sha256": "416f9b2d2bfbe72981ecea80fc56c9debf7e62b4894f9916eec0e47158ba1cfe"
+    },
+    {
+      "id": "updates-firmware-latest-unparseable-current-version",
+      "sha256": "f1cb172e8ac7d982de831a1c6ea0a7bdee50a9dc82984110afcb25e607b4a9cd"
+    },
+    {
+      "id": "updates-firmware-latest-unverifiable-token-is-anonymous",
+      "sha256": "610a918d33fd46448ab3bdc6fb6701a62170b5113af041f305845e9815a5d4b6"
+    },
+    {
+      "id": "updates-firmware-stable-devkit",
+      "sha256": "1e9e422854e095bc1474a991c931b1c412d80e9d5eb525e9926d74368d9ec76e"
+    },
+    {
+      "id": "updates-firmware-stable-newest-eligible",
+      "sha256": "2b349c6b36691ab40c3e9c48bc905195c43da2c21c3dc1a1ef47bb7227971943"
+    },
+    {
+      "id": "updates-firmware-version-blocked-build",
+      "sha256": "19c7ce9c38172a5f178f2fcdef6ff37da7f36cec9a38184ef893b5ee7d7a2af5"
+    },
+    {
+      "id": "updates-firmware-version-named-build",
+      "sha256": "e6aad48e267c7a75684670516d3778e9fff66c815e88fae7406877072f80d280"
+    },
+    {
+      "id": "updates-firmware-version-unparseable",
+      "sha256": "3449e660c948d3869e1826ed388a1596de56ed523e17177ac924cd1bf553b8de"
+    },
+    {
+      "id": "updates-get-release-with-key",
+      "sha256": "56a3633c29dd3840d6989ef5555cb631c02d2e37fd440834993e2f3854c30a72"
+    },
+    {
+      "id": "updates-get-release-wrong-key",
+      "sha256": "14e5b3658547a8bf436b1981a424ce83495f121c7c368548b5b0c0fcfef07ccd"
+    },
+    {
+      "id": "updates-preview-current",
+      "sha256": "9e226a75a5a32d14269d0bbf0172f32b7664fadba28e689def98e534d08452df"
+    },
+    {
+      "id": "updates-preview-delist-wrong-key",
+      "sha256": "ba89026b8f46f82fe60f787947b11da8dad3c61d49ca0c5597997d2c214e3806"
+    },
+    {
+      "id": "updates-preview-immutable",
+      "sha256": "be7ba6e866526ed446cb1259879beb884fa5f15f37ba1088ca3ade46ba77cd53"
+    },
+    {
+      "id": "updates-preview-malformed-source-sha",
+      "sha256": "b898998b124b6e0377cc0ae89da6f8b82b1e785b32cd109cd4a64c62d9323228"
+    },
+    {
+      "id": "updates-preview-publish-wrong-key",
+      "sha256": "e04b6a1d819dd32fd40e6f053176d66a9189e0a698ce177f4eb811c2bf425fa1"
+    },
+    {
+      "id": "updates-preview-unknown-slug",
+      "sha256": "e7b3dee70c20e94d82e458b8e36b3b154f4594e69e6052b67e40542618e6b88e"
+    },
+    {
+      "id": "updates-promote-beta-through-generic-route-refused",
+      "sha256": "fb671f4dda0535b778813fd5a851d4a2da9d1dfb04232fd17df764c6e887f874"
+    },
+    {
+      "id": "updates-promote-stale-generation-refused",
+      "sha256": "86e0581032d9dd678732bef32b53068ed4c33753fb4672e9629b9091820060b7"
+    },
+    {
+      "id": "updates-register-release-conflicting-content",
+      "sha256": "90ac8fd03c75365e20a7c51bb2cc37112673d12443287b01c82d9c7b8605e3a7"
+    },
+    {
+      "id": "updates-register-release-with-key",
+      "sha256": "31c20099dc981d08b1b941f2bace7f18fba8cbc0edab5ccf4a5e7cef16f13d35"
+    },
+    {
+      "id": "updates-reserve-candidate-no-token",
+      "sha256": "d806d774a39adbb2369dc8a20b5f705cce259998a29d0ae817f5c99e455a2f4d"
+    },
+    {
+      "id": "updates-u1-appcast-upstream-down-no-lkg",
+      "sha256": "d97e16626d67bc68c02a73753e566b2307b541b5784bb354694a57cf69caa7b8"
+    },
+    {
+      "id": "updates-u1-firmware-latest-upstream-down-no-lkg",
+      "sha256": "c128020c9b66edb4dd92a6955362c18341000ea752e0eb47e918387909bd8023"
+    },
+    {
+      "id": "updates-u10-appcast-pointer-without-published-at",
+      "sha256": "ca14ac7957276b423ef4f3591d4782c82a68ce377f966eda8a81e070b9d0abbe"
+    },
+    {
+      "id": "updates-u11-platform-trailing-newline",
+      "sha256": "0f471de074004ebe0fa5e32ce069be96025558e927794aed8035c595315ffe5f"
+    },
+    {
+      "id": "updates-u2-firmware-non-list-page-not-cached",
+      "sha256": "8e0a326127185b510dc98dedf222b4cf5f026d0b6ea9fe119c30b4ec6bc94c12"
+    },
+    {
+      "id": "updates-u2-firmware-page2-fails-serves-lkg",
+      "sha256": "45620774048cceb264fc6d4e8cd29a173d475fe9ec77a94f63d9148f53620912"
+    },
+    {
+      "id": "updates-u4-clear-cache-missing-header",
+      "sha256": "46283120734f08fe2a0c2e32c3e4ef8874806ab6d93b6b587f5d7177d88b4cc8"
+    },
+    {
+      "id": "updates-u4-promote-candidate-no-token-bad-body",
+      "sha256": "ad75d2ca7379590e4c7c6e88cbd823064dd3051090b01bee8f49aee70249b771"
+    },
+    {
+      "id": "updates-u4-releases-no-key-bad-body",
+      "sha256": "21730f1df838a49e99078d450982a645f0ed3f3f412463fbbb66b37bd43f63c3"
+    },
+    {
+      "id": "updates-u5-promote-rewrites-lkg",
+      "sha256": "d6852a2ab3b75a72045d3a145d43a73a4c0e02c6423279d90ddfd2c69919050b"
+    },
+    {
+      "id": "updates-u6-appcast-pointer-hit-no-github-call",
+      "sha256": "61a40e41021c0a92c5e06cc68d1fdfc440189db4506d66276fe9eec02d24bcaa"
+    },
+    {
+      "id": "updates-u7-windows-feed-no-pointer-reads",
+      "sha256": "2fb8e63e55a2ca0059d9bc7bfdc7cda1b1ad412445320d6ed5e82976baec279d"
+    },
+    {
+      "id": "updates-u8-register-twice-identical",
+      "sha256": "083b67d0d30e04ce1e5724333c5b6649c1d3c439dd1899a20f4793a6a8d04ac2"
+    },
+    {
+      "id": "updates-update-policy-absent-is-default",
+      "sha256": "3d5e0077960add4dd0e57697c3ff97190dd4d457781b2db203a4e51d656b3b46"
+    },
+    {
+      "id": "updates-update-policy-active-for-old-build",
+      "sha256": "b28bf8316c68dbaa00711945c8071c8b970bdc2a0549b35106c6624cdd1ac3a6"
+    },
+    {
+      "id": "updates-update-policy-build-above-maximum",
+      "sha256": "e0e1ed5b144ea58a8d9bbf96e74d6afb4e75c7412eb9f2dbcf5a1f2d1f41ed8b"
+    },
+    {
+      "id": "updates-update-policy-negative-build",
+      "sha256": "66c0bf2f4648a24d0a0f8c11ad1970d524aba384087524f079f678bd8b1a0ba6"
+    },
+    {
+      "id": "updates-update-policy-other-platform",
+      "sha256": "54b78659134a4bce1ec972b8228a584facc665cd10a260725d9416c82934bd20"
+    },
+    {
+      "id": "updates-windows-feed-beta-falls-back-to-stable",
+      "sha256": "f0438947cbfcad9af63ee0734efe53c44acf2231dc87d84dff724bf69711ac62"
+    },
+    {
+      "id": "updates-windows-feed-none",
+      "sha256": "1d8fad2173d6ed9e11c5a481c6338306894b686abf1187d3a3c9310cc9404a0a"
+    }
+  ],
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/desktop_beta_breakglass.py": "f73d2dce683d3a08d211bd18eabf26c51603366c8fdb81d11221b3d408af619d",
+    "backend/database/desktop_previews.py": "a0a8b4422914eac8c66909ee82b8d39588abed67f5fee609ada9a0147effdae9",
+    "backend/database/desktop_update_channels.py": "49fb55a3040aad4310f3828547633fe2bac433d9ab7484aadbe3fa579d251910",
+    "backend/database/desktop_update_policy.py": "8d61315f8b6eb27c54546bc5d14a86d5e7fc8430c1179d1b302d60920762e396",
+    "backend/routers/firmware.py": "d84bbc87419371b3197549866785938d8500cbfb85bf67f692ddd00d9e36612c",
+    "backend/routers/updates.py": "01dfb34f754b260794b03794bc9d69904892d217374f4a76af7c3df43ee81e38",
+    "backend/utils/desktop_update_resolver.py": "7dacf3e10c0ae3d275ad7e071ebe24c9f72f57378a834b78831aff9f29061e70",
+    "backend/utils/github_releases.py": "7fcd133ab3b6518518872a1e9d04c8535df43d3af6efb87ab668058a35715c1f",
+    "backend/utils/maintenance_notice.py": "0e24e724067409e905cf181b2d3da74a98a1fd1bdd075322fdf35e65fbae4d06"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "updates"
+}
