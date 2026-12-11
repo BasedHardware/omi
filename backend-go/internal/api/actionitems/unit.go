@@ -122,7 +122,7 @@ func (u unit) routes() []apix.Route {
 		{Method: "GET", Pattern: "/v1/action-items/ids", Policy: user(apix.BodyNone),
 			Handle: apix.Typed(decodeIDs, u.ids, output)},
 		{Method: "GET", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.BodyNone),
-			Handle: apix.Typed(item, u.get, json200)},
+			Handle: apix.Typed(item, u.get, output)},
 		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}", Policy: user(bodyItem),
 			Handle: apix.Typed(decodeUpdate, u.update, json200)},
 		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}/completed", Policy: user(apix.BodyNone),

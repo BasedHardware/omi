@@ -22,15 +22,30 @@ func admit(found bool, fields rules.Fields) error {
 	return nil
 }
 
-func (u unit) get(ctx context.Context, call apix.Call, id string) (itemWire, error) {
+func (u unit) get(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
 	fields, found, err := u.p.Reader.Get(ctx, call, id)
 	if err != nil {
-		return itemWire{}, known(err)
+		return apix.Output{}, known(err)
 	}
 	if refused := admit(found, fields); refused != nil {
-		return itemWire{}, refused
+		return apix.Output{}, refused
 	}
-	return shown(id, fields)
+	return itemGetOutput(id, fields), nil
+}
+
+func itemGetOutput(id string, fields rules.Fields) apix.Output {
+	row, err := wireRow(id, fields)
+	if err != nil {
+		return apix.Output{
+			Status: 500,
+			Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+			Stream: func(_ context.Context, w apix.StreamWriter) error {
+				_, err := w.Write([]byte("Internal Server Error"))
+				return err
+			},
+		}
+	}
+	return json200(row)
 }
 
 // shown projects one row for a single-item response; a row the contract cannot show is a
