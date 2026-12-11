@@ -1,0 +1,47 @@
+{
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "supportadmin-chunk-window-zero",
+  "normalize": [],
+  "rules": [],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "fixture-operator"
+      ],
+      [
+        "x-admin-assertion",
+        "fixture-admin-assertion"
+      ],
+      [
+        "x-support-ticket",
+        "fixture-ticket"
+      ],
+      [
+        "x-support-reason",
+        "Review%20record"
+      ]
+    ],
+    "json": {
+      "uid": "fixture-target",
+      "window": 0
+    },
+    "method": "POST",
+    "path": "/v1/admin/chunk-diagnostics/lookup",
+    "query": []
+  }
+}

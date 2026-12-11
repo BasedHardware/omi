@@ -1,0 +1,61 @@
+{
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/fixture-target": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "accepted"
+          }
+        }
+      },
+      "feedback_events/fixture-event": {
+        "fields": {
+          "uid": {
+            "stringValue": "fixture-target"
+          }
+        }
+      }
+    },
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "feedback-context-target-deleting",
+  "normalize": [],
+  "rules": [
+    "SA-D7"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "fixture-operator"
+      ],
+      [
+        "x-admin-assertion",
+        "fixture-admin-assertion"
+      ],
+      [
+        "x-support-ticket",
+        "fixture-ticket"
+      ],
+      [
+        "x-support-reason",
+        "Review%20record"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/admin/feedback/events/fixture-event/context",
+    "query": []
+  }
+}
