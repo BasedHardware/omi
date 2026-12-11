@@ -1273,7 +1273,26 @@ def get_location_context_consent(uid: str = Depends(auth.get_current_user_uid)):
     return _location_context_consent_response(users_db.get_user_location_context_consent(uid))
 
 
-@router.put('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
+@router.put(
+    '/v1/users/location-context-consent',
+    tags=['v1'],
+    response_model=LocationContextConsentResponse,
+    responses={
+        422: {
+            'description': 'Request validation failed or provider disclosure was refused',
+            'content': {
+                'application/json': {
+                    'schema': {
+                        'anyOf': [
+                            {'$ref': '#/components/schemas/HTTPValidationError'},
+                            {'type': 'object', 'required': ['detail'], 'properties': {'detail': {'type': 'string'}}},
+                        ]
+                    }
+                }
+            },
+        }
+    },
+)
 def set_location_context_consent(update: LocationContextConsentUpdate, uid: str = Depends(auth.get_current_user_uid)):
     """Grant, renew, or revoke city-only location context for interactive chat."""
     if update.enabled and not update.disclosure_accepted:
