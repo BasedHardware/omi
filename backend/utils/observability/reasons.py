@@ -933,6 +933,7 @@ class FallbackReason(StrEnum):
     SOCKET_UNAVAILABLE = 'socket_unavailable'
     MODULATE_SERVE_ERROR = 'modulate_serve_error'
     PROVIDER_BUDGET_EXHAUSTED = 'provider_budget_exhausted'
+    PROVIDER_ROUTE_EXCLUDED = 'provider_route_excluded'
     PROVIDER_AUTH_REJECTED = 'provider_auth_rejected'
     PROVIDER_RATE_LIMITED = 'provider_rate_limited'
     PROVIDER_429 = 'provider_429'
