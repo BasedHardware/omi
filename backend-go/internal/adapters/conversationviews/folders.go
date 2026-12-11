@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
@@ -58,6 +59,18 @@ func conversationScan(limit, offset int) docstore.GroupScan {
 	}
 }
 
+func pageScan(scan docstore.GroupScan) docstore.GroupScan {
+	scan.Fields = []string{
+		"created_at", "started_at", "finished_at", "folder_id", "source", "status",
+		"home_hidden", "sync_merged_into", "deleted", "recording", "starred",
+		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
+		"user_title", "transcript_segments", "transcript_segments_compressed",
+		"sync_bridge_pending", "relevance_decision", "home_transcription_deadline_at",
+		"episode_transcription_deadline_at",
+	}
+	return scan
+}
+
 func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, limit int, includeDiscarded, hideHome bool) (conversations.Page, error) {
 	owner := call.Tenant()
 	parent, err := docstore.Doc("users", owner)
@@ -66,7 +79,7 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	}
 	var result conversations.Page
 	err = s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
-		candidates, scanErr := tx.ScanChildren(parent, scan)
+		candidates, scanErr := tx.ScanChildren(parent, pageScan(scan))
 		if scanErr != nil {
 			return scanErr
 		}
@@ -75,7 +88,7 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 			Rows: make([]Detail, 0, scanned), Scanned: scanned, More: len(candidates) == limit,
 		}
 		for _, candidate := range candidates[:scanned] {
-			detail, rowErr := s.listCandidate(tx, owner, path.Base(candidate.Path), includeDiscarded, hideHome)
+			detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome)
 			if errors.Is(rowErr, ErrMissing) || errors.Is(rowErr, ErrUnsupported) || errors.Is(rowErr, crypt.ErrUnreadable) {
 				continue
 			}
@@ -89,7 +102,8 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	return result, err
 }
 
-func (s *Store) listCandidate(tx *docstore.Tx, owner, id string, includeDiscarded, hideHome bool) (Detail, error) {
+func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.ScanRow, includeDiscarded, hideHome bool) (Detail, error) {
+	id := path.Base(candidate.Path)
 	deleted, err := hasTombstone(tx, owner, id)
 	if err != nil {
 		return Detail{}, err
@@ -97,18 +111,67 @@ func (s *Store) listCandidate(tx *docstore.Tx, owner, id string, includeDiscarde
 	if deleted {
 		return Detail{}, ErrMissing
 	}
-	ref, err := docstore.Doc("users", owner, "conversations", id)
+	row, err := listProjection(candidate.Fields)
 	if err != nil {
 		return Detail{}, err
 	}
-	var row storedDetail
-	version, err := tx.GetVersion(ref, &row)
-	if err != nil {
-		return Detail{}, err
-	}
-	if version.IsZero() || row.MergedInto != "" || hideHome && row.HomeHidden {
+	if candidate.UpdateTime.IsZero() || row.MergedInto != "" || hideHome && row.HomeHidden {
 		return Detail{}, ErrMissing
 	}
 	row.ID = id
-	return s.decodeListRow(owner, row, version, includeDiscarded)
+	return s.decodeListRow(owner, row, candidate.UpdateTime, includeDiscarded)
+}
+
+func listProjection(fields map[string]any) (storedDetail, error) {
+	valid := true
+	str := func(key string) *string { return projectedField[string](fields, key, &valid) }
+	flag := func(key string) bool {
+		value := projectedField[bool](fields, key, &valid)
+		return value != nil && *value
+	}
+	stamp := func(key string) *time.Time { return projectedField[time.Time](fields, key, &valid) }
+	object := func(key string) map[string]any {
+		value := projectedField[map[string]any](fields, key, &valid)
+		if value == nil {
+			return nil
+		}
+		return *value
+	}
+	row := storedDetail{
+		StartedAt: stamp("started_at"), FinishedAt: stamp("finished_at"), FolderID: str("folder_id"),
+		Source: str("source"), Status: str("status"), HomeHidden: flag("home_hidden"),
+		MergedInto: valueOr(str("sync_merged_into"), ""), Deleted: flag("deleted"),
+		Recording: flag("recording"), Starred: flag("starred"), Visibility: str("visibility"),
+		Locked: flag("is_locked"), Discarded: flag("discarded"),
+		Protection: valueOr(str("data_protection_level"), ""), UserTitle: valueOr(str("user_title"), ""),
+		Transcript: fields["transcript_segments"], Compressed: flag("transcript_segments_compressed"),
+		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
+		TranscriptionDue: stamp("home_transcription_deadline_at"), EpisodeTranscriptDue: stamp("episode_transcription_deadline_at"),
+	}
+	if created := stamp("created_at"); created != nil {
+		row.CreatedAt = *created
+	}
+	if note := object("structured"); note != nil {
+		row.Structured = &storedNote{
+			Title:    valueOr(projectedField[string](note, "title", &valid), ""),
+			Overview: valueOr(projectedField[string](note, "overview", &valid), ""),
+		}
+	}
+	if !valid {
+		return storedDetail{}, &docstore.CallError{Kind: docstore.KindRejected, Code: "Undecodable"}
+	}
+	return row, nil
+}
+
+func projectedField[T any](fields map[string]any, key string, valid *bool) *T {
+	raw := fields[key]
+	if raw == nil {
+		return nil
+	}
+	value, ok := raw.(T)
+	if !ok {
+		*valid = false
+		return nil
+	}
+	return &value
 }

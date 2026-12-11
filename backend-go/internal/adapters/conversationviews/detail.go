@@ -3,6 +3,7 @@ package conversationviews
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"time"
 
@@ -130,13 +131,32 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 			}
 			row.Transcript, row.Compressed = parts, false
 		}
-		detail, err = s.decodeDetail(owner, row, version, includeDiscarded, row.canProjectLegacyPending())
+		// Python owner detail renders stored note metadata when a legacy
+		// enhanced transcript string cannot contain an encrypted payload.
+		protection := row.Protection
+		legacyPending := row.canProjectLegacyPending()
+		if row.hasMalformedEnhancedTranscript() {
+			row.Transcript, row.Compressed, row.Protection = nil, false, ""
+		}
+		detail, err = s.decodeDetail(owner, row, version, includeDiscarded, legacyPending)
+		if err == nil {
+			detail.Protection = protection
+		}
 		return err
 	})
 	if err != nil {
 		return Detail{}, err
 	}
 	return detail, nil
+}
+
+func (row storedDetail) hasMalformedEnhancedTranscript() bool {
+	raw, ok := row.Transcript.(string)
+	if row.Protection != "enhanced" || !ok || row.Compressed {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	return err != nil || len(decoded) < 28 // AES-GCM nonce and authentication tag.
 }
 
 func readOwnerRow(tx *docstore.Tx, owner, id string) (storedDetail, time.Time, error) {
