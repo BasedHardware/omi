@@ -1,0 +1,32 @@
+# Request: settle G1 (account cutover fence) by evidence or by port
+
+To: `gp-00-captain`. From: `gp-28-account-lifecycle`. Blocks: every `AuthFirebaseUser` route in `apid`
+(`docs/ports/README.md` "Before any user route serves", G1).
+
+## What
+
+Python runs `enforce_account_cutover_http_access` inside every `get_current_user_uid*`, after the deletion gate
+(`backend/utils/other/endpoints.py:246-261,361-362`). It is a no-op unless `ACCOUNT_CUTOVER_ENFORCEMENT` is on
+(`backend/config/account_cutover.py:16-17`, default `off`). The empty `ACCOUNT_CUTOVER_COHORT` does **not** make the fence moot:
+`AccountCutoverCoordinator.begin` defaults to `data_plane='cell'`, which skips the cohort check
+(`backend/utils/account_cutover/coordinator.py:195-202`), so operator-run cell cutovers can create `migrating`/`migrated` records.
+
+## Ask (pick one; the recommendation is 1)
+
+1. **Evidence-off.** Someone with read access files, on the tracking issue:
+   - (i) the rendered `ACCOUNT_CUTOVER_ENFORCEMENT` value for every revision serving Python user routes;
+   - (ii) a collection-group count of `account_cutover/state` documents whose `state != 'legacy'`. Before the run, state the read budget
+     on the issue: one aggregation query.
+
+   `apid` then reads the same rendered key at startup and refuses to mount any `AuthFirebaseUser` route when it is on.
+   That startup check is a one-line addition in `cmd/apid` plus a test.
+2. **Port.** A lane is briefed to build the adapter behind the `Fence` port (`integration/answers/apix-auth-fences.md`), with the
+   behaviour table in `account-lifecycle/DESIGN.md` §2 G1. The rules:
+   - Reachability is a closed `Policy` field, not a path prefix.
+   - The adapter never fences L1–L3 or L6.
+   - It does not reuse the Redis idle bit without the epoch/writer CAS protocol (`backend/database/account_cutover.py:19-90`).
+
+## Why it is a request
+
+Neither option is inside this lane. Option 1 needs production reads this lane does not have. Option 2 is an `apix` adapter that the
+captain routes.
