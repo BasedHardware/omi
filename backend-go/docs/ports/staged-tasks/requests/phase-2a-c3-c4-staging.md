@@ -1,0 +1,7 @@
+# Phase 2a staging handoff
+
+C3 (`POST /v1/candidates/{candidate_id}/reject`) and C4 (`POST /v1/candidates/{candidate_id}/expire`) share a Candidate-only resolution transaction. The adapter reads workflow control, the Candidate, and any active resolution claim. It brackets the transaction with the Python-compatible Redis writer ticket and compatibility-version rotation.
+
+1. Build the existing unit with `stagedtasks.Unit(reader, clock)`. Construct `stagedtaskstore.NewResolution(docs, redis, clock)` and pass it to `stagedtasks.WithResolution(unit, store)` in both `apid` and `parityd`. The `stagedtasks.ResolutionStore` port provides `ResolutionGeneration` for the tolerant pre-check and `Resolve` for the strict fenced transaction. Use the Slice 1 Firestore authority and Redis access to the staged-promote and Candidate compatibility keyspaces. These two routes can mount without a queue.
+2. Add both routes and the `staged-tasks.resolution` rule to the parity registry. Stage the cases from `internal/api/stagedtasks/testdata/phase-2a/` in the active corpus after the Python recorder captures their observations. Capture the four-field Candidate patch, equal-status replay, generation conflicts, and Redis version invalidation.
+3. Keep S1–S4 and C1 gated on the Dream port. Carry the promote and reminder vectors in `testdata/phase-2a/race/` into S5, S6 and C2. Those vectors require race injection or a multi-step recorder. The Phase 2a cancellation and late-deletion vectors are covered by the Go emulator tests.
