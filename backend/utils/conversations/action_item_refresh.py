@@ -1,4 +1,4 @@
-"""Automatic refresh orchestration. Persistence precedes vectors, claim, and delivery.
+"""Add-only task writes for automatic refresh and promises. Persistence precedes vectors, claim, and delivery.
 
 Existing rows never enter task-app delivery or reminder rescheduling. This includes
 Apple-linked tasks: preserving their original IDs and fields avoids replacement's
@@ -36,20 +36,26 @@ def _emit(counts: dict[str, int]) -> None:
     )
 
 
-def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
-    if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE):
-        return False
-    if not action_item_refresh_preserve_enabled():
-        _emit({'disabled': 1})
-        return False
+def preserve(
+    uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable, *, preserve_existing: bool = False
+) -> bool:
+    # A promise must never activate the delete-and-replace writer, even on manual reprocessing.
+    preserve_existing = preserve_existing or any(item.get('waiting_on') for item in items)
+    if not preserve_existing:
+        if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE):
+            return False
+        if not action_item_refresh_preserve_enabled():
+            _emit({'disabled': 1})
+            return False
     result = refresh_db.reconcile(
         uid,
         conversation.id,
         filter_extracted_items(uid, items),
         expected_revision=getattr(conversation, 'sync_content_revision', None),
+        expected_waiting_on_hash=getattr(conversation, 'waiting_on_input_hash', None),
     )
     if result is None:
-        return False
+        return preserve_existing
     _emit(result['counts'])
     # Read persisted rows at claim, after vectors. Never enqueue before durable task creation.
     # Vector payload uses current state on retry, not a possibly edited extraction.

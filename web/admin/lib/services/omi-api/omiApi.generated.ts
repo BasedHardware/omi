@@ -169,6 +169,7 @@ export interface ActionItemResponse {
   superseded_by?: string | null;
   task_id?: string | null;
   updated_at?: string | null;
+  waiting_on?: string | null;
   workstream_id?: string | null;
 }
 

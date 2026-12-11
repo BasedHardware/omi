@@ -1,7 +1,14 @@
 """Exact task identity shared by replacement and preservation; no IO or fuzzy matching."""
 
 import unicodedata
-from typing import List
+from typing import List, Mapping
+
+from config.action_item_extraction_policy import normalized_name
+
+
+def promiser(row: Mapping[str, object]) -> str:
+    """Keep the ordinary task identity when a promise has been reassigned."""
+    return normalized_name(row.get('waiting_on')) if row.get('owner') == 'other' else ''
 
 
 def identity_key(description: object) -> str:

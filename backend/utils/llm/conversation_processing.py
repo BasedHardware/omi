@@ -47,6 +47,7 @@ from utils.conversations.reprocess_contract import EmptyAppResult
 
 from utils.llm.conversation_notes_prompts import (
     ACTION_ITEM_EXTRACTION_RULES,
+    PROMISED_TO_OWNER_RULE,
     conversation_notes_static_instructions as _conversation_notes_static_instructions,
 )
 from utils.conversations.wake_word import (
@@ -588,6 +589,16 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
 
 def _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs):
     """Finalize the same serving instructions and parser for one provider turn."""
+    if kwargs.get('waiting_on_contact'):
+        instructions = mount.instructions.replace(
+            'Extract only tasks the account owner', 'Extract tasks the account owner'
+        )
+        mount = replace(
+            mount,
+            instructions=instructions.replace(
+                "Do not extract other attendees' tasks toward the owner.", PROMISED_TO_OWNER_RULE
+            ),
+        )
     output_schema = _notes_output_schema(uid)
     rich_sections = issubclass(output_schema, NotesOutput)
     one_shot_packet = packet if rich_sections else legacy_packet
@@ -752,7 +763,10 @@ def _shaped_conversation_notes_steps(
     validated_output = output_schema.model_validate(result.value)
     capture_into_sink(validated_output, open_loop_out)
     structured = validated_output.to_structured()
-    return _finish_shaped_notes(structured, prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs)
+    structured = _finish_shaped_notes(structured, prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs)
+    if kwargs.get('waiting_on_contact') and PROMISED_TO_OWNER_RULE in mount.instructions:
+        structured._waiting_on_prompted = True
+    return structured
 
 
 def _finish_shaped_notes(

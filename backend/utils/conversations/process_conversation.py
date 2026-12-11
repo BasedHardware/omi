@@ -280,6 +280,8 @@ from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
 from utils.task_intelligence import conversation_capture
+from config.action_item_identity_key import promiser
+from utils.conversations import waiting_on
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import plan_replacement
@@ -815,6 +817,8 @@ def _get_structured_steps(
                 **notes_agent_inputs(main_conv, desktop_capture),
                 **quality_levers.notes_inputs(main_conv),
             )
+            if not live_recap and (contact := waiting_on.contact_for_notes(main_conv, people, prefix, notes_inputs)):
+                notes_inputs['waiting_on_contact'] = contact
             require_request_budget()
             with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
                 if async_notes:
@@ -825,6 +829,8 @@ def _get_structured_steps(
                     structured = llm_input_dedupe.notes(
                         uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
                     )
+        if contact := notes_inputs.get('waiting_on_contact'):
+            waiting_on.prepare_promises(structured, main_conv, contact)
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -949,6 +955,8 @@ def _get_conversation_obj(
         return result
     else:
         main_conv = conversation
+        if getattr(main_conv, 'waiting_on_input_hash', None) and main_conv.structured is not structured:
+            main_conv.waiting_on_input_hash = None
         main_conv.structured = structured
         main_conv.discarded = discarded
         return main_conv
@@ -2278,7 +2286,7 @@ def send_new_memories_notification(user_id: str, memories: List[MemoryDB]) -> No
 
 
 def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[ProcessingTrigger] = None):
-    """Preserve automatic-refresh tasks; use legacy replacement for all other processing."""
+    """Preserve tasks on automatic refresh or when a promise requires an add-only write."""
     now = datetime.now(timezone.utc)
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
@@ -2290,6 +2298,12 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
         return
 
     old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id)
+    # Turning capture off must not delete a previously saved promise.
+    if any(promiser(row) for row in old_items):
+        preserve_refresh_tasks(
+            uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch, preserve_existing=True
+        )
+        return
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
@@ -2688,6 +2702,11 @@ def _normal_persist_payload(conversation: Conversation, *, clear_terminal_marker
     that lands the clear.
     """
     payload = conversation.dict()
+    proof = getattr(getattr(conversation, 'structured', None), '_waiting_on_input_hash', None)
+    if proof or 'waiting_on_input_hash' in getattr(conversation, 'model_fields_set', ()):
+        # Merge writes must clear an earlier verification when replacement notes lack one.
+        conversation.waiting_on_input_hash = proof or conversation.waiting_on_input_hash
+        payload['waiting_on_input_hash'] = conversation.waiting_on_input_hash
     # The field is excluded from client projections; write it explicitly so a
     # reprocess after group separation clears the prior derived context.
     payload[MEMBER_CONTEXT_FIELD] = getattr(conversation, '_capture_group_member_context', None)

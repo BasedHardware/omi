@@ -10,9 +10,11 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
+from config.action_item_extraction_policy import waiting_on_enabled
 from models.task_intelligence import StableId
 from models.task_due import ReminderOrigin, TaskDue
 
@@ -234,6 +236,13 @@ class ActionItemUpdateRequest(CanonicalTaskUpdate):
         return payload
 
 
+def waiting_on_name(task: dict[str, Any]) -> Optional[str]:
+    name = task.get("waiting_on")
+    if task.get("owner") == TaskOwner.other and isinstance(name, str) and not task.get("is_locked"):
+        return name.strip() or None
+    return None
+
+
 class ActionItemResponse(BaseModel):
     """Canonical response plus stable fields required by deployed old clients."""
 
@@ -249,6 +258,9 @@ class ActionItemResponse(BaseModel):
     goal_id: Optional[StableId] = None
     workstream_id: Optional[StableId] = None
     owner: TaskOwner = TaskOwner.unknown
+    waiting_on: Optional[str] = Field(
+        default=None, description="The person who committed to deliver this to the account owner"
+    )
     due: Optional[TaskDue] = None
     due_at: Optional[datetime] = None
     due_confidence: Optional[float] = Field(default=None, ge=0, le=1)
@@ -286,6 +298,9 @@ class ActionItemResponse(BaseModel):
             data["completed"] = data["status"] == TaskStatus.completed or data["status"] == TaskStatus.completed.value
         if data.get("owner") is None:
             data["owner"] = TaskOwner.unknown
+        if data.get("is_locked") and data.get("waiting_on"):
+            data["description"] = "..."  # The extracted title can also contain the person's name.
+        data["waiting_on"] = waiting_on_name(data)
         if data.get("source") is None:
             data["source"] = "legacy"
         if data.get("provenance") is None:
@@ -296,6 +311,13 @@ class ActionItemResponse(BaseModel):
             data["indent_level"] = 0
         if data.get("exported") is None:
             data["exported"] = False
+        return data
+
+    @model_serializer(mode="wrap")
+    def omit_disabled_waiting_on(self, handler):
+        data = handler(self)
+        if self.waiting_on is None or not waiting_on_enabled():
+            data.pop("waiting_on", None)
         return data
 
     @field_validator(

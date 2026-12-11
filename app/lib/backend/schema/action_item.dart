@@ -22,7 +22,7 @@ extension ActionItemWithMetadataCopyWith on wire.GeneratedActionItemResponse {
     bool? completed,
     DateTime? createdAt,
     DateTime? updatedAt,
-    DateTime? dueAt,
+    Object? dueAt = _actionItemCopyWithUnset,
     DateTime? completedAt,
     String? conversationId,
     bool? isLocked,
@@ -51,7 +51,7 @@ extension ActionItemWithMetadataCopyWith on wire.GeneratedActionItemResponse {
       completed: completed ?? this.completed,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
-      dueAt: dueAt ?? this.dueAt,
+      dueAt: identical(dueAt, _actionItemCopyWithUnset) ? this.dueAt : dueAt as DateTime?,
       completedAt: completedAt ?? this.completedAt,
       conversationId: conversationId ?? this.conversationId,
       isLocked: isLocked ?? this.isLocked,
@@ -73,6 +73,7 @@ extension ActionItemWithMetadataCopyWith on wire.GeneratedActionItemResponse {
       recurrenceParentId: recurrenceParentId ?? this.recurrenceParentId,
       supersededBy: supersededBy ?? this.supersededBy,
       taskId: taskId ?? this.taskId,
+      waitingOn: (owner ?? this.owner) == 'other' ? waitingOn : null,
     );
   }
 }

@@ -92,6 +92,7 @@ class GeneratedActionItemResponse {
   final String? supersededBy;
   final String? taskId;
   final DateTime? updatedAt;
+  final String? waitingOn;
   final String? workstreamId;
 
   const GeneratedActionItemResponse({
@@ -124,6 +125,7 @@ class GeneratedActionItemResponse {
     this.supersededBy,
     this.taskId,
     this.updatedAt,
+    this.waitingOn,
     this.workstreamId,
   });
 
@@ -158,6 +160,7 @@ class GeneratedActionItemResponse {
       supersededBy: _readFieldValue<String>(_readField(json, const ["superseded_by"]), "superseded_by", _readString, requiredField: false, nullable: true),
       taskId: _readFieldValue<String>(_readField(json, const ["task_id"]), "task_id", _readString, requiredField: false, nullable: true),
       updatedAt: _readFieldValue<DateTime>(_readField(json, const ["updated_at"]), "updated_at", _readDateTime, requiredField: false, nullable: true),
+      waitingOn: _readFieldValue<String>(_readField(json, const ["waiting_on"]), "waiting_on", _readString, requiredField: false, nullable: true),
       workstreamId: _readFieldValue<String>(_readField(json, const ["workstream_id"]), "workstream_id", _readString, requiredField: false, nullable: true),
     );
   }
@@ -193,6 +196,7 @@ class GeneratedActionItemResponse {
       'superseded_by': supersededBy,
       'task_id': taskId,
       'updated_at': updatedAt?.toUtc().toIso8601String(),
+      'waiting_on': waitingOn,
       'workstream_id': workstreamId,
     };
   }

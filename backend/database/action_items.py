@@ -403,6 +403,7 @@ ACTION_ITEMS_LIST_SELECT_FIELDS = (
     'export_platform',
     'apple_reminder_id',
     'sync_requested',
+    'waiting_on',
 )
 
 
@@ -938,6 +939,15 @@ def get_action_items_by_ids(uid: str, action_item_ids: List[str]) -> List[Dict[s
 # *****************************
 # ********** UPDATE ***********
 # *****************************
+
+
+def _complete_action_item_patch(current: Dict[str, Any], patch: Dict[str, Any]) -> None:
+    if 'owner' in patch and patch['owner'] != 'other' and current.get('waiting_on') is not None:
+        patch['waiting_on'] = None
+    if patch.get('exported') is True:
+        patch['sync_requested'] = False
+    if patch.get('completed') is True and current.get('completed') is True:
+        patch['completed_at'] = current.get('completed_at')
 
 
 def _unchanged_action_item_patch(current: Dict[str, Any], patch: Dict[str, Any]) -> bool:
@@ -1604,10 +1614,7 @@ class FirestoreActionItems:
                     allow_ended_goal=(goal_id, workstream_id) == (current.get('goal_id'), current.get('workstream_id')),
                 )
                 payload = dict(update_data)
-                if payload.get('exported') is True:
-                    payload['sync_requested'] = False
-                if payload.get('completed') is True and current.get('completed') is True:
-                    payload['completed_at'] = current.get('completed_at')
+                _complete_action_item_patch(current, payload)
                 if expected_chat_state is None and _unchanged_action_item_patch(current, payload):
                     return (False, True)
                 self._transaction_write(write_transaction, 'update', action_item_ref, {**payload, 'updated_at': now})
@@ -1629,10 +1636,7 @@ class FirestoreActionItems:
         if not existing.exists:
             return False
         existing_data = typed_doc(existing)
-        if update_data.get('exported') is True:
-            update_data['sync_requested'] = False
-        if update_data.get('completed') is True and existing_data.get('completed') is True:
-            update_data['completed_at'] = existing_data.get('completed_at')
+        _complete_action_item_patch(existing_data, update_data)
         if expected_chat_state is None and _unchanged_action_item_patch(existing_data, update_data):
             if update_data.get('completed') is True:
                 self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
@@ -2061,10 +2065,7 @@ class FirestoreActionItems:
                     == (current.get('goal_id'), current.get('workstream_id')),
                 )
             )
-        if payload.get('exported') is True:
-            payload['sync_requested'] = False
-        if payload.get('completed') is True and current.get('completed') is True:
-            payload['completed_at'] = current.get('completed_at')
+        _complete_action_item_patch(current, payload)
         if expected_chat_state is not None:
             prior_chat = {key: current[key] for key in chat_edits.FIELDS['task'] if key in current}
             if chat_edits.encode(prior_chat) != expected_chat_state['before']:

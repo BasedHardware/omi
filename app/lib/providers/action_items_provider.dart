@@ -754,22 +754,7 @@ class ActionItemsProvider extends ChangeNotifier {
     ActionItemWithMetadata? originalItem;
     if (index != -1) {
       originalItem = _actionItems[index];
-      _actionItems[index] = ActionItemWithMetadata(
-        id: originalItem.id,
-        description: originalItem.description,
-        completed: originalItem.completed,
-        createdAt: originalItem.createdAt,
-        updatedAt: originalItem.updatedAt,
-        dueAt: dueDate,
-        completedAt: originalItem.completedAt,
-        conversationId: originalItem.conversationId,
-        isLocked: originalItem.isLocked,
-        exported: originalItem.exported,
-        exportDate: originalItem.exportDate,
-        exportPlatform: originalItem.exportPlatform,
-        sortOrder: originalItem.sortOrder,
-        indentLevel: originalItem.indentLevel,
-      );
+      _actionItems[index] = originalItem.copyWith(dueAt: dueDate);
       notifyListeners();
     }
 
