@@ -33,7 +33,7 @@ extension _CaptureTranscriptionRoute on CaptureController {
       _lastPublishedSocketOnDeviceLiveStt == LocalSttCustody.keepsPhoneAudio;
 
   Future<void> _transcriptionSettingsChangedBody() async {
-    Logger.debug("Transcription settings changed, refreshing socket connection...");
+    Logger.debug("Transcription settings changed, refreshing socket connection");
     _syncCaptureRoute();
     _refreshLimitlessCustomLiveWatch();
     await _reconcileNativeBackgroundStreamingPolicy();

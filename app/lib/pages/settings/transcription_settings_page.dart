@@ -575,7 +575,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
     } catch (_) {
       if (!mounted) return;
       _loadConfig();
-      OmiFeedback.error(context, context.l10n.somethingWentWrongTryAgain);
+      OmiFeedback.error(context, context.l10n.settingNotSaved);
     }
   }
 

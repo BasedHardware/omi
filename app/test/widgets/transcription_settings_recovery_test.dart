@@ -174,6 +174,7 @@ void main() {
     expect(capture.changes, 0);
     seal.completeError(StateError('disk full'));
     await tester.pumpAndSettle();
+    expect(find.text("Couldn't save that change."), findsOneWidget);
     expect(checkedPhone, findsOneWidget);
     expect(SharedPreferencesUtil().onDeviceSttSelected, isTrue);
     expect(find.text('Review recordings'), findsNothing);
