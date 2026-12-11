@@ -138,6 +138,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('park rule', () {
+    test('End and button unparks leave the backlog to the sealed-tail wake', () {
+      expect(shouldResumeParkedUplinkBacklog('end'), isFalse);
+      expect(shouldResumeParkedUplinkBacklog('button'), isFalse);
+      expect(shouldResumeParkedUplinkBacklog('app_resumed'), isTrue);
+    });
+
     test('every precondition holding parks', () {
       expect(lockedUplinkParkBlocker(_clear), isNull);
     });

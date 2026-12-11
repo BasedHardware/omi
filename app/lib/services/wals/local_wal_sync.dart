@@ -856,11 +856,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> testQueueWalIo(Future<void> barrier) => _enqueueBuffer(() => barrier);
 
   int _syncCancellationEpoch = 0;
+  final Set<Completer<void>> _activeUploadAbortSignals = {};
 
   @override
   void cancelSync() {
     _syncCancellationEpoch++;
     _isCancelled = true;
+    for (final abort in _activeUploadAbortSignals.toList()) {
+      if (!abort.isCompleted) abort.complete();
+    }
   }
 
   @override
@@ -3762,8 +3766,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Uploads pending phone WALs within a bounded burst window during a parked
   /// background uplink so large historical backlogs yield back to radio sleep.
-  /// Always finishes the in-flight batch and bypasses the budget under a retention risk that can
-  /// refuse audio. The count cap refuses none, so its backlog keeps the budget.
+  /// Always finishes the in-flight batch and bypasses the budget when
+  /// retention risk can refuse audio. The count cap refuses none, so its
+  /// backlog keeps the budget.
   Future<SyncLocalFilesResponse?> syncParkedBurst({
     IWalSyncProgressListener? progress,
     required Duration burstBudget,
@@ -3899,9 +3904,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       (_, countedAt) => countedAt < shareWindowStart,
     );
     final burstDeadline = burstBudget != null && retentionRisk?.refusesAudio != true ? _now().add(burstBudget) : null;
+    bool burstExpired() => burstDeadline != null && !_now().isBefore(burstDeadline);
+    // Let one batch finish even when preparation used the whole burst window;
+    // aborting and retrying a large multipart body every burst can make no progress.
+    bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
     while (true) {
-      if (!_isCurrent(generation) || passCancelled()) break;
-      if (burstDeadline != null && (batchesCompleted + batchesFailed) > 0 && !_now().isBefore(burstDeadline)) break;
+      if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -4143,7 +4151,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         )) {
           return resp;
         }
-        if (!_isCurrent(generation) || passCancelled()) {
+        if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;
           }
@@ -4184,19 +4192,27 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           provenance: _uploadProvenance(batchWals),
         );
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
-        final result = await _uploadGate.upload(
-          files,
-          conversationId: batchWals.first.conversationId,
-          captureEvidence: captureEvidenceUploadHeader(batchWals, files),
-          recordingSessionId: batchWals.first.recordingSessionId,
-          recordingGroup: recordingWaitGroupKey(batchWals.first),
-          audioStartSeconds: audioBounds.start,
-          audioEndSeconds: audioBounds.end,
-          claimLiveCapture: claimLiveCapture,
-          geolocation: batchWals.first.geolocation,
-          telemetrySource: _uploadTelemetrySource(batchWals),
-          heldForUser: batchWals.any((wal) => wal.holdForUser),
-        );
+        final uploadAbort = Completer<void>();
+        _activeUploadAbortSignals.add(uploadAbort);
+        late final UploadFilesResult result;
+        try {
+          result = await _uploadGate.upload(
+            files,
+            conversationId: batchWals.first.conversationId,
+            captureEvidence: captureEvidenceUploadHeader(batchWals, files),
+            recordingSessionId: batchWals.first.recordingSessionId,
+            recordingGroup: recordingWaitGroupKey(batchWals.first),
+            audioStartSeconds: audioBounds.start,
+            audioEndSeconds: audioBounds.end,
+            claimLiveCapture: claimLiveCapture,
+            geolocation: batchWals.first.geolocation,
+            telemetrySource: _uploadTelemetrySource(batchWals),
+            heldForUser: batchWals.any((wal) => wal.holdForUser),
+            abortTrigger: uploadAbort.future,
+          );
+        } finally {
+          _activeUploadAbortSignals.remove(uploadAbort);
+        }
 
         for (final wal in batchWals) {
           wal.clearRecordWait();
@@ -4382,6 +4398,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           break;
         }
       } catch (e) {
+        if (passCancelled()) {
+          for (final wal in batchWals) {
+            wal.isSyncing = false;
+            wal.syncStartedAt = null;
+            wal.syncEtaSeconds = null;
+          }
+          break;
+        }
         Logger.debug(
           'Local WAL upload batch failed: $e, continuing with remaining files',
         );

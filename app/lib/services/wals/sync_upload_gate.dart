@@ -30,6 +30,18 @@ typedef SyncFilesUploader = Future<UploadFilesResult> Function(
   bool claimLiveCapture,
   Geolocation? geolocation,
 });
+typedef SyncAbortableFilesUploader = Future<UploadFilesResult> Function(
+  List<File> files, {
+  UploadProgressCallback? onUploadProgress,
+  String? conversationId,
+  String? captureEvidence,
+  String? recordingSessionId,
+  double? audioStartSeconds,
+  double? audioEndSeconds,
+  bool claimLiveCapture,
+  Geolocation? geolocation,
+  required Future<void> abortTrigger,
+});
 typedef FairUseStatusLoader = Future<Map<String, dynamic>?> Function();
 typedef UploadTelemetryEmitter = void Function(String eventName, Map<String, dynamic> properties);
 typedef UploadAttemptIdFactory = String Function();
@@ -50,6 +62,7 @@ class SyncUploadGate {
   SyncUploadGate({
     required SyncRateLimiter limiter,
     required SyncFilesUploader uploader,
+    SyncAbortableFilesUploader? abortableUploader,
     required FairUseStatusLoader fairUseStatusLoader,
     UploadTelemetryEmitter? telemetryEmitter,
     UploadAttemptIdFactory? attemptIdFactory,
@@ -58,6 +71,7 @@ class SyncUploadGate {
     RecordingWaitDeferrals? recordingWaits,
   })  : _limiter = limiter,
         _uploader = uploader,
+        _abortableUploader = abortableUploader,
         _fairUseStatusLoader = fairUseStatusLoader,
         _telemetryEmitter = telemetryEmitter,
         _attemptIdFactory = attemptIdFactory ?? _defaultAttemptId,
@@ -68,6 +82,7 @@ class SyncUploadGate {
   static final SyncUploadGate instance = SyncUploadGate(
     limiter: SyncRateLimiter.instance,
     uploader: uploadLocalFilesV2,
+    abortableUploader: uploadLocalFilesV2,
     fairUseStatusLoader: getFairUseStatus,
     telemetryEmitter: _emitProductionTelemetry,
     recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
@@ -77,6 +92,7 @@ class SyncUploadGate {
 
   final SyncRateLimiter _limiter;
   final SyncFilesUploader _uploader;
+  final SyncAbortableFilesUploader? _abortableUploader;
   final FairUseStatusLoader _fairUseStatusLoader;
   final UploadTelemetryEmitter? _telemetryEmitter;
   final UploadAttemptIdFactory _attemptIdFactory;
@@ -194,6 +210,7 @@ class SyncUploadGate {
     Geolocation? geolocation,
     String telemetrySource = 'unknown',
     bool heldForUser = false,
+    Future<void>? abortTrigger,
   }) async {
     await _uploadMutex.acquire();
     try {
@@ -257,17 +274,31 @@ class SyncUploadGate {
       );
 
       try {
-        final result = await _uploader(
-          files,
-          onUploadProgress: onUploadProgress,
-          conversationId: conversationId,
-          captureEvidence: captureEvidence,
-          recordingSessionId: recordingSessionId,
-          audioStartSeconds: audioStartSeconds,
-          audioEndSeconds: audioEndSeconds,
-          claimLiveCapture: claimLiveCapture,
-          geolocation: geolocation,
-        );
+        final abortableUploader = abortTrigger == null ? null : _abortableUploader;
+        final result = abortableUploader == null
+            ? await _uploader(
+                files,
+                onUploadProgress: onUploadProgress,
+                conversationId: conversationId,
+                captureEvidence: captureEvidence,
+                recordingSessionId: recordingSessionId,
+                audioStartSeconds: audioStartSeconds,
+                audioEndSeconds: audioEndSeconds,
+                claimLiveCapture: claimLiveCapture,
+                geolocation: geolocation,
+              )
+            : await abortableUploader(
+                files,
+                onUploadProgress: onUploadProgress,
+                conversationId: conversationId,
+                captureEvidence: captureEvidence,
+                recordingSessionId: recordingSessionId,
+                audioStartSeconds: audioStartSeconds,
+                audioEndSeconds: audioEndSeconds,
+                claimLiveCapture: claimLiveCapture,
+                geolocation: geolocation,
+                abortTrigger: abortTrigger!,
+              );
         SyncJobPoller.instance.validateOwner(result);
         if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(attemptWaitKeys);
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {

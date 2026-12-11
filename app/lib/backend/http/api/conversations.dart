@@ -1502,6 +1502,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   double? audioEndSeconds,
   bool claimLiveCapture = false,
   Geolocation? geolocation,
+  Future<void>? abortTrigger,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1577,6 +1578,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             };
           },
           onUploadProgress: onUploadProgress,
+          abortTrigger: abortTrigger,
         );
 
     var response = await send(sparse.wireBytes.isEmpty ? null : sparse);
