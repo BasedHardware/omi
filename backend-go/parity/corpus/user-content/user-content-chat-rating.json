@@ -19,14 +19,106 @@
   },
   "id": "user-content-chat-rating",
   "normalize": [
-    "validation-message"
+    "validation-message",
+    "generated-id"
   ],
-  "python": null,
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "user-content.chat-rating"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "analytics/310df7ab-16c4-42f4-ba7b-ae1e69da151f": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "310df7ab-16c4-42f4-ba7b-ae1e69da151f"
+          },
+          "message_id": {
+            "stringValue": "msg"
+          },
+          "platform": {
+            "stringValue": "mobile"
+          },
+          "reason": {
+            "stringValue": "too_verbose"
+          },
+          "type": {
+            "stringValue": "chat_message"
+          },
+          "uid": {
+            "stringValue": "uid-test-users"
+          },
+          "value": {
+            "integerValue": "-1"
+          }
+        }
+      },
+      "feedback_events/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "platform": {
+            "stringValue": "mobile"
+          },
+          "reason": {
+            "stringValue": "too_verbose"
+          },
+          "surface": {
+            "stringValue": "chat_text"
+          },
+          "target_id": {
+            "stringValue": "msg"
+          },
+          "target_kind": {
+            "stringValue": "chat_message"
+          },
+          "uid": {
+            "stringValue": "uid-test-users"
+          },
+          "value": {
+            "integerValue": "-1"
+          }
+        }
+      },
+      "users/uid-test-users/messages/msg": {
+        "fields": {
+          "id": {
+            "stringValue": "msg"
+          },
+          "rating": {
+            "integerValue": "-1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "user-content",
   "when": {
     "headers": [

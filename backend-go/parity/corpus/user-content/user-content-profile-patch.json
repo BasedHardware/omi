@@ -27,12 +27,53 @@
   "normalize": [
     "validation-message"
   ],
-  "python": null,
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "user-content.profile-write"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "data_sources_used": 3,
+      "generated_at": null,
+      "profile_text": "Synthetic profile",
+      "refreshed_at": null,
+      "source": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-users": {
+        "fields": {
+          "ai_user_profile": {
+            "mapValue": {
+              "fields": {
+                "data_sources_used": {
+                  "integerValue": "3"
+                },
+                "profile_text": {
+                  "stringValue": "Synthetic profile"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "user-content",
   "when": {
     "headers": [

@@ -143,9 +143,9 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 			return readErr
 		}
 		var schedule record
+		var parentExists bool
 		if !scheduleKnown {
-			var readErr error
-			schedule, readErr = scheduleDefaults(tx, parent, u.Zone)
+			schedule, parentExists, readErr = scheduleDefaults(tx, parent, u.Zone)
 			if readErr != nil {
 				return readErr
 			}
@@ -153,10 +153,13 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 		if writeErr := tx.Set(ref, row); writeErr != nil {
 			return writeErr
 		}
-		if len(schedule) > 0 {
-			return tx.Merge(parent, schedule)
+		if len(schedule) == 0 {
+			return nil
 		}
-		return nil
+		if parentExists {
+			return tx.Update(parent, schedule)
+		}
+		return tx.Create(parent, schedule)
 	})
 	if err == nil && !scheduleKnown && s.cache != nil && c.Err() == nil {
 		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\":"+strconv.Quote(u.Zone)+"}", 6*time.Hour)
@@ -193,14 +196,14 @@ func (s *Store) scheduleKnown(ctx context.Context, key string) bool {
 	return err == nil && found && json.Unmarshal([]byte(raw), &hint) == nil && hint.Zone != ""
 }
 
-func scheduleDefaults(tx *docstore.Tx, parent docstore.Ref, zone string) (record, error) {
+func scheduleDefaults(tx *docstore.Tx, parent docstore.Ref, zone string) (record, bool, error) {
 	var user record
-	_, err := tx.Get(parent, &user)
+	exists, err := tx.Get(parent, &user)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if existing, ok := user["time_zone"].(string); ok && existing != "" {
-		return record{}, nil
+		return nil, exists, nil
 	}
 	patch := record{"time_zone": zone}
 	if _, ok := user["daily_summary_enabled"].(bool); !ok {
@@ -211,7 +214,7 @@ func scheduleDefaults(tx *docstore.Tx, parent docstore.Ref, zone string) (record
 	default:
 		patch["daily_summary_hour_local"] = 22
 	}
-	return patch, nil
+	return patch, exists, nil
 }
 
 // Profile reads the owner’s profile projection.

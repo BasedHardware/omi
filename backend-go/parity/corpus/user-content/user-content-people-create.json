@@ -1,0 +1,108 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-people-create",
+  "normalize": [
+    "validation-message",
+    "generated-id"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-content.people-create"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "auto_conversation_count": null,
+      "confidence": "unknown",
+      "confidence_reasons": [],
+      "conversation_count": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "labels_to_confirm": null,
+      "last_heard_at": null,
+      "last_labeled_at": null,
+      "name": "Sample Person",
+      "pinned": false,
+      "pinned_at": null,
+      "speech_sample_transcripts": null,
+      "speech_samples": [],
+      "speech_samples_version": 3,
+      "talk_seconds": null,
+      "updated_at": "2026-01-02T03:04:05Z",
+      "voice_learning_state": "unknown",
+      "voice_needed_seconds": null,
+      "voice_readiness": "unknown",
+      "voice_speech_seconds": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-users/people/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "is_user_created": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "Sample Person"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-users/people_meta/generation": {
+        "fields": {
+          "generation": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "name": "Sample Person"
+    },
+    "method": "POST",
+    "path": "/v1/users/people",
+    "query": []
+  }
+}

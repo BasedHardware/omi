@@ -1,0 +1,91 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users/people/person": {
+        "fields": {
+          "id": {
+            "stringValue": "person"
+          },
+          "name": {
+            "stringValue": "Sample Person"
+          },
+          "voice_learning_state": {
+            "stringValue": "needs_more_speech"
+          },
+          "voice_readiness": {
+            "stringValue": "ready"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-people-detail-ready",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-content.people-detail"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "auto_conversation_count": null,
+      "confidence": "unknown",
+      "confidence_reasons": [],
+      "conversation_count": null,
+      "created_at": null,
+      "id": "person",
+      "labels_to_confirm": null,
+      "last_heard_at": null,
+      "last_labeled_at": null,
+      "name": "Sample Person",
+      "pinned": false,
+      "pinned_at": null,
+      "speech_sample_transcripts": null,
+      "speech_samples": [],
+      "speech_samples_version": 3,
+      "talk_seconds": null,
+      "updated_at": null,
+      "voice_learning_state": "learned",
+      "voice_needed_seconds": null,
+      "voice_readiness": "ready",
+      "voice_speech_seconds": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/people/person",
+    "query": []
+  }
+}
