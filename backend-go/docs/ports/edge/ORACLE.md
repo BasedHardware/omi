@@ -3,48 +3,24 @@
 The edge lane uses the live Python recorder and the Go shell in `cmd/parityd/unit_edge.go`.
 The Captain owns shared daemon registration. See [the registration request](requests/parityd-registration.md).
 
-## Live replay
+## Round 11 baseline
 
-Verified on integration base `08132ca50cdc` with Python recordings from `9551c1fd617f`.
+Integration `f310f4d4638f` includes the log-only and equivalent-math filter
+(`a9e2ef454dd3`). Against that base the 39 Python recordings still replayed at 1.00,
+with zero cost overruns, uncovered rules, and stale cases. Seed 1 killed 5/20,
+with zero must-kill survivors. The pre-filter run at `08132ca50cdc` also killed
+5/20, with a different sample.
 
-| Check | Result |
+| Baseline survivors | Behavior or replay limit |
 | --- | --- |
-| `make parity-record UNIT=edge` | 39 Python recordings, including 3 new cases. |
-| `make parity UNIT=edge` | 1.00, 39/39 |
-| `make parity-rerecord UNIT=edge` | All 39 cases and the manifest matched byte for byte. |
-| `make parity-selftest UNIT=edge` | Detected all 165 comparator mutations. |
-| Build, vet, architecture, lint, and edge race tests | Passed. Lint reported zero issues. |
-| `tools/parity lanecheck` | Zero violations against the pinned integration base. |
-| `make parity-mutate UNIT=edge` | 5/20 killed. The 16/20 gate remains unmet. 0 must-kill survivors. |
-
-### Seed 1 mutations
-
-The original 36 cases killed 3/20. Six log-only mutants and the equivalent `math.Inf` mutant cap the score at 13/20 with the current comparator.
-
-| ID | Site | First detecting case or reason it survived |
-| --- | --- | --- |
-| 01 | `mapcache.go:39` | Removes the cache warning. Replay does not compare logs. |
-| 02 | `mapcache.go:39` | Repeats the cache warning. Replay does not compare logs. |
-| 03 | `validate.go:78` | `edge-proactivity-feed` |
-| 04 | `outcome.go:163` | `edge-proactivity-outcome-braced-uuid` |
-| 05 | `trends.go:15` | `edge-trends-category-without-id-skipped` |
-| 06 | `flags.go:257` | Removes the malformed-flag warning. Replay does not compare logs. |
-| 07 | `mapcache.go:77` | Repeats the lock warning. Replay does not compare logs. |
-| 08 | `flags_resolve.go:79` | Requires a configured flag store with live rules. |
-| 09 | `pins.go:63` | `edge-static-map-cache-hit-unsorted-pins` |
-| 10 | `validate.go:143` | The validation-message rule removes the literal message and context. |
-| 11 | `flags.go:160` | Removes the refresh warning. Replay does not compare logs. |
-| 12 | `mapcache.go:63` | Repeats SETEX with the same value and TTL. Replay compares Redis values. |
-| 13 | `validate.go:143` | The validation-message rule removes the literal message and context. |
-| 14 | `handlers.go:117` | Requires a configured flag store with a live snapshot. |
-| 15 | `frame.go:70` | Both arguments to math.Inf return positive infinity. |
-| 16 | `mapcache.go:49` | Removes the cache-read warning. Replay does not compare logs. |
-| 17 | `staticmap.go:84` | Repeats a cache read. Replay does not count Redis commands. |
-| 18 | `outcome.go:119` | `edge-openapi-outcome-push-channel` |
-| 19 | `flags_resolve.go:156` | Requires a clock at the Redis refresh boundary and a held snapshot. |
-| 20 | `frame.go:131` | Requires a map provider stub and a configured key. |
-
-The invalid-theme case uses `validation-message` because the Go shell omits Pydantic’s `ctx`. The rule also removes both literal-message mutations from the comparison.
+| `05` | An explicitly empty integer query must return 422 without indexing an empty string. |
+| `09` | Invalid negative zoom can reach a render attempt. Without a provider key the replay still returns 502. |
+| `01`, `12` | Cache fill and image decoding require a configured, stubbed map provider and binary response fixtures. |
+| `02`, `16` | The same Redis write twice produces the same observed value. The harness does not compare command counts or expiry. |
+| `06`, `11`, `15`, `20` | The map cache must change between two reads during the request to distinguish these polling and recheck mutations. |
+| `07` | A repeated read after the same cache miss returns the same result. |
+| `03`, `04`, `17` | A live flag store is required. The build gate also needs a configured minimum. |
+| `18` | The mutation is in the production `apid` mount. Replay starts `parityd`. |
 
 The cache case seeds an opaque UTF-8 value to check the shared Redis key, response bytes, and cache headers.
 
@@ -57,8 +33,34 @@ The Round 8 E4 meter reported Go status 400, `content-type: application/json`,
 and body `{"detail":"Invalid static map pin coordinates"}`. The request used
 1 Firestore read, 0 writes and 0 deletes. Replay found no changed documents, Redis
 state changes or outbound effects. The meter reported no port calls.
-Five validation cases use `validation-message` so the comparator still checks exact
-field locations and error types.
+The original normalized validation cases still compare field locations and error types.
+The new unnormalized cases also compare the echoed input, message, and constraint context.
+
+## Round 11 verification
+
+The 50-case corpus includes 11 new live Python recordings from `9551c1fd617f`.
+The original 39 case files matched the Round 11 base byte for byte.
+
+| Check | Result |
+| --- | --- |
+| `make parity UNIT=edge` | 1.00, 50/50. Zero cost overruns, uncovered rules, or stale cases. |
+| `make parity-selftest UNIT=edge` | 209/209 comparator mutations detected. |
+| Re-record | The 50-case reverse-order check matched all 51 files including the manifest. The final rounded-pin input and updated manifest matched across two independent recordings. |
+| `go build ./...`, `go vet ./...`, `make arch`, `make lint` | Passed. Lint reported zero issues. |
+| Firestore and Redis emulator race tests | Passed for `./internal/api/edge/...` and `./internal/adapters/edgestore/...`. |
+| `make parity-mutate UNIT=edge` | 7/20 killed (35%), up from 5/20 at the integration base. Zero must-kill survivors. The 16/20 gate remains unmet. |
+
+### Remaining seed 1 coverage gaps
+
+| Mutants | What would distinguish them in replay |
+| --- | --- |
+| `01`, `17` | A configured map provider, routed to the stub, returning a usable image. The replay can then see a deleted cache fill or a rejected image. |
+| `02`, `16` | A repeated cache fill leaves the same Redis value. The comparator observes final values without counting writes. |
+| `04` | An HTTP map origin. The parity mount currently constructs the adapter with the HTTPS origin and an empty key. |
+| `06`, `07`, `11`, `15`, `20` | A second request publishing a cached render between two reads, or observed Redis calls. The corpus supplies stable Redis fixtures for one request per case. |
+| `08` | A configured flag store and a Redis hint that affects a refresh. The parity mount has no configured flag store. |
+| `09` | A run of the actual `apid` mount with configured and unconfigured flag projects. The replay launches `parityd`. |
+| `13` | A stub image that exercises clipping. The provider stub has JSON response bodies and the comparator has no PNG pixel comparison. |
 
 ## Earlier local evidence
 
@@ -82,7 +84,7 @@ The first emulator run (at `88de895a7af`) passed 25 of 26: one flags test made t
 emulator's first request inside the snapshot's 3 s bound and timed out. The test rig now asks
 the emulator once first; the bound is unchanged.
 
-## Cases in the corpus (39)
+## Original cases in the corpus (39)
 
 `backend-go/parity/corpus/edge/`. The floor in `parity/units.json` is 20. Principal:
 `uid-test-edge-1` through the test admin key.
@@ -129,12 +131,21 @@ the emulator once first; the bound is unchanged.
 | `edge-openapi-outcome-push-channel` | `edge.outcome.ack`, `openapi` | `POST /v1/proactivity/items/item-from-openapi/outcomes` | From operation record_proactivity_outcome: every request field is a required enum or uuid; the response requires item_id, recorded, acted_24h, negative. |
 | `edge-proactivity-outcome-item-id-encoded-slash` | `edge.outcome.path` | `POST /v1/proactivity/items/item%2Fone/outcomes` | An encoded slash in the path parameter. |
 
-Coverage against the brief: every route has a success case except `GET /v1/static-map` and
-`GET /metrics` (both pending, below); the eight retired routes each have their 410; flags has
-the unconfigured store here and the empty, populated and unavailable stores pending; the two
-`openapi` cases were written from `docs/api-reference/app-client-openapi.json` alone.
+The eight retired routes each have a 410 case. Static maps have cache hits in the corpus.
+An uncached successful render and authenticated metrics exposition are pending, along with
+the empty, populated, and unavailable flag stores.
 
-## Cases that cannot be recorded yet (17)
+## Round 11 additions
+
+| Behavior | Live Python cases |
+| --- | --- |
+| Missing and empty values differ. The last scalar query value wins, including a signed value at the maximum. | `edge-flags-empty-surface`, `edge-proactivity-feed-empty-limit`, `edge-proactivity-feed-last-limit-at-maximum` |
+| Invalid bounds and enum values return their full 422 details. | `edge-proactivity-feed-above-maximum`, `edge-static-map-invalid-dimensions-and-theme`, `edge-proactivity-outcome-null-id-and-invalid-channel` |
+| A plain-text outcome body is rejected with 422. Malformed JSON on retired feedback still returns 410. | `edge-proactivity-outcome-text-body`, `edge-retired-trigger-feedback-ignores-invalid-json` |
+| A valid map at the minimum dimensions uses the default dark theme and deduplicates pins after rounding coordinates. A zoom-zero frame is accepted. | `edge-static-map-default-theme-at-minimum-size`, `edge-static-map-cache-at-zoom-zero` |
+| An unavailable cache with no provider configuration returns 502 and leaves the cache unchanged. | `edge-static-map-cache-outage-without-provider` |
+
+## Cases that cannot be recorded yet (16)
 
 `backend-go/docs/ports/edge/pending-cases/`, kept outside the corpus so the manifest does not
 count a case no recorder can run. Each needs a field `parity-case/v1` does not define; the two
@@ -145,8 +156,7 @@ file into the corpus when its field exists.
 
 | Case | Rules | Request | Waits on / note |
 | --- | --- | --- | --- |
-| `edge-retired-post-body-never-read` | `edge.retired.gone` | `POST /v1/jit/trigger-feedback` | Needs a request body that is not JSON. |
-| `edge-proactivity-outcome-body-not-json` | `edge.outcome.body`, `E8` | `POST /v1/proactivity/items/item-1/outcomes` | Needs a request body that is not JSON. Departure E8: the offset in loc is the decoder's own; status, type and loc[0] are the contract. |
+| `edge-proactivity-outcome-body-not-json` | `edge.outcome.body`, `E8` | `POST /v1/proactivity/items/item-1/outcomes` | A live recording of a truncated JSON array returned 422 with zero Firestore reads. Go matched the 422 and offset, but read one deletion marker because the shell admits the request before decoding. E8 also needs a policy for differing decoder offsets. |
 | `edge-flags-populated-mobile` | `edge.flags.resolve` | `GET /v1/flags` |  |
 | `edge-flags-populated-macos` | `edge.flags.resolve` | `GET /v1/flags` |  |
 | `edge-flags-ios-build-gate` | `edge.flags.headers` | `GET /v1/flags` |  |

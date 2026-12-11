@@ -1,0 +1,70 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-flags-empty-surface",
+  "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "edge.flags.surface"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "expected": "'macos', 'mobile', 'web-app' or 'windows'"
+          },
+          "input": "",
+          "loc": [
+            "query",
+            "surface"
+          ],
+          "msg": "Input should be 'macos', 'mobile', 'web-app' or 'windows'",
+          "type": "literal_error"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/flags",
+    "query": [
+      [
+        "surface",
+        ""
+      ]
+    ]
+  }
+}

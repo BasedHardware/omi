@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-proactivity-outcome-null-id-and-invalid-channel",
+  "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "edge.outcome.body"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": null,
+          "loc": [
+            "body",
+            "event_id"
+          ],
+          "msg": "UUID input should be a string, bytes or UUID object",
+          "type": "uuid_type"
+        },
+        {
+          "ctx": {
+            "expected": "'feed' or 'push'"
+          },
+          "input": "email",
+          "loc": [
+            "body",
+            "channel"
+          ],
+          "msg": "Input should be 'feed' or 'push'",
+          "type": "literal_error"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
+      ]
+    ],
+    "json": {
+      "action": "shown",
+      "channel": "email",
+      "event_id": null,
+      "surface": "ios"
+    },
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-1/outcomes",
+    "query": []
+  }
+}

@@ -1,6 +1,10 @@
 {
   "cases": [
     {
+      "id": "edge-flags-empty-surface",
+      "sha256": "4c6cd0761afe5184bdc92191481a3e620f216bb857128da0d356e64d85d8e2cd"
+    },
+    {
       "id": "edge-flags-missing-surface",
       "sha256": "43e4f00cfb9c8c36f75df726a6798e8f4f373ebd2ccb50dab7835374a80bd04a"
     },
@@ -37,8 +41,20 @@
       "sha256": "c63babb7ff834c061b52e0e67142ad615d76ab6e765d4b14da137af5875832f7"
     },
     {
+      "id": "edge-proactivity-feed-above-maximum",
+      "sha256": "f8d25f0b184e87117a074d27696ef0e05ecead7b181904e2a6af8af5c27e53d3"
+    },
+    {
       "id": "edge-proactivity-feed-defaults",
       "sha256": "e1579b2c37ecd3ee0d243306db0ca9228bf5f64e1557445c8e6f871207db181a"
+    },
+    {
+      "id": "edge-proactivity-feed-empty-limit",
+      "sha256": "030b714b4d3632a4549d6ec17d499fffeae54191bc6283c6fe450033e5f2c876"
+    },
+    {
+      "id": "edge-proactivity-feed-last-limit-at-maximum",
+      "sha256": "6663938819f602979f9d6705859c9c5ddc157931f21fe8522aa0ab4662cdbcbf"
     },
     {
       "id": "edge-proactivity-feed-limit-and-cursor-invalid",
@@ -63,6 +79,14 @@
     {
       "id": "edge-proactivity-outcome-missing-and-extra-fields",
       "sha256": "44786541f3aafda9ce6c44d783607a74fbbd2e95be1dd1f4836ada5b89d9d1dd"
+    },
+    {
+      "id": "edge-proactivity-outcome-null-id-and-invalid-channel",
+      "sha256": "ce171fa25896a1cc30ab9c8a1a19712ed7d23ec1469be180da342bd439cc0ef3"
+    },
+    {
+      "id": "edge-proactivity-outcome-text-body",
+      "sha256": "41d2294ea6081e2db4d9e073c21e6bf3966dc12a1ca2c678dbbdcff3309ea8b0"
     },
     {
       "id": "edge-proactivity-outcome",
@@ -109,6 +133,10 @@
       "sha256": "641875804306eca861738672229afe35c8aeb2455e707a901bc221f43625d801"
     },
     {
+      "id": "edge-retired-trigger-feedback-ignores-invalid-json",
+      "sha256": "a08515630fc5ecf9b216eff36c0269998eedbcac784e153c116aa72fa129edee"
+    },
+    {
       "id": "edge-retired-trigger-feedback",
       "sha256": "4ca26fedf163eb2be1f400ce1ddabd83b598dd0774a940de6947e7d7ab6bac19"
     },
@@ -117,8 +145,24 @@
       "sha256": "49f31e54cfa9b25754fd5f00d0674f66ecdda6258a2473e447030bdfbee6c3e7"
     },
     {
+      "id": "edge-static-map-cache-at-zoom-zero",
+      "sha256": "95cde2ccc44715a6f2dd521df56ae432ed6d819716e53ea85e000346caab0374"
+    },
+    {
       "id": "edge-static-map-cache-hit-unsorted-pins",
       "sha256": "5108faefee848a2bfe940735696e5f303cf77231e1bf0ff203842bf83b049454"
+    },
+    {
+      "id": "edge-static-map-cache-outage-without-provider",
+      "sha256": "0971c248ac18cb5bdff3127fad3ab68182f1e889d85758e496c279da171fae9f"
+    },
+    {
+      "id": "edge-static-map-default-theme-at-minimum-size",
+      "sha256": "b05f65ae35b7e1bbb65ba45c999368d64388d723ace70dab88bdd801ef9b5fc0"
+    },
+    {
+      "id": "edge-static-map-invalid-dimensions-and-theme",
+      "sha256": "82dac6c390c282b9c65c83b2113a20a1cefdd8a5280d59368f8e7668f766c1b1"
     },
     {
       "id": "edge-static-map-invalid-theme",
