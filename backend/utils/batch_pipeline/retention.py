@@ -44,6 +44,7 @@ from utils.batch_pipeline.voice_centroids import deadline as voice_deadline, FIN
 from utils.audio_cleanup_custody import cleanup_hold_reason
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
 from utils.executors import storage_executor
+from utils.observability.reasons import BatchCleanupObjectOutcome, BatchCleanupRowOutcome, ReasonFamily, reason_label
 
 ARTIFACT_RETENTION = timedelta(hours=24)
 RECEIPT_RETENTION = timedelta(days=45)
@@ -502,12 +503,14 @@ CLEANUP_OBJECTS = Counter(
     'Object deletes attempted by artifact cleanup, by outcome',
     ['outcome'],
 )
-ROW_OUTCOMES = ('deleted', 'kept', 'held', 'parked', 'deferred', 'retry', 'overflow', 'late')
-OBJECT_OUTCOMES = ('deleted', 'gone', 'failed')
+ROW_OUTCOMES = tuple(item.value for item in BatchCleanupRowOutcome if item is not BatchCleanupRowOutcome.UNKNOWN)
+OBJECT_OUTCOMES = tuple(
+    item.value for item in BatchCleanupObjectOutcome if item is not BatchCleanupObjectOutcome.UNKNOWN
+)
 for _outcome in ROW_OUTCOMES:
-    CLEANUP_ROWS.labels(outcome=_outcome)
+    CLEANUP_ROWS.labels(outcome=reason_label(ReasonFamily.BATCH_CLEANUP, _outcome, BatchCleanupRowOutcome))
 for _outcome in OBJECT_OUTCOMES:
-    CLEANUP_OBJECTS.labels(outcome=_outcome)
+    CLEANUP_OBJECTS.labels(outcome=reason_label(ReasonFamily.BATCH_CLEANUP, _outcome, BatchCleanupObjectOutcome))
 
 
 @dataclass(frozen=True)
@@ -830,7 +833,9 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
         result.scanned += 1
         if row.object is not None:
             tally[f'objects_{row.object}'] += 1
-            CLEANUP_OBJECTS.labels(outcome=row.object).inc()
+            CLEANUP_OBJECTS.labels(
+                outcome=reason_label(ReasonFamily.BATCH_CLEANUP, row.object, BatchCleanupObjectOutcome)
+            ).inc()
         error = row.error
         if row.outcome == 'delete' and artifact.id in failed_rows:
             error, outcome = failed_rows[artifact.id], 'stuck'
@@ -853,7 +858,7 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
                 outcome = 'overflow'
                 resume = min(resume, index)
         tally[outcome] += 1
-        CLEANUP_ROWS.labels(outcome=outcome).inc()
+        CLEANUP_ROWS.labels(outcome=reason_label(ReasonFamily.BATCH_CLEANUP, outcome, BatchCleanupRowOutcome)).inc()
         if error is not None:
             result.error += 1
             result.errors[error] += 1
