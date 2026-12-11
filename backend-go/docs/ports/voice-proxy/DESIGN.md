@@ -1,5 +1,12 @@
 # voice-proxy: STT/TTS proxy, voice preference, auto model pick, legacy desktop release feed
 
+**Rev 2 (2026-12-11), docs only.** Public-doc wording hygiene: the security finding is referenced
+once, by the `SECURITY-FINDING:` line; M2, M4, M9, C8 and C10 state only the Go contract.
+Accuracy fixes: V9 and V10 `detail` strings and V9 `Retry-After` fallbacks, the V11/V12 401,
+V12 channel and validation refusals, M5 (Python records no TTS usage meter), and the Slice 1
+snapshot departure now covers propagation delay. Key custody splits `RELEASE_SECRET` into its
+own approval.
+
 DESIGN: One Go unit, `voice-proxy` (package `internal/api/voiceproxy`), for the 12 routes of
 `routers/stt.py`, `routers/tts.py`, `routers/auto_model.py` and `routers/desktop_tts_updates.py`.
 Slice 1 ports the seven routes that make no paid vendor call per request and hold no shared
@@ -46,7 +53,7 @@ Every route is mounted by `app_roles.py` (`Mount(auto_model)` line 201, `Mount(s
 | V7 | GET | `/download` | `routers/desktop_tts_updates.py:316-325` | public | none | none | 307 redirect | 1 |
 | V8 | POST | `/v1/stt/transcribe` | `routers/stt.py:137-306` | uid+rl(`stt:transcribe`) | body ≤ 200,000,000 B; probed duration; transcription allowance (402), checked twice; 4-slot upstream semaphore, 30 s wait (503); usage write | Parakeet `POST {HOSTED_PARAKEET_API_URL}/v2/transcribe`, or Modulate batch when `STT_GPU_FLEET_OFF` | multipart upload in, JSON out | 2 |
 | V9 | POST | `/v2/tts/synthesize` | `routers/tts.py:92-262` | uid+rl(`tts:synthesize`) | generated-compute admission (402) when configured; text ≤ 5,000 chars; Redis 50 req/60 s and 10,000 chars per local day (429); 32-slot semaphore | Gemini TTS SSE (`utils/tts.py:33-36`), or ElevenLabs when `TTS_PROVIDER=legacy` | JSON in, streamed `audio/mpeg` out | 2 |
-| V10 | POST | `/v1/tts/synthesize` | `routers/desktop_tts_updates.py:190-285` | uid | generated-compute admission (402) when configured, BYOK-exempt on the legacy path; text ≤ 4,096 chars; Redis 20 req/60 s and 50,000 chars per local day (429, 503 when Redis fails), skipped for a validated OpenAI BYOK key on the legacy path | Gemini TTS SSE, or OpenAI `gpt-4o-mini-tts` when `TTS_PROVIDER=legacy` | JSON in; `audio/mpeg` streamed (Gemini) or buffered (OpenAI) | 2 |
+| V10 | POST | `/v1/tts/synthesize` | `routers/desktop_tts_updates.py:190-285` | uid | generated-compute admission (402) when configured, BYOK-exempt on the legacy path; text ≤ 4,096 chars; Redis 20 req/60 s and 50,000 chars per local day (429), skipped for a validated OpenAI BYOK key on the legacy path | Gemini TTS SSE, or OpenAI `gpt-4o-mini-tts` when `TTS_PROVIDER=legacy` | JSON in; `audio/mpeg` streamed (Gemini) or buffered (OpenAI) | 2 |
 | V11 | POST | `/updates/releases` | `routers/desktop_tts_updates.py:328-336` | secret | none | none | JSON; one Firestore add | 2 |
 | V12 | PATCH | `/updates/releases/promote` | `routers/desktop_tts_updates.py:339-357` | secret | none | none | JSON; one read, one update | 2 |
 
@@ -186,18 +193,21 @@ chars. `voice_id`, `model_id`, `output_format` and `voice_settings` have default
      next local midnight.
 
    The limits are burst 50 and daily 10,000. A rejected request adds nothing. An accepted one
-   adds 1 burst entry and `len(text)` chars. Status 1 answers 429 with `Retry-After: 60`, and
-   status 2 answers 429 with `Retry-After` set to the seconds to local midnight. Status -1
-   (limiter unavailable) is handled per M4 (`:139-153`).
+   adds 1 burst entry and `len(text)` chars. Status 1 answers 429 "Rate limit exceeded: too many
+   TTS requests. Try again in 60 seconds." with `Retry-After: {retry_after or 60}`. Status 2
+   answers 429 "Daily TTS character limit exceeded. Resets at midnight in your time zone." with
+   `Retry-After: {retry_after or 3600}`, where `retry_after` is the seconds to local midnight
+   (`:139-151`). Go's limiter-unavailable behaviour is M4.
 5. **Provider.** `get_tts_provider()` reads `TTS_PROVIDER` at request time; a value other than
-   `gemini` or `legacy` answers 503.
+   `gemini` or `legacy` answers 503 "TTS service not configured".
 6. **Upstream call.**
    - Gemini: `open_gemini_mp3_stream(client='mobile')` (`utils/tts.py:401-461`):
      - it takes a 32-slot semaphore and opens one streaming POST with a 60 s timeout;
+     - a missing Gemini configuration answers 503 "TTS service not configured";
      - an upstream status ≥ 400 answers that status as "TTS upstream error";
      - after a 200, it validates the first PCM chunk before the headers go out, then
        transcodes to MP3 128k through an `ffmpeg` subprocess;
-     - unavailable or bad-response errors answer 502.
+     - unavailable or bad-response errors answer 502 "TTS upstream unavailable".
    - Legacy: one ElevenLabs streaming POST with `xi-api-key`. The voice path segment is the
      constant `DEFAULT_VOICE_ID`. The body is built from the request's TTS fields
      (`:185-191`). A status ≥ 400 is forwarded with "TTS upstream error", and the stream is
@@ -207,7 +217,7 @@ chars. `voice_id`, `model_id`, `output_format` and `voice_settings` have default
 (`:48-51`). The steps:
 
 1. **Text.** `strip` must be non-empty (400) and ≤ 4,096 chars (400).
-2. **Provider.** As in V9 (503).
+2. **Provider.** As in V9, but the 503 `detail` is "TTS service is not configured".
 3. **Voice.** An empty `voice_id` reads the stored voice.
    - Legacy: a voice that isn't one of the 13 OpenAI voices becomes `cedar` when it is a valid
      name, else 400.
@@ -215,11 +225,14 @@ chars. `voice_id`, `model_id`, `output_format` and `voice_settings` have default
 4. **Admission.** When generated compute is configured,
    `require_generated_compute(uid,'desktop_tts', allow_byok=legacy, provider='openai')` runs.
 5. **Limiter.** Unless the request is legacy with an `openai` BYOK key, the same Lua runs with
-   burst 20 per 60 s and daily 50,000. Status -1 answers 503, status 1 and 2 answer 429 (no
-   `Retry-After`).
+   burst 20 per 60 s and daily 50,000. Status 1 answers 429 "TTS burst rate limit exceeded" and
+   status 2 answers 429 "TTS daily character limit exceeded", both with no `Retry-After`. Go's
+   limiter-unavailable behaviour is M4.
 6. **Upstream call.**
-   - Gemini: as V9 with `client='desktop'` and `style=instructions`. An upstream 401 is mapped
-     to 502.
+   - Gemini: as V9 with `client='desktop'` and `style=instructions`, but with different `detail`
+     strings: a missing configuration answers 503 "TTS service is not configured", an upstream
+     status ≥ 400 answers that status (401 mapped to 502) as "Gemini TTS request failed", and
+     unavailable or bad-response errors answer 502 "Gemini TTS request failed" (`:250-265`).
    - Legacy: OpenAI `audio/speech` with model `gpt-4o-mini-tts`, `mp3`, optional `instructions`,
      using the BYOK key or `OPENAI_API_KEY`:
      - up to 3 attempts on statuses {408, 425, 429, 500, 502, 503, 504, 529} or a transport
@@ -230,6 +243,10 @@ chars. `voice_id`, `model_id`, `output_format` and `voice_settings` have default
 The two TTS routes share the Redis keys of step 4 in V9 but pass different limits. Characters
 spent on one count against the other.
 
+Both release writes first check the secret: a missing or wrong `X-Release-Secret` header, or an
+unset or empty `RELEASE_SECRET`, answers 401 "Invalid or missing X-Release-Secret header"
+(`:330-331`, `:341-342`).
+
 **V11 create release.** Body `CreateReleaseRequest` (`:67-76`): extra fields are ignored and
 `build_number ≥ 0`. With the secret: `published_at = now UTC isoformat`, then
 `desktop_releases.add(...)` with an auto id. The answer is 201
@@ -238,9 +255,9 @@ spent on one count against the other.
 
 **V12 promote.**
 1. Read `desktop_releases/{doc_id}`.
-2. Missing → 400.
-3. Channel transitions are `staging→beta` and `beta→stable`; a release already `stable`
-   answers 400.
+2. Missing → 400. A stored document that fails `ReleaseInfo` validation → 400.
+3. Channel transitions are `staging→beta` and `beta→stable` (a stored null counts as
+   `staging`). Any other channel, `stable` or an unknown value, answers 400 (`:155-166`).
 4. `ref.update({"channel": new})`, with no transaction. Every failure is 400 "Failed to promote
    release".
 
@@ -256,8 +273,8 @@ Package `internal/api/voiceproxy`, mounted from `cmd/parityd/unit_voice-proxy.go
 | Port | Shape | Backing | Notes |
 | --- | --- | --- | --- |
 | `VoicePrefs` | `Get(ctx, uid) (string, error)`, `Set(ctx, uid, v) (string, error)` | data-plane Firestore `users/{uid}` field `assistant_voice_id` | normalisation lives in a shared Go table generated from `config/assistant_voices.py`; one read or one merge write |
-| `Releases` | `Live(ctx) ([]Release, error)` | customer Firestore `desktop_releases` ordered by `build_number` desc | a decode failure skips the document, as in Python; served from a per-process snapshot refreshed at most every 60 s, with a fallback to last-known-good on a read error |
-| `ModelPick` | `Current(ctx) (Pick, error)` | Artificial Analysis client | per-process cache, single-flight refresh, a 24 h TTL, and a refresh backoff after a failed fetch so that at most one fetch is in flight and failures are spaced |
+| `Releases` | `Live(ctx) ([]Release, error)` | customer Firestore `desktop_releases` ordered by `build_number` desc | a decode failure skips the document, as in Python; served from a per-process snapshot refreshed at most every 60 s, with a fallback to last-known-good on a read error (see Departures) |
+| `ModelPick` | `Current(ctx) (Pick, error)` | Artificial Analysis client | per-process cache, single-flight refresh and a 24 h TTL, so that at most one fetch is in flight |
 
 - **Wire parity.** Byte-exact XML for V5 (golden vectors from `_appcast_xml`), JSON field order
   as Python, and the exact `detail` strings.
@@ -266,9 +283,12 @@ Package `internal/api/voiceproxy`, mounted from `cmd/parityd/unit_voice-proxy.go
 - **V7.** A 307 with `Location` only; no body is asserted.
 - **Reads.** Parity measures reads. The V5–V7 snapshot cache means Go reads at most what Python
   reads, so `cost_over` cannot trip.
-- **Departures.** One departure is expected and must be ruled: V5's 503 path, and V6–V7's 500
-  path, under a cache that still holds a last-known-good. In that case Go answers 200 from the
-  cache where Python answers an error. The captain rules, as for `updates` U1.
+- **Departures.** One departure is expected, with two parts, and one captain ruling must cover
+  both, as for `updates` U1:
+  - *Error path.* V5's 503 and V6–V7's 500 under a cache that still holds a last-known-good: Go
+    answers 200 from the cache where Python answers an error.
+  - *Propagation delay.* After a V11 create or a V12 promote, V5–V7 in Go can serve the previous
+    feed for up to 60 s, where Python reflects the write on the next request.
 
 ### Slice 2 (design only until its gates are met)
 
@@ -285,13 +305,13 @@ Package `internal/api/voiceproxy`, mounted from `cmd/parityd/unit_voice-proxy.go
   "Writes" for the reviewer.
 - **Streaming TTS.** Response headers are written only after the first validated audio chunk.
   Cancelling the request cancels the upstream body and the transcoder, and the
-  semaphore/metrics finish runs exactly once. The TTS meter is admission-time characters, not
-  streamed bytes, as in Python.
+  semaphore/metrics finish runs exactly once. There is no TTS usage meter (M5).
 - **Key custody.** Vendor keys are read from existing Secret Manager refs at start-up into
   typed values that refuse to format (`String()` returns `[redacted]`). They are never logged,
   never in an error body, and never sent to a URL built from client input. Each BYOK key is used
   only when G3 marks it validated for this uid.
-- **Release writes.** These use a constant-time secret comparison. V12 is a Firestore transaction, so concurrent promotes
+- **Release writes.** These use a constant-time secret comparison and refuse with Python's 401
+  body. V12 is a Firestore transaction, so concurrent promotes
   serialise. The response is unchanged for a single caller.
 
 ## Money and abuse-prevention invariants
@@ -301,15 +321,15 @@ Each invariant is a Go test, and a parity rule id where a recorded case can prov
 | Id | Invariant | Where |
 | --- | --- | --- |
 | M1 | No vendor call before auth, G1–G3, size or length bounds, and admission have all passed. | V8–V10 |
-| M2 | Per-request payload bounds are checked before any buffering or vendor call. STT: body ≤ 200,000,000 B, non-empty, probed duration > 0. TTS: trimmed text non-empty, ≤ 5,000 chars (V9) or ≤ 4,096 chars (V10). Every client-controlled field forwarded to a vendor has an explicit Go-side byte bound, and an allow-list where the vendor bills by it. Any input Python accepts that Go rejects is filed as a departure for the captain. | V8–V10 |
+| M2 | Per-request payload bounds are checked before any buffering or vendor call. STT: body ≤ 200,000,000 B, non-empty, probed duration > 0. TTS: trimmed text non-empty, ≤ 5,000 chars (V9) or ≤ 4,096 chars (V10). Every client-controlled field forwarded to a vendor has an explicit Go-side byte bound. Any input Python accepts that Go rejects is filed as a departure for the captain. | V8–V10 |
 | M3 | The entitlement or plan check matches Python's resolver exactly (402 bodies byte-equal). STT never takes a BYOK exemption. Desktop legacy TTS is exempt only with a key G3 validated for this uid. | V8–V10 |
-| M4 | Limiters fail closed in Go: a limiter or allowance-store error answers 503 and never results in a vendor call. Each route's limiter-unavailable case is recorded, and any difference from Python is a captain ruling referencing SCA-8351. | V8–V10 |
-| M5 | The STT meter equals the admitted probed seconds; a failure before the upstream call completes bills 0. The TTS meter equals trimmed characters at admission and is not refunded on upstream failure (Python parity). | V8–V10 |
+| M4 | Limiters and allowance stores fail closed in Go (503, no vendor call). | V8–V10 |
+| M5 | The STT meter equals the admitted probed seconds; a failure before the upstream call completes bills 0. Python records no TTS usage meter: V9 and V10 account only through the limiter's daily character counter (trimmed characters at admission, not refunded on upstream failure) and the generated-compute admission check. Slice 2 adds no TTS meter. | V8–V10 |
 | M6 | Provider keys never appear in logs, error bodies, metrics labels or a client-derived URL. A test greps the captured log and response streams for each key fixture. | V4, V8–V10 |
 | M7 | No retry may double-bill except the documented desktop OpenAI loop (≤ 3 attempts on the listed statuses). Every other vendor call is single-attempt. | V8–V10 |
 | M8 | Upstream error mapping is a table-driven test that mirrors Python, including desktop Gemini 401 → 502 and the STT 413/503 forwarding. | V8–V10 |
-| M9 | The V4 vendor fetch is bounded to one in flight per process, at most one success per 24 h, and failures are backed off. The route itself never blocks on more than one fetch. | V4 |
-| M10 | V11 and V12 refuse when the secret is unset or empty. Comparison is constant-time. | V11, V12 |
+| M9 | The V4 vendor fetch is single-flight: at most one in flight per process and at most one success per 24 h. The route itself never blocks on more than one fetch. | V4 |
+| M10 | V11 and V12 refuse with 401 "Invalid or missing X-Release-Secret header" when the header is missing or wrong, or the secret is unset or empty. Comparison is constant-time. | V11, V12 |
 
 ## Cost per unit
 
@@ -359,9 +379,9 @@ Per-unit vendor prices are not quoted here. The current figures are in the Margi
 | C5 | Gemini returns 200 and then an SSE error before audio | Mapped before headers (priming) → 4xx/5xx JSON | Same priming rule |
 | C6 | Gemini returns an SSE error after audio started | Stream ends early; the client sees truncated MP3 | Same (headers already sent) |
 | C7 | Two V9/V10 requests race the daily counter | Atomic Lua: at most one passes the boundary | Same script |
-| C8 | Redis unavailable during V9/V10 | Route-specific (see M4) | Fail closed (M4) |
+| C8 | Redis unavailable during V9/V10 | — | Go: fail closed (M4) |
 | C9 | Concurrent V4 cache misses | Serialised by the lock; one fetch | Single-flight |
-| C10 | V4 vendor down with a warm cache | Stale pick served | Stale pick served; refresh backoff (M9) |
+| C10 | V4 vendor down with a warm cache | Stale pick served | Stale pick served; single-flight refresh (M9) |
 | C11 | Concurrent V12 promotes of one document | Both read the same channel; last write wins; responses may both claim the same transition | Transaction; the second promote sees the new channel |
 | C12 | V11 retried by the release job | Two documents (auto ids); readers pick by `build_number` desc, then id order | Same (no idempotency key in the contract); noted for the release-system owner |
 | C13 | Document in `desktop_releases` fails validation | Skipped silently | Skipped, counted in a metric |
@@ -392,7 +412,7 @@ Per-unit vendor prices are not quoted here. The current figures are in the Margi
 Slice 2 merges no mount until all of these hold:
 
 1. **Opus review.** An independent Opus `DESIGN: OK` of this dossier's Slice 2 sections and of
-   the private findings under SCA-8351.
+   the private security findings (see the `SECURITY-FINDING:` line).
 2. **Gateway.** The gateway (gp-11) serves these paths with the `stt:transcribe` and
    `tts:synthesize` policies from gateway-policy (gp-10).
 3. **Fences.** G1–G3 are ported behind `Fence`, or shown off with values-file evidence. G3 is a
@@ -403,8 +423,9 @@ Slice 2 merges no mount until all of these hold:
 5. **Usage writers.** Both have Go ports with idempotency: the hourly usage writer
    (`record_usage`) and the watch-only lease ledger. See
    [requests/usage-meter-writers.md](requests/usage-meter-writers.md).
-6. **Key custody.** David approves the key custody grant (secret-accessor IAM for the Go
-   service account on existing secrets only). See
+6. **Key custody.** David approves the Slice 2 vendor-key grant and, separately, the
+   `RELEASE_SECRET` custody grant (secret-accessor IAM for the Go service account on existing
+   secrets only). See
    [requests/key-custody.md](requests/key-custody.md).
 7. **Ramp plan.** A default-off flag per route with a ramp plan (cohort, metric, owner, date),
    and a kill switch that returns the route to Python.

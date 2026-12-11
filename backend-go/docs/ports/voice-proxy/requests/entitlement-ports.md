@@ -14,9 +14,8 @@ should not re-implement either one:
   (`backend/utils/generated_compute.py:113-137`) when `generated_compute_configured()` is
   true. The call answers 402 with the `usage_budget_exhausted` body.
 
-Ask: the entitlements unit exposes both as Go ports with the same inputs, outputs and 402 body,
-including the provisioning mode each caller uses today. This unit consumes the ports and owns
-no plan logic. If gp-27 prefers that this unit call its resolver package directly, say so and
+Ask: the entitlements unit exposes both as Go ports with the same inputs, outputs and 402 body.
+This unit consumes the ports and owns no plan logic. If gp-27 prefers that this unit call its resolver package directly, say so and
 name the package.
 
 The answer blocks Slice 2 only.
