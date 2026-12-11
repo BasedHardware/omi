@@ -47,5 +47,5 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}
-{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) (int .Values.finalizeTimeoutSeconds) 20 -}}
+{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 20 -}}
 {{- end -}}

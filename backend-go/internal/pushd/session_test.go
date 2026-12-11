@@ -181,15 +181,19 @@ func TestTimelineV2IgnoresReplaysAndTrimsOverlapToTheNewTail(t *testing.T) {
 	}
 }
 
-func TestProcessStartsFinalizationOrAnswersCloseControlUnsupported(t *testing.T) {
+func TestProcessSignalsCloseOrAnswersCloseControlUnsupported(t *testing.T) {
 	t.Parallel()
 	s := NewSession(Params{SampleRate: 16000}, false, Settings{}, newDrops())
 	if a := handle(t, s, opFrame(OpProcess, `{"conversation_id":""}`)); a.Kind != ActNone {
 		t.Fatal("an empty conversation id must be ignored")
 	}
 	a := handle(t, s, opFrame(OpProcess, `{"conversation_id":"c","language":"fr","finalization_job_id":"j"}`))
-	if a.Kind != ActFinalize || a.Finalize.ConversationID != "c" || a.Finalize.Language != "fr" {
-		t.Fatalf("finalize = %+v", a)
+	if a.Kind != ActProcessClose || a.Close.ConversationID != "c" || a.Close.External || len(a.Reply) == 0 {
+		t.Fatalf("legacy close = %+v", a)
+	}
+	a = handle(t, s, opFrame(OpProcess, `{"conversation_id":"c","finalization_route":"extern\u0061l"}`))
+	if a.Kind != ActProcessClose || a.Close.ConversationID != "c" || !a.Close.External || a.Reply != nil {
+		t.Fatalf("external close = %+v", a)
 	}
 	a = handle(t, s, opFrame(OpProcess, `{"conversation_id":"c","record_close_only":true,"request_id":"r1",`+
 		`"phase":"commit","watermark":5}`))

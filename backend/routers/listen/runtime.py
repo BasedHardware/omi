@@ -45,6 +45,8 @@ from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_eve
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
 from utils.journey_metrics_contract import resolve_client_kind_from_headers
+from config.listen_finalization import pushd_endpoint
+from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.fair_use import (
     FAIR_USE_CHECK_INTERVAL_SECONDS,
@@ -236,6 +238,7 @@ class ListenSessionRuntime:
         self.state.shutdown_event = self.task_supervisor.shutdown_event
         self.request_conversation_processing: Optional[Callable[..., Awaitable[Any]]] = None
         self.request_recording_close: Optional[Callable[..., Awaitable[Any]]] = None
+        self.send_external_finalization_notice: Optional[Callable[..., Awaitable[bool]]] = None
         self.transcript_send: Optional[Callable[..., Any]] = None
         self.audio_bytes_send: Optional[Callable[..., Any]] = None
         self.send_speaker_sample_request: Optional[Callable[..., Awaitable[Any]]] = None
@@ -1134,6 +1137,11 @@ class ListenSessionRuntime:
                 # persistence admission AND a pusher capability acknowledgment.
                 audio_timeline_v2=bool(getattr(self.state, 'capture_timeline_v2', False)),
                 audio_timeline_spans=bool(getattr(self.state, 'capture_timeline_spans', False)),
+                pushd_url=pushd_endpoint(
+                    self.request.uid,
+                    cloud_tasks=is_listen_finalization_dispatch_enabled(),
+                    listen_local_byok=self.conversations.listen_local_byok,
+                ),
             ),
             ListenPusherSessionDeps(
                 get_current_conversation_id=lambda: self.state.current_conversation_id,
@@ -1153,6 +1161,7 @@ class ListenSessionRuntime:
         self.audio_bytes_send = session.audio_bytes_send if session.config.audio_bytes_enabled else None
         self.request_conversation_processing = session.request_conversation_processing
         self.request_recording_close = session.request_recording_close
+        self.send_external_finalization_notice = session.send_external_finalization_notice
         self.send_speaker_sample_request = session.send_speaker_sample_request
         try:
             await session.connect()
