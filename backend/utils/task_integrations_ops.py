@@ -150,7 +150,7 @@ async def refresh_oauth_token(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f'{app_key}: Error refreshing token: {e}')
+        logger.error('%s: Error refreshing token error_type=%s', app_key, type(e).__name__)
         raise HTTPException(status_code=500, detail=f"Failed to refresh {name} token due to an internal error")
 
 
@@ -211,7 +211,7 @@ async def perform_request_with_token_retry(
             try:
                 integration = await refresh_oauth_token(uid, app_key, integration, client=client)
             except Exception as e:
-                logger.error(f'{app_key}: Token refresh failed during retry: {e}')
+                logger.error('%s: Token refresh failed during retry error_type=%s', app_key, type(e).__name__)
                 return response, integration, e
             new_access_token = integration.get('access_token') or ''
             if raise_resend_errors:
@@ -219,7 +219,7 @@ async def perform_request_with_token_retry(
             try:
                 response = await request_fn(client, new_access_token)
             except Exception as e:
-                logger.error(f'{app_key}: Request failed after token refresh: {e}')
+                logger.error('%s: Request failed after token refresh error_type=%s', app_key, type(e).__name__)
                 return response, integration, e
     return response, integration, None
 
@@ -422,7 +422,7 @@ async def create_task_internal(
             return {"success": False, "error": f"Unsupported integration: {app_key}", "error_code": "unsupported"}
 
     except Exception as e:
-        logger.error(f"Error creating task in {app_key}: {e}")
+        logger.error('Error creating task in %s error_type=%s', app_key, type(e).__name__)
         # ``not_sent`` is still before the provider could have accepted the create.
         # ``in_doubt`` means the POST was issued and the response was not a definite error.
         error_code = "in_doubt" if request_sent else "not_sent"
