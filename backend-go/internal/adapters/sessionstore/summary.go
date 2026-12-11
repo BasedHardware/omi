@@ -12,11 +12,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
 
-// SummaryOutbox enqueues a summary for a fully published conversation.
-type SummaryOutbox interface {
-	EnqueueSession(context.Context, queue.Admitting, session.Session, time.Time) error
-}
-
 const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.summary_at IS NULL
  AND s.revision=s.flushed AND s.revision>0 AND (s.last_chunk_at<=$1 OR s.finished_at IS NOT NULL)
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
@@ -34,7 +29,7 @@ func (s *Store) SummaryTargets(ctx context.Context, now time.Time, limit int) ([
 
 // Summarize locks the session while it verifies its current idle window and
 // makes the idempotent outbox write. Concurrent intake must take the same row.
-func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now time.Time, outbox SummaryOutbox) (err error) {
+func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now time.Time, outbox session.SummaryOutbox) (err error) {
 	if scopeErr := a.Err(); scopeErr != nil {
 		return scopeErr
 	}
@@ -53,7 +48,7 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	if err != nil || !ready {
 		return err
 	}
-	err = outbox.EnqueueSession(ctx, a, row, now)
+	disposition, err := outbox.EnqueueSession(ctx, a, row, now)
 	if errors.Is(err, session.ErrDeleted) {
 		_, writeErr := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
@@ -62,7 +57,7 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 		}
 		return tx.Commit(ctx)
 	}
-	if err != nil {
+	if err != nil || !disposition.Terminal() {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp()
