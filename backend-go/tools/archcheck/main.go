@@ -8,6 +8,10 @@
 //     import. A new package needs no entry anywhere: its path classifies it.
 //   - ports.go: a port method that takes a context must take the queue's proof that it runs
 //     inside a guard or a tenant scope; that proof cannot be forged or stored.
+//   - stream.go: a stream family (internal/stream/<family>) is a long-lived socket session
+//     with no queue job, so it may not import the queue. Its ports that take a context take
+//     the Session type its root package declares instead, and only that root package may
+//     make a Session or keep one in a struct. Everything else a family obeys, it obeys.
 //   - docs.go: tests exist beside code, READMEs name tests that exist, files and AGENTS.md
 //     stay small, migrations are numbered, and no comment silences a check.
 package main

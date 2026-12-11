@@ -4,7 +4,7 @@ The historical readback found 3,846 empty single-step `end` turns in 20 minutes
 and enrichment endpoint throughput of 34.4 HTTP 200/min against 60–66/min.
 Those uncontrolled workloads do not establish causation. This instrumentation
 distinguishes why turns start; it does not repair scheduling or authorize activation.
-The [flag contract](../../listen_pusher_pipeline.mdx#batch-projection-drain-admission)
+The [flag contract](../batch-pipeline.md#batch-projection-drain-admission)
 defaults on; `BATCH_PIPELINE_OWNER_DRAIN_ADMISSION_DIAGNOSTICS=0` disables it.
 Reviewed revert is the source rollback. Release remains SCA-2072/SCA-2026.
 The environment-surface entry is owned by SCA-1960, with review due 2026-11-28;

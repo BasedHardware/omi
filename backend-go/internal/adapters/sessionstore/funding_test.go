@@ -1,0 +1,172 @@
+package sessionstore
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func addFundedChunk(t *testing.T, s *Store, a queue.Admitting, capture float64, route session.Route, funding session.Funding) session.Chunk {
+	t.Helper()
+	meta, err := json.Marshal(session.Metadata{EngineEpoch: 1, Funding: funding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := a.Tenant()
+	key := session.Key(uid, capture, sha256.Sum256([]byte("clip")))
+	c, _, err := s.Admit(t.Context(), a, session.Chunk{UID: uid, Key: key, CaptureStart: capture, CaptureEnd: capture + 1,
+		State: session.Pending, Route: route, Metadata: meta, Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func holdEntitlement(t *testing.T, s *Store, held bool) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ('owner') ON CONFLICT DO NOTHING"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE queue_tenants SET entitlement_check_at=CASE WHEN $1 THEN statement_timestamp() END
+		WHERE uid='owner'`, held); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ownerUsage(t *testing.T, s *Store) (seconds float64, calls int64) {
+	t.Helper()
+	if err := s.pool.QueryRow(t.Context(), `SELECT COALESCE(sum(speech_seconds),0),COALESCE(sum(paid_calls),0)
+		FROM owner_usage WHERE uid='owner'`).Scan(&seconds, &calls); err != nil {
+		t.Fatal(err)
+	}
+	return seconds, calls
+}
+
+// TestBYOKChunksBypassEntitlementHoldAndMetering pins Python's admission
+// contract (c): BYOK funding is decided once at admission, is never re-held
+// by the keyless dispatch check, and is not charged to the owner's platform
+// usage. Platform chunks in the same session keep today's hold and metering.
+func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	holdEntitlement(t, s, true)
+	var platform, byok session.Chunk
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		platform = addFundedChunk(t, s, sc.Admitting(), 100, session.GPU, session.PlatformFunded)
+		byok = addFundedChunk(t, s, sc.Admitting(), 101.5, session.GPU, session.BYOKFunded)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if platform.SessionID != byok.SessionID {
+		t.Fatalf("chunks split across sessions: %q %q", platform.SessionID, byok.SessionID)
+	}
+	var platformDeadline, byokDeadline bool
+	if err = s.pool.QueryRow(ctx, `SELECT bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$1),
+		bool_or(allowance_deadline IS NOT NULL) FILTER (WHERE chunk_key=$2) FROM session_chunks`,
+		platform.Key, byok.Key).Scan(&platformDeadline, &byokDeadline); err != nil {
+		t.Fatal(err)
+	}
+	if !platformDeadline || byokDeadline {
+		t.Fatalf("allowance deadlines: platform=%t byok=%t", platformDeadline, byokDeadline)
+	}
+	claims, err := s.Claim(ctx, session.GPU, 4, 10, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != byok.Key {
+		t.Fatalf("held tenant claims = %+v, %v; want only the BYOK chunk", claims, err)
+	}
+	settle := func(c session.Chunk, token string, seconds float64) {
+		t.Helper()
+		settleErr := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+			a := sc.Admitting()
+			if granted, authErr := s.Authorize(ctx, a, c.Key, token); authErr != nil || !granted {
+				t.Fatalf("authorize %s = %t, %v", c.Key, granted, authErr)
+			}
+			result := session.Result{SpeechSeconds: seconds, Paid: true, Payload: []byte(`{"speech_seconds":1}`)}
+			if changed, chunkErr := s.Settle(ctx, a, c.Key, token, result); chunkErr != nil || !changed {
+				t.Fatalf("settle %s = %t, %v", c.Key, changed, chunkErr)
+			}
+			return nil
+		})
+		if settleErr != nil {
+			t.Fatal(settleErr)
+		}
+	}
+	settle(byok, claims[0].Reservation(), .75)
+	if seconds, calls := ownerUsage(t, s); seconds != 0 || calls != 0 {
+		t.Fatalf("BYOK settlement metered %v seconds and %d calls", seconds, calls)
+	}
+	var row session.Chunk
+	if err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		var lookupErr error
+		row, lookupErr = s.Lookup(ctx, sc.Admitting(), byok.Key)
+		return lookupErr
+	}); err != nil || row.State != session.Complete || !row.Paid || row.SpeechSeconds != .75 {
+		t.Fatalf("BYOK chunk keeps its cost evidence: %+v, %v", row, err)
+	}
+
+	holdEntitlement(t, s, false)
+	claims, err = s.Claim(ctx, session.GPU, 4, 10, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != platform.Key {
+		t.Fatalf("released tenant claims = %+v, %v", claims, err)
+	}
+	settle(platform, claims[0].Reservation(), .5)
+	if seconds, calls := ownerUsage(t, s); seconds != .5 || calls != 1 {
+		t.Fatalf("platform settlement metered %v seconds and %d calls, want 0.5 and 1", seconds, calls)
+	}
+}
+
+// TestBYOKVendorAndExpiredGrantsAreNotMetered covers the other two paths that
+// charge owner_usage: a vendor settlement and an abandoned paid reservation.
+func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		addFundedChunk(t, s, sc.Admitting(), 100, session.Modulate, session.BYOKFunded)
+		addFundedChunk(t, s, sc.Admitting(), 5000, session.GPU, session.BYOKFunded)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendor, err := s.Claim(ctx, session.Modulate, 1, 7200, time.Minute)
+	if err != nil || len(vendor) != 1 {
+		t.Fatalf("vendor claim = %+v, %v", vendor, err)
+	}
+	gpu, err := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+	if err != nil || len(gpu) != 1 {
+		t.Fatalf("gpu claim = %+v, %v", gpu, err)
+	}
+	err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		for _, lease := range []Lease{vendor[0], gpu[0]} {
+			if granted, authErr := s.Authorize(ctx, a, lease.Chunk.Key, lease.Reservation()); authErr != nil || !granted {
+				t.Fatalf("authorize = %t, %v", granted, authErr)
+			}
+		}
+		result := session.Result{SpeechSeconds: 1, Paid: true, Payload: []byte(`{"speech_seconds":1}`)}
+		if changed, settleErr := s.Settle(ctx, a, vendor[0].Chunk.Key, vendor[0].Reservation(), result); settleErr != nil || !changed {
+			t.Fatalf("vendor settle = %t, %v", changed, settleErr)
+		}
+		_, execErr := s.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=clock_timestamp() WHERE chunk_key=$1", gpu[0].Chunk.Key)
+		return execErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ExpireAuthorized(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var paid int
+	if err = s.pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE uid='owner' AND paid").Scan(&paid); err != nil || paid != 2 {
+		t.Fatalf("paid chunk evidence = %d, %v", paid, err)
+	}
+	if seconds, calls := ownerUsage(t, s); seconds != 0 || calls != 0 {
+		t.Fatalf("BYOK vendor and expired grants metered %v seconds and %d calls", seconds, calls)
+	}
+}

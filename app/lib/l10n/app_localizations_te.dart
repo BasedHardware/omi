@@ -14681,6 +14681,16 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'వార్షికం: మొదటి సంవత్సరం నెలకు $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'సంవత్సరానికి ఒకసారి బిల్లు: మొదటి సంవత్సరం $price, ఆ తర్వాత సంవత్సరానికి $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'అదే ప్లాన్, ఏడాదికి ఒకసారి చెల్లింపు';
 
   @override
@@ -14692,10 +14702,23 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'మొదటి సంవత్సరం';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'నెలకు $monthly, సంవత్సరానికి $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'ఈరోజు చెల్లించాల్సినది';
 
   @override
   String get yearlySwitchRenews => 'పునరుద్ధరణ';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateన $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'ఈ నెలలో మిగిలిన రోజులకు క్రెడిట్ ఉంటుంది.';
@@ -15659,6 +15682,12 @@ class AppLocalizationsTe extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ఆర్డర్ చేయబడింది. నిర్ధారణ కోసం మీ ఇమెయిల్ చూడండి.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'ప్రీపెయిడ్ కోడ్‌ను ఉపయోగించండి';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'పూర్తిగా ముందస్తు చెల్లింపు చేసిన కోడ్‌లను మాత్రమే ఇక్కడ ఉపయోగించవచ్చు.';
+
+  @override
   String get prepaidCodeEntry => 'కోడ్ ఉందా?';
 
   @override
@@ -16091,7 +16120,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get homeLockedSubtitle => 'సురక్షితంగా ఉంచబడింది · చదవడానికి అన్‌లాక్ చేయండి';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'మీ కేటాయింపు రీసెట్ అయ్యే వరకు సురక్షితంగా ఉంచబడుతుంది';
+  String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంచబడింది · ప్రక్రియ చేయడానికి అప్‌గ్రేడ్ చేయండి';
 
   @override
   String get homeTakingLonger => 'సాధారణం కంటే ఎక్కువ సమయం పడుతోంది';
@@ -16319,7 +16348,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingPairNewDevice => 'కొత్త పరికరాన్ని జత చేయండి';
 
   @override
-  String get pairingNewDeviceHint => 'జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర ఉంచి, కొత్త పరికరంగా జత చేయండి.';
+  String get pairingNewDeviceHint =>
+      'ఈ ఫోన్‌లో ఇప్పటికే సెటప్ చేసిన పరికరాలు పైన జాబితాలో ఉంటాయి మరియు మీరు కొత్త పరికరాన్ని పెయిర్ చేసినప్పుడు కనిపించవు. జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్‌కు దగ్గరగా పట్టుకుని, ఆపై పెయిర్ చేయండి.';
 
   @override
   String get voiceSetupTitle => 'Omiకి స్వరాలను గుర్తించడం నేర్పండి';
@@ -17214,4 +17244,35 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'అన్నింటినీ డౌన్‌లోడ్ చేయండి';
+
+  @override
+  String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
+
+  @override
+  String get captureSttAudioRefused => 'కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు';
+
+  @override
+  String get capturePhoneWarm => 'ఫోన్ వేడెక్కింది, పాజ్ అవుతోంది';
+
+  @override
+  String get deviceCalendarTitle => 'డివైస్ క్యాలెండర్';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'సమావేశ గమనికలు మరియు చాట్ కోసం ఈ డివైస్ నుండి క్యాలెండర్‌లను సమకాలీకరించండి.';
+
+  @override
+  String get deviceCalendarAccessOff => 'క్యాలెండర్ యాక్సెస్ ఆఫ్ చేయబడింది. సెట్టింగ్‌లలో దీన్ని ఆన్ చేయండి.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ఈ డివైస్‌లో క్యాలెండర్‌లు లేవు.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ఈ డివైస్‌లో';
+
+  @override
+  String get deviceCalendarSynced => 'క్యాలెండర్ సమకాలీకరించబడింది';
 }

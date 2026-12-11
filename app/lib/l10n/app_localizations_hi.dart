@@ -14602,6 +14602,16 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'सालाना: पहले साल $monthly/माह';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'सालाना बिलिंग: पहले साल $price, फिर $yearly प्रति वर्ष';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'वही प्लान, साल में एक बार भुगतान';
 
   @override
@@ -14613,10 +14623,23 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'पहला साल';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/माह, $price सालाना';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'आज देय';
 
   @override
   String get yearlySwitchRenews => 'नवीनीकरण';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date को $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'इस महीने के बचे समय का क्रेडिट शामिल है।';
@@ -15578,6 +15601,12 @@ class AppLocalizationsHi extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ऑर्डर हो गया। पुष्टि के लिए अपना ईमेल देखें।';
 
   @override
+  String get prepaidCodeOnlyEntry => 'प्रीपेड कोड इस्तेमाल करें';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'यहाँ केवल पूरी तरह से पहले भुगतान किए गए कोड इस्तेमाल किए जा सकते हैं।';
+
+  @override
   String get prepaidCodeEntry => 'कोड है?';
 
   @override
@@ -16009,7 +16038,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get homeLockedSubtitle => 'सुरक्षित रखी गई · पढ़ने के लिए अनलॉक करें';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'आपकी सीमा रीसेट होने तक सुरक्षित रखी गई';
+  String get homeLockedSubtitleNoPlans => 'सुरक्षित रखी गईं · प्रोसेस करने के लिए अपग्रेड करें';
 
   @override
   String get homeTakingLonger => 'सामान्य से ज़्यादा समय लग रहा है';
@@ -16237,7 +16266,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'सूची में नहीं है? इसे चालू करें, फ़ोन के पास रखें, फिर नए डिवाइस के रूप में पेयर करें।';
+      'इस फ़ोन पर पहले से सेट अप किए गए डिवाइस ऊपर की सूची में हैं और नया डिवाइस पेयर करते समय नहीं दिखेंगे। सूची में नहीं है? डिवाइस चालू करें, उसे अपने फ़ोन के पास रखें, फिर उसे पेयर करें।';
 
   @override
   String get voiceSetupTitle => 'Omi को आवाज़ें पहचानना सिखाएं';
@@ -17131,4 +17160,34 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
+
+  @override
+  String get phoneOnlyDownloadAll => 'सभी डाउनलोड करें';
+
+  @override
+  String get captureCheckSttKey => 'API कुंजी जांचें';
+
+  @override
+  String get captureSttAudioRefused => 'कुछ ऑडियो का प्रतिलेख नहीं बना';
+
+  @override
+  String get capturePhoneWarm => 'फ़ोन गर्म, रुका हुआ';
+
+  @override
+  String get deviceCalendarTitle => 'डिवाइस कैलेंडर';
+
+  @override
+  String get deviceCalendarConnectBody => 'मीटिंग नोट्स और चैट के लिए इस डिवाइस के कैलेंडर सिंक करें।';
+
+  @override
+  String get deviceCalendarAccessOff => 'कैलेंडर एक्सेस बंद है। इसे सेटिंग्स में चालू करें।';
+
+  @override
+  String get deviceCalendarNoCalendars => 'इस डिवाइस पर कोई कैलेंडर नहीं है।';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'इस डिवाइस पर';
+
+  @override
+  String get deviceCalendarSynced => 'कैलेंडर सिंक हो गया';
 }

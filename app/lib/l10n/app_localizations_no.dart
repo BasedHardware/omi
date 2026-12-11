@@ -14621,6 +14621,16 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Årlig: $monthly/md. det første året';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Faktureres årlig: $price det første året, deretter $yearly i året';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Samme abonnement, betalt én gang i året';
 
   @override
@@ -14632,10 +14642,23 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Første år';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/md., $price årlig';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Forfaller i dag';
 
   @override
   String get yearlySwitchRenews => 'Fornyes';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date til $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inkluderer kreditt for resten av denne måneden.';
@@ -15598,6 +15621,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestillingen er sendt. Sjekk e-posten din for bekreftelsen.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Løs inn en forhåndsbetalt kode';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Bare fullt forhåndsbetalte koder kan løses inn her.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kode?';
 
   @override
@@ -16029,7 +16058,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeLockedSubtitle => 'Trygt lagret · lås opp for å lese';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Trygt lagret til grensen din nullstilles';
+  String get homeLockedSubtitleNoPlans => 'Trygt lagret · oppgrader for å behandle';
 
   @override
   String get homeTakingLonger => 'Tar lenger tid enn vanlig';
@@ -16258,7 +16287,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.';
+      'Enheter som allerede er konfigurert på denne telefonen, står i listen ovenfor og dukker ikke opp når du kobler til en ny. Står den ikke i listen? Slå den på, hold den tett inntil telefonen din, og koble den deretter til.';
 
   @override
   String get voiceSetupTitle => 'Lær Omi å kjenne igjen stemmer';
@@ -17149,4 +17178,34 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Last ned alle';
+
+  @override
+  String get captureCheckSttKey => 'Sjekk API-nøkkelen';
+
+  @override
+  String get captureSttAudioRefused => 'Noe lyd er ikke transkribert';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen er varm, pauser';
+
+  @override
+  String get deviceCalendarTitle => 'Enhetskalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synkroniser kalendere fra denne enheten for møtenotater og chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendertilgang er slått av. Slå den på i Innstillinger.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Ingen kalendere på denne enheten.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'På denne enheten';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenderen er synkronisert';
 }

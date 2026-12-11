@@ -143,6 +143,18 @@ def _redis_noop(dotted: str):
     return patcher
 
 
+def _memory_cache_passthrough(dotted: str):
+    """Return a patcher replacing a ``get_memory_cache`` binding with one that always fetches."""
+    cache = SimpleNamespace(get_or_fetch=lambda _key, fetch, ttl=None: fetch(), delete=lambda _key: None)
+
+    def patcher(client):
+        module_name, attr = dotted.rsplit('.', 1)
+        module = importlib.import_module(module_name)
+        return unittest.mock.patch.object(module, attr, lambda: cache)
+
+    return patcher
+
+
 def _stub(dotted: str, result: Any):
     """Return a patcher replacing ``dotted`` with a callable returning ``result``."""
 
@@ -173,17 +185,20 @@ BODY_DIGEST = {
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
+    'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'ed90d930da0af91723c70f0e641568735e99c26a46ffda32f6915f8fb905131e',
+    'database.conversations_v3.commit_projection': '77dbadecf2b05f363b8f8fef5f316d76792a77c95e9588f3bfa61f732d226718',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
-    # Re-reviewed (SCA-6348): execution budget and reason filter reuse due_jobs; census in late_sweep_backlog.
-    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'e9717726b19f23fbafa41d4a86b0e3248ac5978a142ce00030ef0aa9566b8b03',
+    # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
+    # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
+    'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': '60068097cf0a2d6450048699719f19500453d2e39bf367322dd594e71ca2137a',
+    'database.batch_privacy_late_sweeps._execution_candidates': '591e2f4347a58f95071e6820444769dbc08353b10301f044c55c7286eb8b987f',
     'database.batch_privacy_late_sweeps._count': '1d0f2a0724be87826c3ced23fce12e569cf1a17c43ca51477bafd80dfd676d19',
     'database.batch_privacy_late_sweeps._publish_backlog': '1978babe750f3a00173df5669bac7734854d37074b40cc7028d0f3bf2d785241',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
@@ -267,11 +282,13 @@ BODY_DIGEST = {
     'database.action_items._apply_action_item_date_filters': 'b69dc9810414753e0b0715560b872121566b965f36bdefc5b91869587037336f',
     'database.action_items._harvest_legacy_docs': 'f4b8069a91feae96d257470687bc383bb0652b002a009e79979815be58814f9a',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
+    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
+    # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
+    'database.user_data_deletion.purge_user_subtree': 'cc25b24e1b76bf5f74315814787c214da35962c5efcb470938acb46316ccd36a',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -467,13 +484,21 @@ _add(
         ),
     )
 )
+
+
 # Post-window artifact sweep intent has the same bounded due-at query.
+def _late_sweep_page_cursor(client, combo, trial):
+    if combo.get('after') is not None:
+        combo['after'] = client.snapshot('batch_privacy_late_sweeps/cursor-1', {'due_at': T0, 'execute_at': T0})
+
+
 _add(
     DriverEntry(
         'database.batch_privacy_late_sweeps.due_jobs',
         base={'now': T0},
         neutrals={'limit': _LIMIT},
-        domains={'execution': [False, True]},
+        domains={'execution': [False, True], 'after': [None, True]},
+        setup=_late_sweep_page_cursor,
     )
 )
 _add(DriverEntry('database.batch_privacy_dead_letter_stock.count_dead_letters'))
@@ -497,6 +522,15 @@ _add(
             ],
             'schedule_field': ['due_at', 'execute_at', 'post_window_due_at'],
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_late_sweeps._execution_candidates',
+        ('database.batch_privacy_late_sweeps.due_jobs',),
+        'SCA-7909: pages the bounded execution due query with start_after, at most four pages a tick.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_late_sweeps._execution_candidates'],
     )
 )
 _add(
@@ -992,16 +1026,16 @@ _add(
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
 _add(DriverEntry('database.apps.get_popular_apps_db'))
 _add(DriverEntry('database.apps.get_private_apps_db', base={'uid': UID}))
+_add(DriverEntry('database.apps.get_public_approved_apps_db'))
 _add(
-    DriverEntry(
-        'database.apps.get_public_approved_apps_cached_db',
-        patchers=(
-            _redis_noop('database.apps.get_generic_cache'),
-            _redis_noop('database.apps.set_generic_cache'),
-        ),
+    CoveredByEntry(
+        'database.apps._fetch_public_approved_apps',
+        covered_by=('database.apps.get_public_approved_apps_db',),
+        reason='the catalog cache fill delegates its only stream to get_public_approved_apps_db',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.apps._fetch_public_approved_apps'],
     )
 )
-_add(DriverEntry('database.apps.get_public_approved_apps_db'))
 _add(DriverEntry('database.apps.get_public_unapproved_apps_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_unapproved_public_apps_db'))
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
@@ -1019,8 +1053,9 @@ _add(
             'enabled_app_ids': [None, ['app-1'], ['app-1', 'app-2'], [f'app-{i}' for i in range(31)]],
         },
         patchers=(
-            _redis_noop('database.apps.get_generic_cache'),
-            _redis_noop('database.apps.set_generic_cache'),
+            _memory_cache_passthrough('database.apps.get_memory_cache'),
+            _redis_noop('database.apps.get_public_approved_apps_cache'),
+            _redis_noop('database.apps.set_public_approved_apps_cache'),
         ),
     )
 )
@@ -1035,6 +1070,16 @@ _add(
 _add(
     DriverEntry(
         'database.calendar_meetings.get_meetings_in_time_range', base={'uid': UID, 'start_time': T0, 'end_time': T1}
+    )
+)
+_add(
+    DriverEntry(
+        'database.calendar_meetings.mark_device_meetings_removed',
+        base={'uid': UID, 'calendar_source': 'ios_calendar', 'start_date': T0, 'end_date': T1, 'now': T0},
+        neutrals={
+            'live_event_ids': (set(), 'Python-only membership check after the bounded start_time range query'),
+            'scan_limit': _LIMIT,
+        },
     )
 )
 _add(
@@ -3752,7 +3797,8 @@ for entry in (
         'Re-reviewed 2026-12-09 (#27655): a source claim update is size-guarded against the source snapshot the '
         'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
         'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
-        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first.',
+        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
+        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4628,6 +4674,12 @@ for _key, _reason in (
         'Support operator CLI `hold status/release` only: one account\'s deleted_conversations tombstones, '
         'paged by document id (built-in __name__ order, start_after, limit) up to a fixed cap; held_deferred '
         'filtered in Python.',
+    ),
+    (
+        'utils.support.held_uploads._held_ledger_rows',
+        'Internal support API `held-uploads` only (audited, ticket-scoped, approver-gated): one account\'s '
+        'sync_content_ledger rows with a single equality filter on status (automatic single-field index, no '
+        'order_by, no composite index), field-masked, explicit limit; legacy protocol filtered in Python.',
     ),
     (
         'utils.support.retention._select_conversations',

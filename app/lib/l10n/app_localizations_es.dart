@@ -14664,6 +14664,16 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mes el primer año';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturado anualmente: $price el primer año, después $yearly al año';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'El mismo plan, un solo pago al año';
 
   @override
@@ -14675,10 +14685,23 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primer año';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes, $price al año';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar hoy';
 
   @override
   String get yearlySwitchRenews => 'Se renueva';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date por $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Incluye crédito por el resto de este mes.';
@@ -15642,6 +15665,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pedido realizado. Revisa tu correo para ver la confirmación.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Canjear un código de prepago';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí solo se pueden canjear códigos pagados por completo por adelantado.';
+
+  @override
   String get prepaidCodeEntry => '¿Tienes un código?';
 
   @override
@@ -16077,7 +16106,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get homeLockedSubtitle => 'Guardada de forma segura · desbloquea para leer';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Guardada de forma segura hasta que se restablezca tu límite';
+  String get homeLockedSubtitleNoPlans => 'Guardadas a salvo · mejora tu plan para procesarlas';
 
   @override
   String get homeTakingLonger => 'Está tardando más de lo habitual';
@@ -16305,7 +16334,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      '¿No aparece? Enciéndelo, mantenlo cerca del teléfono y emparéjalo como un dispositivo nuevo.';
+      'Los dispositivos ya configurados en este teléfono se muestran en la lista de arriba y no aparecerán cuando emparejes uno nuevo. ¿No está en la lista? Enciéndelo, mantenlo cerca de tu teléfono y emparéjalo.';
 
   @override
   String get voiceSetupTitle => 'Enseña a Omi a reconocer voces';
@@ -17210,4 +17239,35 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Descargar todo';
+
+  @override
+  String get captureCheckSttKey => 'Comprobar clave de API';
+
+  @override
+  String get captureSttAudioRefused => 'Parte del audio sin transcribir';
+
+  @override
+  String get capturePhoneWarm => 'Teléfono caliente, en pausa';
+
+  @override
+  String get deviceCalendarTitle => 'Calendario del dispositivo';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincroniza los calendarios de este dispositivo para las notas de reuniones y el chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'El acceso al calendario está desactivado. Actívalo en Configuración.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hay calendarios en este dispositivo.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En este dispositivo';
+
+  @override
+  String get deviceCalendarSynced => 'Calendario sincronizado';
 }

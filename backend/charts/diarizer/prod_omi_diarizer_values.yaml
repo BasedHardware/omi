@@ -161,9 +161,32 @@ autoscaling:
         value: 1
         periodSeconds: 15
       selectPolicy: Max
-  # targetCPUUtilizationPercentage: 70
+  # CPU is the signal that cannot go blind: metrics-server serves it, with no
+  # adapter rule and no load-balancer series behind it. From 2026-12-06 16:09Z
+  # the HPA had only diarizer_request_latency_p99, read ScalingActive=False
+  # FailedGetExternalMetric, and held at 1 replica. The Gateway replaced the
+  # ILB, and the live adapter rule still names the old ILB backend.
+  # Measured 12-03..12-10 (GMP, 5m): live container CPU p50 0.17, p99 0.28,
+  # max 0.38 cores of the 2-core request (p99 14%). Desired replicas stay at
+  # 1 until load reaches about 2.8x the 7-day p99 (0.8 cores).
+  # Rollback: revert this values change (back to latency-only at 300 ms).
+  targetCPUUtilizationPercentage: 40
   # targetMemoryUtilizationPercentage: 70
-  requestLatencyP99: 300   # milliseconds
+  # Off until the adapter serves it. The live adapter rule still names the
+  # retired ILB backend; the Gateway-backend regex rule (3fabe5e63a) is held out
+  # of the SCA-8188 listen-only adapter rollout. An unavailable metric makes the
+  # HPA skip every scale-down, so leaving it on would strand any CPU scale-up.
+  # Restore 300 (milliseconds) in the same change that verifies the adapter
+  # returns diarizer_request_latency_p99 (78 ms on 2026-12-10, so desired 1).
+  requestLatencyP99: null
+
+# GMP scrape of omi_diarizer_request* (request rate, p99 and in-flight per
+# route) for live speaker embedding: the L-2 Phase 1 baseline (SCA-6057). The
+# batch overlays set this false; that release is scraped by the in-cluster
+# diarizer-batch-metrics job instead. About 80 series per pod at 30s.
+podMonitoring:
+  enabled: true
+  interval: 30s
 
 # Additional volumes on the output Deployment definition.
 volumes: []

@@ -14664,6 +14664,16 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годовой: $monthly/мес в первый год';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Оплата раз в год: $price за первый год, затем $yearly в год';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Тот же план, оплата раз в год';
 
   @override
@@ -14675,10 +14685,23 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Первый год';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес, $price в год';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'К оплате сегодня';
 
   @override
   String get yearlySwitchRenews => 'Продление';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Включает кредит за остаток этого месяца.';
@@ -15643,6 +15666,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Заказ оформлен. Подтверждение придёт на вашу почту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активировать предоплаченный код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Здесь можно активировать только полностью предоплаченные коды.';
+
+  @override
   String get prepaidCodeEntry => 'Есть код?';
 
   @override
@@ -16077,7 +16106,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homeLockedSubtitle => 'Надёжно сохранено · разблокируйте, чтобы прочитать';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Надёжно сохранено до обновления лимита';
+  String get homeLockedSubtitleNoPlans => 'Надёжно сохранены · перейдите на тариф выше для обработки';
 
   @override
   String get homeTakingLonger => 'Занимает больше времени, чем обычно';
@@ -16307,7 +16336,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство.';
+      'Устройства, уже настроенные на этом телефоне, перечислены выше и не появятся при подключении нового устройства. Его нет в списке? Включите его, поднесите вплотную к телефону и выполните сопряжение.';
 
   @override
   String get voiceSetupTitle => 'Научите Omi распознавать голоса';
@@ -17202,4 +17231,34 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Скачать всё';
+
+  @override
+  String get captureCheckSttKey => 'Проверьте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Часть аудио не расшифрована';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрелся, пауза';
+
+  @override
+  String get deviceCalendarTitle => 'Календарь устройства';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизируйте календари с этого устройства для заметок о встречах и чата.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Доступ к календарю отключён. Включите его в настройках.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'На этом устройстве нет календарей.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На этом устройстве';
+
+  @override
+  String get deviceCalendarSynced => 'Календарь синхронизирован';
 }

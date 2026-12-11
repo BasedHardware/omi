@@ -14675,6 +14675,16 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Éves: $monthly/hó az első évben';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Éves számlázás: az első év $price, utána évi $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ugyanaz a csomag, évente egyszer fizetve';
 
   @override
@@ -14686,10 +14696,23 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Első év';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/hó, évi $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Ma fizetendő';
 
   @override
   String get yearlySwitchRenews => 'Megújul';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Tartalmazza a hónap hátralévő részének jóváírását.';
@@ -15651,6 +15674,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'A rendelés leadva. A visszaigazolást az e-mailjeidben találod.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Előre fizetett kód beváltása';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Itt csak teljes egészében előre fizetett kódok válthatók be.';
+
+  @override
   String get prepaidCodeEntry => 'Van kódod?';
 
   @override
@@ -16083,7 +16112,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban tárolva, amíg a kereted vissza nem áll';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';
@@ -16314,7 +16343,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+      'Az ezen a telefonon már beállított eszközök a fenti listában szerepelnek, és nem jelennek meg, amikor új eszközt párosítasz. Nincs a listában? Kapcsold be, tartsd a telefonod közelében, majd párosítsd.';
 
   @override
   String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';
@@ -17211,4 +17240,35 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Összes letöltése';
+
+  @override
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
+
+  @override
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
+
+  @override
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
+
+  @override
+  String get deviceCalendarTitle => 'Eszköznaptár';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Szinkronizáld az eszköz naptárait a megbeszélés-jegyzetekhez és a csevegéshez.';
+
+  @override
+  String get deviceCalendarAccessOff => 'A naptárhoz való hozzáférés ki van kapcsolva. Kapcsold be a Beállításokban.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nincs naptár ezen az eszközön.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Ezen az eszközön';
+
+  @override
+  String get deviceCalendarSynced => 'Naptár szinkronizálva';
 }

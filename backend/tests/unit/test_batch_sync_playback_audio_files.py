@@ -175,7 +175,7 @@ def test_an_error_never_fails_the_unit_and_leaves_debt(world, monkeypatch, caplo
 
 def test_changed_passes_its_wake_key_to_the_task_name(monkeypatch):
     enqueued = []
-    monkeypatch.setattr(triggers.store, 'mark_pending', lambda uid, cid, manual_end=False: True)
+    monkeypatch.setattr(triggers.store, 'mark_pending', lambda uid, cid, manual_end=False, **_: True)
     monkeypatch.setattr(triggers, 'enqueue', lambda uid, **kw: enqueued.append(kw))
     triggers.changed('u', 'rec', source='playback_rebuild', wake_key='sync-playback:rec')
     triggers.changed('u', 'rec', source='speech_write')

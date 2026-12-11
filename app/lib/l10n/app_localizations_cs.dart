@@ -14619,6 +14619,16 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Ročně: $monthly/měs. první rok';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Účtováno ročně: $price za první rok, pak $yearly ročně';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Stejný plán, platba jednou ročně';
 
   @override
@@ -14630,10 +14640,23 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'První rok';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/měs., $price ročně';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'K úhradě dnes';
 
   @override
   String get yearlySwitchRenews => 'Obnovení';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zahrnuje kredit za zbytek tohoto měsíce.';
@@ -15595,6 +15618,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Objednávka byla odeslána. Potvrzení najdete v e-mailu.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Uplatnit předplacený kód';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Zde lze uplatnit pouze plně předplacené kódy.';
+
+  @override
   String get prepaidCodeEntry => 'Máte kód?';
 
   @override
@@ -16025,7 +16054,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečně uloženo · odemkněte pro čtení';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo, dokud se váš limit neobnoví';
+  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženy · upgradujte ke zpracování';
 
   @override
   String get homeTakingLonger => 'Trvá to déle než obvykle';
@@ -16253,7 +16282,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Není v seznamu? Zapněte ho, přidržte ho blízko telefonu a spárujte ho jako nové zařízení.';
+      'Zařízení, která jsou už na tomto telefonu nastavena, jsou uvedena výše a při párování nového zařízení se nezobrazí. Není v seznamu? Zapněte ho, držte ho blízko telefonu a pak ho spárujte.';
 
   @override
   String get voiceSetupTitle => 'Naučte Omi rozpoznávat hlasy';
@@ -17145,4 +17174,34 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Stáhnout vše';
+
+  @override
+  String get captureCheckSttKey => 'Zkontrolovat klíč API';
+
+  @override
+  String get captureSttAudioRefused => 'Část zvuku bez přepisu';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se zahřál, pauza';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendář zařízení';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synchronizujte kalendáře z tohoto zařízení pro poznámky ze schůzek a chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Přístup ke kalendáři je vypnutý. Zapněte jej v Nastavení.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Na tomto zařízení nejsou žádné kalendáře.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'V tomto zařízení';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendář synchronizován';
 }

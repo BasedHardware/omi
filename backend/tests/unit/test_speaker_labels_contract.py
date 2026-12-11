@@ -205,7 +205,7 @@ def test_reject_route_records_and_retires_markers_through_the_shared_helpers(cli
     not_a_person records through ``record_exclusion_markers`` (fail-open with
     shared fallback telemetry) and not_me retires a superseded exclusion
     marker through ``retire_exclusion_markers`` — the same contract the live
-    sheet and card answers follow (docs/listen_pusher_pipeline.mdx).
+    sheet and card answers follow (docs/listen_pusher_pipeline/speakers.md).
     """
     store = conversations_db.get_firestore_client()
     _seed_conversation(store)

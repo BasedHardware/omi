@@ -20,6 +20,7 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
     recovered_merge_release_enabled,
 )
+from config import reliability_experiments
 from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
@@ -691,6 +692,7 @@ class OrderedMerge:
             skip_gone: dict | None = None,
             require_queued_gpu_head: bool = False,
             gpu_behind_held: tuple[str, float] | None = None,
+            past_held_head: bool = False,
         ):
             blocked.clear()  # Firestore may retry this callback.
             backlog.clear()
@@ -776,7 +778,8 @@ class OrderedMerge:
                         }
             if gpu_behind_held is not None:
                 segment_id, waited = gpu_behind_held
-                if not candidate or _gone(candidate, now, wait) != 'dead':
+                held_head = past_held_head and bool(candidate) and _backlog_held(candidate)
+                if not candidate or (_gone(candidate, now, wait) != 'dead' and not held_head):
                     return None
                 # The outside ready page only nominates a row. Require it to be
                 # in the bounded pending prefix so a concurrent insert/redrive
@@ -791,6 +794,8 @@ class OrderedMerge:
                 else:
                     return None
                 bypass.update(head_state=candidate['state'], waited=waited)
+                if held_head:
+                    bypass['held_head'] = True
                 candidate = row
             elif exact is not None:
                 # Recovered release: the wake's row must still be this owner's
@@ -920,9 +925,10 @@ class OrderedMerge:
             if not candidate or candidate['state'] != 'result_ready':
                 return None
             head['visited_ready'] = result_queue(candidate)
-            # The new bypass cannot pass a sibling even on writers with the
-            # independent multi-unit freshness rollout still off.
-            sibling_pending = _native_sibling_pending if require_queued_gpu_head else _record_sibling_pending
+            # These two bypasses preserve native sibling order even with the fresh-merge rollout off.
+            sibling_pending = (
+                _native_sibling_pending if require_queued_gpu_head or past_held_head else _record_sibling_pending
+            )
             if sibling_pending(tx, candidate):
                 blocked.update(
                     head_state='record_sibling',
@@ -1071,6 +1077,7 @@ class OrderedMerge:
         if gate.get('engine_fenced'):
             return None
         strict_blocked, strict_catch_up = dict(blocked), bool(held.get('catch_up'))
+        strict_held_backlog = bool(held.get('backlog'))
         strict_gpu_age = held.get('gpu_age')
         strict_gpu_age_source = held.get('gpu_age_source')
         strict_gpu_eligible = held.get('gpu_release_eligible', False)
@@ -1278,6 +1285,38 @@ class OrderedMerge:
                 entry = self.store.run(lambda tx: commit(tx, allow_aged_gpu=True))
             except BatchPrivacyBlocked:
                 return None
+        if (
+            entry is None
+            and strict_held_backlog
+            and wait > 0
+            and fresh_query
+            and fresh_probe_succeeded
+            and reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id)
+        ):
+            # Rule gpu_past_held_head: a ready head held as provider backlog lets a GPU result that
+            # has waited the head wait pass it, through the same in-transaction prefix check as a
+            # dead head. Fresh discovery must clear the way; depth, siblings and privacy still decide.
+            try:
+                gpu = next((row for row in _held_gpu_rows(self.store.ready_pending, key) if _ready_gpu(row)), None)
+            except GoogleAPICallError as error:
+                logger.warning(
+                    'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
+                    self.commit_source,
+                    type(error).__name__,
+                )
+                gpu = None
+            since = _ready_since(gpu) if gpu is not None else None
+            if since is not None and now - since < wait:
+                wait_until(since)
+            elif gpu is not None and since is not None:
+                nominated = (gpu['segment_id'], now - since)
+                try:
+                    entry = self.store.run(lambda tx: commit(tx, gpu_behind_held=nominated, past_held_head=True))
+                except BatchPrivacyBlocked:
+                    self.held_owners.discard(owner_id)
+                    return None
+                if held.get('catch_up'):
+                    self.held_owners.add(owner_id)
         if entry is None and strict_blocked and wait > 0:
             # The strict transaction issues no head-wait query. Probe outside
             # it so a blocked owner takes no extra transactional query lock;
@@ -1446,7 +1485,8 @@ class OrderedMerge:
             if bypass:
                 head_state = bypass['head_state'] if bypass['head_state'] in _HEAD_STATES else 'other'
                 logger.info(
-                    'event=batch_merge outcome=head_wait_bypass source=%s head_state=%s wait_bucket=%s count=1',
+                    'event=batch_merge outcome=%s source=%s head_state=%s wait_bucket=%s count=1',
+                    'gpu_past_held_head' if bypass.get('held_head') else 'head_wait_bypass',
                     self.commit_source,
                     head_state,
                     _wait_bucket(bypass['waited']),

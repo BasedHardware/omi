@@ -546,6 +546,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) < 1800)",
+      "file": "alerts/batch-census.json",
+      "issues": [],
+      "metrics": [
+        "omi_held_content_paid_observed_at_seconds",
+        "omi_held_content_paid_oldest_age_seconds"
+      ],
+      "owner_title": "Actionable paid hold older than seven days",
+      "owner_uid": "omi-flow-cap-paid-hold-age",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)",
       "file": "alerts/batch-census.json",
       "issues": [],
@@ -7188,7 +7202,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 465
+    "query_consumers": 466
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

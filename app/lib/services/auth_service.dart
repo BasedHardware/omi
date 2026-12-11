@@ -275,6 +275,11 @@ class AuthService {
         _sessionGeneration == snapshot.generation;
   }
 
+  /// Profile data belongs to this exact authenticated session, not a cache left by another account.
+  AuthUserSnapshot? userForSession(AuthSessionSnapshot snapshot) {
+    return isSessionSnapshotCurrent(snapshot) ? _tokenGateway.currentUser : null;
+  }
+
   static void _recordProductionTelemetry(String eventName, Map<String, dynamic> properties) {
     PlatformManager.instance.analytics.track(eventName, properties: properties);
   }
