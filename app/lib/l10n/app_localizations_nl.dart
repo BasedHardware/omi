@@ -17245,6 +17245,69 @@ class AppLocalizationsNl extends AppLocalizations {
   String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Krijg $days extra dagen gratis. Je proefperiode loopt nu tot $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Krijg $days extra dagen gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Klaar. Je gratis proefperiode loopt nu tot $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mnd in je eerste jaar';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mnd in je volgende jaar';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Jaarlijks gefactureerd: $amount op $date, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Je abonnement wordt jaarlijks. Jaarlijks gefactureerd: $amount op $date, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Blijf voor $price/mnd';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Klaar. $amount wordt afgeschreven op $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, gefactureerd op $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Dat is $price/mnd voor een jaar, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Je abonnement wordt jaarlijks. Dat is $price/mnd voor een jaar, daarna $renewal per jaar. Vandaag wordt er niets afgeschreven.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mijn abonnement behouden';
+
+  @override
   String get deviceCalendarTitle => 'Apparaatagenda';
 
   @override

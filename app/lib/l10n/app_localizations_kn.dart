@@ -17249,6 +17249,69 @@ class AppLocalizationsKn extends AppLocalizations {
   String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'ಇನ್ನೂ $days ದಿನಗಳನ್ನು ಉಚಿತವಾಗಿ ಪಡೆಯಿರಿ. ನಿಮ್ಮ ಪ್ರಯೋಗ ಈಗ $date ವರೆಗೆ ಇರುತ್ತದೆ.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'ಇನ್ನೂ $days ದಿನ ಉಚಿತವಾಗಿ ಪಡೆಯಿರಿ';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'ಆಯಿತು. ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ ಈಗ $date ವರೆಗೆ ಇರುತ್ತದೆ.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'ಮೊದಲ ವರ್ಷಕ್ಕೆ $price/ತಿಂಗಳು';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'ಮುಂದಿನ ವರ್ಷಕ್ಕೆ $price/ತಿಂಗಳು';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'ವರ್ಷಕ್ಕೊಮ್ಮೆ ಬಿಲ್: $amount ($date ರಂದು), ನಂತರ ವರ್ಷಕ್ಕೆ $renewal. ಇಂದು ಯಾವುದೇ ಶುಲ್ಕ ವಿಧಿಸಲಾಗುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'ನಿಮ್ಮ ಯೋಜನೆ ವಾರ್ಷಿಕಕ್ಕೆ ಬದಲಾಗುತ್ತದೆ. ವರ್ಷಕ್ಕೊಮ್ಮೆ ಬಿಲ್: $amount ($date ರಂದು), ನಂತರ ವರ್ಷಕ್ಕೆ $renewal. ಇಂದು ಯಾವುದೇ ಶುಲ್ಕ ವಿಧಿಸಲಾಗುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/ತಿಂಗಳಿಗೆ ಮುಂದುವರಿಸಿ';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'ಆಯಿತು. $amount ಮೊತ್ತವನ್ನು $date ರಂದು ವಿಧಿಸಲಾಗುತ್ತದೆ.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date ರಂದು ಬಿಲ್ ಮಾಡಲಾಗುತ್ತದೆ)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'ಅಂದರೆ ವರ್ಷವಿಡೀ $price/ತಿಂಗಳು, ನಂತರ ವರ್ಷಕ್ಕೆ $renewal. ಇಂದು ಯಾವುದೇ ಶುಲ್ಕ ವಿಧಿಸಲಾಗುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'ನಿಮ್ಮ ಯೋಜನೆ ವಾರ್ಷಿಕಕ್ಕೆ ಬದಲಾಗುತ್ತದೆ. ಅಂದರೆ ವರ್ಷವಿಡೀ $price/ತಿಂಗಳು, ನಂತರ ವರ್ಷಕ್ಕೆ $renewal. ಇಂದು ಯಾವುದೇ ಶುಲ್ಕ ವಿಧಿಸಲಾಗುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'ನನ್ನ ಯೋಜನೆಯನ್ನು ಉಳಿಸಿಕೊಳ್ಳಿ';
+
+  @override
   String get deviceCalendarTitle => 'ಸಾಧನ ಕ್ಯಾಲೆಂಡರ್';
 
   @override

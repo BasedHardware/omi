@@ -7002,6 +7002,84 @@
       "correlation": null
     },
     {
+      "id": "subscriptionCancelOfferShown",
+      "wire_name": "Subscription Cancel Offer Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "offer"
+          ]
+        },
+        "offer": {
+          "type": "enum",
+          "wire_name": "offer",
+          "values": [
+            "none",
+            "trial_extension",
+            "first_year_199",
+            "yearly_first_year_199"
+          ]
+        },
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "too_expensive",
+            "not_using_enough",
+            "missing_features",
+            "audio_quality",
+            "battery_drain",
+            "found_alternative",
+            "other",
+            "none",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "cancel-flow-offer"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionCancelOfferAccepted",
+      "wire_name": "Subscription Cancel Offer Accepted",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "offer": {
+          "type": "enum",
+          "wire_name": "offer",
+          "values": [
+            "trial_extension",
+            "first_year_199",
+            "yearly_first_year_199"
+          ]
+        },
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "applied",
+            "failed"
+          ]
+        }
+      },
+      "consumers": [
+        "cancel-flow-offer"
+      ],
+      "correlation": null
+    },
+    {
       "id": "conversationManualEnd",
       "wire_name": "Conversation Manual End",
       "status": "active",

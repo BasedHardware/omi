@@ -17181,6 +17181,69 @@ class AppLocalizationsBn extends AppLocalizations {
   String get capturePhoneWarm => 'ফোন গরম, বিরতি';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'আরও $days দিন বিনামূল্যে নিন। আপনার ট্রায়াল এখন $date পর্যন্ত চলবে।';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'আরও $days দিন বিনামূল্যে নিন';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'হয়ে গেছে। আপনার বিনামূল্যের ট্রায়াল এখন $date পর্যন্ত চলবে।';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'প্রথম বছরে $price/মাস';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'পরের বছরে $price/মাস';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'বছরে একবার বিল: $amount ($date তারিখে), তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'আপনার প্ল্যান বার্ষিকে বদলে যাবে। বছরে একবার বিল: $amount ($date তারিখে), তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/মাসে থাকুন';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'হয়ে গেছে। $amount কাটা হবে $date তারিখে।';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount বিল হবে $date তারিখে';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'অর্থাৎ বছরজুড়ে $price/মাস, তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'আপনার প্ল্যান বার্ষিকে বদলে যাবে। অর্থাৎ বছরজুড়ে $price/মাস, তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'আমার প্ল্যান রাখুন';
+
+  @override
   String get deviceCalendarTitle => 'ডিভাইস ক্যালেন্ডার';
 
   @override

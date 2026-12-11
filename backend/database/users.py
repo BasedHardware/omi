@@ -358,6 +358,14 @@ def set_user_pendant_stop_feedback(
     )
 
 
+def get_onboarding_paywall_test_arms(uid: str, *, firestore_client=None) -> dict:
+    """``users/{uid}.paywall_tests`` (the onboarding paywall tests' stored arms); {} when absent."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshot = client.collection('users').document(uid).get(field_paths=['paywall_tests'])
+    value = (snapshot.to_dict() or {}).get('paywall_tests') if snapshot.exists else None
+    return value if isinstance(value, dict) else {}
+
+
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
     user_ref = db.collection('users').document(uid)
     user_ref.set(
