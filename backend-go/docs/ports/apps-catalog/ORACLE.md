@@ -7,7 +7,7 @@ and simulate outages with `given.redis_down`.
 
 ## Corpus
 
-The corpus has 79 `parity-case/v1` files in `parity/corpus/apps-catalog/`
+The corpus has 80 `parity-case/v1` files in `parity/corpus/apps-catalog/`
 (floor: 40). All IDs are synthetic. The cases were generated from a shared fixture.
 
 The fixture is sixteen `plugins_data` documents, one of each visibility class: four approved
@@ -30,12 +30,14 @@ By route:
 | `GET /v1/apps` | 7 |
 | `GET /v1/apps/enabled` | 2 |
 | `GET /v2/apps/search` | 19 |
-| `GET /v1/apps/{app_id}` | 15 |
+| `GET /v1/apps/{app_id}` | 16 |
 | `GET /v1/apps/{app_id}/reviews` | 3 |
 | `GET /v1/apps/tester/check` | 2 |
 | the five static lists | 5 |
 
-By viewer: anonymous 33, another user 29, the owner 9, a tester 5, a new user 3.
+The original 79 cases cover 33 anonymous requests, 29 from another user, nine
+from the owner, five from a tester and three from a new user. The added detail
+case observes both Redis writes after counting four usage events.
 
 By rule id (a case can carry several):
 
@@ -51,7 +53,7 @@ By rule id (a case can carry several):
 | `search.match`, `search.filter`, `search.sort` | 4, 2, 6 | trimmed and case-folded query, name before description, blank and unmatched queries; category, capability and rating filters; the named sorts and an unknown sort |
 | `reviews.rating`, `reviews.listed` | 4, 4 | averages with a fractional and a missing-text review; the reviews route for an app with reviews, without, and unknown |
 | `billing` | 2 | payment link with the viewer as client reference; headers of a Play build with Play billing off |
-| `signals.usage`, `model.build`, `creators.deleting` | 1, 1, 1 | detail with no cached usage, a document the model refuses, a deleting creator on detail |
+| `signals.usage`, `model.build`, `creators.deleting` | 2, 1, 1 | detail with no cached usage, a document the model refuses, a deleting creator on detail |
 | `viewer.enabled`, `viewer.tester`, `static` | 2, 2, 5 | enabled ids, tester check, the fixed lists |
 | `decode` | 6 | FastAPI's 422 for an out-of-range, non-numeric and non-boolean parameter, and for two at once |
 | `cache.shared` | 1 | the shared Redis list present and no `plugins_data` document: the catalog is served from the cache alone |

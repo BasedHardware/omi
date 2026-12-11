@@ -85,6 +85,10 @@
       "sha256": "0340b407ad3e4c616c104de624d06ab47766a7fdaadf384629f510b2def14255"
     },
     {
+      "id": "apps-catalog-detail-refills-usage",
+      "sha256": "bb748bd309ca675c8b2cc226ba99ce6899b5eace8de48a866101c4b9b22297f5"
+    },
+    {
       "id": "apps-catalog-detail-unknown-id",
       "sha256": "024e7394386a6f4b1bcd46320141a561503405f462f988ef38caa7798ac44720"
     },
