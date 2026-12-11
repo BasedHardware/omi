@@ -217,3 +217,28 @@ def test_redis_outage_fails_open_to_firestore(catalog, monkeypatch):
     monkeypatch.setattr(redis_db, 'r', Down())
     assert [a['id'] for a in apps_db.get_public_approved_apps_cached_db()] == ['a1', 'a2']
     assert len(firestore_reads) == 1
+
+
+def test_legacy_revision_invalidation_also_drops_the_compressed_copy(catalog, redis, monkeypatch):
+    """An old revision deletes only the JSON key, then publishes; receivers must drop the v3 copy."""
+    memory, firestore_reads = catalog
+    monkeypatch.setattr(cache_module, '_memory_cache', memory)
+    apps_db.get_public_approved_apps_cached_db()
+    assert redis.get(catalog_cache.PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY)
+
+    # Exactly what the pre-compression invalidator publishes after deleting only the JSON key.
+    cache_module._invalidate_catalog_keys([KEY, f'{KEY}:reviews=0', f'{KEY}:reviews=1'])
+
+    assert redis.get(catalog_cache.PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY) is None
+    apps_db.get_public_approved_apps_cached_db()
+    assert len(firestore_reads) == 2  # reloaded from the source of truth, not the stale Redis copy
+
+
+def test_review_view_only_invalidation_keeps_the_compressed_copy(catalog, redis, monkeypatch):
+    memory, _ = catalog
+    monkeypatch.setattr(cache_module, '_memory_cache', memory)
+    apps_db.get_public_approved_apps_cached_db()
+
+    cache_module._invalidate_catalog_keys([f'{KEY}:reviews=1'])
+
+    assert redis.get(catalog_cache.PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY)
