@@ -37,11 +37,16 @@ type dialRefusal struct {
 	authRejected bool
 }
 
+type vadModel interface {
+	Stream() *silero.Stream
+	Close()
+}
+
 type server struct {
 	upstream       url.URL
 	percent        float64
 	wall           clock.Clock
-	model          *silero.Model
+	model          vadModel
 	verifier       *firebaseauth.Verifier
 	shadow         *firebaseauth.Shadow
 	active         *prometheus.GaugeVec
@@ -91,8 +96,10 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mode := admission.String()
-	verdict, finish := s.observeAuth(r.Context(), token, r.URL.Path)
-	defer finish()
+	observer := s.observeAuth(r.Context(), token, r.URL.Path)
+	if observer != nil {
+		defer observer.finish()
+	}
 	upstream, refusal, err := s.dial(r, audio != nil)
 	if refusal.lep1 && audio != nil {
 		audio = nil
@@ -100,17 +107,19 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		upstream, refusal, err = s.dial(r, false)
 	}
 	if err != nil {
-		outcome := writeDialRefusal(w, r, refusal, verdict != nil)
-		if verdict != nil {
-			verdict(outcome)
+		outcome := writeDialRefusal(w, r, refusal, observer != nil)
+		if observer != nil && outcome != 0 {
+			observer.observe(0, outcome)
+			// The refusal has been flushed. Allow verification to finish.
+			<-observer.done
 		}
 		return
 	}
 
 	// /v4/listen resolves get_current_user_uid_ws_listen before accept().
 	// Later policy closes (including 1008) do not reject the token.
-	if verdict != nil {
-		verdict(firebaseauth.PythonAccepted)
+	if observer != nil {
+		observer.observe(0, firebaseauth.PythonAccepted)
 	}
 	client, err := upgrade(w, r, upstream.Subprotocol())
 	if err != nil {
@@ -284,29 +293,61 @@ func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc) {
 	}
 }
 
-func (s *server) observeAuth(ctx context.Context, token, path string) (func(firebaseauth.PythonOutcome), func()) {
+// A handshake ends on the second verdict, timeout, or disconnect.
+// Zero denotes a pending verdict. Only the first terminal event wins.
+type handshakeObserver struct {
+	mu     sync.Mutex
+	edge   firebaseauth.EdgeOutcome
+	python firebaseauth.PythonOutcome
+	shadow *firebaseauth.Shadow
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (s *server) observeAuth(ctx context.Context, token, path string) *handshakeObserver {
 	if s.verifier == nil || path != listenPath {
-		return nil, func() {}
+		return nil
 	}
-	verifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	verdict := make(chan firebaseauth.PythonOutcome, 1)
-	done := make(chan struct{})
+	verifyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	o := &handshakeObserver{shadow: s.shadow, cancel: cancel, done: make(chan struct{})}
+	context.AfterFunc(verifyCtx, o.finish)
 	go func() {
-		defer close(done)
-		defer cancel()
 		_, err := s.verifier.Verify(verifyCtx, token)
-		if python := <-verdict; python != 0 {
-			s.shadow.Record(firebaseauth.EdgeOutcomeOf(err), python)
+		if verifyCtx.Err() == nil {
+			o.observe(firebaseauth.EdgeOutcomeOf(err), 0)
 		}
 	}()
-	return func(outcome firebaseauth.PythonOutcome) {
-			if outcome == 0 {
-				// No comparison is possible. Do not delay an unmarked refusal.
-				cancel()
-			}
-			verdict <- outcome
-		}, func() {
-			close(verdict)
-			<-done
-		}
+	return o
+}
+
+func (o *handshakeObserver) observe(edge firebaseauth.EdgeOutcome, python firebaseauth.PythonOutcome) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cancel == nil {
+		return
+	}
+	if edge != 0 {
+		o.edge = edge
+	}
+	if python != 0 {
+		o.python = python
+	}
+	if o.edge != 0 && o.python != 0 {
+		o.shadow.Record(o.edge, o.python)
+		o.finishLocked()
+	}
+}
+
+func (o *handshakeObserver) finish() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.cancel != nil {
+		o.finishLocked()
+	}
+}
+
+func (o *handshakeObserver) finishLocked() {
+	o.cancel()
+	o.cancel = nil
+	close(o.done)
 }
