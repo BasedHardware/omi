@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।",
     "deviceCalendarNoCalendars": "এই ডিভাইসে কোনো ক্যালেন্ডার নেই।",
     "deviceCalendarOnThisDevice": "এই ডিভাইসে",
-    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে"
+    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে",
+    "paywallTrialMonthlyNoTrial": "কোনো ফ্রি ট্রায়াল নেই",
+    "paywallTrialChargedToday": "{price}, আজই চার্জ হবে",
+    "paywallPlanHeadline": "Omi Pro-তে আপনি যা পাবেন।"
 }

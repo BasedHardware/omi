@@ -21492,5 +21492,22 @@
     "deviceCalendarSynced": "Calendar synced",
     "@deviceCalendarSynced": {
         "description": "Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded."
+    },
+    "paywallTrialMonthlyNoTrial": "No free trial",
+    "@paywallTrialMonthlyNoTrial": {
+        "description": "Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only"
+    },
+    "paywallTrialChargedToday": "{price}, charged today",
+    "@paywallTrialChargedToday": {
+        "description": "Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallPlanHeadline": "Here's what you get with Omi Pro.",
+    "@paywallPlanHeadline": {
+        "description": "Paywall headline when the selected plan has no free trial"
     }
 }

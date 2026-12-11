@@ -17416,4 +17416,15 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'இலவச சோதனை இல்லை';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, இன்றே கட்டணம்';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro மூலம் நீங்கள் பெறுவது இதோ.';
 }

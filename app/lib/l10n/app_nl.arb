@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Agendatoegang staat uit. Zet deze aan in Instellingen.",
     "deviceCalendarNoCalendars": "Geen agenda's op dit apparaat.",
     "deviceCalendarOnThisDevice": "Op dit apparaat",
-    "deviceCalendarSynced": "Agenda gesynchroniseerd"
+    "deviceCalendarSynced": "Agenda gesynchroniseerd",
+    "paywallTrialMonthlyNoTrial": "Geen gratis proefperiode",
+    "paywallTrialChargedToday": "{price}, vandaag afgeschreven",
+    "paywallPlanHeadline": "Dit krijg je met Omi Pro."
 }

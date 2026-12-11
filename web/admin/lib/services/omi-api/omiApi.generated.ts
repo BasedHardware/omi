@@ -4155,6 +4155,11 @@ export interface OAuthUrlResponse {
 
 export type OfflineQueueInstruction = "none" | "drain" | "quarantine";
 
+export interface OnboardingPaywallTestsResponse {
+  placement?: string | null;
+  trial_terms?: string | null;
+}
+
 export interface OnboardingStateResponse {
   acquisition_source?: string;
   completed?: boolean;
@@ -7580,6 +7585,7 @@ export interface OmiApiSchemas {
   "NotificationSettingsResponse": NotificationSettingsResponse;
   "OAuthUrlResponse": OAuthUrlResponse;
   "OfflineQueueInstruction": OfflineQueueInstruction;
+  "OnboardingPaywallTestsResponse": OnboardingPaywallTestsResponse;
   "OnboardingStateResponse": OnboardingStateResponse;
   "OnboardingStateUpdate": OnboardingStateUpdate;
   "OpenLoopAnswerRequest": OpenLoopAnswerRequest;
@@ -11283,6 +11289,16 @@ export interface OmiApiPaths {
       operationId: "start_new_owner_offer_endpoint_v1_payments_new_owner_offer_start_post";
       responses: {
         "200": NewOwnerOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/onboarding-paywall-tests": {
+    post: {
+      operationId: "onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post";
+      responses: {
+        "200": OnboardingPaywallTestsResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20158,6 +20174,29 @@ export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/onboarding-paywall-tests`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_overage_info_endpoint_v1_payments_overage_info_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<OverageInfoResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/overage-info`;
@@ -25161,4 +25200,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 571 client methods generated.
+// Total: 572 client methods generated.

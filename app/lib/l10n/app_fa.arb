@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.",
     "deviceCalendarNoCalendars": "هیچ تقویمی در این دستگاه وجود ندارد.",
     "deviceCalendarOnThisDevice": "در این دستگاه",
-    "deviceCalendarSynced": "تقویم همگام‌سازی شد"
+    "deviceCalendarSynced": "تقویم همگام‌سازی شد",
+    "paywallTrialMonthlyNoTrial": "بدون دوره آزمایشی رایگان",
+    "paywallTrialChargedToday": "{price}، امروز کسر می‌شود",
+    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید."
 }

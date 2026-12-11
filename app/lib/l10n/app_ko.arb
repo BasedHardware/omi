@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "캘린더 접근이 꺼져 있습니다. 설정에서 켜 주세요.",
     "deviceCalendarNoCalendars": "이 기기에 캘린더가 없습니다.",
     "deviceCalendarOnThisDevice": "이 기기",
-    "deviceCalendarSynced": "캘린더 동기화 완료"
+    "deviceCalendarSynced": "캘린더 동기화 완료",
+    "paywallTrialMonthlyNoTrial": "무료 체험 없음",
+    "paywallTrialChargedToday": "{price}, 오늘 결제",
+    "paywallPlanHeadline": "Omi Pro로 누리는 혜택입니다."
 }

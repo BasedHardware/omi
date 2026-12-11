@@ -17343,4 +17343,15 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Календарот е синхронизиран';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бесплатен пробен период';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, се наплаќа денес';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Еве што добивате со Omi Pro.';
 }

@@ -5204,5 +5204,8 @@
     "deviceCalendarAccessOff": "Takvim erişimi kapalı. Ayarlar'dan açın.",
     "deviceCalendarNoCalendars": "Bu cihazda takvim yok.",
     "deviceCalendarOnThisDevice": "Bu cihazda",
-    "deviceCalendarSynced": "Takvim senkronize edildi"
+    "deviceCalendarSynced": "Takvim senkronize edildi",
+    "paywallTrialMonthlyNoTrial": "Ücretsiz deneme yok",
+    "paywallTrialChargedToday": "{price}, bugün tahsil edilir",
+    "paywallPlanHeadline": "Omi Pro ile elde ettikleriniz."
 }

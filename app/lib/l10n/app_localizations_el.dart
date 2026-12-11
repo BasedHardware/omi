@@ -17402,4 +17402,15 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Χωρίς δωρεάν δοκιμή';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, χρέωση σήμερα';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Δείτε τι παίρνετε με το Omi Pro.';
 }

@@ -17287,4 +17287,15 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Takvim senkronize edildi';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ücretsiz deneme yok';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bugün tahsil edilir';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro ile elde ettikleriniz.';
 }

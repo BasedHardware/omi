@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "कैलेंडर एक्सेस बंद है। इसे सेटिंग्स में चालू करें।",
     "deviceCalendarNoCalendars": "इस डिवाइस पर कोई कैलेंडर नहीं है।",
     "deviceCalendarOnThisDevice": "इस डिवाइस पर",
-    "deviceCalendarSynced": "कैलेंडर सिंक हो गया"
+    "deviceCalendarSynced": "कैलेंडर सिंक हो गया",
+    "paywallTrialMonthlyNoTrial": "कोई फ्री ट्रायल नहीं",
+    "paywallTrialChargedToday": "{price}, आज चार्ज होगा",
+    "paywallPlanHeadline": "Omi Pro के साथ आपको यह मिलता है।"
 }

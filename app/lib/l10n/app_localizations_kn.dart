@@ -17328,4 +17328,15 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ಉಚಿತ ಟ್ರಯಲ್ ಇಲ್ಲ';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, ಇಂದೇ ಶುಲ್ಕ';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro ನೊಂದಿಗೆ ನಿಮಗೆ ಸಿಗುವುದು ಇದು.';
 }

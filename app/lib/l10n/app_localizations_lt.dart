@@ -17299,4 +17299,15 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendorius sinchronizuotas';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Be nemokamo bandomojo laikotarpio';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, nuskaitoma šiandien';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Štai ką gaunate su Omi Pro.';
 }

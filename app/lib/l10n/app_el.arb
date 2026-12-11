@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Η πρόσβαση στο ημερολόγιο είναι απενεργοποιημένη. Ενεργοποιήστε τη στις Ρυθμίσεις.",
     "deviceCalendarNoCalendars": "Δεν υπάρχουν ημερολόγια σε αυτήν τη συσκευή.",
     "deviceCalendarOnThisDevice": "Σε αυτήν τη συσκευή",
-    "deviceCalendarSynced": "Το ημερολόγιο συγχρονίστηκε"
+    "deviceCalendarSynced": "Το ημερολόγιο συγχρονίστηκε",
+    "paywallTrialMonthlyNoTrial": "Χωρίς δωρεάν δοκιμή",
+    "paywallTrialChargedToday": "{price}, χρέωση σήμερα",
+    "paywallPlanHeadline": "Δείτε τι παίρνετε με το Omi Pro."
 }

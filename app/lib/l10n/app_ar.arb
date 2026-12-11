@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "الوصول إلى التقويم متوقف. فعّله من الإعدادات.",
     "deviceCalendarNoCalendars": "لا توجد تقويمات على هذا الجهاز.",
     "deviceCalendarOnThisDevice": "على هذا الجهاز",
-    "deviceCalendarSynced": "تمت مزامنة التقويم"
+    "deviceCalendarSynced": "تمت مزامنة التقويم",
+    "paywallTrialMonthlyNoTrial": "بدون فترة تجريبية مجانية",
+    "paywallTrialChargedToday": "{price}، يُخصم اليوم",
+    "paywallPlanHeadline": "إليك ما تحصل عليه مع Omi Pro."
 }

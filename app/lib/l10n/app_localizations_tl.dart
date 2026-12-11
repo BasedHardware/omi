@@ -17419,4 +17419,15 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Na-sync na ang calendar';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Walang libreng trial';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, sisingilin ngayon';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Ito ang makukuha mo sa Omi Pro.';
 }

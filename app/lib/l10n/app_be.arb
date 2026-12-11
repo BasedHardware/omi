@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "Доступ да календара выключаны. Уключыце яго ў Параметрах.",
     "deviceCalendarNoCalendars": "На гэтай прыладзе няма календароў.",
     "deviceCalendarOnThisDevice": "На гэтай прыладзе",
-    "deviceCalendarSynced": "Каляндар сінхранізаваны"
+    "deviceCalendarSynced": "Каляндар сінхранізаваны",
+    "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
+    "paywallTrialChargedToday": "{price}, спісваецца сёння",
+    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro."
 }

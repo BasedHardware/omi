@@ -5265,5 +5265,8 @@
     "deviceCalendarAccessOff": "A naptárhoz való hozzáférés ki van kapcsolva. Kapcsold be a Beállításokban.",
     "deviceCalendarNoCalendars": "Nincs naptár ezen az eszközön.",
     "deviceCalendarOnThisDevice": "Ezen az eszközön",
-    "deviceCalendarSynced": "Naptár szinkronizálva"
+    "deviceCalendarSynced": "Naptár szinkronizálva",
+    "paywallTrialMonthlyNoTrial": "Nincs ingyenes próbaidőszak",
+    "paywallTrialChargedToday": "{price}, terhelés ma",
+    "paywallPlanHeadline": "Ezt kapod az Omi Próval."
 }

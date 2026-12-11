@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "Dostop do koledarja je izklopljen. Vklopite ga v nastavitvah.",
     "deviceCalendarNoCalendars": "Na tej napravi ni koledarjev.",
     "deviceCalendarOnThisDevice": "Na tej napravi",
-    "deviceCalendarSynced": "Koledar je sinhroniziran"
+    "deviceCalendarSynced": "Koledar je sinhroniziran",
+    "paywallTrialMonthlyNoTrial": "Brez brezplačnega preizkusa",
+    "paywallTrialChargedToday": "{price}, bremenitev danes",
+    "paywallPlanHeadline": "To dobite z Omi Pro."
 }

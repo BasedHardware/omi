@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Kalendri juurdepääs on välja lülitatud. Lülitage see seadetes sisse.",
     "deviceCalendarNoCalendars": "Selles seadmes pole kalendreid.",
     "deviceCalendarOnThisDevice": "Selles seadmes",
-    "deviceCalendarSynced": "Kalender sünkronitud"
+    "deviceCalendarSynced": "Kalender sünkronitud",
+    "paywallTrialMonthlyNoTrial": "Tasuta prooviaega pole",
+    "paywallTrialChargedToday": "{price}, võetakse täna",
+    "paywallPlanHeadline": "Mida Omi Pro sulle annab."
 }

@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "Naka-off ang access sa calendar. I-on ito sa Mga Setting.",
     "deviceCalendarNoCalendars": "Walang mga calendar sa device na ito.",
     "deviceCalendarOnThisDevice": "Sa device na ito",
-    "deviceCalendarSynced": "Na-sync na ang calendar"
+    "deviceCalendarSynced": "Na-sync na ang calendar",
+    "paywallTrialMonthlyNoTrial": "Walang libreng trial",
+    "paywallTrialChargedToday": "{price}, sisingilin ngayon",
+    "paywallPlanHeadline": "Ito ang makukuha mo sa Omi Pro."
 }

@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Quyền truy cập lịch đang tắt. Bật trong Cài đặt.",
     "deviceCalendarNoCalendars": "Không có lịch trên thiết bị này.",
     "deviceCalendarOnThisDevice": "Trên thiết bị này",
-    "deviceCalendarSynced": "Đã đồng bộ lịch"
+    "deviceCalendarSynced": "Đã đồng bộ lịch",
+    "paywallTrialMonthlyNoTrial": "Không có dùng thử miễn phí",
+    "paywallTrialChargedToday": "{price}, thu phí hôm nay",
+    "paywallPlanHeadline": "Đây là những gì bạn nhận được với Omi Pro."
 }

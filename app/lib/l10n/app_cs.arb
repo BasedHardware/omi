@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Přístup ke kalendáři je vypnutý. Zapněte jej v Nastavení.",
     "deviceCalendarNoCalendars": "Na tomto zařízení nejsou žádné kalendáře.",
     "deviceCalendarOnThisDevice": "V tomto zařízení",
-    "deviceCalendarSynced": "Kalendář synchronizován"
+    "deviceCalendarSynced": "Kalendář synchronizován",
+    "paywallTrialMonthlyNoTrial": "Bez zkušební verze zdarma",
+    "paywallTrialChargedToday": "{price}, účtováno dnes",
+    "paywallPlanHeadline": "Tohle získáte s Omi Pro."
 }

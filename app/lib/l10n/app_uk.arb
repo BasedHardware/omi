@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Доступ до календаря вимкнено. Увімкніть його в Налаштуваннях.",
     "deviceCalendarNoCalendars": "На цьому пристрої немає календарів.",
     "deviceCalendarOnThisDevice": "На цьому пристрої",
-    "deviceCalendarSynced": "Календар синхронізовано"
+    "deviceCalendarSynced": "Календар синхронізовано",
+    "paywallTrialMonthlyNoTrial": "Без безкоштовного пробного періоду",
+    "paywallTrialChargedToday": "{price}, списання сьогодні",
+    "paywallPlanHeadline": "Ось що дає Omi Pro."
 }

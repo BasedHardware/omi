@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "நாட்காட்டி அணுகல் முடக்கப்பட்டுள்ளது. அமைப்புகளில் அதை இயக்கவும்.",
     "deviceCalendarNoCalendars": "இந்தச் சாதனத்தில் நாட்காட்டிகள் இல்லை.",
     "deviceCalendarOnThisDevice": "இந்தச் சாதனத்தில்",
-    "deviceCalendarSynced": "நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது"
+    "deviceCalendarSynced": "நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது",
+    "paywallTrialMonthlyNoTrial": "இலவச சோதனை இல்லை",
+    "paywallTrialChargedToday": "{price}, இன்றே கட்டணம்",
+    "paywallPlanHeadline": "Omi Pro மூலம் நீங்கள் பெறுவது இதோ."
 }

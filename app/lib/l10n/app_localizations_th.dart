@@ -17187,4 +17187,15 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ซิงค์ปฏิทินแล้ว';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ไม่มีช่วงทดลองใช้ฟรี';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price เรียกเก็บวันนี้';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'นี่คือสิ่งที่คุณได้รับกับ Omi Pro';
 }
