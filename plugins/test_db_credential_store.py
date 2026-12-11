@@ -74,6 +74,8 @@ class FakeRedis:
         self.fail = False
         self.fail_scripts = False
         self.before_script = []  # one-shot hooks: a write landing between read and mirror
+        self.pause_next = None  # callable run while the next mirror is held; the held mirror lands first
+        self.paused = []
 
     def _call(self, name):
         self.calls.append(name)
@@ -125,11 +127,29 @@ class FakeRedis:
         return self._mirror
 
     def _mirror(self, keys, args):
+        if self.pause_next is not None:
+            # Hold this mirror while `pause_next` runs another writer; the held
+            # mirror lands first, at the start of that writer's mirror call.
+            run, self.pause_next = self.pause_next, None
+            held = {}
+            self.paused.append((keys, args, held))
+            run()
+            self._flush_paused()
+            return held['result']
+        self._flush_paused()
         if self.before_script:
             self.before_script.pop(0)()
         self._call('evalsha')
         if self.fail_scripts:
             raise redis.exceptions.RedisError('mirror failed')
+        return self._apply(keys, args)
+
+    def _flush_paused(self):
+        while self.paused:
+            keys, args, held = self.paused.pop(0)
+            held['result'] = self._apply(keys, args)
+
+    def _apply(self, keys, args):
         args = [_b(a) for a in args]
         n, rev = 5, int(args[0])
         cur = self.store.get(keys[n + 1])
@@ -873,6 +893,28 @@ class DesignRoundThreeTests(StoreTestCase):
         self.assertEqual(self.redis.store[f'notion_crm_api_key:{UID}'], b'notion-key')
         with mock.patch.object(backfill, '_firestore', lambda: self.fs):
             self.assertEqual(backfill.main(['--check-mirror']), 0)
+
+    def test_delayed_mirror_of_rev_n_landing_first_cannot_undo_rev_n1_revoke(self):
+        self.assertTrue(db.store_zapier_connection(UID, 'enabled', 'slot-1', (None, None)))
+
+        def writer_n1_revokes():
+            # Rev N+1 commits while rev N's mirror is held; N's mirror lands at
+            # the start of N+1's mirror call, which then conflicts and reconciles.
+            self.assertTrue(db.store_zapier_connection(UID, 'disabled', 'revoked', (b'enabled', b'slot-2')))
+
+        self.redis.pause_next = writer_n1_revokes
+        # Rev N rotates the slot; both revisions commit before either mirror runs.
+        self.assertTrue(db.store_zapier_connection(UID, 'enabled', 'slot-2', (b'enabled', b'slot-1')))
+        doc = self.fs.data(UID)
+        self.assertEqual((doc['zapier_user_status'], doc['zapier_connection_id']), ('disabled', 'revoked'))
+        self.assertEqual(self.redis.store[f'zapier_user_status:{UID}'], b'disabled')
+        self.assertEqual(self.redis.store[f'zapier_connection_id:{UID}'], b'revoked')
+        self.assertEqual(self.stamp_rev(), self.fs_rev())
+        self.assertTrue(any('event=mirror_conflict' in e for e in self.events()))
+        self.assertFalse(any('event=adopt' in e for e in self.events()), "N's mirrored slot is not a legacy write")
+        self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
+        self.use_mode('redis')
+        self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
 
     def test_empty_value_reads_as_unset(self):
         db.store_multion_user_id(UID, '')

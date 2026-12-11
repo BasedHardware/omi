@@ -74,6 +74,7 @@ _SCALAR_FIELDS = (
 _SET_FIELD = 'zapier_subscribes'
 LEGACY_KEY_PREFIXES = _SCALAR_FIELDS + (_SET_FIELD,)
 REDIS_BEFORE_FIELD = 'redis_before_digests'
+REDIS_BEFORE_STAMP_FIELD = 'redis_before_stamp_rev'
 _MODES = ('redis', 'dual', 'fence', 'firestore')
 _SYNC_ATTEMPTS = 3
 
@@ -255,8 +256,9 @@ class _RedisView:
     def changed_fields(self, state: dict) -> list:
         """Fields a Redis-only (legacy) writer changed after Firestore's latest commit.
 
-        Baseline: the mirror stamp when it covers Firestore's rev; otherwise the
-        Redis digests that commit recorded (`redis_before_digests`), so the older
+        Baseline: the mirror stamp when it covers Firestore's rev or advanced after
+        the latest commit's Redis snapshot; otherwise the Redis digests that
+        commit recorded (`redis_before_digests`), so the older
         Redis values a failed mirror left behind stay subordinate to Firestore
         while a later legacy write (an old revision draining) is still adopted.
         Never migrated (rev 0, no stamp): present values only, so a flushed Redis
@@ -267,7 +269,13 @@ class _RedisView:
         still holds that user (a flush removes the stamp and every scalar too).
         """
         rev = int(state.get(REV_FIELD) or 0)
-        if self.stamp_digests is not None and self.stamp_rev >= rev:
+        before_stamp = int(state.get(REDIS_BEFORE_STAMP_FIELD) or 0)
+        if self.stamp_digests is not None and (self.stamp_rev >= rev or self.stamp_rev > before_stamp):
+            # The stamp covers Firestore's rev, or a dual mirror landed after the
+            # latest commit took its Redis snapshot (an earlier rev mirroring
+            # late). A mirror only lands when Redis still matched its base, so
+            # the stamp describes Redis right after it; anything different was
+            # written later by a Redis-only writer.
             baseline = self.stamp_digests
         elif rev > 0:
             baseline = state.get(REDIS_BEFORE_FIELD)
@@ -374,6 +382,7 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
             if dirty:
                 state[REV_FIELD] = int(state.get(REV_FIELD) or 0) + 1
                 state[REDIS_BEFORE_FIELD] = view.digests()
+                state[REDIS_BEFORE_STAMP_FIELD] = view.stamp_rev
                 transaction.set(ref, _stamp(state))
             seen.update(view=view, changed=changed)
             return state, outcome
