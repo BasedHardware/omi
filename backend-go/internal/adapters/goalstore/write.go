@@ -65,7 +65,7 @@ func (s *Store) Write(ctx context.Context, call apix.Call, w goals.Write) (goals
 	case goals.Delete:
 		return goals.Document{"success": true, "deleted_id": w.ID}, nil
 	case goals.Create, goals.Patch, goals.Progress, goals.Focus, goals.Unfocus, goals.Lifecycle:
-		return goalWire(result, now), nil
+		return goalResponse(result, now), nil
 	}
 	return nil, unavailable(docstore.ErrPath)
 }
@@ -195,7 +195,7 @@ func (m mutation) change(generation int64) (goals.Document, error) {
 	case goals.Append, goals.Progress:
 		return m.appendEvent(g)
 	case goals.Patch:
-		return m.patch(g)
+		return m.patch(data)
 	case goals.Create:
 		return nil, docstore.ErrPath
 	}
