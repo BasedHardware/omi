@@ -44,7 +44,10 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodian, o
 
 // custodyAccounting counts the owner fence's Firestore reads in
 // omi_pushd_firestore_reads_total{op="custody_<kind>"}: the reads-per-committed-window figure
-// custody rev 2 requires before the canary is sized (expected 10, pass at 10.5 on average).
+// custody rev 2 requires before the canary is sized. The emulator measures 12 per committed
+// two-object window: three reads (deletion marker, legal-hold gate, conversation tombstone)
+// for each of the four per-object ownership checks, before and after each write. All four
+// checks stay; the pass line is 12 (SCA-8622, 2026-12-11).
 func custodyAccounting(m *metrics) docstore.Accounting {
 	return docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },

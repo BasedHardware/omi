@@ -89,14 +89,18 @@ func TestPrivateCloudCustodyMemoryHarness(t *testing.T) {
 	}
 }
 
+// custodyReadsPassLine is the owner-approved C3 harness ceiling (SCA-8622): 12 Firestore
+// reads per committed two-object window, measured on the emulator with the real owner fence.
+const custodyReadsPassLine = 12
+
 // TestCustodyFirestoreReadsPerCommittedWindow commits windows through the real owner fence
 // on the Firestore emulator and the real GCS writer, and reads
 // omi_pushd_firestore_reads_total{op=~"custody_.*"} per committed window.
 //
-// Measured: 12. Each fence check reads the deletion marker, the legal-hold gate and the
-// conversation tombstone (3), before and after each of the two objects. Rev 2 estimated 10
-// with a 10.5 pass line; the gap is the per-object fence as merged, which the custody lead
-// requires for the parity rollout, so this pins 12 and the pass line goes back to the owner.
+// Measured: 12, the pass line. Each fence check reads the deletion marker, the legal-hold
+// gate and the conversation tombstone (3), before and after each of the two objects, and all
+// four checks stay. Rev 2 estimated 10 with a 10.5 pass line; the per-object fence the
+// custody lead requires adds the two checks the estimate missed (SCA-8622, 2026-12-11).
 func TestCustodyFirestoreReadsPerCommittedWindow(t *testing.T) {
 	docstoretest.Open(t) // skips without the emulator, or fails where it is required
 	// With FIRESTORE_EMULATOR_HOST set the client dials its own connection and drops the
@@ -157,8 +161,8 @@ func TestCustodyFirestoreReadsPerCommittedWindow(t *testing.T) {
 	if committed != windows || inserts.Load() != 2*windows {
 		t.Fatalf("committed %v windows with %d creates, want %d and %d", committed, inserts.Load(), windows, 2*windows)
 	}
-	if perWindow > 12 {
-		t.Fatalf("%.1f Firestore reads per window exceeds the per-object fence's 12", perWindow)
+	if perWindow > custodyReadsPassLine {
+		t.Fatalf("%.1f Firestore reads per window exceeds the pass line of %d", perWindow, custodyReadsPassLine)
 	}
 }
 
