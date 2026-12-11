@@ -8,4 +8,4 @@ Status: open
 - The harness already compares `redis_after`. Record and observe the explicit Redis keys changed or deleted, including null for deleted keys.
 - Keep the profile projection mismatch visible. Require evidence from supported older clients before approving a departure.
 - Register parity factories in the parity binary's map. Pilot and users remain runnable there.
-- The Python 422 schema now covers the string disclosure-refusal detail and validation-error array. The recorder generates the OpenAPI slice from that schema.
+- Handle the location-consent 422 OpenAPI schema delta on the Go/parity side and keep it out of Python `backend/routers/users.py`.

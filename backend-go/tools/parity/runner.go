@@ -125,7 +125,7 @@ func (s *session) run(ctx context.Context, one *caseFile) caseResult {
 	if one.ExpectGo != nil {
 		want = one.ExpectGo
 	}
-	want, normalized, err := normalize(one.Normalize, want, got, goWindow)
+	want, normalized, err := one.normalize(want, got, goWindow)
 	if err != nil {
 		result.Error = err.Error()
 		return result
