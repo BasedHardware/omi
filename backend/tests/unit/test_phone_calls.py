@@ -1,5 +1,5 @@
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -23,6 +23,8 @@ def _stub_phone_call_plan_guards(monkeypatch):
         MagicMock(return_value=SimpleNamespace(has_access=True, is_paid=False, max_duration_seconds=None)),
     )
     monkeypatch.setattr('routers.phone_calls.check_destination_allowed', MagicMock())
+    monkeypatch.setattr('routers.phone_calls.account_deletion_blocks_user_work', MagicMock(return_value=False))
+    monkeypatch.setattr(auth, '_enforce_rate_limit', MagicMock())
 
 
 def _make_app():
@@ -99,6 +101,18 @@ def test_verify_phone_number_success(mock_start, mock_db, client):
     assert data['verification_sid'] == 'CA123'
     assert data['status'] == 'pending'
     mock_db.set_pending_verification.assert_called_once_with(TEST_UID, '+15551234567')
+
+
+@patch('routers.phone_calls.start_caller_id_verification')
+def test_verification_budget_is_checked_before_provider_call(start, client, monkeypatch):
+    limit = MagicMock(side_effect=HTTPException(status_code=429))
+    monkeypatch.setattr(auth, '_enforce_rate_limit', limit)
+
+    result = client.post('/v1/phone/numbers/verify', json={'phone_number': '+15551234567'})
+
+    assert result.status_code == 429
+    limit.assert_called_once_with(TEST_UID, 'phone:verify', fail_closed=True)
+    start.assert_not_called()
 
 
 @patch('routers.phone_calls.phone_calls_db')
@@ -268,6 +282,18 @@ def test_twiml_success(mock_db, mock_check, mock_sig, client):
     body = resp.text
     assert '<Dial callerId="+15551234567">' in body
     assert '+15559876543' in body
+
+
+@patch('routers.phone_calls.validate_twilio_signature', return_value=True)
+@patch('routers.phone_calls.account_deletion_blocks_user_work', return_value=True)
+@patch('routers.phone_calls.phone_calls_db')
+def test_twiml_does_not_dial_when_the_owner_is_unavailable(mock_db, blocked, mock_sig, client):
+    response = client.post('/v1/phone/twiml', data={'To': '+15559876543', 'From': 'client:test-uid', 'CallId': 'C1'})
+
+    assert response.status_code == 200
+    assert '<Dial' not in response.text
+    blocked.assert_called_once_with('test-uid', fresh=True)
+    mock_db.get_primary_phone_number.assert_not_called()
 
 
 @patch('routers.phone_calls.validate_twilio_signature', return_value=True)
