@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 """Eligibility gates real pass/drain admission before reserved-capacity waits."""
 
 import asyncio
@@ -187,3 +189,42 @@ async def test_each_model_turn_refreshes_membership_before_capacity_selection(ad
                 await dream_harness_transport.model_turn(UID, dream_harness_transport.MAIN_LANE, None, [])
             assert capacity.await_args.kwargs == {'mode': expected, 'owner_allowlisted': value}
     assert reads == [UID] * 3
+
+
+@pytest.mark.asyncio
+async def test_model_dispatch_checks_deletion_after_admission(admission, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    monkeypatch.setattr(dream_harness_transport, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(dream_harness_transport, 'attempt_room', lambda *args, **kwargs: (10, 128))
+    monkeypatch.setattr(dream_harness_transport, 'warm_rollout_cohorts', AsyncMock())
+    monkeypatch.setattr(dream_harness_transport, 'llm_gateway_headers', lambda **kwargs: {})
+    monkeypatch.setattr(dream_capacity, 'available_model', AsyncMock(return_value='synthetic-model'))
+    monkeypatch.setattr(
+        dream_harness_transport, 'get_llm_gateway_client', lambda: pytest.fail('called the provider after deletion')
+    )
+    semaphore_held = False
+    checks = []
+
+    @asynccontextmanager
+    async def semaphore():
+        nonlocal semaphore_held
+        semaphore_held = True
+        yield
+
+    def deleting(uid, *, fresh):
+        checks.append((uid, fresh))
+        return semaphore_held
+
+    monkeypatch.setattr(dream_harness_transport, 'get_llm_gateway_semaphore', semaphore)
+    monkeypatch.setattr(dream_harness_transport, 'account_deletion_blocks_user_work', deleting)
+    usage = AsyncMock()
+    sink = {}
+    mount = SimpleNamespace(schema=None, tools=[])
+    with pytest.raises(ValueError, match='account_pending_deletion'):
+        await dream_harness_transport.model_turn(
+            UID, dream_harness_transport.MAIN_LANE, mount, [], on_usage=usage, usage_sink=sink
+        )
+    assert checks == [(UID, True)]
+    usage.assert_awaited_once()
+    assert not sink
