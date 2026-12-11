@@ -1,15 +1,7 @@
 # Firestore commit time for fenced writes
 
-Please add this method to docstore.
-
-```go
-func (s *Store) FencedCommitTime(ctx context.Context, live Live, owner string, fn func(*Tx) error) (time.Time, error)
-```
-
-Keep Fenced's owner marker, retries, error classification and live-call checks.
-Return the server commit time from the successful attempt.
-Firestore exposes it through WithCommitResponseTo and CommitTime.
-Return a zero timestamp on refusal or failure.
-R1 and R2 use it as conversationviews.RenderOptions.Version.
-This pairs the response with the staged row from the committing attempt.
-The current fenced re-read adds reads and can race a later write.
+Resolved in Captain Round 11 and adopted by the conversations-write store.
+`docstore.FencedCommitTime` preserves the deletion fence and returns the
+successful Firestore transaction's commit time. R1 and R2 pass it to
+`conversationviews.RenderOptions.Version` with the row from that attempt.
+Rendering requires no post-commit Firestore read.
