@@ -525,6 +525,13 @@ class _SyncPageState extends State<SyncPage> {
     Color titleColor = OmiColors.textPrimary;
     Widget? action;
     final pipeline = syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
+    Widget syncPill() => statusActionPill(l.sync, OmiColors.accent, () {
+          if (context.read<ConnectivityProvider>().isConnected) {
+            _handleSyncWals(context, syncProvider);
+          } else {
+            OmiFeedback.error(context, l.internetRequired);
+          }
+        });
 
     if (isActive) {
       final speed = syncProvider.syncSpeedKBps;
@@ -566,6 +573,10 @@ class _SyncPageState extends State<SyncPage> {
           ? '${l.syncDetailsTranscribing} · ${dur(amounts.processingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
+      // A server job that never finishes must not hide the audio still waiting on the phone (#27618).
+      if (readyToSync > 0 && !pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
+        action = syncPill();
+      }
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
     } else if (readyToSync > 0 && pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
@@ -582,13 +593,7 @@ class _SyncPageState extends State<SyncPage> {
     } else if (readyToSync > 0) {
       final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
-      action = statusActionPill(l.sync, OmiColors.accent, () {
-        if (context.read<ConnectivityProvider>().isConnected) {
-          _handleSyncWals(context, syncProvider);
-        } else {
-          OmiFeedback.error(context, l.internetRequired);
-        }
-      });
+      action = syncPill();
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;

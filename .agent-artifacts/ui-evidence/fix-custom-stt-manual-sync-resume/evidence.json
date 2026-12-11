@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-transcribing-before.png",
+      "platform": "mobile-ios",
+      "description": "Before (upstream main): Offline Sync with one upload the server keeps reporting as processing and 1m waiting on the phone. The card reads Transcribing · 18s and offers no Sync. Rendered by sync_completion_truth_test with the pre-fix page.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-sync-transcribing-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the same state on Offline Sync (AutoSyncPage). The Transcribing card keeps its text and progress and offers Sync for the recording waiting on the phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-legacy-sync-transcribing-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the same state on the legacy Offline Sync page (SyncPage), which now also offers Sync beside Transcribing · 18s.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

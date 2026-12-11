@@ -1,0 +1,3 @@
+{
+  "change": "With a custom transcription service, Sync keeps uploading after a rate-limit pause instead of stopping, and the Sync button stays available while earlier recordings are still transcribing"
+}

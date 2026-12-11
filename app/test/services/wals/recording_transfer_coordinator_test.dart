@@ -780,6 +780,107 @@ void main() {
       expect(harness.drainPasses, 1);
     });
 
+    test('with auto-upload off, a user Sync keeps uploading through its cooldown retry (#27618)', () async {
+      // Custom STT turns automatic upload off. A rate limit ends the user's pass as a retryable
+      // failure; the cooldown retry used to stop at the upload gate, stranding the backlog.
+      final harness = _TransferHarness(autoUploadEnabled: false)..drainFails = true;
+      addTearDown(harness.dispose);
+
+      await harness.coordinator.wake(WakeTrigger.userRetry);
+      expect(harness.drainPasses, 1);
+      final retry = harness.scheduledCooldowns.single;
+
+      harness.drainFails = false;
+      retry.callback();
+      await harness.coordinator.waitUntilIdle();
+
+      expect(harness.drainPasses, 2, reason: 'the retry continues the Sync the user started');
+      expect(harness.coordinator.nextCooldownAt, isNull);
+    });
+
+    test('with auto-upload off, a user Sync is owed only until a clean backlog pass', () async {
+      final harness = _TransferHarness(autoUploadEnabled: false)..drainFails = true;
+      addTearDown(harness.dispose);
+
+      await harness.coordinator.wake(WakeTrigger.userRetry);
+      harness.drainFails = false;
+      harness.scheduledCooldowns.single.callback();
+      await harness.coordinator.waitUntilIdle();
+      expect(harness.drainPasses, 2);
+
+      await harness.coordinator.wake(WakeTrigger.watchdog);
+      expect(harness.drainPasses, 2, reason: 'finished: automatic wakes are gated again');
+      expect(harness.liveCaptureDrainPasses, 0);
+    });
+
+    test('with auto-upload off, an owed user Sync resumes on a later wake after a background live-only pass', () async {
+      final harness = _TransferHarness(autoUploadEnabled: false)..drainFails = true;
+      addTearDown(harness.dispose);
+
+      await harness.coordinator.wake(WakeTrigger.userRetry);
+      final retry = harness.scheduledCooldowns.single;
+      harness.coordinator.setForeground(false);
+      harness.drainFails = false;
+      retry.callback();
+      await harness.coordinator.waitUntilIdle();
+      expect(harness.liveCaptureDrainPasses, 1, reason: 'the background retry drains phone audio only');
+
+      harness.backlog.add('wal-older'); // historical audio a live-capture drain does not take
+      harness.coordinator.setForeground(true);
+      await harness.coordinator.wake(WakeTrigger.foregrounded);
+      expect(harness.drainPasses, 2, reason: 'the backlog is still owed to the user');
+    });
+
+    test('with auto-upload off, a user Sync deferred behind an abandoned pass still runs on its retry', () async {
+      final hang = Completer<void>();
+      var discoveries = 0;
+      var drains = 0;
+      final retries = <void Function()>[];
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () {
+          discoveries++;
+          return discoveries == 1 ? hang.future : Future<void>.value();
+        },
+        refreshPending: () async {},
+        drain: () async {
+          drains++;
+          return const RecordingTransferDrainResult.skipped();
+        },
+        autoUploadEnabled: () => false,
+        fencedPassTimeLimit: const Duration(milliseconds: 20),
+        scheduleCooldown: (_, callback) => retries.add(callback),
+      );
+      addTearDown(coordinator.dispose);
+
+      await coordinator.wake(WakeTrigger.periodic);
+      await coordinator.waitUntilIdle();
+      final before = retries.length;
+      await coordinator.wake(WakeTrigger.userRetry);
+      expect(drains, 0, reason: 'the abandoned body still owns the transfer');
+      expect(retries.length, before + 1, reason: 'the user Sync is deferred to a retry');
+
+      hang.complete();
+      await _settle();
+      retries.last();
+      await coordinator.waitUntilIdle();
+      expect(drains, 1, reason: 'the retry carries the Sync the user started');
+    });
+
+    test('cancelling retires an owed user Sync', () async {
+      final harness = _TransferHarness(autoUploadEnabled: false)..drainFails = true;
+      addTearDown(harness.dispose);
+
+      await harness.coordinator.wake(WakeTrigger.userRetry);
+      final retry = harness.scheduledCooldowns.single;
+      harness.coordinator.cancelManualRingSync();
+      harness.drainFails = false;
+      retry.callback();
+      await harness.coordinator.waitUntilIdle();
+
+      expect(harness.drainPasses, 1, reason: 'a cancelled Sync does not come back on its retry');
+    });
+
     test('uploaded WALs resolve before the drain can offer bytes again', () async {
       final harness = _TransferHarness()..uploadedWalAwaitingReconcile = true;
       addTearDown(harness.dispose);
