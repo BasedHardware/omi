@@ -34,6 +34,7 @@ from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from database.guarded_scan import COLLECTORS as SCAN_LOOP_COLLECTORS
+from utils.observability import exception_events
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
 from config.go_batch import compute_endpoint
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
@@ -220,6 +221,9 @@ def health_server(
         registry.register(collector)
     for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.
         registry.register(collector)
+    # Repeating `event=... exception_type=...` warnings feed omi-error-loop-repeating (SCA-8084).
+    exception_events.install()
+    registry.register(exception_events.EXCEPTION_EVENTS)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):

@@ -55,13 +55,21 @@ Input: `omi_log_exception_events_total{event,exception_type}`
 (`backend/utils/observability/exception_events.py`), counted from every WARNING+ log record whose
 format string has a literal `event=<name>` and an `exception_type=`. Processes that import
 `utils.metrics` export it (Cloud Run backend, backend-sync, backend-sync-backfill,
-backend-integration; GKE backend-listen and pusher). The GKE batch-pipeline-worker uses its own
-registry and is not covered. A new series' first increment is not seen by `increase()`, which
+backend-integration; GKE backend-listen and pusher). The GKE batch-pipeline-worker serves its own
+registry; its health server installs the counter and registers it there (SCA-8084). A new series' first increment is not seen by `increase()`, which
 does not matter for a loop.
 
-The rule ships at agent tier for 48 hours. Its backtest on Cloud Logging is on SCA-7910 and lists
-every pair it would have fired on; expected contention pairs go into an allowlist in the
-expression (`exception_type!~"..."`) before promotion.
+The rule ships at agent tier. Its backtest on Cloud Logging is on SCA-7910 and lists every pair
+it would have fired on; SCA-8084 triaged each standing pair. Expected waits live in
+`charts/monitoring/error-loop-expected.json`, each with a one-line reason: `types` are excluded on
+the selector (`exception_type!~"..."`), `pairs` by `unless on (event, exception_type)`. The
+expression is derived from that file; `tests/unit/test_loop_progress_alerts.py` fails on drift and
+prints the expression to paste into `alerts/loop-progress.json`, `alert-rules.json` and
+`gmp-query-migration-inventory.json`. Every other standing pair has an open issue, recorded on
+SCA-8084. Rollback for one entry: remove it and regenerate; the alarm covers that pair again.
+
+The counter skips INFO lines, so INFO-level `exception_type=` lines (most of `batch_final_pass`,
+`batch_projection_phase`, `sync_assignment_timing`) never reach the rule.
 
 The scheduled `error-class-alerts-sweep` does not cover this case: it fires on a new class at
 20 or more an hour, or a surge of 5 times its 7-day baseline, so a steady loop of 14 an hour never
