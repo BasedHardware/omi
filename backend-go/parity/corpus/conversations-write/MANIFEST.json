@@ -149,6 +149,10 @@
       "sha256": "5515a8537decf80dd514c6a1a4cc2e9f7bce761a05f61cdbead3806ad81f4ae0"
     },
     {
+      "id": "conversations-write-cw-starred-clear-short-false",
+      "sha256": "66d7b20dc094a38e4712edc7a79bb5f3aa749681f821b5a06c68342c048ea9ee"
+    },
+    {
       "id": "conversations-write-cw-starred-invalid",
       "sha256": "5183826176cfce8d59cff2150d585c645a1c1a89248b83f28acd0a2199f41f11"
     },
