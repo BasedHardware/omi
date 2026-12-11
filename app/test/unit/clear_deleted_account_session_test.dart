@@ -248,11 +248,15 @@ void main() {
 
     test('a cleanup that never answers is abandoned after its bound and cancelled against late sweeps', () async {
       final hung = Completer<void>();
+      bool Function()? capturedForgetCancelled;
       var removeAllCalls = 0;
       final order = await run(
         (isCancelled) => forgetPairedDevicesForDeletedAccount(
           savedDeviceIds: ['A'],
-          forgetDevice: (_) => hung.future,
+          forgetDevice: (_, {isCancelled}) {
+            capturedForgetCancelled = isCancelled;
+            return hung.future;
+          },
           removeAllAccessories: () async => ++removeAllCalls,
           isCancelled: isCancelled,
           forgetTimeout: const Duration(seconds: 5),
@@ -261,21 +265,30 @@ void main() {
       ).timeout(const Duration(seconds: 5));
       expect(order, ['providers', 'wal', 'forget', 'preferences', 'remember']);
       expect(deletedAccountPairingCleanupTimeout, const Duration(seconds: 5));
+      expect(capturedForgetCancelled?.call(), isTrue);
       // Even if the hung forgetDevice resolves after another account signs in, removeAll must not run.
       hung.complete();
       await Future<void>.delayed(Duration.zero);
       expect(removeAllCalls, 0);
     });
 
-    test('a hung forgetDevice does not prevent the native sweep from running within its sub-timeout', () async {
+    test('a hung forgetDevice flips its cancellation fence and still lets the native sweep run', () async {
       final hung = Completer<void>();
+      bool Function()? capturedForgetCancelled;
       var removeAllCalls = 0;
       await forgetPairedDevicesForDeletedAccount(
         savedDeviceIds: ['HUNG', 'OK'],
-        forgetDevice: (id) => id == 'HUNG' ? hung.future : Future<void>.value(),
+        forgetDevice: (id, {isCancelled}) {
+          if (id == 'HUNG') {
+            capturedForgetCancelled = isCancelled;
+            return hung.future;
+          }
+          return Future<void>.value();
+        },
         removeAllAccessories: () async => ++removeAllCalls,
         forgetTimeout: const Duration(milliseconds: 20),
       ).timeout(const Duration(seconds: 5));
+      expect(capturedForgetCancelled?.call(), isTrue);
       expect(removeAllCalls, 1);
     });
 
@@ -283,7 +296,7 @@ void main() {
       final calls = <String>[];
       await forgetPairedDevicesForDeletedAccount(
         savedDeviceIds: ['A', 'B'],
-        forgetDevice: (id) async {
+        forgetDevice: (id, {isCancelled}) async {
           calls.add('forget:$id');
           if (id == 'A') throw StateError('not connected');
         },

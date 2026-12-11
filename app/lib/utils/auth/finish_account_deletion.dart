@@ -17,17 +17,18 @@ import 'package:omi/utils/wal_file_manager.dart';
 /// How long the per-device forget phase may run before moving on to the native sweep.
 const deletedAccountForgetDeviceTimeout = Duration(seconds: 2);
 
-/// Account deletion's paired-device cleanup: forgets every saved device as Forget Device does (stops
-/// reconnecting, drops its link, gives its AccessorySetupKit authorization back), then sweeps what no
-/// saved entry names: every other AccessorySetupKit accessory, the native saved-reconnect targets and
-/// the migration store. Each step is best effort. Sign Out never calls this: it keeps the devices.
+/// Account deletion's paired-device cleanup: forgets every saved device's active link/reconnect
+/// (without invoking per-device accessory removal), then sweeps every AccessorySetupKit accessory,
+/// native saved-reconnect target, and migration store once via [removeAllAccessories]. Each step is
+/// best effort. Sign Out never calls this: it keeps the devices.
 ///
 /// [forgetTimeout] bounds the per-device phase so a hung transport cannot starve the native sweep,
-/// while [isCancelled] fences destructive steps once the outer deletion timeout has expired so a late
-/// continuation cannot sweep devices paired by a subsequent account.
+/// and flips the per-device cancellation fence when it fires so abandoned forget calls cannot resume
+/// and touch devices paired later. [isCancelled] fences every step once the outer deletion timeout
+/// has expired.
 Future<void> forgetPairedDevicesForDeletedAccount({
   required List<String> savedDeviceIds,
-  required Future<void> Function(String deviceId) forgetDevice,
+  required Future<void> Function(String deviceId, {bool Function()? isCancelled}) forgetDevice,
   required Future<int> Function() removeAllAccessories,
   bool Function()? isCancelled,
   Duration forgetTimeout = deletedAccountForgetDeviceTimeout,
@@ -35,19 +36,29 @@ Future<void> forgetPairedDevicesForDeletedAccount({
   bool cancelled() => isCancelled?.call() ?? false;
   if (cancelled()) return;
   if (savedDeviceIds.isNotEmpty) {
+    var forgetPhaseTimedOut = false;
+    bool forgetCancelled() => cancelled() || forgetPhaseTimedOut;
     try {
       await Future.wait([
         for (final id in savedDeviceIds)
           () async {
-            if (cancelled()) return;
+            if (forgetCancelled()) return;
             try {
-              await forgetDevice(id);
+              await forgetDevice(id, isCancelled: forgetCancelled);
             } catch (_) {
               // Best effort: the sweep below still clears native state.
             }
           }(),
-      ]).timeout(forgetTimeout, onTimeout: () => const []);
-    } catch (_) {}
+      ]).timeout(
+        forgetTimeout,
+        onTimeout: () {
+          forgetPhaseTimedOut = true;
+          return const [];
+        },
+      );
+    } catch (_) {
+      forgetPhaseTimedOut = true;
+    }
   }
   if (cancelled()) return;
   try {
@@ -104,7 +115,8 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
     rememberDeletedAccount: uid.isEmpty ? null : () => saveDeletedAccountUids(owners),
     forgetPairedDevices: (isCancelled) => forgetPairedDevicesForDeletedAccount(
       savedDeviceIds: savedDeviceIds,
-      forgetDevice: ServiceManager.instance().device.forgetDevice,
+      forgetDevice: (id, {isCancelled}) =>
+          ServiceManager.instance().device.forgetDevice(id, removeAccessory: false, isCancelled: isCancelled),
       removeAllAccessories: AccessorySetup.instance.removeAll,
       isCancelled: isCancelled,
     ),
