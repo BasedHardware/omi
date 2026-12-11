@@ -34,7 +34,7 @@ Every route accepts `AuthFirebaseUser`. Per `docs/ports/README.md`, none takes t
 
 **R2 trial.** Constant `TrialMetadata`: `trial_expired=false`, `trial_duration_seconds=259200` (`subscription.py:184`), `trial_features=TRIAL_FEATURES` (`subscription.py:840`), `plan_after_trial=get_plan_display_name(basic)` (`subscription.py:849`). 0 reads. The display name comes from the catalog.
 
-**R3 llm-usage.** `days` is an int in [1, 365] (otherwise FastAPI answers 422). `get_usage_summary` (`database/llm_usage.py:497-532`) streams `users/{uid}/llm_usage` with the filter `__name__ >= users/{uid}/llm_usage/{YYYY-MM-DD of now-days, UTC}`. This is a lexicographic key comparison, so a document whose id isn't a date but sorts after the cutoff is also aggregated. It then calls `get_top_features` (`llm_usage.py:553-566`), which streams the same range again. The two read sets can differ by a write that lands between them.
+**R3 llm-usage.** `days` is an int in [1, 365] (otherwise FastAPI answers 422). `get_usage_summary` (`database/llm_usage.py:497-532`) streams `users/{uid}/llm_usage` with the filter `__name__ >= users/{uid}/llm_usage/{YYYY-MM-DD of now-days, UTC}`. This is a lexicographic key comparison, so a document whose id isn't a date but sorts after the cutoff is also aggregated. It then calls `get_top_features` with limit 5 (`llm_usage.py:553-566`), which streams the same range again. The two read sets can differ by a write that lands between them.
 
 **R4 top-features.** One `get_usage_summary` stream, sorted by `input+output` descending and cut to `limit` in [1, 10], default 3. Ties keep Python dict insertion order, which is Firestore key order.
 
@@ -74,7 +74,7 @@ A choice never grants managed STT (`held_content.py:1`).
 
 **P1 Plan.**
 1. `get_user_valid_subscription(uid)` (`database/users.py:2751-2804`) runs with provisioning **on** for phone calls (`utils/phone_calls.py:147`).
-2. `_phone_call_profile_for_plan` (`database/phone_call_config.py:91-98`): None → basic; an unknown plan, a missing `phone_calls_profile` or a profile not in the defaults → `free`.
+2. `_phone_call_profile_for_plan` (`database/phone_call_config.py:91-98`): None → basic; a valid plan with a missing catalog entry or a missing or unrecognized `phone_calls_profile` → `free`. An invalid `PlanType` fails parsing. The stored `pro` alias resolves to `architect` while alias retirement is off.
 3. The profile's catalog limits follow. The `phone_call_config/default` overlay and the month's counter belong to phone-calls, not to this unit.
 
 ## Subscription and usage truth model
@@ -94,7 +94,7 @@ Python: `database/users.py:2531-2804`, `utils/subscription.py:1590-1686`. Go imp
    - basic and `status==active` → basic.
    - basic and any other status → **None**, meaning no valid subscription.
    - A paid plan with `current_period_end ≥ now` → that plan.
-   - A paid plan with a missing or past end → default basic.
+   - A paid plan with a missing, zero, or past end → default basic.
 6. **Consumers.**
    - P1 maps None to basic and then to the `free` profile.
    - The allowance resolver maps None to `subscription_inactive`, which means on-device (`subscription.py:1641-1644`).
@@ -158,8 +158,8 @@ Reads count Firestore document reads in Python's business logic, excluding auth.
 | Route | Python reads | Python writes on the request | External | Go reads | Go writes |
 | --- | --- | --- | --- | --- | --- |
 | R1, R2 | 0 | 0 | 0 | 0 | 0 |
-| R3 | 2 × D, where D = llm_usage docs ≥ cutoff (≤ 366 each pass; non-date ids also counted) | 0 | 0 | marker + D (one pass; D3) | 0 |
-| R4 | D | 0 | 0 | marker + D | 0 |
+| R3 | 2 × D, where D = llm_usage docs ≥ cutoff (≤ 366 each pass; non-date ids also counted) | 0 | 0 | marker + ID scan + document reads (D3) | 0 |
+| R4 | D | 0 | 0 | marker + ID scan + document reads (D3) | 0 |
 | R5 | **all** llm_usage docs (unbounded) | 0 | 0 | marker + all (same set; cost noted in Open questions) | 0 |
 | R6 | user time zone (0–1) + period query (today: hours of day; monthly: ≤ 31 days/744 h; all_time: full history) | 0 | 0 | marker + same | 0 |
 | R7 | ladder state + user (subscription, byok; memoized) + monthly chat usage | 0 (`provision=False`) | 0 | marker + same | 0 |
@@ -187,9 +187,9 @@ The route runs under a `ListReadBudget` (≤ 24 s; `utils/billing_reads.py:21-27
 **Implicit state.**
 - The Python caches `subscription_cache` (Redis, ≤ 60 s, generation-fenced) and the BYOK in-process TTL cache (30 s, `utils/byok.py:70-73`) remain readers of state that Go writes. A Go R10 or R11 that skips the writer fence lets a Python instance serve the previous BYOK state for ≤ 60 s from Redis plus ≤ 30 s from process memory. Even with the fence, the 30 s process cache on **other** Python instances isn't invalidated. This matches Python behaviour today, since Python's own invalidation is process-local.
 - `budget_period()` is the UTC calendar month. A request that crosses midnight UTC at the month boundary is caught by the transactional recheck (`database/budget_choice.py:28-31`).
-- Catalog-derived values (plan display names, allocations, chat unit, `phone_calls_profile`, `TRIAL_FEATURES`) come from `config/plan_catalog.json` and environment overlays (`subscription.py:681-835`). Go reads the catalog only, never the `*_LIMIT_PER_MONTH` overlays. This matches `transcription_allowance_seconds` (`subscription.py:1562-1572`). It is departure D4 for R7's chat limit, where Python honours the legacy chat env overlay (`subscription.py:767-796`).
+- Catalog-derived values (plan display names, allocations, chat unit, `phone_calls_profile`, `TRIAL_FEATURES`) come from `config/plan_catalog.json` and environment overlays (`subscription.py:681-835`). Go reads the catalog only, never the `*_LIMIT_PER_MONTH` overlays. This matches `transcription_allowance_seconds` (`subscription.py:1562-1572`). D4 applies to R2 trial features and the R7 chat limit, where Python honours the legacy chat env overlay (`subscription.py:767-796`).
 
-## Crash, race and stale-state matrix
+## Crash and race table
 
 | Interleaving | Python outcome | Go outcome |
 | --- | --- | --- |
@@ -207,8 +207,8 @@ The route runs under a `ListReadBudget` (≤ 24 s; `utils/billing_reads.py:21-27
 
 - **D1 No write on GET.** P1, R7, R8 and the allowance read in R9 never provision a default subscription or migrate `free`. Python returns the same in-memory default it would have written, so the response is identical; only the write disappears. Python readers keep their own provisioning until R12 moves. Oracle cases: `ent-plan-missing-subscription` and `ent-budget-choice-missing-subscription` compare the response and assert Go wrote nothing.
 - **D2 No `subscription_cache` reads.** Go reads Firestore each time, so it is never staler than Python and is fresher by up to 60 s. Cost: one user read per resolve (measured in Cost). Oracle: `ent-plan-cache-stale` seeds a Redis envelope that disagrees with Firestore and expects the Firestore answer.
-- **D3 R3 reads the range once** and derives `top_features` from the same summary. This is identical to Python when no write interleaves between its two passes. It halves reads.
-- **D4 Catalog only for limits.** The R7 chat limit ignores the legacy env overlay. Production parity holds while the overlay equals the catalog. The Slice 2 gate is the values-file evidence that the `*_CHAT_*` overlays are unset or equal to the catalog. Without that evidence, R7 does not take traffic.
+- **D3 One snapshot for R3.** Go derives the ranking from the same summary. The current Firestore scanner requires a field mask. R3 and R4 scan document IDs after the cutoff and read each row in the same transaction, including a direct read of the inclusive cutoff. A full-document transactional range scan would remove the extra reads. R6 also derives its total and history from one fenced snapshot.
+- **D4 Catalog only for limits.** R2 and R7 use the catalog chat limit. Before routing R2, verify that the served `FREE_CHAT_QUESTIONS_PER_MONTH` is unset or equals the catalog value. Before routing R7, obtain the same values-file evidence for all applicable legacy chat overlays.
 - **D5 Fenced writes.** R9, R10 and R11 run in `docstore.Fenced`; Python's do not.
 
 ## Slices
@@ -234,17 +234,18 @@ The route runs under a `ListReadBudget` (≤ 24 s; `utils/billing_reads.py:21-27
 
 ## Shared requests
 
-- `requests/plan-catalog.md`: one embedded Go plan catalog, generated from `backend/config/plan_catalog.json` with a drift test, shared by this unit and `cmd/gatewayd/config.go:124`.
+- `requests/plan-catalog.md`: one shared Go plan catalog, generated from `backend/config/plan_catalog.json` with a drift test, shared by this unit and `cmd/gatewayd/config.go:124`.
 - `requests/phonecalls-entitlements-wiring.md`: replace `phonecallstore.UnportedPlans` (`internal/adapters/phonecallstore/usage.go:84-92`) and the parity fixture `phoneFixturePlans` (`cmd/parityd/unit_phone-calls.go:64-90`) with `entitlementstore.Plans`. `builder` already carries `Docs` and `Clock`, so it needs no new field.
+- `requests/full-document-scan.md`: a transactional key-range scan for dynamic LLM feature fields.
 - `requests/fsr-writer-fence.md` (Slice 3): a Go port of the Python `subscription_cache` writer fence (`fsr_read_cache.py:339-385`), so Go writes invalidate Python's Redis reads.
 
 ## Cost
 
-- Slice 1 adds 1 marker read to each Python business read.
-- R3 halves its reads (D3).
+- Each fenced store transaction adds one deletion-marker read.
+- R3 and R4 carry the ID scan cost in D3 until the shared scanner supports full documents.
 - P1 and R7 lose the Python cache hit (D2). The upper bound is one user read per request, where Python's hit costs 1 Redis EVAL.
 
-Metrics: `omi_api_requests_total` and `omi_api_request_seconds` per route, plus Firestore reads per request. The production figure that would prove Slice 1 is the per-request Firestore read count for R3 on Go versus Python over the same uids, which should be ≈ 0.5×.
+Metrics: `omi_api_requests_total` and `omi_api_request_seconds` per route, plus Firestore reads per request. Measure Firestore reads per R3 request after the shared scanner change. One full-document range pass replaces two in Python.
 
 ## Parity and mutation test plan
 
@@ -256,7 +257,7 @@ The corpus lives in `parity/corpus/entitlements/`. Every case seeds an explicit 
 | #28056 | `ent-plan-28056-projected` (row = live projection after a late t1 event); `ent-plan-28056-stale-fail-open` (row = stale t1 snapshot) |
 | Renewal projection | matching id; id mismatch; `provider: play`; `status: canceled` |
 | Referral grant | campaign off; on with commercial active; on with lapsed basic and a valid grant; grant outside window; `paid_coverage` covering now; wrong campaign id |
-| Phone profile | basic → free; plan without `phone_calls_profile` → free; unknown plan → free; paid → paid; read error → error |
+| Phone profile | basic → free; plan without `phone_calls_profile` → free; valid plan missing from catalog → free; invalid enum → error; paid → paid; read error → error |
 | BYOK (Slice 2/3) | active with fresh heartbeat; active with heartbeat 7 d + 1 s; inactive; validated `anthropic` vs `deepgram` vs no key; mismatched key on a recovery path vs a non-recovery path (403) |
 | Quota boundaries | used = limit − 1, = limit, > limit; limit null; ladder `budget_percent` 99/100; chat unit `question` vs `usd_cent` |
 | Allowance | launch date unset, future, past, invalid (dispatch on/off); usage `transcription_seconds` negative, bool, null; support credit present |

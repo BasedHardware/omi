@@ -15,4 +15,4 @@ Ask: an `internal/platform/plancatalog` package that embeds a generated form of 
 
 The package reads the catalog only. Environment overlays (`*_LIMIT_PER_MONTH`, legacy chat env names) are not part of it (D4 in `../DESIGN.md`).
 
-Until it exists, Slice 1 can embed the subset it needs (phone profiles, basic display name) under `internal/api/entitlements/rules` with the same drift test, and move later.
+Until it exists, Slice 1 uses static Go literals for the phone profiles and basic trial metadata under `internal/api/entitlements/rules` with the same drift test, and move later.
