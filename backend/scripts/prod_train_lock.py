@@ -54,6 +54,26 @@ PROD_TRAIN_WORKFLOWS = frozenset(
 )
 ACTIVE_RUN_STATES = ('in_progress', 'queued', 'waiting', 'requested', 'pending')
 ACTIVE_DEPLOYMENT_STATES = frozenset({'queued', 'in_progress', 'pending', 'waiting'})
+# Runs GitHub lists as active that can never start and cannot be cancelled or deleted. One is skipped only
+# while its immutable fields still match this fingerprint exactly and it shows no activity: zero jobs, no
+# deployment, no pending deployment or approval. Any drift or failed read keeps it a holder (fail closed).
+STUCK_RUNS: dict[int, dict[str, Any]] = {
+    # Dec 7 2026 dispatch by Git-on-my-level: GitHub lists it queued with 0 jobs, but cancel answers
+    # "completed", force-cancel 409, delete 403 (admin too) and the web UI "Failed to cancel workflow".
+    # It held the lock from Dec 7 while the late_absorb crash fix #27939 waited (Nik approved, Dec 11).
+    47900620327: {
+        'run_attempt': 1,
+        'head_sha': 'e42df4945fbcb219aad40dcee2a44dddf7046567',
+        'head_branch': 'main',
+        'path': '.github/workflows/gcp_backend.yml',
+        'event': 'workflow_dispatch',
+        'created_at': '2026-12-07T19:27:35Z',
+        'updated_at': '2026-12-07T19:27:35Z',
+        'run_started_at': '2026-12-07T19:27:35Z',
+        'status': 'queued',
+        'conclusion': None,
+    },
+}
 RUN_URL = re.compile(r'/actions/runs/(\d+)')
 # The run title's lock label comes from the same mode test as the concurrency group, so any source value
 # (even one the workflow later rejects) takes the build group, not prod-train.
@@ -187,6 +207,27 @@ def _outside_lock(run: Mapping[str, Any]) -> bool:
     )
 
 
+def _inert_stuck_run(api: Api, run: Mapping[str, Any], envs: set[str]) -> bool:
+    """True only for a listed stuck run that still matches its fingerprint and shows no activity.
+
+    Raises LockReadError when an activity read returns anything but an empty answer's expected shape."""
+
+    run_id = int(run['id'])
+    fingerprint = STUCK_RUNS.get(run_id)
+    if fingerprint is None or envs:
+        return False
+    if any(run.get(key) != value for key, value in fingerprint.items()):
+        return False
+    jobs = api(f'/repos/{REPO}/actions/runs/{run_id}/jobs', {'filter': 'all', 'per_page': 1})
+    pending = api(f'/repos/{REPO}/actions/runs/{run_id}/pending_deployments', {})
+    approvals = api(f'/repos/{REPO}/actions/runs/{run_id}/approvals', {})
+    if not isinstance(jobs, Mapping) or not isinstance(jobs.get('total_count'), int):
+        raise LockReadError(f'stuck run {run_id}: unreadable jobs')
+    if not isinstance(pending, list) or not isinstance(approvals, list):
+        raise LockReadError(f'stuck run {run_id}: unreadable pending deployments or approvals')
+    return jobs['total_count'] == 0 and not pending and not approvals
+
+
 def read_status(api: Api = gh_api) -> LockStatus:
     """Return the prod-train lock state. Raises LockReadError when GitHub cannot be read."""
 
@@ -209,6 +250,8 @@ def read_status(api: Api = gh_api) -> LockStatus:
         if run.get('status') == 'waiting':
             pending = api(f'/repos/{REPO}/actions/runs/{run_id}/pending_deployments', {}) or []
             envs |= {str((item.get('environment') or {}).get('name')) for item in pending}
+        if _inert_stuck_run(api, run, envs):
+            continue
         if 'prod' in envs:
             environment = 'prod'
         elif envs:

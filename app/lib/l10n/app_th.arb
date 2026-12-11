@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ",
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
     "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "ดาวน์โหลดทั้งหมด",
     "captureCheckSttKey": "ตรวจสอบ API key",
     "captureSttAudioRefused": "เสียงบางส่วนยังไม่ได้ถอดความ",
     "capturePhoneWarm": "โทรศัพท์ร้อน พักชั่วคราว",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} เรียกเก็บในวันที่ {date}",
     "cancelOfferConfirmBody": "เท่ากับ {price}/เดือน ตลอดหนึ่งปี จากนั้นปีละ {renewal} วันนี้ไม่มีการเรียกเก็บเงิน",
     "cancelOfferConfirmSwitchBody": "แผนของคุณจะเปลี่ยนเป็นรายปี เท่ากับ {price}/เดือน ตลอดหนึ่งปี จากนั้นปีละ {renewal} วันนี้ไม่มีการเรียกเก็บเงิน",
-    "cancelOfferConfirmKeep": "คงแผนของฉันไว้"
+    "cancelOfferConfirmKeep": "คงแผนของฉันไว้",
+    "deviceCalendarTitle": "ปฏิทินอุปกรณ์",
+    "deviceCalendarConnectBody": "ซิงค์ปฏิทินจากอุปกรณ์นี้เพื่อใช้สำหรับโน้ตการประชุมและแชท",
+    "deviceCalendarAccessOff": "การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า",
+    "deviceCalendarNoCalendars": "ไม่มีปฏิทินในอุปกรณ์นี้",
+    "deviceCalendarOnThisDevice": "ในอุปกรณ์นี้",
+    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว"
 }

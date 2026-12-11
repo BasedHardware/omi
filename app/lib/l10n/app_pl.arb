@@ -5178,7 +5178,7 @@
     "homeSampleConversationLine1": "Dzień dobry, tu gabinet stomatologiczny. Musimy przełożyć pana czyszczenie zębów z czwartku.",
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
     "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Pobierz wszystkie",
     "captureCheckSttKey": "Sprawdź klucz API",
     "captureSttAudioRefused": "Część audio bez transkrypcji",
     "capturePhoneWarm": "Telefon się grzeje, pauza",
@@ -5198,5 +5198,11 @@
     "cancelOfferConfirmTitle": "{amount} zostanie pobrane {date}",
     "cancelOfferConfirmBody": "To {price}/mies. przez rok, potem {renewal} rocznie. Dziś nic nie zostanie pobrane.",
     "cancelOfferConfirmSwitchBody": "Twój plan zmienia się na roczny. To {price}/mies. przez rok, potem {renewal} rocznie. Dziś nic nie zostanie pobrane.",
-    "cancelOfferConfirmKeep": "Zachowaj mój plan"
+    "cancelOfferConfirmKeep": "Zachowaj mój plan",
+    "deviceCalendarTitle": "Kalendarz urządzenia",
+    "deviceCalendarConnectBody": "Synchronizuj kalendarze z tego urządzenia na potrzeby notatek ze spotkań i czatu.",
+    "deviceCalendarAccessOff": "Dostęp do kalendarza jest wyłączony. Włącz go w Ustawieniach.",
+    "deviceCalendarNoCalendars": "Brak kalendarzy na tym urządzeniu.",
+    "deviceCalendarOnThisDevice": "Na tym urządzeniu",
+    "deviceCalendarSynced": "Kalendarz został zsynchronizowany"
 }

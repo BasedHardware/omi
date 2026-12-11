@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.",
     "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
     "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Изтегли всички",
     "captureCheckSttKey": "Проверка на API ключа",
     "captureSttAudioRefused": "Част от аудиото не е транскрибирана",
     "capturePhoneWarm": "Телефонът е топъл, пауза",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} се таксуват на {date}",
     "cancelOfferConfirmBody": "Това е {price}/мес. за годината, след това {renewal} на година. Днес не се таксува нищо.",
     "cancelOfferConfirmSwitchBody": "Планът ви преминава на годишно плащане. Това е {price}/мес. за годината, след това {renewal} на година. Днес не се таксува нищо.",
-    "cancelOfferConfirmKeep": "Запази плана ми"
+    "cancelOfferConfirmKeep": "Запази плана ми",
+    "deviceCalendarTitle": "Календар на устройството",
+    "deviceCalendarConnectBody": "Синхронизирайте календарите от това устройство за бележки от срещи и чат.",
+    "deviceCalendarAccessOff": "Достъпът до календара е изключен. Включете го в Настройки.",
+    "deviceCalendarNoCalendars": "Няма календари на това устройство.",
+    "deviceCalendarOnThisDevice": "На това устройство",
+    "deviceCalendarSynced": "Календарът е синхронизиран"
 }

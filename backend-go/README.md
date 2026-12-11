@@ -31,6 +31,12 @@ Agents and people start with [AGENTS.md](AGENTS.md). The reasons behind the rule
 Tooling is pinned in the Makefile and run through the module cache: `golangci-lint`. `go.mod`
 names the minimum Go version; CI builds with exactly that version.
 
+The linter is not a dependency of this module, so its own module graph is fetched on a machine
+that has never linted. `make deps` fetches this module's graph and `make linter` builds the pinned
+linter, both through `scripts/retry-download.sh`, which retries a download that dies in transit
+instead of failing the check. Every check declares the edge to what it builds from, so the fetch
+comes first under `make -j` and when a check runs alone; the checks themselves are never retried.
+
 ## What `make check` needs
 
 - **Postgres 16.** Found on `PATH` or in the usual Homebrew and Debian locations, and started

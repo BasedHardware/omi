@@ -30443,6 +30443,53 @@
         "title": "RecommendationSubjectKind",
         "type": "string"
       },
+      "ReconcileDeviceMeetingsRequest": {
+        "description": "The device's complete event-ID snapshot for one sync window.",
+        "properties": {
+          "calendar_source": {
+            "title": "Calendar Source",
+            "type": "string"
+          },
+          "live_event_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Live Event Ids",
+            "type": "array"
+          },
+          "window_end": {
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "calendar_source",
+          "window_start",
+          "window_end"
+        ],
+        "title": "ReconcileDeviceMeetingsRequest",
+        "type": "object"
+      },
+      "ReconcileDeviceMeetingsResponse": {
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "ReconcileDeviceMeetingsResponse",
+        "type": "object"
+      },
       "RecordAudioPartial": {
         "description": "Available transcript is incomplete; this never certifies a complete seal.",
         "properties": {
@@ -51333,6 +51380,94 @@
           }
         ],
         "summary": "Store Calendar Meeting",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/v1/calendar/meetings/reconcile": {
+      "post": {
+        "description": "Tombstone future device-calendar meetings the phone no longer has (deleted, canceled or deselected).\n\nOnly future meetings are touched, so past meetings linked to conversations stay as they were.",
+        "operationId": "reconcile_device_calendar_meetings_v1_calendar_meetings_reconcile_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconcileDeviceMeetingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconcileDeviceMeetingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Reconcile Device Calendar Meetings",
         "tags": [
           "calendar"
         ]

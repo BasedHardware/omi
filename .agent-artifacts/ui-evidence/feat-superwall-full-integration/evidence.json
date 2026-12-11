@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-onboarding-superwall-paywall.png",
+      "platform": "mobile-ios",
+      "description": "Rule superwall-paywalls active, brand-new account: the paywall after sign-up comes from Superwall (placement omi_onboarding_paywall). iOS simulator iPhone 17 Pro, local backend",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-superwall-buy-opens-our-checkout.png",
+      "platform": "mobile-ios",
+      "description": "Start free trial on the Superwall paywall: the SDK's purchase controller opens our checkout (local test stand-in for Stripe), yearly at the catalog price",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-usage-page-superwall-paywall.png",
+      "platform": "mobile-ios",
+      "description": "Second opener, source usage_page: Superwall paywall through placement omi_paywall",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-chat-quota-superwall-paywall.png",
+      "platform": "mobile-ios",
+      "description": "Third opener, source chat_quota: Superwall paywall through placement omi_paywall",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-spanish-reader-todays-paywall.png",
+      "platform": "mobile-ios",
+      "description": "Rule active, app language Spanish: Superwall has no paywall for this reader, today's localized paywall opens (decided on the phone in 49 ms)",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-after-rollback-todays-paywall.png",
+      "platform": "mobile-ios",
+      "description": "39.7 s after the rule was set inactive, same running app: the next paywall open is today's paywall",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

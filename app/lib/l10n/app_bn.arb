@@ -12649,7 +12649,7 @@
     "homeSampleConversationLine1": "হ্যালো, ডেন্টাল অফিস থেকে বলছি। আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে।",
     "homeSampleConversationLine2": "শুক্রবার হতে পারে। আমি দেখে আপনাকে ফোন করছি।",
     "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "সব ডাউনলোড করুন",
     "captureCheckSttKey": "API কী পরীক্ষা করুন",
     "captureSttAudioRefused": "কিছু অডিও প্রতিলিপি হয়নি",
     "capturePhoneWarm": "ফোন গরম, বিরতি",
@@ -12669,5 +12669,11 @@
     "cancelOfferConfirmTitle": "{amount} বিল হবে {date} তারিখে",
     "cancelOfferConfirmBody": "অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
     "cancelOfferConfirmSwitchBody": "আপনার প্ল্যান বার্ষিকে বদলে যাবে। অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
-    "cancelOfferConfirmKeep": "আমার প্ল্যান রাখুন"
+    "cancelOfferConfirmKeep": "আমার প্ল্যান রাখুন",
+    "deviceCalendarTitle": "ডিভাইস ক্যালেন্ডার",
+    "deviceCalendarConnectBody": "মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।",
+    "deviceCalendarAccessOff": "ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।",
+    "deviceCalendarNoCalendars": "এই ডিভাইসে কোনো ক্যালেন্ডার নেই।",
+    "deviceCalendarOnThisDevice": "এই ডিভাইসে",
+    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে"
 }

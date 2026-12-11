@@ -17322,7 +17322,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Alle herunterladen';
 
   @override
   String get captureCheckSttKey => 'API-Schlüssel prüfen';
@@ -17395,4 +17395,22 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Meinen Plan behalten';
+
+  @override
+  String get deviceCalendarTitle => 'Gerätekalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Kalender von diesem Gerät für Meeting-Notizen und Chat synchronisieren.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Der Kalenderzugriff ist deaktiviert. Aktivieren Sie ihn in den Einstellungen.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Keine Kalender auf diesem Gerät.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Auf diesem Gerät';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender synchronisiert';
 }

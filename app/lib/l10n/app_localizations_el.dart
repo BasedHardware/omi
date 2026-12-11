@@ -17309,7 +17309,7 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Λήψη όλων';
 
   @override
   String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
@@ -17382,4 +17382,24 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Διατήρηση του προγράμματός μου';
+
+  @override
+  String get deviceCalendarTitle => 'Ημερολόγιο συσκευής';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Συγχρονίστε ημερολόγια από αυτήν τη συσκευή για σημειώσεις συσκέψεων και συνομιλία.';
+
+  @override
+  String get deviceCalendarAccessOff =>
+      'Η πρόσβαση στο ημερολόγιο είναι απενεργοποιημένη. Ενεργοποιήστε τη στις Ρυθμίσεις.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Δεν υπάρχουν ημερολόγια σε αυτήν τη συσκευή.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Σε αυτήν τη συσκευή';
+
+  @override
+  String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
 }

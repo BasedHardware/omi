@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
-from utils.conversations.v3 import Conflict, service
+from utils.conversations.v3 import Conflict, adoption, service
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 
@@ -68,6 +68,132 @@ async def test_backfill_never_adopts_and_never_parks_the_live_builder(builder, m
     monkeypatch.setattr(service, '_commit', conflict)
     monkeypatch.setattr(store, 'record_blocked', lambda *a: pytest.fail('backfill must not park the owner'))
     assert await service.reconcile('u', derive=True) == 'blocked'
+
+
+def _stored(cid, **updates):
+    """A live builder row outside the loaded closure, as the parked owners hold them (#27655): hidden below the word
+    minimum, fed by a loaded recording that no longer claims it, no tombstone."""
+    return {
+        'id': cid,
+        'v3_derived': True,
+        'recording': None,
+        'discarded': False,
+        'status': 'completed',
+        'tile_state': 'failed',
+        'home_hidden': True,
+        'home_hidden_reason': 'below_word_minimum',
+        'started_at': AT,
+        'finished_at': AT + timedelta(seconds=9),
+        'v3_recording_ids': ['r'],
+        'transcript_segments': [{'text': 'speech for a synthetic plan', 'start': 0, 'end': 9}],
+        **updates,
+    }
+
+
+def _replans(monkeypatch, plan_ids):
+    """Plan the ids ``plan_ids(existing)`` names, each as a copy of the real planner's row. Returns the plans' inputs."""
+    real, calls = service._plan_projection, []
+
+    async def plan(uid, groups, outlines, recordings, existing, unavailable, **kw):
+        calls.append(set(existing))
+        rows = await real(uid, groups, outlines, recordings, existing, unavailable, **kw)
+        return [{**rows[0], 'id': cid} for cid in plan_ids(existing)]
+
+    monkeypatch.setattr(service, '_plan_projection', plan)
+    return calls
+
+
+def _guarded_commit(monkeypatch, stored, committed):
+    """The commit's existence guard (``commit_projection``): a planned id outside ``existing`` that is stored refuses."""
+
+    def commit(uid, token, recordings, existing, rows, cache, **kw):
+        if taken := sorted(({row['id'] for row in rows} - existing.keys()) & stored.keys()):
+            conflict = Conflict('target_exists')
+            conflict.detail = 'targets=%d derived=%d' % (len(taken), len(taken))
+            raise conflict
+        committed.append((existing, rows))
+
+    monkeypatch.setattr(service, '_commit', commit)
+
+
+@pytest.mark.asyncio
+async def test_a_stored_id_the_replan_plans_first_is_adopted_too(builder, monkeypatch):
+    # The parked shape of #27655: the first plan's stored id is adopted; with it as prior the replan splits the
+    # stretch at a second stored row's start. Main read that id never and parked on target_exists every pass.
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
+    stored = {'a': _stored('a'), 'b': _stored('b', started_at=AT + timedelta(seconds=5))}
+    reads, committed = [], []
+
+    def adoptable(uid, ids, **kw):
+        reads.append(list(ids))
+        return {cid: dict(stored[cid]) for cid in ids if cid in stored}
+
+    monkeypatch.setattr(store, 'adoptable', adoptable)
+    plans = _replans(monkeypatch, lambda existing: ['a', 'b'] if 'a' in existing else ['a'])
+    _guarded_commit(monkeypatch, stored, committed)
+    monkeypatch.setattr(store, 'record_blocked', lambda *a, **kw: pytest.fail('the owner must not park'))
+
+    assert await service.reconcile('u') == 'committed'
+    assert reads == [['a'], ['b']]
+    assert plans == [set(), {'a'}, {'a', 'b'}]
+    existing, rows = committed[0]
+    assert {'a', 'b'} <= existing.keys() and [row['id'] for row in rows] == ['a', 'b']
+
+
+@pytest.mark.asyncio
+async def test_adoption_stops_after_its_rounds_and_the_owner_parks_with_the_count(builder, monkeypatch, caplog):
+    # A replan that keeps planning another stored id is bounded: ADOPT_ROUNDS reads and replans, then main's park.
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
+    stored = {f's{n}': _stored(f's{n}', started_at=AT + timedelta(seconds=n)) for n in range(10)}
+    reads, committed, blocked = [], [], []
+
+    def adoptable(uid, ids, **kw):
+        reads.append(list(ids))
+        return {cid: dict(stored[cid]) for cid in ids}
+
+    monkeypatch.setattr(store, 'adoptable', adoptable)
+    plans = _replans(monkeypatch, lambda existing: [*sorted(existing), f's{len(existing)}'])
+    _guarded_commit(monkeypatch, stored, committed)
+    monkeypatch.setattr(store, 'record_blocked', lambda uid, token, why, **kw: blocked.append(why))
+
+    with caplog.at_level('WARNING', logger=service.logger.name):
+        assert await service.reconcile('u') == 'blocked'
+    assert reads == [['s0'], ['s1'], ['s2']][: adoption.ADOPT_ROUNDS]
+    assert len(plans) == adoption.ADOPT_ROUNDS + 1
+    assert blocked == ['target_exists'] and not committed
+    parked = [r.getMessage() for r in caplog.records if 'v3 reconcile blocked' in r.getMessage()]
+    assert parked and parked[-1].endswith(f'cause=targets=1 derived=1 adopt_rounds={adoption.ADOPT_ROUNDS}')
+
+
+@pytest.mark.asyncio
+async def test_a_refused_id_is_read_once_and_still_parks(builder, monkeypatch, caplog):
+    # adoptable refuses a deleted or tombstoned target (never resurrected). A later round never reads it again.
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
+    stored = {'a': _stored('a'), 'gone': _stored('gone', deleted=True)}
+    reads, committed, blocked = [], [], []
+
+    def adoptable(uid, ids, **kw):
+        reads.append(list(ids))
+        return {cid: dict(stored[cid]) for cid in ids if not stored[cid].get('deleted')}
+
+    monkeypatch.setattr(store, 'adoptable', adoptable)
+    _replans(monkeypatch, lambda existing: ['a', 'gone'])
+    _guarded_commit(monkeypatch, stored, committed)
+    monkeypatch.setattr(store, 'record_blocked', lambda uid, token, why, **kw: blocked.append(why))
+
+    with caplog.at_level('WARNING', logger=service.logger.name):
+        assert await service.reconcile('u') == 'blocked'
+    assert reads == [['a', 'gone']]
+    assert blocked == ['target_exists'] and not committed
+    assert any(r.getMessage().endswith('adopt_rounds=1') for r in caplog.records)
+
+
+def test_the_parked_row_shape_is_adoptable(monkeypatch):
+    # The stored rows the parked owners collide with carry ``recording: None`` and a hidden failed tile; only a
+    # deletion, a tombstone or a recording keeps a row out (test_adoptable_skips_deleted_tombstoned_and_recording_rows).
+    rows = {'/users/u/conversations/c': _stored('c')}
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: {**snap.to_dict(), '_v3_revision': 1})
+    assert list(store.adoptable('u', ['c'], firestore_client=MemoryQuery(rows))) == ['c']
 
 
 @pytest.mark.asyncio

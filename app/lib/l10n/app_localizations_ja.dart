@@ -16922,7 +16922,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'すべてダウンロード';
 
   @override
   String get captureCheckSttKey => 'APIキーを確認してください';
@@ -16995,4 +16995,22 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'プランを継続する';
+
+  @override
+  String get deviceCalendarTitle => 'デバイスカレンダー';
+
+  @override
+  String get deviceCalendarConnectBody => '会議メモとチャットのために、このデバイスのカレンダーを同期します。';
+
+  @override
+  String get deviceCalendarAccessOff => 'カレンダーへのアクセスがオフです。設定で有効にしてください。';
+
+  @override
+  String get deviceCalendarNoCalendars => 'このデバイスにカレンダーがありません。';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'このデバイス';
+
+  @override
+  String get deviceCalendarSynced => 'カレンダーを同期しました';
 }

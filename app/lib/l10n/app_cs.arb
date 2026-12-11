@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Dobrý den, tady zubní ordinace. Musíme přesunout vaše čištění ve čtvrtek.",
     "homeSampleConversationLine2": "Pátek by mohl jít. Podívám se a zavolám vám zpátky.",
     "homeSampleConversationLine3": "Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Stáhnout vše",
     "captureCheckSttKey": "Zkontrolovat klíč API",
     "captureSttAudioRefused": "Část zvuku bez přepisu",
     "capturePhoneWarm": "Telefon se zahřál, pauza",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} bude naúčtováno {date}",
     "cancelOfferConfirmBody": "To je {price}/měs. po dobu roku, poté {renewal} ročně. Dnes se nic neúčtuje.",
     "cancelOfferConfirmSwitchBody": "Váš plán se mění na roční. To je {price}/měs. po dobu roku, poté {renewal} ročně. Dnes se nic neúčtuje.",
-    "cancelOfferConfirmKeep": "Ponechat můj plán"
+    "cancelOfferConfirmKeep": "Ponechat můj plán",
+    "deviceCalendarTitle": "Kalendář zařízení",
+    "deviceCalendarConnectBody": "Synchronizujte kalendáře z tohoto zařízení pro poznámky ze schůzek a chat.",
+    "deviceCalendarAccessOff": "Přístup ke kalendáři je vypnutý. Zapněte jej v Nastavení.",
+    "deviceCalendarNoCalendars": "Na tomto zařízení nejsou žádné kalendáře.",
+    "deviceCalendarOnThisDevice": "V tomto zařízení",
+    "deviceCalendarSynced": "Kalendář synchronizován"
 }

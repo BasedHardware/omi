@@ -17184,7 +17184,7 @@ class AppLocalizationsMr extends AppLocalizations {
       'ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'सर्व डाउनलोड करा';
 
   @override
   String get captureCheckSttKey => 'API की तपासा';
@@ -17257,4 +17257,22 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'माझी योजना कायम ठेवा';
+
+  @override
+  String get deviceCalendarTitle => 'डिव्हाइस कॅलेंडर';
+
+  @override
+  String get deviceCalendarConnectBody => 'मीटिंग नोट्स आणि चॅटसाठी या डिव्हाइसवरील कॅलेंडर सिंक करा.';
+
+  @override
+  String get deviceCalendarAccessOff => 'कॅलेंडर अ‍ॅक्सेस बंद आहे. सेटिंग्जमध्ये तो चालू करा.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'या डिव्हाइसवर कॅलेंडर नाहीत.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'या डिव्हाइसवर';
+
+  @override
+  String get deviceCalendarSynced => 'कॅलेंडर सिंक झाला';
 }

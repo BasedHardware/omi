@@ -12649,7 +12649,7 @@
     "homeSampleConversationLine1": "سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.",
     "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
     "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "دانلود همه",
     "captureCheckSttKey": "بررسی کلید API",
     "captureSttAudioRefused": "بخشی از صدا رونویسی نشد",
     "capturePhoneWarm": "گوشی گرم، توقف موقت",
@@ -12669,5 +12669,11 @@
     "cancelOfferConfirmTitle": "{amount} در {date} پرداخت می‌شود",
     "cancelOfferConfirmBody": "یعنی {price}/ماه برای یک سال، سپس سالی {renewal}. امروز هیچ مبلغی کسر نمی‌شود.",
     "cancelOfferConfirmSwitchBody": "طرح شما سالانه می‌شود. یعنی {price}/ماه برای یک سال، سپس سالی {renewal}. امروز هیچ مبلغی کسر نمی‌شود.",
-    "cancelOfferConfirmKeep": "حفظ طرح من"
+    "cancelOfferConfirmKeep": "حفظ طرح من",
+    "deviceCalendarTitle": "تقویم دستگاه",
+    "deviceCalendarConnectBody": "تقویم‌های این دستگاه را برای یادداشت‌های جلسات و گفتگو همگام‌سازی کنید.",
+    "deviceCalendarAccessOff": "دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.",
+    "deviceCalendarNoCalendars": "هیچ تقویمی در این دستگاه وجود ندارد.",
+    "deviceCalendarOnThisDevice": "در این دستگاه",
+    "deviceCalendarSynced": "تقویم همگام‌سازی شد"
 }

@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Bună ziua, vă sunăm de la cabinetul stomatologic. Trebuie să vă mutăm detartrajul de joi.",
     "homeSampleConversationLine2": "Vinerea ar putea merge. Verific și vă sun înapoi.",
     "homeSampleConversationLine3": "Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Descarcă tot",
     "captureCheckSttKey": "Verifică cheia API",
     "captureSttAudioRefused": "O parte din audio nu a fost transcris",
     "capturePhoneWarm": "Telefon cald, pauză",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount}, facturat pe {date}",
     "cancelOfferConfirmBody": "Înseamnă {price}/lună timp de un an, apoi {renewal} pe an. Astăzi nu se percepe nimic.",
     "cancelOfferConfirmSwitchBody": "Planul tău trece la facturare anuală. Înseamnă {price}/lună timp de un an, apoi {renewal} pe an. Astăzi nu se percepe nimic.",
-    "cancelOfferConfirmKeep": "Păstrează planul meu"
+    "cancelOfferConfirmKeep": "Păstrează planul meu",
+    "deviceCalendarTitle": "Calendarul dispozitivului",
+    "deviceCalendarConnectBody": "Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.",
+    "deviceCalendarAccessOff": "Accesul la calendar este dezactivat. Activează-l în Setări.",
+    "deviceCalendarNoCalendars": "Nu există calendare pe acest dispozitiv.",
+    "deviceCalendarOnThisDevice": "Pe acest dispozitiv",
+    "deviceCalendarSynced": "Calendar sincronizat"
 }

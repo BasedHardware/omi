@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "你好，这里是牙科诊所。我们需要改一下你周四的洗牙预约。",
     "homeSampleConversationLine2": "周五可能可以。我确认一下再给你回电。",
     "homeSampleConversationLine3": "好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "下载全部",
     "captureCheckSttKey": "请检查 API 密钥",
     "captureSttAudioRefused": "部分音频未转写",
     "capturePhoneWarm": "手机发热，已暂停",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount}（于 {date} 收取）",
     "cancelOfferConfirmBody": "相当于一年内 {price}/月，之后每年 {renewal}。今天不会收取任何费用。",
     "cancelOfferConfirmSwitchBody": "你的套餐将改为按年计费。相当于一年内 {price}/月，之后每年 {renewal}。今天不会收取任何费用。",
-    "cancelOfferConfirmKeep": "保留我的套餐"
+    "cancelOfferConfirmKeep": "保留我的套餐",
+    "deviceCalendarTitle": "设备日历",
+    "deviceCalendarConnectBody": "同步此设备上的日历，用于会议笔记和聊天。",
+    "deviceCalendarAccessOff": "日历访问权限已关闭。请在设置中开启。",
+    "deviceCalendarNoCalendars": "此设备上没有日历。",
+    "deviceCalendarOnThisDevice": "此设备上",
+    "deviceCalendarSynced": "日历已同步"
 }
