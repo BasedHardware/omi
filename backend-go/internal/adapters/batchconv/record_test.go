@@ -428,3 +428,69 @@ func mustReadOracle(t *testing.T, path string) []byte {
 	}
 	return raw
 }
+
+func TestRewritePreservesSpeakerID(t *testing.T) {
+	t.Parallel()
+	for _, level := range []string{"standard", "enhanced"} {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			codec := crypt.New("0123456789abcdef0123456789abcdef")
+			stored := map[string]any{"data_protection_level": level, transcriptField: []any{map[string]any{"speaker": "SPEAKER_00", "speaker_id": int64(4), "text": "kept"}}}
+			if err := sealField(codec, "owner", level, transcriptField, stored); err != nil {
+				t.Fatal(err)
+			}
+			planned, err := decode(codec, "owner", stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			planned[transcriptField] = append(asSegments(planned[transcriptField]), map[string]any{"text": "new", "speaker": "SPEAKER_00", "speaker_id": 7})
+			writer := SessionWriter{Codec: codec, Clock: clock.Fixed{}}
+			fields, err := writer.recordFields("owner", stored, planned)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := decode(codec, "owner", fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := asMap(asSegments(result[transcriptField])[1])["speaker_id"]; got != json.Number("7") {
+				t.Errorf("assigned speaker_id = %v, want 7", got)
+			}
+			if got := asMap(asSegments(result[transcriptField])[0])["speaker_id"]; got != json.Number("4") {
+				t.Fatalf("retained speaker_id = %v, want 4", got)
+			}
+		})
+	}
+}
+
+func TestSparseGroupingEvidence(t *testing.T) {
+	t.Parallel()
+	codec := crypt.New("0123456789abcdef0123456789abcdef")
+	for _, count := range []int{1, 257} {
+		segments := make([]any, 257)
+		for i := range segments {
+			row := map[string]any{"id": i}
+			if i < count {
+				row["provider_speaker"] = map[string]any{"id": 1}
+			}
+			segments[i] = row
+		}
+		if err := prepareSegments(codec, "owner", segments, time.Time{}, false); err != nil {
+			t.Fatal(err)
+		}
+		for i, item := range segments {
+			row := asMap(item)
+			if _, ok := row["provider_speaker"]; ok {
+				t.Fatal("plaintext evidence retained")
+			}
+			sealed := value[string](row, groupingField)
+			if count == 1 && i == 0 {
+				if !validGrouping(codec, "owner", sealed, i) {
+					t.Fatal("lost the only encrypted sidecar on a long transcript")
+				}
+			} else if sealed != "" {
+				t.Fatalf("unexpected sidecar at %d for count %d", i, count)
+			}
+		}
+	}
+}

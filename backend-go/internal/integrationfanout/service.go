@@ -146,15 +146,18 @@ func selectDestinations(event Event, targets []Target) ([]destination, []Receipt
 }
 
 func (s Service) deliverPending(ctx context.Context, g queue.Guarded, event Event,
-	destinations []destination, settled map[Receipt]Disposition, budget Budget,
+	destinations []destination, settled map[Receipt]Settlement, budget Budget,
 ) (Report, error) {
 	var report Report
 	var retry bool
 	var delay time.Duration
 	refreshFence := false
 	for _, d := range destinations {
-		if prior := settled[d.id]; prior != 0 {
-			report.Dropped = report.Dropped || prior == Rejected
+		if prior, ok := settled[d.id]; ok {
+			if prior.Pending != nil {
+				report.Recovered = append(report.Recovered, *prior.Pending)
+			}
+			report.Dropped = report.Dropped || prior.Disposition == Rejected
 			continue
 		}
 		if refreshFence {
@@ -175,7 +178,7 @@ func (s Service) deliverPending(ctx context.Context, g queue.Guarded, event Even
 			continue
 		}
 		report.Dropped = report.Dropped || attempt.Disposition == Rejected
-		if err := s.Receipts.Record(ctx, g, d.id, attempt.Disposition); err != nil {
+		if err := s.Receipts.Record(ctx, g, attempt); err != nil {
 			return report, err
 		}
 	}
