@@ -34,3 +34,35 @@ prior memo version.
 The [owner-contract answer](../integration/answers/users-remaining-owner-contracts.md)
 and [design](DESIGN.md#draft-boundary-and-cache-retention) identify the
 remaining dependencies.
+
+## Round 12 verification
+
+Base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`, harness `58981b0b233a`,
+Python `fbbdf09155de`. The baseline replay passed 59/59 (1.00) with zero
+errors, unexplained differences, or cost overruns. The official seed-1
+mutation run killed 13/20 (65%) with zero must-kill survivors. The comparator
+self-test detected 258/268 mutations at baseline and 267/277 with the two
+new recordings. The token self-test detected 8/8 in both runs.
+
+The expanded replay passed 61/61 (1.00), with 1,375 comparisons and zero
+errors, unexplained differences, or cost overruns. The official command
+`make parity-mutate UNIT=users` killed 16/20 (80%), including all four
+must-kill mutants.
+All 20 overlays built. The new kills came from three checks:
+
+| Mutant | Check | Observed failure |
+| --- | --- | --- |
+| 08 | `users-geolocation-north-pole` | Latitude 90 was rejected instead of deduplicated. |
+| 13 | `users-assistant-maximum-confidence` | Confidence 1.0 incorrectly returned a validation error. |
+| 17 | `TestTranscriptionPreferencesUpdateEvictsCachedOwnerProjection` | The old preferences stayed in the owner's Redis cache. |
+
+Both new outcomes were recorded twice from FastAPI on the Firestore emulator
+and matched byte for byte. The adapter test ran with Firestore and Redis.
+
+The ten comparator misses all come from the baseline corpus. The
+`drop-write` probe removes the first sorted Firestore document, which is
+the privacy memo in those cases. The shared memo normalizer rejects the
+missing document before comparison, while the self-test requires a
+`missing` difference. The shared harness needs to report the missing
+document as a difference while still rejecting malformed or unrotated memo
+versions.
