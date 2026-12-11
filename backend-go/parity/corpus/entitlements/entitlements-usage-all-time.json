@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-01T03:00:00Z",
     "faults": [],
@@ -76,13 +77,61 @@
     "providers": [],
     "redis": {}
   },
-  "id": "ent-usage-yearly",
+  "id": "entitlements-usage-all-time",
   "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "entitlements.usage"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "all_time": {
+        "insights_gained": 0,
+        "memories_created": 0,
+        "speech_seconds": 7,
+        "transcription_seconds": 64,
+        "words_transcribed": 0
+      },
+      "history": [
+        {
+          "date": "2025-01-01",
+          "insights_gained": 0,
+          "memories_created": 0,
+          "speech_seconds": 0,
+          "transcription_seconds": 9,
+          "words_transcribed": 0
+        },
+        {
+          "date": "2026-01-01",
+          "insights_gained": 0,
+          "memories_created": 0,
+          "speech_seconds": 0,
+          "transcription_seconds": 55,
+          "words_transcribed": 0
+        }
+      ],
+      "monthly": null,
+      "today": null,
+      "yearly": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "entitlements",
   "when": {
     "headers": [
@@ -96,7 +145,7 @@
     "query": [
       [
         "period",
-        "yearly"
+        "all_time"
       ],
       [
         "time_zone",

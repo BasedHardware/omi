@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-15T03:00:00Z",
     "faults": [],
@@ -10,7 +11,7 @@
           }
         }
       },
-      "users/uid-test-entitlements/llm_usage/2026-01-13": {
+      "users/uid-test-entitlements/llm_usage/2026-01-07": {
         "fields": {
           "before_cutoff": {
             "mapValue": {
@@ -29,9 +30,9 @@
           }
         }
       },
-      "users/uid-test-entitlements/llm_usage/2026-01-14": {
+      "users/uid-test-entitlements/llm_usage/2026-01-08": {
         "fields": {
-          "a": {
+          "f": {
             "mapValue": {
               "fields": {
                 "model": {
@@ -51,70 +52,11 @@
                 }
               }
             }
-          },
-          "b": {
-            "mapValue": {
-              "fields": {
-                "model": {
-                  "mapValue": {
-                    "fields": {
-                      "call_count": {
-                        "integerValue": "1"
-                      },
-                      "input_tokens": {
-                        "integerValue": "1"
-                      },
-                      "output_tokens": {
-                        "integerValue": "2"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "c": {
-            "mapValue": {
-              "fields": {
-                "model": {
-                  "mapValue": {
-                    "fields": {
-                      "call_count": {
-                        "integerValue": "1"
-                      },
-                      "input_tokens": {
-                        "integerValue": "1"
-                      },
-                      "output_tokens": {
-                        "integerValue": "2"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "d": {
-            "mapValue": {
-              "fields": {
-                "model": {
-                  "mapValue": {
-                    "fields": {
-                      "call_count": {
-                        "integerValue": "1"
-                      },
-                      "input_tokens": {
-                        "integerValue": "1"
-                      },
-                      "output_tokens": {
-                        "integerValue": "2"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-09": {
+        "fields": {
           "e": {
             "mapValue": {
               "fields": {
@@ -135,8 +77,87 @@
                 }
               }
             }
-          },
-          "f": {
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-10": {
+        "fields": {
+          "d": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-11": {
+        "fields": {
+          "c": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-12": {
+        "fields": {
+          "b": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-13": {
+        "fields": {
+          "a": {
             "mapValue": {
               "fields": {
                 "model": {
@@ -184,13 +205,108 @@
     "providers": [],
     "redis": {}
   },
-  "id": "ent-llm-five",
+  "id": "entitlements-llm-five",
   "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "entitlements.llm-usage"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "period_days": 7,
+      "summary": {
+        "a": {
+          "call_count": 1,
+          "input_tokens": 1,
+          "output_tokens": 2
+        },
+        "b": {
+          "call_count": 1,
+          "input_tokens": 1,
+          "output_tokens": 2
+        },
+        "c": {
+          "call_count": 1,
+          "input_tokens": 1,
+          "output_tokens": 2
+        },
+        "d": {
+          "call_count": 1,
+          "input_tokens": 1,
+          "output_tokens": 2
+        },
+        "e": {
+          "call_count": 1,
+          "input_tokens": 1,
+          "output_tokens": 2
+        },
+        "f": {
+          "call_count": 1,
+          "input_tokens": 1,
+          "output_tokens": 2
+        },
+        "late_feature": {
+          "call_count": 0,
+          "input_tokens": 5,
+          "output_tokens": 0
+        }
+      },
+      "top_features": [
+        {
+          "call_count": 0,
+          "feature": "late_feature",
+          "input_tokens": 5,
+          "output_tokens": 0,
+          "total_tokens": 5
+        },
+        {
+          "call_count": 1,
+          "feature": "f",
+          "input_tokens": 1,
+          "output_tokens": 2,
+          "total_tokens": 3
+        },
+        {
+          "call_count": 1,
+          "feature": "e",
+          "input_tokens": 1,
+          "output_tokens": 2,
+          "total_tokens": 3
+        },
+        {
+          "call_count": 1,
+          "feature": "d",
+          "input_tokens": 1,
+          "output_tokens": 2,
+          "total_tokens": 3
+        },
+        {
+          "call_count": 1,
+          "feature": "c",
+          "input_tokens": 1,
+          "output_tokens": 2,
+          "total_tokens": 3
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 17,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "entitlements",
   "when": {
     "headers": [
@@ -204,7 +320,7 @@
     "query": [
       [
         "days",
-        "1"
+        "7"
       ]
     ]
   }

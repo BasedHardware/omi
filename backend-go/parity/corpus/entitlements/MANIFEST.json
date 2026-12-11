@@ -1,0 +1,137 @@
+{
+  "cases": [
+    {
+      "id": "entitlements-llm-default-cutoff",
+      "sha256": "8cd0db770400b6cef2dc86b92f18ddd616a67f99f5b13df30695a759e8c8b070"
+    },
+    {
+      "id": "entitlements-llm-empty-account-deleting",
+      "sha256": "62739a9a168bddcb7f7e896fd3e820fcdfca467c4a31ed24bd6f31eca27858a7"
+    },
+    {
+      "id": "entitlements-llm-empty",
+      "sha256": "e0a26df178f673ecc2810f6f2392e4150532a710971e0ac071b99b0bc688a84b"
+    },
+    {
+      "id": "entitlements-llm-five",
+      "sha256": "55265c123afba41a37a21f71a0ebb85345c866d5c10821842d0ac35225f2df1f"
+    },
+    {
+      "id": "entitlements-llm-invalid",
+      "sha256": "16ccaa8a396af30256f16a66edde855d05017817c4e6f4d5bed83e1b66fd0156"
+    },
+    {
+      "id": "entitlements-llm-malformed-metric",
+      "sha256": "3a15929cb92e3cae8bb411bdc189a7a6d895ed5a5a47512bb0e096e14e6d615b"
+    },
+    {
+      "id": "entitlements-llm-repeated-query-and-models",
+      "sha256": "7cb1a2d496e0263455b4bf023db3b52ca858498613706143d1a19c4c4d7e98b4"
+    },
+    {
+      "id": "entitlements-llm-three-account-deleting",
+      "sha256": "dabfda9f4090469d0c8c86e1ac3523f29d94288c660b062f117b77d84645f88a"
+    },
+    {
+      "id": "entitlements-llm-three",
+      "sha256": "a37befc22d550fe3933cc00e2f4aeabd603002f45b81300a6c2b49e9c4c1a712"
+    },
+    {
+      "id": "entitlements-llm-total-account-deleting",
+      "sha256": "aedcd673072cef2c01a8b3269d2ea13574e9549d3a09b6c80810596d136f097a"
+    },
+    {
+      "id": "entitlements-llm-total",
+      "sha256": "4eb5bb4366d33558988d5948ab26ed35453de36afcf767c89958203487c6d1dd"
+    },
+    {
+      "id": "entitlements-paywall-account-deleting",
+      "sha256": "cc7f36ba2ad4d3ce9e55e01a853124ea4f0fa22cc89dc1ff66ceb4b30ee62a98"
+    },
+    {
+      "id": "entitlements-paywall",
+      "sha256": "a5d5525d3188af2f83d00e004ba3f2ad0cdad055128490bab552df57fa2a44c5"
+    },
+    {
+      "id": "entitlements-top-maximum-limit",
+      "sha256": "4e72bbef40edbe50da8672421db7808521d432fa9ff6ba4f16e82753499e5d08"
+    },
+    {
+      "id": "entitlements-top-noninteger",
+      "sha256": "59e8966b4e993760eafb9690e8d5fef5cd63eb652470d120b90816ec650fce4b"
+    },
+    {
+      "id": "entitlements-top-opposite-bounds",
+      "sha256": "41c6752866209c8765011a9b46297b6807bb53d21dda8d1099c94d833926a7ad"
+    },
+    {
+      "id": "entitlements-total-malformed-cost",
+      "sha256": "08e6e824b1d59e1b44d592a5a295a5c566470b4f18699b68bf25c21bc37cbff1"
+    },
+    {
+      "id": "entitlements-total-primary-account",
+      "sha256": "c742bf875cb45d9118dfb1984988f0ad1cef5056020c7979923bc8a3a08ab6d1"
+    },
+    {
+      "id": "entitlements-trial-account-deleting",
+      "sha256": "bdb825249d3f7b8bf9858669136083ac74d62ce5c8c2be4612c041ec303098b5"
+    },
+    {
+      "id": "entitlements-trial",
+      "sha256": "4893a1509ffd36be7b4adbd37a1fdfc9f1ebb80413039a1c3a697f77448b0dc1"
+    },
+    {
+      "id": "entitlements-usage-all-time",
+      "sha256": "347c23cfb869c835ef5d19fa24adc4fc17acc86156324058a113bf31a2bb48ed"
+    },
+    {
+      "id": "entitlements-usage-dst",
+      "sha256": "b84c705442ebbbbf8d1c0186ef7064a3fcdb0fb809f9a40f27bebcc38b491dac"
+    },
+    {
+      "id": "entitlements-usage-invalid-period",
+      "sha256": "105ac7381638c2dbc502795ab8c217c66f72bf6f32d73eb43b9644364a79ddb8"
+    },
+    {
+      "id": "entitlements-usage-month-start-positive-offset",
+      "sha256": "fca123b5aed10c6d0f1599828fcd37684146fa590edf64db29a0dd431f0882ea"
+    },
+    {
+      "id": "entitlements-usage-monthly",
+      "sha256": "cf236b37b307ed9a5e61803a8ae79f6468dda1bcfdba07c626f713bf88b38db6"
+    },
+    {
+      "id": "entitlements-usage-query-zone",
+      "sha256": "43874ce5f265cd06737b2215161df9704a382cd718dc41af838c446df68e39a3"
+    },
+    {
+      "id": "entitlements-usage-today-account-deleting",
+      "sha256": "0c538de1e6d3d8abdd644c627b7e2d852cb16857263152a46328bde52348ea64"
+    },
+    {
+      "id": "entitlements-usage-today",
+      "sha256": "2aeb7588caf9654700ae1fe07ae4047c970792a8a3bbbdd6cf16eb1d652e175b"
+    },
+    {
+      "id": "entitlements-usage-utc-fallback",
+      "sha256": "3f954d8e77037e841945c1e2e848e10301b904cb73b739592e514e5feb56c658"
+    },
+    {
+      "id": "entitlements-usage-yearly",
+      "sha256": "e97775e3fadf37d17ccb3a5762ad29c50110054d60970036fcb80cf2a8f0176b"
+    }
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/plan_catalog_generated.py": "8500fc6e0ef0ae72e1a4cd79e89eb6513d64366a446fc8fc502f986fd63a9e49",
+    "backend/database/llm_usage.py": "8487e38f73b0be136d75d5e1633c5036be62d74b1a89021a6a6d426982024dd7",
+    "backend/database/user_usage.py": "f04683c92c70d4e3fb844384970f2470843d794c9f9df4689755ff5c685a3efc",
+    "backend/routers/users.py": "f144f0f74618544aee47a142365c27ab35b24852c8ea87127a2b6635860d4771",
+    "backend/utils/subscription.py": "079f6e556d961cdbdea3e916e70e9525681d8ea0112bf1825efdf3d2d8e925b3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "entitlements"
+}
