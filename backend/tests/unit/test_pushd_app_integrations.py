@@ -101,7 +101,7 @@ def test_late_old_token_cannot_reach_durable_or_redis_sink(claim_redis, monkeypa
     redis, now = claim_redis
     subscriber = redis.pubsub()
     subscriber.subscribe('proactive_message:listen')
-    subscriber.get_message(timeout=0.05)
+    subscriber.get_message(timeout=0.5)
     first = claims.claim('uid-1', 'request-write')
     assert first.claim is not None
     assert claims.begin_effect(first.claim, 'app:app-1:chat_message')
@@ -118,7 +118,7 @@ def test_late_old_token_cannot_reach_durable_or_redis_sink(claim_redis, monkeypa
     assert called == []
     with pytest.raises(claims.AppIntegrationOwnershipLost):
         claims.publish_proactive_message(first.claim, 'app-1', 'App', 'message', None)
-    assert subscriber.get_message(timeout=0.05) is None
+    assert subscriber.get_message(timeout=0.5) is None
     subscriber.close()
 
 

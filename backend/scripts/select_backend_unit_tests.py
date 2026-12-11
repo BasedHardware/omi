@@ -558,6 +558,12 @@ AREA_TESTS = (
         ('tests/unit/test_verify_pusher_live_alert_route.py',),
     ),
     (
+        # Captured live adapter rules are the diff input for the HPA contract.
+        ('backend/tests/unit/fixtures/prod_adapter_live_configmap_2026-12-10.yaml',),
+        (),
+        ('tests/unit/test_monitoring_adapter_hpa_contract.py',),
+    ),
+    (
         MONITORING_CONTRACT_SOURCES,
         (),
         (

@@ -108,6 +108,13 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+@pytest.mark.parametrize('name', ['omi_conversations_v3_blocked_total', 'omi_conversations_v3_set_aside_total'])
+def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
+    # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
+    assert _kept(name, _relabels(profile))
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
     relabels = _relabels(profile)
     for suffix in ('bucket', 'count', 'sum'):

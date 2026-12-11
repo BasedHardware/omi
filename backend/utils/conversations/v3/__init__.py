@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Iterator, Mapping
+from typing import Any, Iterator, Mapping
 
 from omi_logging import trace_context
 
@@ -31,6 +31,13 @@ class Conflict(RuntimeError):
 
     # (recordings, existing, planned rows) of a projection commit Firestore rejected for size (SCA-2918).
     size_commit: tuple[Mapping, Mapping, list] | None = None
+    # The one pending recording the park is pinned on: its closure, loaded with nothing else, overflowed a closure
+    # budget, or it alone feeds the new window whose planned id holds a deletion tombstone.
+    head: str | None = None
+    # The set-aside heads the overflowing load pulled back in (UnlockedPage.fenced).
+    pulled: tuple[str, ...] = ()
+    # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
+    feeders: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
     detail: str = ''
 
@@ -48,6 +55,11 @@ class UnlockedPage:
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
+    # The set-aside heads this load pulled back in because a recording it loaded meets their time
+    # (database.conversations_v3._heads_met): its overflow is not its seed's to answer for.
+    fenced: frozenset[str] = frozenset()
+    # The held set-aside heads' times, read once per load ladder (database.conversations_v3._held_head_spans).
+    head_spans: dict[str, Any] | None = None
 
 
 # One builder pass reads at most SIBLING_READS pending capture-index documents to find the off-page siblings of every

@@ -14,6 +14,7 @@ import pytest
 from utils.batch_pipeline.artifacts import (
     ArtifactStore,
     ProtectionContext,
+    RESULT_RESERVATION_METADATA,
     RESULT_LIMIT,
     UPLOAD_CHUNK_BYTES,
     UPLOAD_TIMEOUT,
@@ -29,6 +30,7 @@ from utils.other import gcs_read_reuse
 class ObjectClient:
     def __init__(self):
         self.objects = {}
+        self.metadata = {}
         self.uploads = 0
         self.downloads = 0
         self.download_kwargs = []
@@ -70,6 +72,7 @@ class ObjectClient:
                 client.uploads += 1
                 self.generation = client.uploads
                 client.objects[name] = (self.generation, body)
+                client.metadata[name] = self.metadata
                 client.after_upload()
 
             def reload(self, **kw):
@@ -82,6 +85,7 @@ class ObjectClient:
                 if kw.get('if_generation_match', stored_generation) != stored_generation:
                     raise ValueError('generation mismatch')
                 self.size = client.reported_size or len(body)
+                self.metadata = client.metadata.get(name)
 
             def download_as_bytes(self, **kw):
                 client.downloads += 1
@@ -121,6 +125,35 @@ def setup(level='enhanced'):
         register_artifact=lambda *args: state.registered.append(args),
     )
     return store, client, state
+
+
+def test_recover_result_binds_generation_from_original_upload_metadata(monkeypatch):
+    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'batch_result_attach_retirement')
+    store, client, _ = setup()
+    reserved = {}
+    bound = []
+
+    def register(work, uri, kind, context, *, result_reservation_id):
+        reserved[uri] = result_reservation_id
+
+    def bind(work, uri, reservation_id):
+        assert reserved[uri.split('#')[0]] == reservation_id
+        bound.append((uri, reservation_id))
+
+    def lost_upload_reply():
+        raise TimeoutError('synthetic lost response after the object was stored')
+
+    store.register_artifact = register
+    store.bind_result_generation = bind
+    client.after_upload = lost_upload_reply
+    work, token, payload = item(), '1' * 32, {'words': []}
+    with pytest.raises(TimeoutError, match='lost response'):
+        store.persist_recovery_result(work, payload, token)
+    assert bound == []
+    name, metadata = next(iter(client.metadata.items()))
+    uri = f'gs://{store.bucket_name}/{name}#1'
+    assert store.recover_result(work, token) == (uri, payload)
+    assert bound == [(uri, metadata[RESULT_RESERVATION_METADATA])]
 
 
 def test_missing_audio_proof_is_generation_pinned_metadata_only():

@@ -10,6 +10,7 @@
 #                        listen-only fix without a full backend train. The push runs
 #                        in the same GitHub Environment as deploy, so the prod
 #                        registry keeps the prod approval and WIF binding.
+#   listend-image-only  Publish only the admitted linux/amd64 listend relay image.
 #   workerd-image-only  Publish only the admitted prod workerd image.
 #   workerd-install     Migrate and helm-install prod workerd at workerd_digest from the admitted
 #                       SHA. Refuses unless release-identity.sh prints exactly workerd_identity.
@@ -84,6 +85,7 @@ on:
         options:
           - deploy
           - build-only
+          - listend-image-only
           - workerd-image-only
           - workerd-install
           - workerd-rollback
@@ -246,6 +248,7 @@ jobs:
     if: >-
       github.event.inputs.mode == 'deploy' ||
       github.event.inputs.mode == 'build-only' ||
+      github.event.inputs.mode == 'listend-image-only' ||
       github.event.inputs.mode == 'workerd-image-only' ||
       github.event.inputs.mode == 'workerd-install' ||
       github.event.inputs.mode == 'workerd-rollback' ||
@@ -305,7 +308,7 @@ jobs:
           if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_TARGETS" == cloud-run-only && "$DEPLOY_ENVIRONMENT" == prod && "$BREAK_GLASS_LOCK" != true && "$SKIP_ELIGIBILITY" != true ]] || exit 1
           fi
-          if [[ "$WORKFLOW_MODE" == workerd-* ]]; then
+          if [[ "$WORKFLOW_MODE" == listend-image-only || "$WORKFLOW_MODE" == workerd-* ]]; then
             if [[ "$DEPLOY_ENVIRONMENT" != prod || "$SKIP_ELIGIBILITY" == true || "$BREAK_GLASS_LOCK" == true ]]; then
               echo "$WORKFLOW_MODE requires prod and normal release admission." >&2
               exit 1
@@ -523,7 +526,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -913,6 +916,64 @@ jobs:
               echo "Release-branch source: \`${RELEASE_BRANCH}\`. Use the separately reviewed Listen rollout route."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-listend:
+    name: Build and publish listend production image
+    needs: [validate-production-boundary, firestore_readiness]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      inputs.mode == 'listend-image-only' &&
+      inputs.environment == 'prod' &&
+      needs.firestore_readiness.outputs.break_glass == 'false'
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout admitted listend source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          persist-credentials: false
+
+      - name: Google Auth (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Publish admitted listend image
+        env:
+          ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADMITTED_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$ADMITTED_SHA" ]]
+          repository="gcr.io/based-hardware/listend"
+          image="$repository:${ADMITTED_SHA:0:7}"
+          gcloud auth configure-docker gcr.io --quiet
+
+          if ! digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)' 2>"$RUNNER_TEMP/listend-describe.err")"; then
+            if ! grep -qF "[$image] is not found or is not a valid name" "$RUNNER_TEMP/listend-describe.err"; then
+              cat "$RUNNER_TEMP/listend-describe.err" >&2
+              exit 1
+            fi
+            docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA" \
+              --tag "$image" --file backend-go/Dockerfile.listend .
+            docker push "$image"
+            digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+          fi
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$(docker buildx imagetools inspect "$repository@$digest" --format '{{ .Image.Os }}/{{ .Image.Architecture }}')" == linux/amd64 ]]
+          [[ "$(docker buildx imagetools inspect "$repository@$digest" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}')" == "$ADMITTED_SHA" ]]
+          printf '### Listend image (linux/amd64)\n- Admitted SHA: %s\n- Image: %s@%s\n' \
+            "$ADMITTED_SHA" "$repository" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
   publish-workerd:
     name: Build and publish workerd production image

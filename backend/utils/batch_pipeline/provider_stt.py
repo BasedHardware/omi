@@ -45,6 +45,12 @@ from config.batch_pipeline_vendor_failover import (
     min_speech_seconds,
 )
 from database import batch_privacy_cert
+from database.batch_pipeline_staging import (
+    ResultReservationUnavailable,
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -408,7 +414,9 @@ class ProviderSttStore:
                 else VendorAttemptOutcome.OK if result_uri is not None else VendorAttemptOutcome.LOCAL_FAILURE
             )
 
-        def commit(tx):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
+        def commit(tx) -> Literal['settled', 'failover', False]:
             job, _ = self.fence.checked(tx, segment_id)
             if (
                 job.get('state') != RUNNING
@@ -420,7 +428,7 @@ class ProviderSttStore:
             attempts = self._settle_attempt(job, token, attempt_outcome, now, audio_seconds)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['provider_intent']['settled_at'] = now
-            if closed_failure is not None:
+            if result_uri is None:
                 job['provider_intent']['failure'] = closed_failure
                 if (
                     attempts is not None
@@ -442,7 +450,8 @@ class ProviderSttStore:
                 )
                 _record_held_vad(job, measured_held_vad_speech_seconds)
             else:
-                job.update(state='result_ready', result=WorkResult(segment_id, result_uri or '', outcome).to_dict())
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
+                job.update(state='result_ready', result=WorkResult(segment_id, result_uri, outcome).to_dict())
                 if provider_merge_membership_enabled():
                     # As Scheduler.complete stamps it: the merge's head wait orders by ready_at, and
                     # a row without one can never commit past an unready head.
@@ -452,7 +461,7 @@ class ProviderSttStore:
             tx.put('jobs', segment_id, job)
             return 'settled'
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)
 
     def terminal(
         self, segment_id: str, now: float, failure: dict, *, measured_held_vad_speech_seconds: float | None = None
@@ -1427,27 +1436,32 @@ class ProviderSttStage:
             uri, payload = recovered
             outcome = result_outcome(payload)
             silence = outcome == 'silence'
-            settled = self.protocol.settle(
-                segment_id,
-                intent['token'],
-                self.clock(),
-                uri,
-                outcome=outcome,
-                attempt_outcome=VendorAttemptOutcome.SILENCE if silence else VendorAttemptOutcome.OK,
-                audio_seconds=0.0 if silence else item.duration_seconds,
-            )
-            if settled:
-                vendor_metrics.late_result(intent['service'], 'reconciled')
-                # A billed result saved before a failed settle is still overflow spend.
-                vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
-                if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
-                    # A short-speech skip whose silence result was saved before its settle failed:
-                    # count the unbilled audio once, as the direct and abandoned-intent paths do.
-                    vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
-            return UnitOutcome('done', 'processed' if settled else 'superseded')
-        if self.clock() - intent['started_at'] > ABANDON_SECONDS and _vendor_skipped(intent):
+            try:
+                settled = self.protocol.settle(
+                    segment_id,
+                    intent['token'],
+                    self.clock(),
+                    uri,
+                    outcome=outcome,
+                    attempt_outcome=VendorAttemptOutcome.SILENCE if silence else VendorAttemptOutcome.OK,
+                    audio_seconds=0.0 if silence else item.duration_seconds,
+                )
+            except ResultReservationUnavailable:
+                pass  # Continue through missing-result reconciliation.
+            else:
+                if settled:
+                    vendor_metrics.late_result(intent['service'], 'reconciled')
+                    # A billed result saved before a failed settle is still overflow spend.
+                    vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
+                    if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
+                        # A short-speech skip whose silence result was saved before its settle failed:
+                        # count the unbilled audio once, as the direct and abandoned-intent paths do.
+                        vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
+                return UnitOutcome('done', 'processed' if settled else 'superseded')
+        age = self.clock() - intent['started_at']
+        if age > ABANDON_SECONDS and _vendor_skipped(intent):
             return self._settle_skipped_silence(segment_id, intent, item, route)
-        if self.clock() - intent['started_at'] > ABANDON_SECONDS:
+        if age > ABANDON_SECONDS:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).

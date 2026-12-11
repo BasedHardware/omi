@@ -28,6 +28,12 @@ from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize
 from config.record_wal_storage import canonical_regional_bucket
 from database.storage_transport_errors import TIMEOUT_ERRORS as STORAGE_TIMEOUT_ERRORS
 from config.refactor_modes import default_on
+from database.batch_pipeline_staging import (
+    RESULT_RESERVATION_METADATA,
+    ResultReservationUnavailable,
+    StagedResultURI,
+    result_attach_retirement_enabled,
+)
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
 from utils.batch_pipeline.upload_policy import (
     UPLOAD_CHUNK_BYTES,
@@ -76,6 +82,7 @@ class ArtifactStore:
         register_artifact: Callable[..., None],
         shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
+        bind_result_generation: Callable[[WorkItem, str, str], None] | None = None,
     ) -> None:
         if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', bucket):
             raise ValueError('explicit staging bucket required')
@@ -89,6 +96,7 @@ class ArtifactStore:
         self.authorize_read = authorize_read
         self.key_for_owner = key_for_owner
         self.register_artifact = register_artifact
+        self.bind_result_generation = bind_result_generation
         self.shadow_result = shadow_result
 
     def owner_prefix(self, owner_id: str) -> str:
@@ -156,6 +164,8 @@ class ArtifactStore:
         if not re.fullmatch(r'[0-9a-f]{32}', key):
             raise ValueError('bounded artifact identity required')
         name = f'{self.owner_prefix(item.owner_id)}{kind}/{item.segment_id}/{key}.enc'
+        bind = self.bind_result_generation
+        reservation_id = uuid4().hex if bind and kind == 'results' and result_attach_retirement_enabled() else None
         # Durable deletion outbox precedes cloud IO, including uncertain uploads.
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
@@ -169,6 +179,7 @@ class ArtifactStore:
             context,
             **({'record_origin': record_origin} if record_origin is not None else {}),
             **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
+            **({'result_reservation_id': reservation_id} if reservation_id else {}),
         )
         self._unchanged(item, context)
         if kind == 'voice_evidence':
@@ -176,6 +187,8 @@ class ArtifactStore:
         if time.monotonic() - registered_at > 30:
             raise TimeoutError('artifact registration too old to begin upload')
         blob = self.bucket.blob(name)
+        if reservation_id:
+            blob.metadata = {RESULT_RESERVATION_METADATA: reservation_id}
         blob.chunk_size = UPLOAD_CHUNK_BYTES
         # Omitting size forces the SDK's resumable path even for short captures.
         # SDK retries reuse this stream/session and the one registered name.
@@ -189,6 +202,7 @@ class ArtifactStore:
             timeout=UPLOAD_TIMEOUT,
             retry=UPLOAD_RETRY,
         )
+        uploaded_at = time.monotonic()
         # An upload may succeed while deletion races it. Never return its URI
         # after revocation. Delete that exact version, never a newer object.
         generation = int(blob.generation)
@@ -201,7 +215,10 @@ class ArtifactStore:
             raise
         if generation <= 0:
             raise ValueError('storage did not return an immutable generation')
-        return f'gs://{self.bucket_name}/{name}#{generation}'
+        uri = f'gs://{self.bucket_name}/{name}#{generation}'
+        if bind and reservation_id:
+            bind(item, uri, reservation_id)
+        return StagedResultURI(uri, uploaded_at) if bind and kind == 'results' else uri
 
     def _reference(self, item: WorkItem, uri: str, kind: str) -> tuple[str, int]:
         parsed = urlsplit(uri)
@@ -487,16 +504,31 @@ class ArtifactStore:
         except NotFound:
             return None
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
+        bind = self.bind_result_generation
+        reservation_id = (
+            (blob.metadata or {}).get(RESULT_RESERVATION_METADATA)
+            if bind and result_attach_retirement_enabled()
+            else None
+        )
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
         observed = RecoveryObservation(blob)
-        self.load_result(item, uri, _observed=observed)
-        if default_on('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED'):
-            # The consumer still reads and authorizes its own payload. Reuse
-            # only the size/version observation made by this recovery lookup.
-            payload = self.load_result(item, uri, _observed=observed, _reuse_change='staging_recovery_metadata')
-        else:
-            payload = self.load_result(item, uri)
+        try:
+            self.load_result(item, uri, _observed=observed)
+            if default_on('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED'):
+                # The consumer still reads and authorizes its own payload. Reuse
+                # only the size/version observation made by this recovery lookup.
+                payload = self.load_result(item, uri, _observed=observed, _reuse_change='staging_recovery_metadata')
+            else:
+                payload = self.load_result(item, uri)
+            if bind and reservation_id:
+                bind(item, uri, reservation_id)
+        except ResultReservationUnavailable:
+            return None
+        except NotFound:
+            if not reservation_id:
+                raise
+            return None  # Reaping can delete a generation between the metadata read and download.
         return uri, payload
 
     def load_result(

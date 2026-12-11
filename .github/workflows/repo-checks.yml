@@ -241,6 +241,12 @@ jobs:
           DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
         run: python3 .github/scripts/check_ui_evidence_bloat.py --base "$DIFF_BASE"
 
+      - name: Check one open PR per issue
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_issue_pr_duplicates.py
+
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:

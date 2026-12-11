@@ -197,7 +197,10 @@ def add_app_message(
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
     client = get_data_plane_firestore_client() if claim is not None else db
 
-    chat_session = get_chat_session(uid, app_id=app_id, firestore_client=client)
+    if claim is None:
+        chat_session = get_chat_session(uid, app_id=app_id)
+    else:
+        chat_session = get_chat_session(uid, app_id=app_id, firestore_client=client)
     chat_session_id = chat_session['id'] if chat_session else None
 
     ai_message = Message(

@@ -241,16 +241,18 @@ function decision(pr, files, commits, comments) {
   return {required, allowed: !required || (!incomplete && !!approved), incomplete};
 }
 
+const wellFormedFiles = files => Array.isArray(files) && !files.some(file =>
+  typeof file?.filename !== 'string' || !file.filename
+  || (file.status === 'renamed' && !file.previous_filename)
+  || (file.previous_filename != null && typeof file.previous_filename !== 'string'));
+
 async function compareFiles(github, repo, basehead, per_page) {
   const first = (await github.rest.repos.compareCommitsWithBasehead({
     ...repo, basehead, per_page, page:1,
   })).data;
   // Compare files are capped at 300, even with commit pagination. Fail closed
   // at the boundary rather than treating a truncated snapshot as non-UI.
-  if (!Array.isArray(first.files) || first.files.length >= 300 || first.files.some(file =>
-    typeof file?.filename !== 'string' || !file.filename
-    || (file.status === 'renamed' && !file.previous_filename)
-    || (file.previous_filename != null && typeof file.previous_filename !== 'string'))) {
+  if (!wellFormedFiles(first.files) || first.files.length >= 300) {
     throw new Error('Incomplete immutable file evidence');
   }
   return first;
@@ -350,26 +352,49 @@ async function immutableSource(github, repo, path, ref) {
 
 const touchesApprovalGate = files => files.some(file =>
   APPROVAL_GATE_FILES.has(file.filename) || APPROVAL_GATE_FILES.has(file.previous_filename));
+// For a range GitHub could not list: the gate files' immutable sources at both ends.
+async function approvalGateUnchanged(github, repo, fromSha, toSha) {
+  for (const path of APPROVAL_GATE_FILES) {
+    const [before, after] = await Promise.all([fromSha, toSha].map(ref => immutableSource(github, repo, path, ref)));
+    if (before !== after) return false;
+  }
+  return true;
+}
+
+// Range shape (status and commit counts), and whether GitHub listed every file:
+// a well-formed list at the 300-file cap is truncated (listed false). Missing or
+// malformed file data is not a truncation and refuses the carry.
+async function compareRange(github, repo, basehead) {
+  const range = (await github.rest.repos.compareCommitsWithBasehead({...repo, basehead, per_page:1, page:1})).data;
+  if (!wellFormedFiles(range.files)) throw new Error('Incomplete immutable file evidence');
+  return {...range, listed: range.files.length < 300};
+}
 
 async function carryApproval(github, repo, baseSha, headSha, candidate) {
   try {
-    // GitHub includes the full file list (up to 300) on the first commit page.
-    // Carry does not use commit authors in this range.
-    const range = await compareFiles(github, repo, `${candidate.sha}...${headSha}`, 1);
-    const {status, ahead_by: ahead, behind_by: behind, total_commits: total, files} = range;
-    if (!Number.isSafeInteger(ahead) || ahead < 0 || ahead !== total || total >= 250
-        || !Number.isSafeInteger(behind) || behind < 0 || touchesApprovalGate(files)) return null;
+    // Carry reads no commits in this range, only its shape and, when GitHub lists
+    // them all, its files. A merge from main usually lists more than the 300-file
+    // cap (#27994: 609 commits). Such a range takes no shortcut: it carries only
+    // through the PR-own-change proof below, and only when the gate files' sources
+    // match at both heads, since its list cannot show a gate edit from main.
+    const range = await compareRange(github, repo, `${candidate.sha}...${headSha}`);
+    const {status, ahead_by: ahead, behind_by: behind, total_commits: total} = range;
+    if (!Number.isSafeInteger(ahead) || ahead < 0 || ahead !== total
+        || !Number.isSafeInteger(behind) || behind < 0 || touchesApprovalGate(range.files)) return null;
+    if (!range.listed && !await approvalGateUnchanged(github, repo, candidate.sha, headSha)) return null;
 
     // Only an ancestor comparison gives the net tree change from the approved head.
     const forward = behind === 0 && ((status === 'ahead' && ahead > 0) || (status === 'identical' && ahead === 0));
     if (forward) {
-      await classifyUIFiles(github, repo, files, candidate.sha, headSha);
-      if (!touchesUI(files)) return {...candidate, reason:'no gated UI changes'};
+      if (range.listed) {
+        await classifyUIFiles(github, repo, range.files, candidate.sha, headSha);
+        if (!touchesUI(range.files)) return {...candidate, reason:'no gated UI changes'};
+      }
     } else {
-      if (status !== 'diverged' || ahead === 0 || behind === 0 || behind >= 250) return null;
+      if (status !== 'diverged' || ahead === 0 || behind === 0) return null;
       // A diverged compare lists only the head side of the fork. The reverse
       // compare catches a gate edit present only on the approved side.
-      const reverse = await compareFiles(github, repo, `${headSha}...${candidate.sha}`, 1);
+      const reverse = await compareRange(github, repo, `${headSha}...${candidate.sha}`);
       if (reverse.status !== 'diverged' || reverse.ahead_by !== behind || reverse.behind_by !== ahead
           || reverse.total_commits !== behind || touchesApprovalGate(reverse.files)) return null;
     }
@@ -674,6 +699,8 @@ async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
   try {
     const beforeEv = await evidence(github, repo, {base:{sha:baseSha}, head:{sha:approvedSha}});
     const afterEv = await evidence(github, repo, {base:{sha:baseSha}, head:{sha:headSha}});
+    // The PR's own gate edit never carries, even when its approved..head range is unlisted.
+    if (touchesApprovalGate(beforeEv.files) || touchesApprovalGate(afterEv.files)) return false;
     const before = uiChange(beforeEv.files);
     const after = uiChange(afterEv.files);
     const beforeByPath = new Map(uiFiles(beforeEv.files).map(f => [f.filename, f]));
@@ -989,16 +1016,11 @@ async function evaluateHead({github, context, headSha, requestId}) {
     // Events can refer to historical heads that no open PR uses anymore.
     if (candidates.length === 0) return;
     if (!requestId) await status('pending','Checking account-scoped UI approval');
+    // A stacked PR is judged on what it adds to its lane, like a main PR. The
+    // lane's own UI reaches main only through the lane's main-target PR, which this
+    // gate and the merge group judge against main. Comparing a stack with main
+    // charged #28081, a backend-only fix on a lane, for the lane's UI.
     const stack = candidates[0].base.ref !== 'main';
-    const readMain = async () => {
-      const {data} = await github.rest.git.getRef({...repo,ref:'heads/main'});
-      if (!/^[a-f0-9]{40}$/.test(data.object?.sha || '')) throw new Error('Invalid main snapshot');
-      return data.object.sha;
-    };
-    let main;
-    // All stacks use the same immutable main comparison so inherited UI
-    // changes and authors count. Approval comments remain scoped to each PR.
-    let stackEvidence;
     let allowed = true;
     const carried = [];
     for (const summary of candidates) {
@@ -1008,16 +1030,11 @@ async function evaluateHead({github, context, headSha, requestId}) {
         throw new Error('PR snapshot changed');
       }
       if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
-      if (stack && !stackEvidence) {
-        main = await readMain();
-        stackEvidence = await evidence(github,repo,{base:{sha:main},head:{sha}});
-      }
-      const {files,commits} = stackEvidence || await evidence(github,repo,pr);
+      const {files,commits} = await evidence(github,repo,pr);
       const comments = await github.paginate(github.rest.issues.listComments, {
         ...repo,issue_number:pr.number,per_page:100,
       });
-      // Compare against the base the requirement used: main for stacks, so lane UI counts.
-      const result = await decisionWithCarry(github,repo,pr,stack ? main : pr.base.sha,files,commits,comments);
+      const result = await decisionWithCarry(github,repo,pr,pr.base.sha,files,commits,comments);
       if (result.carry) carried.push(result.carry);
       allowed &&= result.allowed;
       const marker = `${MARKER.slice(0,-4)}:${sha} -->`;
@@ -1033,11 +1050,9 @@ async function evaluateHead({github, context, headSha, requestId}) {
     }
     const latest = await sameHeadCandidates(github,repo,sha);
     const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
-    if (signature(latest) !== signature(candidates) || (main && await readMain() !== main)) {
-      throw new Error('PR set or main moved during verification');
-    }
+    if (signature(latest) !== signature(candidates)) throw new Error('PR set moved during verification');
     await status(allowed ? 'success' : 'failure',allowed
-      ? carriedDescription(carried, stack ? 'UI approval satisfied or not required for stacked PR compared with main'
+      ? carriedDescription(carried, stack ? 'UI approval satisfied or not required for stacked PR compared with its base'
         : 'UI approval satisfied or not required on all same-head PRs')
       : 'Waiting for Nik or David approval on affected same-head PRs');
   } catch (error) {
