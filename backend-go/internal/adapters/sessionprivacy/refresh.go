@@ -97,14 +97,7 @@ type PublicationTarget struct{ UID, ID string }
 // PublicationTargets skips refused owners before the limit is applied so
 // their dirty sessions never displace other owners' work.
 func (s Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT s.uid,s.session_id FROM sessions s
-		WHERE s.deleted_at IS NULL AND (s.conversation_id IS NULL OR s.dirty_since IS NOT NULL AND
-		  (s.last_result_at <= $1::timestamptz-interval '10 seconds' OR s.dirty_since <= $1::timestamptz-interval '60 seconds'
-		   OR (s.finish IS NOT NULL AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state IN ('pending','reserved')))))
-		AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
-		AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=s.uid AND p.conversation_id<>''
-		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND p.conversation_id=s.session_id)))
-		ORDER BY COALESCE(s.last_result_at,s.last_chunk_at),s.uid,s.session_id LIMIT $2`, now, limit)
+	rows, err := s.pool.Query(ctx, `SELECT uid, session_id FROM session_publication_targets($1, $2)`, now, limit)
 	if err != nil {
 		return nil, err
 	}
