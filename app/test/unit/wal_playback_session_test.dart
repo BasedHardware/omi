@@ -110,6 +110,18 @@ void main() {
     expect(player.isProcessingAudio, isFalse);
   });
 
+  test('conversation takeover cancels pending WAL play and waits for the same queued stop', () async {
+    final player = AudioPlayerUtils.instance;
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 1, filePath: 'qa.wav');
+    final start = player.togglePlayback(wal);
+    final stop = player.stopForConversationPlayback();
+    expect(player.currentPlayingId, isNull);
+    expect(player.isProcessingAudio, isTrue);
+    expect(identical(player.stopForConversationPlayback(), stop), isTrue);
+    await Future.wait([start, stop]);
+    expect(player.isProcessingAudio, isFalse);
+  });
+
   test('failed activation restores the ambient category', () async {
     final session = _Session(AVAudioSessionCategory.soloAmbient)..activationAllowed = false;
     await expectLater(acquireWalPlaybackSession(session), throwsStateError);

@@ -94,6 +94,9 @@ class AudioPlayerUtils extends ChangeNotifier {
     await _selectPlayback(isPlaying(wal.id) ? null : wal);
   }
 
+  /// Let the conversation player activate its own session after any pending WAL release.
+  Future<void> stopForConversationPlayback() => _currentPlayingId == null ? _playbackTransition : _selectPlayback(null);
+
   Future<void> _selectPlayback(Wal? wal) {
     final attempt = ++_playbackAttempt;
     _currentPlayingId = wal?.id;

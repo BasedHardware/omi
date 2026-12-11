@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +26,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
+import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/audio/partial_audio_coverage.dart';
 import 'package:omi/utils/audio/playback_transport.dart';
@@ -133,6 +135,8 @@ class ConversationBottomBar extends StatefulWidget {
   /// Decodes one local recording for playback; [decodeWalToWav] unless a test fakes it.
   final WalWavDecoder? decodeLocalWal;
 
+  final Future<void> Function()? stopOfflinePlayback;
+
   const ConversationBottomBar({
     super.key,
     required this.mode,
@@ -151,6 +155,7 @@ class ConversationBottomBar extends StatefulWidget {
     this.playbackController,
     this.findLocalAudio,
     this.decodeLocalWal,
+    this.stopOfflinePlayback,
   });
 
   @override
@@ -585,17 +590,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     controller?.clearPending();
 
     if (play && !_effectivePlaying) {
-      PlatformManager.instance.analytics.audioPlaybackStarted(
-        conversationId: widget.conversation?.id ?? '',
-        durationSeconds: _totalDuration.inSeconds > 0 ? _totalDuration.inSeconds : null,
-      );
-      // play() resolves only once playback ends or is paused; don't await it.
-      unawaited(
-        _audioPlayer!.play().catchError((Object e) {
-          Logger.debug('Audio playback failed to start: $e');
-          _setFailure(_AudioFailure.loadFailed);
-        }),
-      );
+      await _startPlayback(_audioPlayer!);
       if (mounted) setState(() {});
     }
   }
@@ -694,6 +689,30 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_failure == null) controller.reportFailure(false);
     });
+  }
+
+  Future<void> _startPlayback(AudioPlayer player) async {
+    final generation = _seekGeneration;
+    final intent = widget.playbackController?.intentGeneration;
+    bool isCurrent() =>
+        mounted &&
+        identical(_audioPlayer, player) &&
+        generation == _seekGeneration &&
+        intent == widget.playbackController?.intentGeneration;
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      // Both native players can use the same Playback category. Finish the WAL release first.
+      await (widget.stopOfflinePlayback ?? AudioPlayerUtils.instance.stopForConversationPlayback)();
+      if (!isCurrent()) return;
+    }
+    PlatformManager.instance.analytics.audioPlaybackStarted(
+      conversationId: widget.conversation?.id ?? '',
+      durationSeconds: _totalDuration.inSeconds > 0 ? _totalDuration.inSeconds : null,
+    );
+    // play() completes only when playback ends or is paused.
+    unawaited(player.play().catchError((Object e) {
+      Logger.debug('Audio playback failed to start: $e');
+      if (isCurrent()) _setFailure(_AudioFailure.loadFailed);
+    }));
   }
 
   /// Pauses playback for the controller: a speaker clip reached its end.
@@ -1134,12 +1153,6 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
 
       await _audioPlayer!.pause();
     } else {
-      // Track play
-      PlatformManager.instance.analytics.audioPlaybackStarted(
-        conversationId: conversationId,
-        durationSeconds: _totalDuration.inSeconds > 0 ? _totalDuration.inSeconds : null,
-      );
-
       // The reader's point wins over the artifact's resting position: a line
       // tap maps strict, a scrub or scroll snaps into captured audio. Read it
       // after the awaited init so the newest gesture is the one applied, and
@@ -1189,13 +1202,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       // scrolled away from.
       controller?.backToCurrent();
 
-      // play() resolves only once playback ends or is paused; don't await it.
-      unawaited(
-        _audioPlayer!.play().catchError((Object e) {
-          Logger.debug('Audio playback failed to start: $e');
-          _setFailure(_AudioFailure.loadFailed);
-        }),
-      );
+      await _startPlayback(_audioPlayer!);
     }
     if (mounted) setState(() {});
   }
