@@ -13,7 +13,7 @@ if err != nil {
 }
 limiter, err := apiratelimit.New(redis, apiratelimit.Config{
     Boost:       cfg.rateBoost,        // RATE_LIMIT_BOOST, default 1; zero is refused
-    BoostExempt: cfg.rateBoostExempt,  // RATE_LIMIT_BOOST_EXEMPT, Python's default list when unset
+    BoostExempt: cfg.rateBoostExempt,  // RATE_LIMIT_BOOST_EXEMPT; apiratelimit.DefaultBoostExempt() when unset
     Shadow:      cfg.rateShadow,       // RATE_LIMIT_SHADOW_MODE == "true"
 })
 if err != nil {

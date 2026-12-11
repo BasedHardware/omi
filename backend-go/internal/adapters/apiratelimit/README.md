@@ -26,6 +26,7 @@ The tests run on a real Redis (`scripts/with-redis.sh`).
 | `Script` is Python's `_RATE_LIMIT_LUA`, byte for byte: the text the recorder read from the running module and the text in `backend/database/redis_db.py` | `TestScriptIsPythonsScript` |
 | For every recorded sequence the count, the TTL, the decision and the 429's numbers are Python's, under Python's key: the request that reaches the maximum is the last allowed, refused requests keep counting and do not extend the window, a new window opens when the first expires, and a counter that lost its expiry gets a fresh window | `TestTakeMatchesPythonForEveryRecordedSequence` |
 | The boost multiplies the maximum, never below one, and never for an exempt policy; `New` refuses a zero, negative or non-finite boost (zero is an unset field, not Python's "one per window") and a nil client | `TestBoostAndExemptionMatchPython` |
+| `DefaultBoostExempt` is Python's default exempt list, name for name; each call returns its own slice | `TestDefaultBoostExemptIsPythonsDefault` |
 | Shadow mode is reported with the count, and the count is still kept | `TestShadowIsReportedAndStillCounts` |
 | Two limiters on one Redis share a subject's counter; two subjects never share one | `TestTwoLimitersShareOneCounterPerSubject` |
 | A key that does not hold a counter is an error, never a count | `TestTakeReturnsAnErrorForAKeyThatIsNotACounter` |

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,21 +89,53 @@ func TestScriptIsPythonsScript(t *testing.T) {
 	if recordedScript := loadRecorded(t).RateLimit.Script; recordedScript != apiratelimit.Script {
 		t.Fatalf("Script differs from the one Python ran when the vectors were recorded:\n%q\n%q", apiratelimit.Script, recordedScript)
 	}
+	source := pythonSource(t, "backend", "database", "redis_db.py")
+	if !strings.Contains(source, `_RATE_LIMIT_LUA = r.register_script("""`+apiratelimit.Script+`""")`) {
+		t.Fatal("backend/database/redis_db.py no longer holds this script: Python and Go would count differently")
+	}
+}
+
+// pythonSource reads a file of the Python backend from the repository this test runs in.
+func pythonSource(t *testing.T, path ...string) string {
+	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for ; ; dir = filepath.Dir(dir) {
-		source, err := os.ReadFile(filepath.Join(dir, "backend", "database", "redis_db.py"))
-		if err == nil {
-			if !strings.Contains(string(source), `_RATE_LIMIT_LUA = r.register_script("""`+apiratelimit.Script+`""")`) {
-				t.Fatal("backend/database/redis_db.py no longer holds this script: Python and Go would count differently")
-			}
-			return
+		source, readErr := os.ReadFile(filepath.Join(append([]string{dir}, path...)...))
+		if readErr == nil {
+			return string(source)
 		}
 		if dir == filepath.Dir(dir) {
-			t.Fatal("backend/database/redis_db.py not found above the test directory")
+			t.Fatalf("%s not found above the test directory", filepath.Join(path...))
 		}
+	}
+}
+
+// DefaultBoostExempt is _BOOST_EXEMPT_DEFAULT, backend/utils/rate_limit_config.py:78-84,
+// name for name and in order: the policies whose limits are decisions and are never boosted.
+func TestDefaultBoostExemptIsPythonsDefault(t *testing.T) {
+	t.Parallel()
+	source := pythonSource(t, "backend", "utils", "rate_limit_config.py")
+	_, rest, found := strings.Cut(source, "_BOOST_EXEMPT_DEFAULT = (\n")
+	literal, _, closed := strings.Cut(rest, "\n)")
+	if !found || !closed {
+		t.Fatal("backend/utils/rate_limit_config.py no longer declares _BOOST_EXEMPT_DEFAULT as expected")
+	}
+	var joined strings.Builder
+	for line := range strings.SplitSeq(literal, "\n") {
+		joined.WriteString(strings.Trim(strings.TrimSpace(line), `"`))
+	}
+	python := strings.Split(joined.String(), ",")
+	if got := apiratelimit.DefaultBoostExempt(); !slices.Equal(got, python) {
+		t.Fatalf("DefaultBoostExempt differs from Python's default:\nGo     %v\nPython %v", got, python)
+	}
+	// Each call returns its own slice: a caller that edits it changes nobody else's list.
+	first := apiratelimit.DefaultBoostExempt()
+	first[0] = "edited"
+	if apiratelimit.DefaultBoostExempt()[0] == "edited" {
+		t.Fatal("DefaultBoostExempt returns a shared slice")
 	}
 }
 

@@ -82,7 +82,7 @@ change an allowed request. With the call restored the package passes.
 
 ## The parity harness
 
-Checked on `origin/go-port/integration` at `1f4649edd50`, 2026-12-10T23:25Z: the harness is
+Checked on `origin/go-port/integration` at `f4964a99740`, 2026-12-11T01:04Z: the harness is
 not there (`backend-go/docs/port-lane.md`, `tools/parity` and `cmd/parityd` are absent), and
 `backend-go/parity/units.json` has no `apix` entry, so there is no case floor and no corpus
 directory that is this lane's. No `parity-case/v1` file was written for `apix`.
