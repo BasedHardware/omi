@@ -146,13 +146,13 @@ def test_the_unconfigured_offer_leaves_everyone_out(monkeypatch):
 @pytest.mark.parametrize('other', [None, omi_flags.Resolved(False)])
 def test_a_reader_the_superwall_test_enrolls_is_left_out_in_either_of_its_arms(other):
     """The Superwall rule enrolls by uid and splits on the phone: any enrolled uid is out of this test."""
-    rules = {decline.DECLINE_FLAG_KEY: ON, 'onboarding-superwall-paywall': ON}
+    rules = {decline.DECLINE_FLAG_KEY: ON, omi_flags.SUPERWALL_PAYWALL_FLAG_KEY: ON}
     assert _decide(rules=rules) == decline.Decision(reason='other_experiment')
     # Absent or inactive (or a uid it leaves out) enrolls nobody there.
     rules = (
         {decline.DECLINE_FLAG_KEY: ON}
         if other is None
-        else {decline.DECLINE_FLAG_KEY: ON, 'onboarding-superwall-paywall': other}
+        else {decline.DECLINE_FLAG_KEY: ON, omi_flags.SUPERWALL_PAYWALL_FLAG_KEY: other}
     )
     assert _decide('uid_7', rules=rules).arm == decline.arm_for('uid_7')
 

@@ -20,7 +20,7 @@ eligible readers enrolled. Eligibility is checked before the arm so all arms see
 free plan, no Stripe customer, no Google Play history, still trial-eligible, a build that buys through
 Stripe (Play-billing builds are left out, because a 30-day Play trial needs a Play offer), a USD
 checkout (the coupon is USD only), no new-owner window opened outside this test, and not enrolled by
-another paywall experiment: the Superwall rule on the phone that asks (`utils.omi_flags.superwall_reserves`:
+another paywall experiment: the `superwall-paywalls` rule on the phone that asks (`utils.omi_flags.superwall_reserves`:
 its platform limit applies to the request's `X-App-Platform`, so an iOS-only Superwall rule leaves Android
 readers here; a request without a platform is reserved on every platform), or any rule named in
 the payload `{"exclusive_with": [...]}`. A Google Play build never asks.
