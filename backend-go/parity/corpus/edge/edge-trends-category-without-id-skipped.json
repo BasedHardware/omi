@@ -60,11 +60,44 @@
   },
   "id": "edge-trends-category-without-id-skipped",
   "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "edge.trends.skip"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": [
+      {
+        "category": "ai_product",
+        "created_at": "2024-05-01T12:00:00.250000Z",
+        "id": "with-id",
+        "topics": [
+          {
+            "id": "t1",
+            "memories_count": 2,
+            "topic": "ChatGPT clones"
+          }
+        ],
+        "type": "worst"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "edge",
   "when": {
     "headers": [],

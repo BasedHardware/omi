@@ -43,7 +43,8 @@ imports it but the mount file, `cmd/apid/mount_edge.go`.
 | A changed Redis hint reloads before the poll is due | `TestTheRedisHintReloadsBeforeTheStorePollIsDue` | Firestore emulator, Redis |
 | Concurrent requests on a cold process load the store once | `TestConcurrentRequestsOnAColdProcessLoadTheStoreOnce` | Firestore emulator |
 | Categories are every `trends` document with Python's fields and time format | `TestCategoriesReadsEveryTrendsDocumentWithPythonsFields` | Firestore emulator |
-| Topics fail, never return an empty list, while no child reader exists | `TestTopicsFailsUntilDocstoreCanReadANonTenantChildCollection` | no store |
+| Topics fail when the child reader is absent | `TestTopicsFailsWithoutAChildScanner` | no store |
+| Topics are scoped to the requested category | `TestTopicsReadsTheRequestedCategoryChildren` | Firestore emulator |
 | Mentions are counted as Python's `len` counts them | `TestMentionsCountsAsPythonLenDoes` | no store |
 | A render is cached as bytes for seven days | `TestMapCacheRoundTripsBinaryRendersForSevenDays` | Redis |
 | One request holds the render lock; it expires by itself after 30 s | `TestRenderLockIsHeldByOneRequestUntilReleasedAndExpiresOnItsOwn` | Redis |
@@ -57,12 +58,6 @@ imports it but the mount file, `cmd/apid/mount_edge.go`.
 | The embedded sprites are the size Python draws | `TestEmbeddedSpritesAreTheSizePythonDraws` | nothing |
 | The exposition is the registry's own text format | `TestMetricsExposesTheRegistryInTheTextFormat` | nothing |
 | No registry fails; it never serves an empty page | `TestMetricsWithoutARegistryFailsAndNeverServesAnEmptyPage` | nothing |
-
-## Not tested here
-
-`Topics` over a real `ChildScanner`: `docstore` has no read of a non-tenant child collection
-(`trends/{id}/topics`), so only the refusal and the field reading (`mentions`) are tested.
-Request: [`docstore-global-reads.md`](../../../docs/ports/edge/requests/docstore-global-reads.md).
 
 ## Regenerating the Python vectors
 

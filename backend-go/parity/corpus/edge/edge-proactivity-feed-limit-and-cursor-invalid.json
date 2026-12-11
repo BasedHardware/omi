@@ -10,18 +10,66 @@
     "redis": {}
   },
   "id": "edge-proactivity-feed-limit-and-cursor-invalid",
-  "normalize": [],
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "edge.feed.query"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "ge": 1
+          },
+          "input": "0",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be greater than or equal to 1",
+          "type": "greater_than_equal"
+        },
+        {
+          "ctx": {
+            "max_length": 1024
+          },
+          "input": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "loc": [
+            "query",
+            "cursor"
+          ],
+          "msg": "String should have at most 1024 characters",
+          "type": "string_too_long"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
   "unit": "edge",
   "when": {
     "headers": [
       [
         "authorization",
-        "Bearer <test admin key>uid-test-edge-1"
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
       ]
     ],
     "method": "GET",

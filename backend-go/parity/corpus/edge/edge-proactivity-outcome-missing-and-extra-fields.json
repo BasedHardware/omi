@@ -10,18 +10,89 @@
     "redis": {}
   },
   "id": "edge-proactivity-outcome-missing-and-extra-fields",
-  "normalize": [],
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "edge.outcome.body"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": "invalid character: expected an optional prefix of `urn:uuid:` followed by [0-9a-fA-F-], found `n` at 1"
+          },
+          "input": "not-a-uuid",
+          "loc": [
+            "body",
+            "event_id"
+          ],
+          "msg": "Input should be a valid UUID, invalid character: expected an optional prefix of `urn:uuid:` followed by [0-9a-fA-F-], found `n` at 1",
+          "type": "uuid_parsing"
+        },
+        {
+          "ctx": {
+            "expected": "'shown', 'opened', 'accepted', 'thumbs_up', 'replied', 'thumbs_down', 'producer_disabled', 'dismissed' or 'timeout'"
+          },
+          "input": "clicked",
+          "loc": [
+            "body",
+            "action"
+          ],
+          "msg": "Input should be 'shown', 'opened', 'accepted', 'thumbs_up', 'replied', 'thumbs_down', 'producer_disabled', 'dismissed' or 'timeout'",
+          "type": "literal_error"
+        },
+        {
+          "input": {
+            "action": "clicked",
+            "event_id": "not-a-uuid",
+            "surface": "ios",
+            "x": 1
+          },
+          "loc": [
+            "body",
+            "channel"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "input": 1,
+          "loc": [
+            "body",
+            "x"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
   "unit": "edge",
   "when": {
     "headers": [
       [
         "authorization",
-        "Bearer <test admin key>uid-test-edge-1"
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
       ]
     ],
     "json": {

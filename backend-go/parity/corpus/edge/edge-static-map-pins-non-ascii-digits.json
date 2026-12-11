@@ -11,17 +11,38 @@
   },
   "id": "edge-static-map-pins-non-ascii-digits",
   "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "E4"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "Static map is temporarily unavailable"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 502
+  },
   "unit": "edge",
   "when": {
     "headers": [
       [
         "authorization",
-        "Bearer <test admin key>uid-test-edge-1"
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
       ]
     ],
     "method": "GET",

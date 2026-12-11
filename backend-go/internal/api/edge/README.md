@@ -106,8 +106,6 @@ the table at the end of `DESIGN.md` says what the unit does until each is answer
   PNG goes through `Output.Stream`: `apix-output-reason.md`, `apix-raw-body.md`.
 - `apix.Input.Header` returns one value. Python ignores `X-App-Platform` and `X-App-Build` when
   either is sent twice: `apix-header-values.md`.
-- The builder has no flag database and no metrics registry, and `docstore` cannot read
-  `trends/{id}/topics`: `apid-flag-store.md`, `apid-metrics-registry.md`,
-  `docstore-global-reads.md`.
-- `apix.Server.Mount` and `apitest.Handler` are not built, so no test here runs a request
-  through the shell, and the parity corpus is unrecorded (`docs/ports/edge/ORACLE.md`).
+- The builder has no flag database or metrics registry. See `apid-flag-store.md` and
+  `apid-metrics-registry.md`.
+- The Captain owns parity daemon registration. See `parityd-registration.md`.

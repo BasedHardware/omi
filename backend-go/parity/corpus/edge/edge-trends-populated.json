@@ -157,11 +157,61 @@
   },
   "id": "edge-trends-populated",
   "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "edge.trends.list"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": [
+      {
+        "category": "ceo",
+        "created_at": "2024-05-01T12:00:00.250000Z",
+        "id": "cat-ceo-best",
+        "topics": [
+          {
+            "id": "t2",
+            "memories_count": 3,
+            "topic": "Sam Altman"
+          },
+          {
+            "id": "t1",
+            "memories_count": 1,
+            "topic": "Tim Cook"
+          },
+          {
+            "id": "t4",
+            "memories_count": 0,
+            "topic": "Lisa Su"
+          }
+        ],
+        "type": "best"
+      },
+      {
+        "category": "company",
+        "created_at": "2024-05-01T12:00:00.250000Z",
+        "id": "cat-company-worst",
+        "topics": [],
+        "type": "worst"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "edge",
   "when": {
     "headers": [],
