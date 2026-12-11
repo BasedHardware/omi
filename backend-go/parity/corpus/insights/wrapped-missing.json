@@ -1,0 +1,29 @@
+{
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wrapped-missing",
+  "normalize": [],
+  "rules": [
+    "insights.wrapped_read"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/wrapped/2025",
+    "query": []
+  }
+}

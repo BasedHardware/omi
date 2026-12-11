@@ -1,0 +1,37 @@
+{
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "advice-create",
+  "normalize": [
+    "generated-id"
+  ],
+  "rules": [
+    "insights.advice_create"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "content": "  Take a walk.  "
+    },
+    "method": "POST",
+    "path": "/v1/advice",
+    "query": []
+  }
+}
