@@ -65,6 +65,7 @@ class ReasonFamily(StrEnum):
     SYNC_PLAYBACK_AUDIO_FILES = 'sync_playback_audio_files'
     SUMMARY_AUTO_RETRY = 'summary_auto_retry'
     BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
+    SUPERWALL_REVENUE = 'superwall_revenue'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

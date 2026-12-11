@@ -112,6 +112,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # No-card prepaid code redemption: a low per-uid ceiling stops code guessing.
     "payments:prepaid_code": (10, 3600),
     "payments:play_verify": (30, 3600),
+    "payments:superwall_transaction": (20, 3600),
     "proactivity:api": (120, 60),
     # Conversations — each triggers ~22 OpenAI calls
     "conversations:create": (10, 3600),

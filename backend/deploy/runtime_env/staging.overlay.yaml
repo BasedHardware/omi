@@ -113,6 +113,8 @@ cloud_run:
     # (the queue name maps through queue_map).
     PROVIDER_STT_TASKS_HANDLER_URL: '{run_url:backend-integration}'
     PROVIDER_STT_TASKS_OIDC_AUDIENCE: '{run_url:backend-integration}'
+    # Superwall held first report: staging's own backend-integration twin (no Superwall key in staging, so nothing sends).
+    SUPERWALL_FIRST_REPORT_HANDLER_URL: '{run_url:backend-integration}/v2/internal/superwall/first-report'
     FIREBASE_SIGNER_SERVICE_ACCOUNT: staging-runtime@based-hardware-dev.iam.gserviceaccount.com
     # Vendor spend caps (staging uses dev's test keys).
     SONIOX_MONTHLY_CEILING_USD: '50'
@@ -147,6 +149,7 @@ cloud_run:
     audio-merge: staging-audio-merge
     account-deletion: staging-account-deletion
     conversation-erasure: staging-conversation-erasure
+    superwall-first-report: staging-superwall-first-report
   # Secret bindings: prod env name -> staging Secret Manager secret (created by bootstrap_iam.sh).
   # Any prod secret binding not listed here is dropped in staging and reported by the
   # staging-mirrors-prod check as an allowlisted `secret_dropped` difference.

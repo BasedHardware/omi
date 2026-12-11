@@ -25,7 +25,7 @@ from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.auth.transport import requests as google_auth_requests
 from google.cloud import tasks_v2
 from google.oauth2 import id_token
@@ -428,6 +428,10 @@ def get_listen_finalization_tasks_max_attempts() -> int:
     return int(os.getenv('LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS', get_sync_tasks_max_attempts()))
 
 
+class TaskBindingError(RuntimeError):
+    """A missing binding prevented the task creation request from being sent."""
+
+
 def enqueue_named_task(
     queue: str,
     url: str,
@@ -446,7 +450,7 @@ def enqueue_named_task(
     location = os.getenv('SYNC_TASKS_LOCATION', '')
     selected_invoker_sa = invoker_sa or _invoker_sa()
     if not all([project, location, queue, url, selected_invoker_sa]):
-        raise RuntimeError('Cloud Tasks dispatch enabled but task env vars are incomplete')
+        raise TaskBindingError('Cloud Tasks dispatch enabled but task env vars are incomplete')
 
     client = _get_tasks_client()
     parent = client.queue_path(project, location, queue)
@@ -522,6 +526,26 @@ def named_task_schedule(queue: str, task_id: str, *, timeout: float = 1.0) -> Op
         return None
     due = getattr(task, 'schedule_time', None)  # proto-plus reads a Timestamp back as a datetime, None when unset
     return task.dispatch_count, due if isinstance(due, datetime) else None
+
+
+def run_named_task_now(queue: str, task_id: str) -> bool:
+    """Dispatch a scheduled named task now instead of at its schedule time.
+
+    False when the task is gone (it already ran) or is not in a state to be forced; True when
+    Cloud Tasks accepted the dispatch. Any other failure raises."""
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        client.run_task(
+            request=tasks_v2.RunTaskRequest(name=client.task_path(project, location, queue, task_id)),
+            retry=None,
+            timeout=3,
+        )
+    except (NotFound, FailedPrecondition):
+        return False
+    return True
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:
