@@ -16932,7 +16932,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => '모두 다운로드';
 
   @override
   String get captureCheckSttKey => 'API 키 확인';

@@ -17322,7 +17322,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Alle herunterladen';
 
   @override
   String get captureCheckSttKey => 'API-Schlüssel prüfen';

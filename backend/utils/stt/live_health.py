@@ -12,7 +12,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from database.redis_connection import create_async_redis_client
+from database.redis_connection import create_async_redis_client, redis_username_kwargs
 
 from config.live_stt_registry import registry
 from config.policy.listen import routing_mode, routing_timeout
@@ -238,6 +238,7 @@ class FleetHealth(CostHealthMixin):
                 host=os.getenv('REDIS_DB_HOST') or 'localhost',
                 port=int(os.getenv('REDIS_DB_PORT', '6379')),
                 password=os.getenv('REDIS_DB_PASSWORD'),
+                **redis_username_kwargs(),
                 socket_connect_timeout=_timeout(),
                 socket_timeout=_timeout(),
                 retry_on_timeout=False,

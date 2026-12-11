@@ -1020,6 +1020,14 @@ rows held. The hold and successful-release age metrics are scoped by worker
 release and namespace; their `age_source` label distinguishes `ready_at` from
 the legacy `enqueued_at` fallback.
 
+Rule `gpu_past_held_head` (reliability-experiments flag store, per account, off by default): when an owner's
+head is a ready vendor-route result held as provider backlog, a ready GPU result that has waited the head wait
+commits past it through the dead-head bypass transaction, which re-reads every earlier pending row and requires each
+to be dead or held provider backlog. It runs only after a successful fresh check found no fresh result to commit
+first; a failed or unfinished fresh check defers it. Depth cap, record siblings, engine pin and privacy fence still
+apply, and passed rows append later as `late_capture`. It does not use the fleet `backlog_release` bucket, so ramp
+it per account. Change note: `listen_pusher_pipeline/changes/2026-12-09-gpu-past-held-head.md`.
+
 The `merge_fresh` job index backs the fresh probe; without it the merge logs
 `outcome=fresh_first_unavailable` and keeps the plain order (no hold, since a
 hold would also hold fresh rows) for five minutes.

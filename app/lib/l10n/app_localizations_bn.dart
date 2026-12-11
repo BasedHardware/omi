@@ -17169,7 +17169,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'সব ডাউনলোড করুন';
 
   @override
   String get captureCheckSttKey => 'API কী পরীক্ষা করুন';

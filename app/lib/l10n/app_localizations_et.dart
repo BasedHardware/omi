@@ -17176,7 +17176,7 @@ class AppLocalizationsEt extends AppLocalizations {
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Laadi kõik alla';
 
   @override
   String get captureCheckSttKey => 'Kontrolli API-võtit';
