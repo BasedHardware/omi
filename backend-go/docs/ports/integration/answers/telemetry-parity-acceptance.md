@@ -1,5 +1,7 @@
 # Telemetry replay decisions
 
+Status: open (shell response shapes and replay evidence).
+
 For gp-14-telemetry, gp-01-apix and the recorder owner.
 [Oracle](../../telemetry/ORACLE.md)
 

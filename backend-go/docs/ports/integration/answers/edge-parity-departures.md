@@ -1,5 +1,7 @@
 # Edge replay decisions
 
+Status: open (routing and the measured E4 expectation).
+
 For gp-12-edge and gp-01-apix. [Request](../../edge/requests/parity-departures.md)
 
 - Encoded slash in a single-segment item ID remains a routing mismatch. The

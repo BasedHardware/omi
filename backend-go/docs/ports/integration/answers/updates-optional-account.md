@@ -1,5 +1,7 @@
 # Optional account on the latest firmware route
 
+Status: open (gp-01-apix implementation).
+
 For gp-01-apix and gp-13-updates. [Request](../../updates/requests/apix-output.md)
 
 Give `GET /v2/firmware/latest` an explicit route-level optional Firebase
