@@ -1,14 +1,43 @@
 # apps-catalog: oracle
 
-Status when this was written (2026-12-10, lane `gp-17-appscatalog`): **the corpus is
-unrecorded.** This branch has merged `origin/go-port/integration` at `d65a463fd8c`. That
-branch has `parity/units.json`, the shell's types and `cmd/apid`; it has no harness
-(`make parity`, `parity-record`, `parity-selftest`, `parity-mutate`, `cmd/parityd` and
-`docs/port-lane.md` do not exist there: the harness branch was refused in merge round
-2026-12-10T2246Z), and `apix.Server.Mount` and `apitest.Handler` are stubs. No `PARITY` line
-exists for this unit. Nothing below claims a comparison with Python.
+Integration base: `ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The named parity factory
+mounts the fifteen routes through the real HTTP shell and appsstore adapter. The captain
+owns the registry entry in `cmd/parityd/main.go`; see
+[parityd registration](requests/parityd-registration.md).
 
-## What was verified, by layer
+The full corpus is blocked on fixture support. Both runners seed Redis strings with
+`SET`; populated sets and a request-wide Redis outage need shared harness support.
+The corpus retains those scenarios. The full replay cannot supply a valid baseline
+until the fixtures are supported and recorded. See
+[parity harness inputs](requests/parity-harness-inputs.md).
+
+## Live verification at the integration pin
+
+| Layer | Result |
+| --- | --- |
+| Build, vet, architecture and lint with temporary registry entry | Pass, lint reported 0 issues |
+| Race tests with local Postgres, Firestore and Redis wrappers | 84 top-level tests passed in appscatalog, appscatalog/rules and appsstore, zero skipped |
+| Full Python recorder on the original Redis seed shape | 6 recorded, 73 rejected |
+| String-compatible diagnostic subset with corrected synthetic authorization | 40 recorded and replayed; 19 passed |
+| Comparator self-test on the 40 recorded cases | 157 of 157 differences detected, including the harness controls |
+| Live mutation | Pending a 1.00 baseline |
+
+```text
+PARITY unit=apps-catalog score=0.47 passed=19 total=40 failed=21 errors=0 unexplained=27 cost_over=0 rules_uncovered=0 stale=0 executed=40 comparisons=2449 python=a0bbc3ab6bdb harness=199c96a6807e
+SELFTEST unit=apps-catalog mutations=8 cases=42 applied=157 detected=157 missed=0
+```
+
+The subset omitted Redis sets belonging to other synthetic viewers and excluded 39
+cases that need a seeded set for the request viewer or a Redis outage. The corpus
+contains the 40 recorder outcomes and all 39 pending cases. The validation cases
+use the harness's `validation-message` rule. No expected Go outcome was set.
+
+Every failing subset case had the A4 catalog-age header departure. Three also
+differed on A3 capability ordering (six positions). No cost overruns were measured
+in this subset. The pending cases and the shared treatment of A3 and A4 still gate
+the whole-unit score. Python's capability set order can vary between recordings.
+
+## Original draft verification
 
 | Layer | What | Result |
 | --- | --- | --- |
@@ -25,10 +54,8 @@ with a JDK on `PATH`.
 
 ## Corpus
 
-79 `parity-case/v1` files in `parity/corpus/apps-catalog/`, each `given` + `when` with
-`"then": null`, `"expect_go": null` and `"python": null` (floor: 40). All ids are synthetic
-(`uid-test-*`, `app-*`). They were written by one generator from one fixture and were not run
-against Python or Go.
+The original corpus has 79 `parity-case/v1` files in `parity/corpus/apps-catalog/`
+(floor: 40). All IDs are synthetic. The cases were generated from a shared fixture.
 
 The fixture is sixteen `plugins_data` documents, one of each visibility class: four approved
 public apps in different sections, a popular one, a persona, a disabled one, a paid one, the
@@ -84,14 +111,10 @@ Departures A5, A6 and A7 name the cases `apps-catalog-approved-apps-basic`,
 `apps-catalog-detail-usage-not-cached`. A2 is held by a Go test
 (`TestDecidePopularNeverListsAPrivateApp`), not a case.
 
-Open points the first recording will settle (the first five are the request
-`requests/parity-harness-inputs.md`):
+Original draft assumptions and departures:
 
-- The shape of `given.redis` and of a Redis fault are this lane's guess.
-- Python keeps three 30 s per-process memories that these routes read. A recording is
-  repeatable only if each case starts with them empty.
 - `capabilities` and notification `scopes` are Python sets with a per-process order; the
-  cases name a normalisation rule `set-order` that does not exist yet.
+  corpus needs a shared comparison rule for those set-backed arrays.
 - `score` on the v1 lists depends on earlier requests in Python (departure A5).
 - `X-Omi-Catalog-Age` is a header only Go sends.
 - Pydantic's lax mode accepts stored values Go refuses (a number as a string, `1` for a
@@ -113,7 +136,7 @@ Open points the first recording will settle (the first five are the request
 
 ## Cost table
 
-Measured against Python: none (no harness). Measured on the emulator in Go
+Original Go measurements on the emulator
 (`internal/adapters/appsstore`, a counter on every Firestore read):
 
 | Path | Firestore document reads |
@@ -148,4 +171,4 @@ Six of six detected. The second mutation is caught by one subtest only: detail's
 step and its "approved" step overlap for every app but an approved private one, so that one
 table row is what holds the rule.
 
-`make parity-selftest` and `make parity-mutate` were not run: they do not exist yet.
+The mutation results above predate the live parity harness.

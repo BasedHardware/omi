@@ -1,27 +1,110 @@
 {
- "schema": "parity-case/v1",
- "unit": "apps-catalog",
- "id": "apps-catalog-categories",
- "rules": [
-  "static"
- ],
- "given": {
-  "clock": "2026-12-10T21:00:00Z",
-  "id_seed": 7,
-  "firestore": {},
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/app-categories",
-  "query": [],
-  "headers": []
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "apps-catalog-categories",
+  "normalize": [],
+  "python": {
+    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "static"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "id": "conversation-analysis",
+        "title": "Conversation Analysis"
+      },
+      {
+        "id": "personality-emulation",
+        "title": "Personality Clone"
+      },
+      {
+        "id": "health-and-wellness",
+        "title": "Health"
+      },
+      {
+        "id": "education-and-learning",
+        "title": "Education"
+      },
+      {
+        "id": "communication-improvement",
+        "title": "Communication"
+      },
+      {
+        "id": "emotional-and-mental-support",
+        "title": "Emotional Support"
+      },
+      {
+        "id": "productivity-and-organization",
+        "title": "Productivity"
+      },
+      {
+        "id": "entertainment-and-fun",
+        "title": "Entertainment"
+      },
+      {
+        "id": "financial",
+        "title": "Financial"
+      },
+      {
+        "id": "travel-and-exploration",
+        "title": "Travel"
+      },
+      {
+        "id": "safety-and-security",
+        "title": "Safety"
+      },
+      {
+        "id": "shopping-and-commerce",
+        "title": "Shopping"
+      },
+      {
+        "id": "social-and-relationships",
+        "title": "Social"
+      },
+      {
+        "id": "news-and-information",
+        "title": "News"
+      },
+      {
+        "id": "utilities-and-tools",
+        "title": "Utilities"
+      },
+      {
+        "id": "other",
+        "title": "Other"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/app-categories",
+    "query": []
+  }
 }
