@@ -721,6 +721,23 @@ The parser accepts Kubernetes [PodList](https://kubernetes.io/docs/reference/kub
 and kubectl's generic List form; missing list metadata is refused.
 Keep the exact-ID file private (0600); do not publish it or exception text.
 
+**Producer engines and proof coverage (contract 2, pushd custody C0).** A token's
+`producer_engine` names its writer: absent means the Python pusher, `pushd` means the
+Go pushd, and any other value is never dead. A proof releases a token by pod absence
+or restart only when the reader that built its single LIST recorded that the query
+covered that engine. `read_producer_pod_proof` (the sweeper and cluster repair) queries
+`app.kubernetes.io/name=pusher` by default and `app.kubernetes.io/name in (pusher,pushd)`
+only under `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd` (chart value
+`recordProducerProof.coverage`; any other value refuses). File proofs, including the
+operator file above, cover `pusher` only and always hold a pushd token; run the operator
+scripts only from a checkout whose probe passes
+(`.github/scripts/admit_producer_proof.py contract --source backend --probe .github/scripts/producer_proof_contract_probe.py`).
+Order: C0 `SERVING:` and its 24 h readback, then the permanent floor
+(`producer-proof-floor.json` plus `PRODUCER_PROOF_FLOOR_REQUIRED: "1"` in
+`gcp_diarizer.yml`), then the coverage key, then pushd live custody, which refuses to
+start until the key names pushd. Setting the key back to `pusher` is safe at any time on
+a contract-2 image.
+
 Required release procedure (lead rulings 34e19f and 5dbd80): deploy the Cloud Run
 CPU reconciliation/admission consumer first with
 `BATCH_PIPELINE_RECORD_PROTOCOL_READY=false` (also the code default), and verify
