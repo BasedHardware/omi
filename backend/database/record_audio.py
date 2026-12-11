@@ -14,6 +14,7 @@ from database import pipeline_ledger
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
 from database import record_token_lease_metrics as lease_metrics
 from database.record_seal_wake import prepare_native_wake
+from database.record_producer_marker import upload_sessions_patch
 
 
 def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_client=None) -> bool:
@@ -219,7 +220,7 @@ def set_record_upload_pending(
                 stage_queue_rows(tx, 'record_seal', 'in')
             sessions[session] = value
             patch = {
-                'record_upload_sessions': sessions,
+                **upload_sessions_patch(row, sessions),
                 'record_audio_closed': False,
                 'record_upload_revision': int(row.get('record_upload_revision') or 0) + 1,
             }
@@ -243,7 +244,7 @@ def set_record_upload_pending(
             if isinstance(sessions[session], dict) and 'abandoned_at' in sessions[session]:
                 return False  # Only repair's retained-tail proof may release this fence.
             sessions.pop(session)
-            tx.update(ref, {'record_upload_sessions': sessions})
+            tx.update(ref, upload_sessions_patch(row, sessions))
         return True
 
     result = run_transactional(client, commit, transient=True)
@@ -273,7 +274,7 @@ def abandon_record_upload_session(uid: str, conversation_id: str, session: str, 
             return False  # Absent/legacy tokens cannot acquire an invented identity.
         if 'abandoned_at' not in producer:
             sessions[session] = {**producer, 'abandoned_at': time.time()}
-            tx.update(ref, {'record_upload_sessions': sessions})
+            tx.update(ref, upload_sessions_patch(row, sessions))
         return True
 
     return run_transactional(client, commit, transient=True)
@@ -420,7 +421,7 @@ def renew_record_token_lease(
             sessions[key].pop('abandoned_at', None)
             changed = True
         if changed or reactivated:
-            patch: dict[str, object] = {'record_upload_sessions': sessions}
+            patch: dict[str, object] = upload_sessions_patch(row, sessions)
             recovery = None
             if reactivated:
                 revision = int(row.get('record_upload_revision') or 0) + 1
