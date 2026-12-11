@@ -17,12 +17,13 @@ either erased by uid in the wipe or self-erasing on a blocked marker. This unit 
    - `speaker_tag_prompts/state`.
    - `people/*`.
    - `people_meta/generation`.
-   - Port-mutation receipts.
    - The conversation `owner_confirmation_prompt` field.
    - The root speaker fields.
    - `speaker_learning_jobs/*`.
    - `voice_object_intents/*`.
-   - Redis `users:{uid}:speech_profile_duration` and `urls:{uid}/…`.
+   - Every per-uid store, caches included. A cache whose every entry carries a TTL of at most one hour passes when no
+     entry for the uid outlives its TTL after `completed` (DESIGN §3 B5, bounded-TTL caches); it does not gate the
+     Slice 1 readers on its own.
    - Every object under `{uid}/` in `BUCKET_SPEECH_PROFILES`.
 
    A case that fails names its store, and that store's Go writer waits for the purge.

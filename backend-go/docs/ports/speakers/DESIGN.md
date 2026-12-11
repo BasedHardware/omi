@@ -31,6 +31,8 @@ Scope codes:
 - **LH**: Python runs the write under the legal-hold / destructive-gate fence (`external_write_fence`,
   `database/legal_holds.py:995`, or the account gate that `assign_conversation_speaker` takes).
 
+Every route's limiter is per the manifest row (P1); no row below states a limiter value.
+
 | # | Method and path | Python | Scope | Slice | What it does |
 | --- | --- | --- | --- | --- | --- |
 | S1 | `GET /v3/speech-profile` | `routers/speech_profile.py:63-65` → `utils/other/storage.py:363-371` | GR | 1 (frozen) | `{has_profile}` = whether `{uid}/speech_profile.wav` exists in `BUCKET_SPEECH_PROFILES`. No age cutoff. An unconfigured bucket gives `false` |
@@ -42,16 +44,16 @@ Scope codes:
 | S7 | `GET /v3/speech-profile/expand[?person_id]` | `speech_profile.py:203-207` → `storage.py:402-418,480-494` | GR, RD | 1 | list of 60-minute signed URLs under `{uid}/additional_profile_recordings/`, or under `{uid}/people_profiles/{person_id}/` |
 | S8 | `POST /v1/conversations/{conversation_id}/speakers/{speaker_id}/reject` body `{segment_ids, kind, person_id}` | `routers/speaker_labels.py:45-123` → `database/conversations.py:5133`, `utils/ignored_voice_markers.py:23,88` | FR, FW, GW, LH | 2 | a manual rejection through the shared assignment transaction. It then reconciles the ignored-voice marker and deletes the superseded sample objects after the response. Errors: `422`/`400` for an invalid id (`:24-42`), `404`, `402` for a paid lock, `409` for a conflict or a busy gate, `500` |
 | S9 | `GET /v1/users/people/{person_id}/voice-matches` | `speaker_labels.py:126-145` → `utils/speaker_voice_matches.py:39-42,209-258` | FR, GR | 2 (read-only, biometric) | at most 5 matches from at most 25 conversations in the last 30 days, within a 3 s budget. It decrypts each conversation's speaker-embedding cache (`storage.py:1931-1943`) and scores it against the person's usable voiceprint, using auto-enroll pool authority |
-| S10 | `GET /v1/speaker-tag-prompts?owner_excerpt` | `routers/speaker_tag_prompts.py:45-51` → `utils/speaker_tag_prompts/service.py:346-503` | FR, FW, GR, ML, RD | 2 | **not a pure read**. It runs STT verification of candidate clips (Redis verdict cache `speaker_tag_clip_v2:<sha256>`, 12 h valid / 5 min error) and owner-evidence embedding, both within an 8 s budget. It claims an owner-confirmation binding on a conversation in a transaction (`database/owner_confirmation.py:15-85`) and stamps `last_empty_check_at` (`database/voice_profiles.py:111-113`). Limiter `speaker_tag_prompts:list` 20/3600 s per uid (`utils/rate_limit_config.py:160`) |
-| S11 | `POST /v1/speaker-tag-prompts/shown` body `{prompt_ids, set_shown}` | `speaker_tag_prompts.py:54-59` → `service.py:506-528` | FR, FW | 1 (metadata) | a state transaction (`voice_profiles.py:84-108`), up to 30 conversation reads in 48 h, one `shown` transaction per matching owner binding, and a product event. Returns `{first_time}` |
+| S10 | `GET /v1/speaker-tag-prompts?owner_excerpt` | `routers/speaker_tag_prompts.py:45-51` → `utils/speaker_tag_prompts/service.py:346-503` | FR, FW, GR, ML, RD | 2 | **not a pure read**. It runs STT verification of candidate clips (Redis verdict cache `speaker_tag_clip_v2:<sha256>`, 12 h valid / 5 min error) and owner-evidence embedding, both within an 8 s budget. It claims an owner-confirmation binding on a conversation in a transaction (`database/owner_confirmation.py:15-85`) and stamps `last_empty_check_at` (`database/voice_profiles.py:111-113`). Limiter: per the manifest row (P1) |
+| S11 | `POST /v1/speaker-tag-prompts/shown` body `{prompt_ids, set_shown}` | `speaker_tag_prompts.py:54-59` → `service.py:506-528` | FR, FW | 1 (metadata) | when `set_shown` is true, a state transaction (`voice_profiles.py:84-108`); up to 30 conversation reads in 48 h and one `shown` transaction per matching owner binding; when `set_shown` is true, a product event (`service.py:521-527`). Returns `{first_time}` (`false` when `set_shown` is false) |
 | S12 | `POST /v1/speaker-tag-prompts/dismiss` | `speaker_tag_prompts.py:62-66` → `voice_profiles.py:116-133` | FR, FW | 1 (metadata) | dismissal-streak transaction. Answers `204` |
-| S13 | `POST /v1/speaker-tag-prompts/answer` | `speaker_tag_prompts.py:69-96` → `service.py:644-935` | FR, FW, ML (after response), GW (after response), LH | 2 | the assignment transaction (may create a person). It writes ignored-voice markers and a prompt-answered stamp, then runs owner or person learning after the response. Errors: `503` for a busy gate, `400`, `409` for stale, `404`, `402`. Limiter `speaker_tag_prompts:answer` 60/3600 s |
-| S14 | `GET /v1/speaker-tag-prompts/clip?conversation_id&start&end[&prompt_id&evidence_id]` | `speaker_tag_prompts.py:99-145` → `utils/speaker_tag_prompts/clips.py:56`, `service.py:164-233` | FR, FW, GR, ML, RD | 2 | at most 12 s of the owner's stored audio as base64 WAV, after STT verification. A bound owner excerpt writes a `played` receipt transaction. Limiter `speaker_tag_prompts:clip` 60/3600 s |
-| S15 | `GET /v1/speaker-tag-prompts/ignored-voices` | `speaker_tag_prompts.py:148-153` → `service.py:945-969` | FR | 1 | the state document plus the referenced conversations (at most 200 markers in, at most 50 voices out), newest first. Deleted conversations are skipped |
+| S13 | `POST /v1/speaker-tag-prompts/answer` | `speaker_tag_prompts.py:69-96` → `service.py:644-935` | FR, FW, ML (after response), GW (after response), LH | 2 | the assignment transaction (may create a person). It writes ignored-voice markers and a prompt-answered stamp, then runs owner or person learning after the response. Errors: `503` for a busy gate, `400`, `409` for stale, `404`, `402`. Limiter: per the manifest row (P1) |
+| S14 | `GET /v1/speaker-tag-prompts/clip?conversation_id&start&end[&prompt_id&evidence_id]` | `speaker_tag_prompts.py:99-145` → `utils/speaker_tag_prompts/clips.py:56`, `service.py:164-233` | FR, FW, GR, ML, RD | 2 | at most 12 s of the owner's stored audio as base64 WAV, after STT verification. A bound owner excerpt writes a `played` receipt transaction. Limiter: per the manifest row (P1) |
+| S15 | `GET /v1/speaker-tag-prompts/ignored-voices` | `speaker_tag_prompts.py:148-153` → `service.py:945-969` | FR | 1 | the state document plus the referenced conversations (at most 200 markers in, at most 50 voices out), newest first. A conversation is listed only when `is_visible_conversation` (`database/conversations.py:1153`, default flags, via `get_conversations_by_id_without_photos`) keeps it: deleted, discarded and recording conversations are skipped, as are failed ones (`service.py:950-956`) |
 | S16 | `DELETE /v1/speaker-tag-prompts/ignored-voices/{conversation_id}/{speaker_id}` | `speaker_tag_prompts.py:156-165` → `service.py:972-975`, `voice_profiles.py:349-462` | FR, FW | 2 | one transaction that removes the marker, forgets the answered prompt ids, and rewrites the conversation's manual-assignment receipt. `404` when absent |
 | S17 | `GET /v1/users/voice-profile-settings` | `speaker_tag_prompts.py:168-170` → `voice_profiles.py:44-46` | FR (root) | 1 | `{speaker_tag_prompts_enabled, save_other_voice_profiles}`. Both default to `true` (`voice_profiles.py:15-18`) |
 | S18 | `PATCH /v1/users/voice-profile-settings` | `speaker_tag_prompts.py:173-176` → `service.py:537-550`, `voice_profiles.py:55-61`, `database/speaker_auto_enroll.py:208-283` | FR, FW (root, people, recurring voices), LH | 2 (consent) | the consent write. It bumps `speaker_auto_enroll_privacy_version`. On opt-out it clears the auto-enroll pools and indexes in the same transaction, then scrubs recurring-voice transcripts. It emits a product event |
-| S19 | `PATCH /v1/users/people/{person_id}/pinned?value` | `routers/people.py:12-21` → `database/people.py:39-73,129-132` | FR, FW | 1 (metadata) | person transaction: port-mutation receipt, `pinned`/`pinned_at`/`updated_at`/`revision`, plus the `people_meta/generation` bump. Returns the person, or `404` |
+| S19 | `PATCH /v1/users/people/{person_id}/pinned?value` | `routers/people.py:12-21` → `database/people.py:39-73,129-132` | FR, FW | 1 (metadata) | person transaction: `pinned`/`pinned_at`/`updated_at`/`revision`, plus the `people_meta/generation` bump; an unchanged value writes nothing. The route passes no `mutation_id` (`routers/people.py:15`), so the transaction reads and writes no port-mutation receipt (`database/folders.py:58-80`). Returns the person, or `404` |
 
 **Slice 1: read, list and metadata (10).** S1, S3, S4, S7, S15 and S17 read. S11, S12 and S19 write metadata only:
 pacing state, owner-binding `shown` stamps and the pin flag. S2 stays Python (§6).
@@ -66,24 +68,28 @@ S9, S10 and S14 are reads or GETs, but they are in Slice 2 for two reasons:
 Each Go `Policy` (`backend-go/internal/platform/apix/policy.go:7-27`) is copied from the route's
 `backend/route_policy_manifest.yaml` row with `review_status: reviewed`. The fields copied are auth mechanisms, limiter
 name, key subject and outage mode, timeout class, surface, and data domain. A route registers in Go only when that row
-exists. A limiter change is made in the Python manifest and limiter config first, then mirrored. Go never mounts a
-limiter value that Python does not enforce for the same counter (`policy.go:127`: two routes naming one counter share
-it). `MaxBodyBytes` is 50 MiB for S5 (`utils/multipart.py:26`), `BodyNone` for GET and DELETE, and the request-model
-bound for the JSON bodies.
+exists. A limiter change is made in the Python manifest and limiter config first, then mirrored. Go mounts exactly the
+limiter its manifest row names (`policy.go:127`: two routes naming one counter share it). `MaxBodyBytes` is 50 MiB
+for S5 (`utils/multipart.py:26`), `BodyNone` for GET and DELETE, and the request-model bound for the JSON bodies.
+
+**Manifest coverage at `dd00a6c55f0`.** 6 of the 9 Slice 1 Go candidates have a row in `route_policy_manifest.yaml`:
+S4, S11, S12, S15, S17 and S19. Under P1 those 6 register first. S1 `GET /v3/speech-profile`, S3
+`GET /v4/speech-profile` and S7 `GET /v3/speech-profile/expand` have no row yet; each registers once its reviewed row
+lands in Python (`requests/slice-1-registration.md` item 5).
 
 ## 2. What Slice 1 needs
 
 | Need | Routes | Contract |
 | --- | --- | --- |
-| Speech-profiles object reader | S1, S3, S4, S7 | a port over `BUCKET_SPEECH_PROFILES` with `Exists(path)`, `List(prefix)` and `SignGET(path, 60 min)`. A missing bucket config answers like Python: `false`, `null` or `[]`. Paths are built server-side from the authenticated uid and a validated `person_id`; the client never supplies an object name |
-| Signed-URL cache | S3, S4, S7 | reads and writes Redis `urls:{object path}` with TTL `ttl - 1` s, exactly as `redis_db.py:508-516`, so both runtimes share one signature per object per hour. IAM `signBlob` is called only on a cache miss |
+| Speech-profiles object reader | S1, S3, S4, S7 | a port over `BUCKET_SPEECH_PROFILES` with `Exists(path)`, `List(prefix)` and `SignGET(path, 60 min)`. A missing bucket config answers like Python: `false`, `null` or `[]`. Paths are built exactly as Python builds them |
+| Signed-URL cache | S3, S4, S7 | reads and writes Redis `urls:{object path}` with TTL `ttl - 1` s, exactly as `redis_db.py:508-516`, so both runtimes share one signature per object per hour. IAM `signBlob` is called only on a cache miss. A cache read error is not fail-open: `get_cached_signed_url` is a bare `r.get` (`redis_db.py:512-516`), so S3, S4 and S7 answer `500` on a Redis read error, as Python does. S4's duration read below stays fail-open |
 | Duration reader | S4 | Redis `GET users:{uid}:speech_profile_duration`. A read failure gives `0.0` (Python's fail-open `None` → `or 0.0`, `speech_profile.py:97`) |
 | Root and state readers | S15, S17 | `FencedRead` of `users/{uid}` (S17) and `users/{uid}/speaker_tag_prompts/state` plus a conversation `getAll` (S15) |
-| Metadata writers | S11, S12, S19 | `Fenced` transactions. S19 reuses `user-content`'s `bumpPeople` (`backend-go/internal/adapters/usercontentstore/people.go:220`) and the port-mutation receipt layout of `database/folders.py` (`read_port_mutation` / `write_port_mutation`) |
-| Product telemetry | S11 | the same event name and properties (`Speaker Tag Prompts Shown`, `{prompt_count, first_time}`), only after commit |
+| Metadata writers | S11, S12, S19 | `Fenced` transactions. S19 reuses `user-content`'s `bumpPeople` (`backend-go/internal/adapters/usercontentstore/people.go:220`) and writes no port-mutation receipt, as Python passes no `mutation_id` |
+| Product telemetry | S11 | the same event name and properties (`Speaker Tag Prompts Shown`, `{prompt_count, first_time}`), only when `set_shown` is true (`service.py:521`) and only after commit |
 
-S4 counts additional recordings from the listing. It does not sign each object to count it: the response is the same,
-and N signing calls are saved.
+S4 takes `sample_count` from the same signed-URL list S7 builds (`speech_profile.py:98`), through the shared cache, so
+its Redis and signing behaviour matches Python's call for call.
 
 ## 3. Biometric and custody invariants (Go rules)
 
@@ -112,14 +118,13 @@ exists for an account whose deletion marker is `completed`.
 2. **Reference removal before deletion.** A delete commits the reference change and the delete intent together, then
    deletes the object with `ifGenerationMatch`. `NotFound` counts as done. A crash leaves an unreferenced object with
    a live intent, never a reference to a missing object.
-3. **Embedding before profile object (S5).** The order is: validate, VAD and embed (outside any transaction); then a
-   `Fenced` commit of the embedding fields plus an `upload` intent; then the GCS write; then a `Fenced` commit that
-   closes the intent. This is Python's order (`speech_profile.py:160-168`): a new profile object is never live
-   without a matching embedding.
+3. **Embedding before profile object (S5).** Every Go write is `Fenced`. The order is: validate, VAD and embed
+   (outside any transaction); then a `Fenced` commit of the embedding fields plus an `upload` intent; then the GCS
+   write; then a `Fenced` commit that closes the intent (the order of `speech_profile.py:160-168`). A new profile
+   object is never live without a matching embedding.
 4. **Check after write.** After every voice-object write, Go re-reads `account_deletions/{uid}`
    (`account-lifecycle` G3.2). If the marker blocks, Go deletes the object it wrote (by generation), closes the
-   intent, and answers the gate response. The wipe starts only after the marker blocks, so no upload can complete
-   after the wipe's prefix purge without its writer seeing the block.
+   intent, and answers the gate response.
 5. **No after-response work.** Go runs no work after the response (`conversations-write` D2). Learning passes and
    object deletes are intents that the Python sweeper claims (gate S2-G2). A Go route never calls the embedding or
    VAD service after it has answered.
@@ -128,14 +133,13 @@ exists for an account whose deletion marker is `completed`.
 
 ### B2 Fencing
 
-- Every Go write is inside `docstore.Fenced`, and every Go read of tenant data is inside `FencedRead`
-  (`account-lifecycle` G2.1, G2.4).
+- Every Go write is `Fenced`: it runs inside `docstore.Fenced`, and every Go read of tenant data is inside
+  `FencedRead` (`account-lifecycle` G2.1, G2.4).
 - Go never writes `account_deletions/{uid}` (`account-lifecycle` G2.3).
-- A Go write that Python performs under `external_write_fence` or the account destructive gate (S5's object write,
-  S8, S13, S16, S18) also reads the legal-hold deletion gate `legal_hold_deletion_gates/{uid}` in the same
-  transaction. A live destructive gate maps to Python's status codes: S8 `409`, S13 `503` (`account_gate_http`), and
-  S5, S16, S18 as their Python handlers answer. Until that read has a Go twin with a cross-runtime test, those routes
-  stay Python.
+- Every Go write of S5, S8, S13, S16 and S18 also reads the legal-hold deletion gate `legal_hold_deletion_gates/{uid}`
+  in the same transaction. A live destructive gate answers with the route's Python status code: S8 `409`, S13 `503`
+  (`account_gate_http`), and S5, S16, S18 as their Python handlers answer. Until that read has a Go twin with a
+  cross-runtime test, those routes stay Python.
 
 ### B3 Root `users/{uid}` contention (`SCA-6131`)
 
@@ -151,23 +155,26 @@ exists for an account whose deletion marker is `completed`.
 
 ### B4 Consent
 
-- **Non-owner voices.** Any non-owner voiceprint, sample object or pool contribution is published only in a
-  transaction that reads `users/{uid}.save_other_voice_profiles` (default `true`). The same applies to
-  `private_cloud_sync_enabled` and the auto-enroll pool's `speaker_auto_enroll_privacy_version`
-  (`database/users.py:1332-1348`, `database/speaker_auto_enroll.py:47-71`). A consent read outside the publishing
-  transaction is advisory only.
+- **Non-owner voices.** Consent is read in the publishing transaction. Any non-owner voiceprint, sample object or
+  pool contribution is published in a transaction that reads `users/{uid}.save_other_voice_profiles` (default
+  `true`), `private_cloud_sync_enabled` and the auto-enroll pool's `speaker_auto_enroll_privacy_version`
+  (`database/users.py:1332-1348`, `database/speaker_auto_enroll.py:47-71`).
 - **Tag prompts.** `speaker_tag_prompts_enabled = false` answers S10 with `status: disabled`
   (`service.py:350-352`) and creates nothing.
 - **Owner excerpts** never grant enrollment consent (`service.py:1-6`). An owner-check answer never teaches.
 - **Opt-out (S18)** is one transaction with three effects: the consent fields, a privacy-version increment, and the
   removal of the auto-enroll pool fields and indexes for every indexed person (`speaker_auto_enroll.py:219-275`). A
   learning job that began under the old version fails its version check at publication.
-- Go never caches a consent value across requests.
 
 ### B5 Erasure completeness
 
-**Rule.** Every per-uid store Go writes in this unit is erased by the account wipe, under `account-lifecycle` rule
-G3.1. Each one has an emulator case (`sp-wipe-<store>`, §7) that runs before the first Go writer of that store merges.
+**Rule.** Every per-uid store Go writes in this unit, caches included, is erased by the account wipe, under
+`account-lifecycle` rule G3.1. Each one has an emulator case (`sp-wipe-<store>`, §7) that runs before the first Go
+writer of that store merges.
+
+**Bounded-TTL caches.** A per-uid cache whose every entry carries a TTL of at most one hour is verified under the
+general per-uid store gate: its `sp-wipe-<store>` case passes when, after the wipe reaches `completed`, no entry for the
+uid outlives its TTL. Such a cache does not gate a Slice 1 reader (S3, S4, S7) on its own.
 
 The stores, by the Go writer they are pinned before:
 
@@ -176,14 +183,13 @@ The stores, by the Go writer they are pinned before:
   - `users/{uid}/conversations/{id}.owner_confirmation_prompt`.
   - `users/{uid}/people/{id}`.
   - `users/{uid}/people_meta/generation`.
-  - The `folders` port-mutation receipts.
-  - Redis `urls:{uid}/…`.
+  - Every per-uid store, caches included, that a Slice 1 route writes.
 - **Slice 2:**
   - Root speaker fields.
   - `voice_object_intents`.
   - `speaker_learning_jobs`.
   - Every voice object under `{uid}/` (wipe step 10, `delete_all_user_storage_objects`, `storage.py:248-266`).
-  - Redis `users:{uid}:speech_profile_duration`.
+  - Every per-uid store, caches included, that a Slice 2 route writes.
 
 ### B6 Frozen `/v3/speech-profile` status contract
 
@@ -225,13 +231,13 @@ Recommendation: Wave 4 serves Slice 1 only. Slice 2 is re-scoped once S2-G2 and 
 | --- | --- | --- | --- | --- |
 | S1 | 0 | 1 object GET (metadata) | 0 | 0 |
 | S3 | 0 | 1 metadata GET + 1 `signBlob` on cache miss | 1 GET (+1 SET on miss) | 0 |
-| S4 | 0 | 2 metadata GETs, 1 list, N+1 `signBlob` on misses (Go: 1 list, 1 `signBlob`) | 1 + (N+1) | 0 |
+| S4 | 0 | 2 metadata GETs, 1 list, N+1 `signBlob` on misses | 1 + (N+1) | 0 |
 | S7 | 0 | 1 list + N `signBlob` on misses | N | 0 |
-| S11 | 1 transaction (1 read, 1 write) + ≤30 conversation reads + 1 transaction per matching binding | 0 | 0 | 1 product event |
+| S11 | 1 transaction (1 read, 1 write) when `set_shown` + ≤30 conversation reads + 1 transaction per matching binding | 0 | 0 | 1 product event when `set_shown` |
 | S12 | 1 read, 1 write | 0 | 0 | 0 |
 | S15 | 1 + ≤200 conversation reads (getAll) | 0 | 0 | 0 |
 | S17 | 1 root read | 0 | 0 | 0 |
-| S19 | 2 reads (receipt, person), 3 writes (person, generation, receipt) | 0 | 0 | 0 |
+| S19 | 1 read (person), 2 writes (person, generation); 0 writes for an unchanged value | 0 | 0 | 0 |
 | S5 | 1 root update; fence: 2 reads | ≤50 MiB upload | 1 SET | 1 VAD call (30 s read timeout), 1 embedding call (300 s timeout) |
 | S6 | 1 person read + 1 transaction (1 read, 2 writes) | 1–2 metadata GETs + 1 + K deletes | 0 | 0 |
 | S8, S13 | 1 assignment transaction (conversation, receipt, people, ledger, generation) + marker transactions | after response: sample download/upload and deletes | verdict cache | after response: 1 embedding call + 1 STT verification per learning job |
@@ -255,7 +261,7 @@ Recommendation: Wave 4 serves Slice 1 only. Slice 2 is re-scoped once S2-G2 and 
 | `users/{uid}/conversations/{id}.owner_confirmation_prompt` | Firestore field | S10 claim, S11 `shown`, S14 `played`, S13 skip | S14, S13 | one per conversation |
 | `users/{uid}/speaker_learning_jobs/{cid}` | Firestore ledger | assignment transactions | Python learning coordinator | bounded map, leased |
 | `users/{uid}/voice_object_intents/{id}` | Firestore (new, Go Slice 2) | Go S5, S6 | Python sweeper | closed on completion |
-| Redis `users:{uid}:speech_profile_duration` | cache (`redis_db.py:1429-1440`) | S5 | S4 | erased per §3 B5 |
+| Redis `users:{uid}:speech_profile_duration` | cache (`redis_db.py:1429-1440`) | S5 | S4 | none |
 | Redis `urls:{path}` | cache | S3, S4, S7 | same | 3599 s |
 | Redis `speaker_tag_clip_v2:<sha256>` | verdict cache (hashed key) | S10, S14 | same | 12 h valid / 5 min error |
 | in-process embedding cache | memory | embedding client | same pod | 1800 s, 2048 entries (`utils/speakers/embedding_cache.py:16-17`) |
@@ -266,7 +272,7 @@ Recommendation: Wave 4 serves Slice 1 only. Slice 2 is re-scoped once S2-G2 and 
 | Point | Durable | Finisher | Required result |
 | --- | --- | --- | --- |
 | Marker lands while a Go Slice 1 write is in flight | nothing | — | `Fenced` aborts → `ErrOwnerDeleting` → gate response (`account-lifecycle` G2.1) |
-| S19 retried with the same mutation id | receipt | — | the receipt returns the stored person; no second generation bump |
+| S19 retried by the client | person | — | the retry finds the value unchanged and writes nothing; no second generation bump |
 | S11 races S10's claim on one conversation | claim committed | — | `shown` requires the issued binding (`owner_confirmation.py:32-48`); a mismatch is skipped, not an error |
 | S12 twice concurrently | streak | — | the transaction retries; the streak counts both |
 | S5 crash after the embedding commit, before the GCS write | embedding + open `upload` intent | sweeper | the old object stays and the intent expires as abandoned; `has_profile` is unchanged (B6) |
@@ -288,8 +294,8 @@ Recommendation: Wave 4 serves Slice 1 only. Slice 2 is re-scoped once S2-G2 and 
 | S5, S6, S8, S9, S10, S13, S14, S16, S18 | **Python** until §4 holds | biometric writes, ML calls and speaker-authority writers |
 | `cmd/pushd` `speakerLearner` | shadow | S2-G2 |
 
-**Departures: none.** Slice 1 reproduces every status code, body and header. The only internal difference is S4's
-count without signing, which has the same output.
+**Departures: none.** Slice 1 reproduces every status code, body and header, and makes the same GCS, IAM and Redis
+calls per request.
 
 ## 7. Verification
 
@@ -302,12 +308,13 @@ services. "Both" means the Python and Go runtimes answer identically.
    key; duration key without a profile; 0, 1 and 3 additional recordings. Checks the S1 and S4 bodies (B6).
 2. `sp-v4-url` and `sp-expand-list[-person]`: the URL shape, `null` / `[]` for a missing bucket, and a cache hit that
    serves the cached URL.
-3. `sp-ignored-voices`: 0, 1 and 60 markers; a deleted conversation is skipped; the cap is 50; the order is newest
-   first.
+3. `sp-ignored-voices`: 0, 1 and 60 markers; a deleted, a discarded, a recording and a failed conversation are each
+   skipped; the cap is 50; the order is newest first.
 4. `sp-settings-get`: absent root document, absent fields, and explicit `false` values.
 5. `sp-shown-dismiss`: the first-time flag, `set_shown=false`, a matching and a mismatched owner binding, and the
    dismiss streak.
-6. `sp-pin`: pin, unpin, unchanged value (no generation bump), unknown person `404`, and receipt replay.
+6. `sp-pin`: pin, unpin, unchanged value (no write, no generation bump), unknown person `404`, a client retry of the
+   same pin (no second bump), and no `port_mutations` document written.
 7. `sp-fenced-<route>` for S11, S12, S19: the marker lands between the transaction's read and its commit → no write,
    and the gate response.
 
