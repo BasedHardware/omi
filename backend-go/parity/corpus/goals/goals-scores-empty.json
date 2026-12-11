@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-scores-empty",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.scores",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "daily": {
+        "completed_tasks": 0,
+        "score": 0.0,
+        "total_tasks": 0
+      },
+      "date": "2026-01-02",
+      "default_tab": "weekly",
+      "overall": {
+        "completed_tasks": 0,
+        "score": 0.0,
+        "total_tasks": 0
+      },
+      "weekly": {
+        "completed_tasks": 0,
+        "score": 0.0,
+        "total_tasks": 0
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/scores",
+    "query": []
+  }
+}

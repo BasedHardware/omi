@@ -1,0 +1,38 @@
+{
+  "given": {
+    "clock": "2026-01-15T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "ent-trial",
+  "normalize": [],
+  "rules": [
+    "entitlements.trial"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/trial",
+    "query": []
+  }
+}

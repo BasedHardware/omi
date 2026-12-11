@@ -1,0 +1,198 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "plugins/app-public-summary/usage_history/event-0": {
+        "fields": {
+          "type": {
+            "stringValue": "memory_created_external_integration"
+          }
+        }
+      },
+      "plugins/app-public-summary/usage_history/event-1": {
+        "fields": {
+          "type": {
+            "stringValue": "memory_created_prompt"
+          }
+        }
+      },
+      "plugins/app-public-summary/usage_history/event-2": {
+        "fields": {
+          "type": {
+            "stringValue": "chat_message_sent"
+          }
+        }
+      },
+      "plugins/app-public-summary/usage_history/event-3": {
+        "fields": {
+          "type": {
+            "stringValue": "transcript_processed_external_integration"
+          }
+        }
+      },
+      "plugins_data/app-public-summary": {
+        "fields": {
+          "approved": {
+            "booleanValue": true
+          },
+          "author": {
+            "stringValue": "Test Author"
+          },
+          "capabilities": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memories"
+                }
+              ]
+            }
+          },
+          "category": {
+            "stringValue": "financial"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Summaries for slack budgets"
+          },
+          "id": {
+            "stringValue": "app-public-summary"
+          },
+          "image": {
+            "stringValue": "https://img.example.test/app-public-summary.png"
+          },
+          "name": {
+            "stringValue": "Budget Summary"
+          },
+          "price": {
+            "doubleValue": 0.125
+          },
+          "private": {
+            "booleanValue": false
+          },
+          "status": {
+            "stringValue": "approved"
+          },
+          "uid": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {},
+    "redis_observe": [
+      "apps:app-public-summary:money_made",
+      "apps:app-public-summary:usage_count"
+    ]
+  },
+  "id": "apps-catalog-detail-refills-usage",
+  "normalize": [
+    "set-order"
+  ],
+  "python": {
+    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "signals.usage"
+  ],
+  "schema": "parity-case/v1",
+  "set_order_paths": [
+    "/body/capabilities",
+    "/body/proactive_notification/scopes"
+  ],
+  "then": {
+    "body": {
+      "approved": true,
+      "author": "Test Author",
+      "capabilities": [
+        "memories"
+      ],
+      "category": "financial",
+      "chat_prompt": null,
+      "chat_tools": [],
+      "connected_accounts": [],
+      "created_at": "2026-12-01T10:00:00Z",
+      "description": "Summaries for slack budgets",
+      "disabled": false,
+      "disabled_at": null,
+      "disabled_error": null,
+      "disabled_reason": null,
+      "email": null,
+      "enabled": false,
+      "external_integration": null,
+      "id": "app-public-summary",
+      "image": "https://img.example.test/app-public-summary.png",
+      "installs": 0,
+      "is_influencer": false,
+      "is_paid": false,
+      "is_popular": false,
+      "is_user_paid": false,
+      "memory_prompt": null,
+      "money_made": 0.03,
+      "name": "Budget Summary",
+      "official": false,
+      "payment_link": null,
+      "payment_link_id": null,
+      "payment_plan": null,
+      "payment_price_id": null,
+      "payment_product_id": null,
+      "persona_prompt": null,
+      "price": 0.125,
+      "private": false,
+      "proactive_notification": null,
+      "rating_avg": null,
+      "rating_count": 0,
+      "reviews": [],
+      "score": null,
+      "source_code_url": null,
+      "status": "approved",
+      "thumbnail_urls": [],
+      "thumbnails": [],
+      "trigger_workflow_memories": true,
+      "twitter": null,
+      "uid": "uid-test-owner",
+      "usage_count": 4,
+      "user_review": null,
+      "username": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_after": {
+      "apps:app-public-summary:money_made": "0.03",
+      "apps:app-public-summary:usage_count": "4"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-other"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/apps/app-public-summary",
+    "query": []
+  }
+}

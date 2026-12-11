@@ -20,7 +20,6 @@ const (
 	ReasonAppForbidden        apix.Reason = "app_forbidden"
 	ReasonCacheUnavailable    apix.Reason = "catalog_cache_unavailable"
 	ReasonCountersUnavailable apix.Reason = "counters_unavailable"
-	ReasonUsageUncounted      apix.Reason = "usage_uncounted"
 	ReasonReviewMalformed     apix.Reason = "review_malformed"
 )
 
@@ -28,7 +27,7 @@ const (
 func Reasons() []apix.Reason {
 	return []apix.Reason{
 		ReasonAppNotFound, ReasonAppForbidden, ReasonCacheUnavailable, ReasonCountersUnavailable,
-		ReasonUsageUncounted, ReasonReviewMalformed,
+		ReasonReviewMalformed,
 	}
 }
 
@@ -36,6 +35,13 @@ const internalDetail = "Internal Server Error"
 
 func refusal(status int, reason apix.Reason, detail string) *apix.Error {
 	return &apix.Error{Status: status, Reason: reason, Detail: detail}
+}
+
+func internalRefusal(reason apix.Reason) *apix.Error {
+	out := refusal(statusInternal, reason, internalDetail)
+	out.Raw = []byte(internalDetail)
+	out.Header = map[string]string{"Content-Type": "text/plain; charset=utf-8"}
+	return out
 }
 
 func notFound() *apix.Error { return refusal(statusNotFound, ReasonAppNotFound, "App not found") }
@@ -48,11 +54,9 @@ func refused(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrCacheUnavailable):
-		return refusal(statusInternal, ReasonCacheUnavailable, internalDetail)
+		return internalRefusal(ReasonCacheUnavailable)
 	case errors.Is(err, ErrSignalsUnavailable):
-		return refusal(statusInternal, ReasonCountersUnavailable, internalDetail)
-	case errors.Is(err, ErrUsageUncounted):
-		return refusal(statusInternal, ReasonUsageUncounted, internalDetail)
+		return internalRefusal(ReasonCountersUnavailable)
 	default:
 		return err
 	}

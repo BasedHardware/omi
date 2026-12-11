@@ -1,110 +1,144 @@
 {
- "schema": "parity-case/v1",
- "unit": "phone-calls",
- "id": "phone-calls-verify-twilio-holds-the-number",
- "rules": [
-  "phone-calls.verify",
-  "phone-calls.provider"
- ],
- "given": {
-  "clock": "2025-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1": {
-    "fields": {
-     "subscription": {
-      "mapValue": {
-       "fields": {
-        "plan": {
-         "stringValue": "unlimited"
-        },
-        "status": {
-         "stringValue": "active"
-        },
-        "current_period_end": {
-         "integerValue": "1767994729"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1767994729"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
         }
-       }
       }
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "twilio.caller-id.validate",
+        "match": {
+          "body_contains": [
+            "PhoneNumber=%2B15550100001"
+          ],
+          "method": "POST",
+          "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+        },
+        "respond": {
+          "json": {
+            "code": 21450,
+            "message": "synthetic: the number is verified or being validated",
+            "more_info": "https://www.twilio.com/docs/errors/21450",
+            "status": 400
+          },
+          "status": 400
+        }
+      },
+      {
+        "lane": "twilio.caller-id.read",
+        "match": {
+          "method": "GET",
+          "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
+          "query_contains": {
+            "PhoneNumber": "+15550100001"
+          }
+        },
+        "respond": {
+          "json": {
+            "end": 0,
+            "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
+            "next_page_uri": null,
+            "outgoing_caller_ids": [
+              {
+                "account_sid": "ACtest00000000000000000000000000",
+                "date_created": "Thu, 10 Dec 2025 21:30:00 +0000",
+                "date_updated": "Thu, 10 Dec 2025 21:30:00 +0000",
+                "friendly_name": "+15550100001",
+                "phone_number": "+15550100001",
+                "sid": "PNtest00000000000000000000000001",
+                "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
+              }
+            ],
+            "page": 0,
+            "page_size": 50,
+            "previous_page_uri": null,
+            "start": 0,
+            "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [
-   {
-    "lane": "twilio.caller-id.validate",
-    "match": {
-     "method": "POST",
-     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
-     "body_contains": [
-      "PhoneNumber=%2B15550100001"
-     ]
+  "id": "phone-calls-verify-twilio-holds-the-number",
+  "normalize": [],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "phone-calls.verify",
+    "phone-calls.provider",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "This phone number is already registered. If you own this number and previously verified it, check your settings."
     },
-    "respond": {
-     "status": 400,
-     "json": {
-      "code": 21450,
-      "message": "synthetic: the number is verified or being validated",
-      "more_info": "https://www.twilio.com/docs/errors/21450",
-      "status": 400
-     }
-    }
-   },
-   {
-    "lane": "twilio.caller-id.read",
-    "match": {
-     "method": "GET",
-     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
-     "query": {
-       "PhoneNumber": "+15550100001"
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "d315fef9b24fc4753a24a4e3e3c9f7e544aa30258ffbc904994835dd1c88f66a",
+        "lane": "twilio.caller-id.validate",
+        "method": "POST",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "twilio.caller-id.read",
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
       }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
     },
-    "respond": {
-     "status": 200,
-     "json": {
-      "end": 0,
-      "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
-      "next_page_uri": null,
-      "outgoing_caller_ids": [
-       {
-        "account_sid": "ACtest00000000000000000000000000",
-        "date_created": "Thu, 10 Dec 2025 21:30:00 +0000",
-        "date_updated": "Thu, 10 Dec 2025 21:30:00 +0000",
-        "friendly_name": "+15550100001",
-        "phone_number": "+15550100001",
-        "sid": "PNtest00000000000000000000000001",
-        "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
-       }
-      ],
-      "page": 0,
-      "page_size": 50,
-      "previous_page_uri": null,
-      "start": 0,
-      "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
-     }
-    }
-   }
-  ],
-  "faults": []
- },
- "when": {
-  "method": "POST",
-  "path": "/v1/phone/numbers/verify",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
-   ]
-  ],
-  "json": {
-   "phone_number": "+15550100001"
+    "status": 409
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "phone_number": "+15550100001"
+    },
+    "method": "POST",
+    "path": "/v1/phone/numbers/verify",
+    "query": []
   }
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
 }

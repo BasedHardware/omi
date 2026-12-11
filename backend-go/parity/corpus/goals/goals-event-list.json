@@ -1,0 +1,99 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g1/events/e1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "e1"
+          },
+          "goal_id": {
+            "stringValue": "g1"
+          },
+          "kind": {
+            "stringValue": "milestone"
+          },
+          "sequence": {
+            "integerValue": "1"
+          },
+          "summary": {
+            "stringValue": "First book"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-event-list",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.progress",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "created_at": "2026-01-01T14:00:00Z",
+        "event_id": "e1",
+        "evidence_refs": [],
+        "goal_id": "g1",
+        "kind": "milestone",
+        "metric": null,
+        "sequence": 1,
+        "summary": "First book"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/goals/g1/progress-events",
+    "query": []
+  }
+}

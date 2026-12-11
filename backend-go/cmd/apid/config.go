@@ -36,13 +36,15 @@ type config struct {
 	shell     apix.Config
 	firestore docstore.Config
 	// flagStore is the flag database; hasFlagStore is false when none is configured.
-	flagStore       docstore.Config
-	hasFlagStore    bool
-	redis           redisx.Config
-	firebaseProject string
-	rate            apiratelimit.Config
-	adminKey        string
-	adminKeyUID     bool
+	flagStore        docstore.Config
+	hasFlagStore     bool
+	redis            redisx.Config
+	firebaseProject  string
+	rate             apiratelimit.Config
+	adminKey         string
+	adminKeyUID      bool
+	cutoverEnforced  bool
+	directoryRouting bool
 }
 
 // raw holds the process's keys exactly as read. readRaw reads all of them before anything is
@@ -60,6 +62,8 @@ type raw struct {
 	rateExemptSet                       bool
 	adminKey                            string
 	adminKeyUID                         bool
+	cutoverEnforced                     bool
+	directoryRouting                    bool
 }
 
 func readRaw(env lookupEnv) raw {
@@ -70,8 +74,12 @@ func readRaw(env lookupEnv) raw {
 	adminKey, _ := env("ADMIN_KEY")
 	adminKeyAuth, adminKeyAuthSet := env("ADMIN_KEY_AUTH_ENABLED")
 	rateExempt, rateExemptSet := env("RATE_LIMIT_BOOST_EXEMPT")
+	cutover, _ := env("ACCOUNT_CUTOVER_ENFORCEMENT")
+	directory, directorySet := env("DIRECTORY_ROUTING_MODE")
 	return raw{
-		adminKey: adminKey, adminKeyUID: !adminKeyAuthSet || strings.EqualFold(adminKeyAuth, "true"),
+		cutoverEnforced:  cutover != "" && cutover != "off" && cutover != "0" && cutover != "false" && cutover != "no",
+		directoryRouting: directorySet && directory != "off",
+		adminKey:         adminKey, adminKeyUID: !adminKeyAuthSet || strings.EqualFold(adminKeyAuth, "true"),
 		rateBoost: get("RATE_LIMIT_BOOST"), rateShadow: get("RATE_LIMIT_SHADOW_MODE"),
 		rateExempt: rateExempt, rateExemptSet: rateExemptSet,
 		listen: get("APID_LISTEN_ADDR"), ops: get("APID_OPS_ADDR"),
@@ -129,6 +137,8 @@ func readConfig(env lookupEnv) (config, error) {
 	}
 	cfg.adminKey = r.adminKey
 	cfg.adminKeyUID = r.adminKeyUID
+	cfg.cutoverEnforced = r.cutoverEnforced
+	cfg.directoryRouting = r.directoryRouting
 	cfg.rate, err = readRateConfig(r)
 	return cfg, err
 }

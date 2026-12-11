@@ -242,6 +242,15 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 	return err
 }
 
+// FencedCommitTime runs a fenced transaction and returns its successful server commit time.
+func (s *Store) FencedCommitTime(ctx context.Context, live Live, owner string, fn func(*Tx) error) (time.Time, error) {
+	var response firestore.CommitResponse
+	if _, err := s.fenced(ctx, live, owner, fn, firestore.WithCommitResponseTo(&response)); err != nil {
+		return time.Time{}, err
+	}
+	return response.CommitTime(), nil
+}
+
 // FencedLimited preserves both live checks and the deletion fence and caps
 // transaction attempts, including the initial attempt.
 func (s *Store) FencedLimited(ctx context.Context, live Live, owner string, attempts int, fn func(*Tx) error) (int, error) {

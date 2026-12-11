@@ -1,6 +1,8 @@
 # Oracle for `messaging_cleanup`
 
-What says the Go cleanup does what Python's does, where it is meant to, and what says it does something else where the DESIGN note says so. Every result below is from one run on m5-mbp, 2026-12-11T00:41:59Z to 00:44:48Z, at Python `e9e08bd04a0830f85bf77a0f7e02686989cde551`, against a local Postgres and a local Firestore emulator. No production system was read.
+The original Python recording ran on m5-mbp on 2026-12-11 from 00:41:59Z to 00:44:48Z
+at `e9e08bd04a0830f85bf77a0f7e02686989cde551`, with local Postgres and Firestore.
+Slice 2 replays those recordings on m1-mac-studio with H7 from `86d97bfbbd99`.
 
 ## Layers and what each one rests on
 
@@ -8,13 +10,13 @@ What says the Go cleanup does what Python's does, where it is meant to, and what
 | --- | --- | --- |
 | Rules | `internal/messagingmaint/rules`: table tests for the retention floor and parsing, the cutoff, the four verdicts at their boundary seconds, the page budget | unit, no I/O |
 | Family | `internal/messagingmaint`: admission, the handler, the receipt, retry and resume, two runners | real Postgres queue (`queuetest`), an in-memory store that implements the family's own port |
-| Adapter | `internal/adapters/messagingstore`: scans, cursors, fenced deletes, the purge | Firestore emulator; `docstore` for scans and fenced deletes, a test stand-in for unowned writes (below) |
+| Adapter | `internal/adapters/messagingstore`: scans, cursors, fenced deletes, the purge | Firestore emulator, using `docstore.Fenced` and `docstore.InTree` |
 | Vector parity | `TestCleanupMatchesPythonOnEveryVector`: 28 scenarios, Python's recorded outcome against Go's end to end | Python on the emulator (recorded), then Go on the emulator and Postgres |
-| Host | `cmd/maintd`: configuration, exit codes, one job per tick, fail-closed wiring, no migration | Postgres and the emulator, the real command function |
+| Host | `cmd/maintd`: configuration, exit codes, all four passes, one job per tick, no migration | Postgres and the emulator, the real command function |
 
 ## Commands
 
-From `backend-go/`, each through the host's heavy-command gate (`~/workspace/omi/bin/omi-heavy run -- ...`), with no GCP credential in the environment:
+From `backend-go/`, through the host heavy-command gate with no GCP credential in the environment:
 
 ```sh
 # 1. Record Python (writes only `then` and `python_commit` in the vector file).
@@ -23,21 +25,26 @@ From `backend-go/`, each through the host's heavy-command gate (`~/workspace/omi
   --backend ../backend --commit "$(git merge-base HEAD origin/main)"
 
 # 2. Go, all layers.
-./scripts/with-postgres.sh ./scripts/with-firestore.sh go test -race -count=1 -v \
+./scripts/with-postgres.sh env TEST_FIRESTORE_REQUIRED=1 \
+  ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 -v \
   ./internal/messagingmaint/... ./internal/adapters/messagingstore/... ./cmd/maintd/...
 
 # 3. Static.
-make lint arch
+go build ./internal/messagingmaint/... ./internal/adapters/messagingstore/... ./cmd/maintd/...
+go vet ./internal/messagingmaint/... ./internal/adapters/messagingstore/... ./cmd/maintd/...
+make arch
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run \
+  ./internal/messagingmaint/... ./internal/adapters/messagingstore/... ./cmd/maintd/...
 ```
 
 ## Results
 
 | Step | Result |
 | --- | --- |
-| Record | exit 0; 28 vectors recorded |
-| `go test -race -count=1` | exit 0; 46 tests and 113 subtests passed, 0 failed, 0 skipped: `messagingmaint` 17 (+12), `rules` 9 (+54), `messagingstore` 13 (+29), `maintd` 7 (+18) |
+| Python recording | 28 vectors recorded in Slice 1 and replayed in Slice 2 |
+| `go test -race -count=1` | Rules, queue, adapter and command tests with required Firestore and Postgres |
 | Parity line | `PARITY unit=scheduled-jobs vectors=28 matched=23 unexplained=5 unrecorded=0 python=e9e08bd04a0830f85bf77a0f7e02686989cde551` |
-| `make lint` | `0 issues.` |
+| Lane lint | `0 issues.` |
 | `make arch` | exit 0 |
 
 "Matched" means: the paths of every document left in the database are equal, and the four per-pass counts are equal (or both runtimes refused to run: Python `ValueError`, Go a configuration error before any job exists).
@@ -66,11 +73,21 @@ MM-D3, MM-D5, MM-D6 and MM-D7 change nothing a single cleanup over a quiet store
 
 One thing it has to do in a particular order: all vectors are seeded **before** the backend is imported. Importing the backend installs hooks on the Firestore classes (`backend/database/_client.py`) that write bookkeeping documents whenever a user document is set; seeded afterwards, those appeared as survivors in every vector with a user document (the first recording, discarded). The cleanup itself runs with the hooks installed, as in production, and adds no such document.
 
-## Two runners
+## Transaction and runner coverage
 
 - `TestTwoRunnersOneTickSweepOnce` (family, Postgres): two admissions of one tick and two worker sets; one job row, one attempt, the store never entered by two callers at once.
 - `TestTwoRunnersOneTickDeleteEachRowOnce` (adapter, Postgres and emulator): the same with real documents; 6 rows per pass, each pass reports 6 examined and 6 removed, one attempt.
-- `TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing` (host): a second `maintd` run in the same hour leaves the job row and a newly expired row untouched.
+- `TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing` drives all four passes
+  through `maintd`, checks the surviving documents and removal counts, and confirms a
+  second run in the same hour leaves a newly expired row untouched.
+- `TestPurgeAndInboundWriterSerializeOnTheIdentity` exercises both commit orders for
+  the mark and an inbound timestamp update that checks the mark as Python does.
+- `TestTwoPurgesOfTheSameTreeRemoveItOnce` races two adapter calls against the same tree.
+- `TestPurgeRetryAfterAnUncommittedPage` commits a full page, cancels the next transaction
+  after staging deletes, and checks Firestore rolls back that page. A fresh call removes the
+  remainder, including a descendant below a missing parent. A repeat reports the root gone.
+- `TestPurgeStopsWhenTheIdentityWasRecreated` lets a second purge finish, then recreates
+  the root with a pending row before the first purge resumes.
 
 ## Mutation run (by hand)
 
@@ -97,7 +114,7 @@ The floor is held at three layers: the rule, the vector that records Python refu
 
 ## What this oracle does not show
 
-- **The unowned transaction.** `docstore` cannot yet write under `channel_identities` (request: `requests/docstore-unowned-writes.md`; accepted in shape, not built). The adapter's identities and inbox passes are tested through `emulatorTree` (`emulator_test.go`), which makes real emulator calls on the real paths but commits each call on its own. Tested: path handling, the re-check, the mark, paging, deleting the document last, stopping at an unmarked document. Not tested: Firestore serializing an inbound message against the mark. The production wiring (`NotYet`) refuses those writes, and `TestMessagingCleanupFailsClosedOnARowItCannotYetDeleteSafely` shows the job then fails with `messaging_cleanup_rejected` and marks nothing.
-- **The parity harness.** `origin/go-port/integration` (read at `518c37903b4`, 2026-12-11T00:50Z) has no harness and no `cmd/parityd` yet, so `parity/corpus/scheduled-jobs/` and `cmd/parityd/unit_scheduled-jobs.go` were not written: a lone file in a package with no `main` would break `go build ./...`. When the harness lands, each vector becomes one `parity-case/v1` case: `given` as is, `when` = run the cleanup at `now`, `then` = the recorded counts and survivors.
+- **Shared parity harness.** Slice 2 uses the 28 store-level recordings. It has no
+  `parity/corpus/scheduled-jobs/` or `cmd/parityd` mount for this unit.
 - **Production.** Index availability (the four indexes in `DESIGN.md`), real row shapes and volume, and timing under the Cloud Run timeout are not measured. The emulator needs no index.
 - **The emulator is not Firestore.** Ordering and cursor behaviour of the scans were tested only there.

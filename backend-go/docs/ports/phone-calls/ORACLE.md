@@ -1,66 +1,44 @@
-# phone-calls: oracle
+# Phone calls parity
 
-Parity activation is staged on `ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`.
-The named factory mounts all six routes through the test shell with the real Go store,
-Redis counter and Twilio adapter. It resolves only the explicit subscription fixtures in
-this corpus. Twilio traffic is confined to the loopback stub, with synthetic credentials.
-The captain's map entry is in [parityd-registration.md](requests/parityd-registration.md).
+The Go parity factory mounts all six routes with the real Firestore adapter,
+Redis counter, and Twilio client. Both runtimes use a local Twilio stub with
+synthetic credentials. [Captain registration](requests/parityd-registration.md)
 
-The case clock, related timestamps, subscription expiries and Redis month moved from
-December 2026 to December 2025. The recorder requires the fixture clock to be at least
-one day from wall time. Relative ages and the December-to-January rollover are preserved.
-The corpus uses the harness test principal, exact provider query matching, and the hermetic e2e key for
-readable protected seeds.
+## Round 9 recording and replay
 
-Open harness dependencies:
+The manifest contains the 33 admitted outcomes and 45 new recordings at Python source commit
+`e0f8225cff5ab0e60249b5b471bf5064a2af8f61`.
+Two successful token cases await [recorder-side token redaction](requests/token-recording.md).
 
-- The Python recorder and Go runner send only `when.json`. Cases containing `when.text`
-  need byte-for-byte form or multipart delivery before their outcomes are admissible.
-- The Python recorder's loopback provider wiring omits Twilio.
-- The Twilio token SDK uses `time.time()`; the recorder freezes `datetime` only.
+Signed requests use `when.text` and the original content type.
+Twilio rows match method, path, and provided query parameters. Both runtimes use
+`given.clock` for token claims. D1 counts the actual deletion fence reads
+separately from ordinary Firestore reads. The replay has no ordinary read
+overruns. Generated UUIDs on successful verification checks use the existing
+`generated-id` rule.
+
+`make parity UNIT=phone-calls` reports 41/78 (0.53) with all 78 cases executed,
+zero run errors, 146 unexplained differences, and 10 cost overruns. The cost
+overruns are intent writes and deletes on verification. The verification check
+now returns Python's plain-text 500 when Twilio's caller ID lookup fails.
+
+| Failing cases | Observed result |
+| ---: | --- |
+| 20 | Valid signed callbacks return 403 with `Invalid Twilio signature`. The apix verifier receives no form body. [Signed form admission request](requests/signed-form-admission.md) |
+| 1 | D5 list returns 500 and omits the unreadable value. The Python recording contains the stored value. |
+| 5 | Successful checks use one provider lookup. Enhanced records store a null friendly name and a newly sealed number. |
+| 10 | Verification writes a durable intent before calling Twilio. Accepted intents carry `uid` and a sealed result. Known refusals withdraw the intent. An unknown provider outcome leaves a row with `claimant` and `operation`. |
+| 1 | P2 refuses to call Twilio while another owner's claim is live. |
+
+The Captain owns exact Go expectations for approved departures. Stable
+comparison of freshly sealed fields needs a rule that verifies the decrypted
+value. The mutation command requires a passing unmutated baseline.
 
 SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
 
-## Verification
-
-`go build ./...`, `go vet ./...`, `make arch` and `make lint` passed with the temporary
-factory entry (0 lint issues). The phone-calls API, rules and store packages passed
-`go test -race -count=1` with local Postgres, Firestore and Redis wrappers.
-
-`make parity-record UNIT=phone-calls` attempted 80 cases. The recorder blocked 21
-outbound Twilio calls. Of its 59 outcomes, 24 belonged to requests with omitted form
-bodies and two contained wall-clock-dependent tokens. The manifest retains the 33
-admissible Python outcomes and the corpus retains all 80 cases.
-
-Full corpus gate (`make parity UNIT=phone-calls`):
-
-```text
-PARITY unit=phone-calls score=0.00 passed=0 total=33 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=0 comparisons=0 python=e0f8225cff5a harness=0029e1218112
-```
-
-The 47 pending cases block execution at the full gate. The recorded-subset diagnostic
-ran all 33 admitted cases with the temporary factory entry:
-
-```text
-PARITY unit=phone-calls score=0.61 passed=20 total=33 failed=13 errors=0 unexplained=3 cost_over=13 rules_uncovered=0 stale=0 executed=33 comparisons=271 python=e0f8225cff5a harness=0029e1218112
-```
-
-The existing `validation-message` rule covers the echoed input and message on three
-422 cases. Status, location and error type still match exactly. The remaining response
-difference is the existing D5 departure. The 13 cost failures each measured one or two
-additional Firestore reads. No departure was accepted via `expect_go`.
-
-Comparator self-test (`make parity-selftest UNIT=phone-calls`):
-
-```text
-SELFTEST unit=phone-calls mutations=8 cases=35 applied=143 detected=143 missed=0
-```
-
-The full-corpus baseline has not reached 1.00, so the Go mutation suite remains pending.
-
 ## Corpus
 
-The 80 synthetic fixtures cover the routes and rules below. The runner requires at least
+The 78 recorded fixtures cover the routes and rules below. The runner requires at least
 25 recorded cases and refuses replay if any checked-in fixture has an empty outcome.
 
 | Rule id | Cases | What it covers |
@@ -71,7 +49,7 @@ The 80 synthetic fixtures cover the routes and rules below. The runner requires 
 | `phone-calls.claim` | 9 | claim age 300 s and 301 s; a `created_at` that is not a time; one without a zone |
 | `phone-calls.list`, `phone-calls.tenant` | 5, 2 | empty, two records, protected owner; another owner's records are neither listed nor removable |
 | `phone-calls.remove` | 6 | with and without a Twilio id; missing; Twilio already gone; Twilio refuses |
-| `phone-calls.token` | 3 | token for an owner with a number; no number; free plan with quota |
+| `phone-calls.token` | 1 | token request without a verified number |
 | `phone-calls.twiml` | 16 | dial for a paid and a free plan; identity with and without `client:`; no destination; no caller id; destination not E.164 or punctuated; primary among two |
 | `phone-calls.signature` | 6 | valid; missing; wrong; valid for other fields; valid under another token; multipart |
 | `phone-calls.access` | 13 | free plan off (catalog default), free plan with quota, quota used up, paid plan past its period end, on every route |
@@ -89,8 +67,7 @@ Cases where Go is designed to differ from Python, for the integrator's `expect_g
 `phone-calls-d7-verify-retry-no-result`, `phone-calls-p2-verify-other-claim-live`,
 `phone-calls-p3-twiml-repeated-callsid`, `phone-calls-p4-check-enhanced-friendly-name`,
 `phone-calls-check-verified-standard` (one provider call fewer; the response is the same),
-`phone-calls-twiml-multipart-refused`. Every verify case also differs in one stored field:
-Go's pending row carries `claimant` and `operation` beside the three fields Python writes.
+`phone-calls-twiml-multipart-refused`. Verification intent rows and write costs also differ as measured above.
 
 Departures with no corpus case, and the Go test that holds them: P1 (the sixth verify in an
 hour needs the shell's limiter state; `TestRoutesAreThePythonRoutesEachWithAFullPolicy`),

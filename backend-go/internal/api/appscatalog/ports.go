@@ -15,8 +15,6 @@ var (
 	ErrCacheUnavailable = errors.New("appscatalog: the catalog cache is unavailable")
 	// ErrSignalsUnavailable is a counter, review or per-user Redis read failing.
 	ErrSignalsUnavailable = errors.New("appscatalog: counters are unavailable")
-	// ErrUsageUncounted is a usage counter that is not cached and cannot be counted yet.
-	ErrUsageUncounted = errors.New("appscatalog: usage is not counted")
 )
 
 // Catalog reads marketplace apps. They are not tenant data: every viewer shares them.
@@ -41,6 +39,8 @@ type Viewer interface {
 	Enabled(ctx context.Context, call apix.Call) ([]string, error)
 	// OwnApps returns every app the viewer created, in document id order.
 	OwnApps(ctx context.Context, call apix.Call) ([]App, error)
+	// OwnUnlistedApps reads the private and unapproved public additions to the v1 list.
+	OwnUnlistedApps(ctx context.Context, call apix.Call) ([]App, error)
 	// Tester returns the viewer's tester document.
 	Tester(ctx context.Context, call apix.Call) (TesterGrant, error)
 	// Paid reports whether the viewer holds a paid app.
@@ -53,7 +53,7 @@ type Signals interface {
 	Installs(ctx context.Context, call apix.Call, ids []string) (map[string]int64, error)
 	// Reviews returns each app's stored reviews in stored order.
 	Reviews(ctx context.Context, call apix.Call, ids []string) (map[string][]rules.ReviewEntry, error)
-	// Usage returns a public app's usage counters, or ErrUsageUncounted.
+	// Usage returns a public app's usage counters.
 	Usage(ctx context.Context, call apix.Call, appID string) (Usage, error)
 }
 

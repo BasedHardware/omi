@@ -68,7 +68,8 @@
   },
   "rules": [
     "phone-calls.list",
-    "phone-calls.protected"
+    "phone-calls.protected",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {
