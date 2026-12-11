@@ -10,7 +10,7 @@
             "stringValue": "2026-01-02"
           },
           "headline": {
-            "stringValue": "Stra\u00dfe recap"
+            "stringValue": "Straße recap"
           },
           "id": {
             "stringValue": "recap"
@@ -47,12 +47,48 @@
   "normalize": [
     "validation-message"
   ],
-  "python": null,
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "user-content.recap-shared"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "action_items": null,
+      "conversation_refs": null,
+      "created_at": null,
+      "date": "2026-01-02",
+      "day_emoji": null,
+      "decisions_made": null,
+      "headline": "Straße recap",
+      "highlights": null,
+      "id": "recap",
+      "knowledge_nuggets": null,
+      "locations": null,
+      "memories_learned": [],
+      "overview": null,
+      "stats": null,
+      "unresolved_questions": null,
+      "window_end": null,
+      "window_start": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "user-content",
   "when": {
     "headers": [],

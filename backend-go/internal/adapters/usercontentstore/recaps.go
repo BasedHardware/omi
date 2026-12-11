@@ -27,14 +27,14 @@ func (s *Store) Recaps(ctx context.Context, c apix.Call, p usercontent.Page) ([]
 	var result []record
 	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
 		var readErr error
-		result, readErr = scanRecaps(tx, parent, owner, p)
+		result, readErr = scanRecaps(tx, parent, p)
 		return readErr
 	})
 	return result, err
 }
 
-func scanRecaps(tx *docstore.Tx, parent docstore.Ref, owner string, p usercontent.Page) ([]record, error) {
-	scan := docstore.GroupScan{Collection: recaps, Fields: []string{"date"}, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true}
+func scanRecaps(tx *docstore.Tx, parent docstore.Ref, p usercontent.Page) ([]record, error) {
+	scan := docstore.GroupScan{Collection: recaps, FullDocument: true, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true}
 	budget := 1000
 	if p.Query != "" {
 		budget = 365
@@ -42,16 +42,16 @@ func scanRecaps(tx *docstore.Tx, parent docstore.Ref, owner string, p userconten
 	page := newRecapPage(p)
 	for budget > 0 {
 		scan.Limit = min(50, budget)
+		if !page.search {
+			needed := min(scan.Limit, page.offset) + p.Limit - len(page.result)
+			scan.Limit = min(scan.Limit, needed)
+		}
 		rows, err := tx.ScanChildren(parent, scan)
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			raw, err := readScannedRecap(tx, owner, row.Path)
-			if err != nil {
-				return nil, err
-			}
-			page.add(raw)
+			page.add(row.Fields)
 			if len(page.result) == p.Limit {
 				return page.result, nil
 			}
@@ -67,14 +67,6 @@ func scanRecaps(tx *docstore.Tx, parent docstore.Ref, owner string, p userconten
 		return nil, usercontent.ErrRecap
 	}
 	return page.result, nil
-}
-
-func readScannedRecap(tx *docstore.Tx, owner, path string) (record, error) {
-	ref, err := child(owner, recaps, documentID(path))
-	if err != nil {
-		return nil, err
-	}
-	return get(tx, ref)
 }
 
 type recapPage struct {

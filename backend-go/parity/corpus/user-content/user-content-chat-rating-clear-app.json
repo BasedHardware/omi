@@ -1,0 +1,204 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users/messages/msg": {
+        "fields": {
+          "app_id": {
+            "stringValue": "synthetic-app"
+          },
+          "chat_session_id": {
+            "stringValue": "test-session"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:00:00Z"
+          },
+          "id": {
+            "stringValue": "msg"
+          },
+          "rating": {
+            "integerValue": "1"
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Synthetic reply"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-chat-rating-clear-app",
+  "normalize": [
+    "validation-message",
+    "generated-id"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-content.chat-rating"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "analytics/310df7ab-16c4-42f4-ba7b-ae1e69da151f": {
+        "fields": {
+          "app_build": {
+            "stringValue": "42"
+          },
+          "app_id": {
+            "stringValue": "synthetic-app"
+          },
+          "app_version": {
+            "stringValue": "1.2.3+42"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "310df7ab-16c4-42f4-ba7b-ae1e69da151f"
+          },
+          "message_id": {
+            "stringValue": "msg"
+          },
+          "platform": {
+            "stringValue": "mobile"
+          },
+          "type": {
+            "stringValue": "chat_message"
+          },
+          "uid": {
+            "stringValue": "uid-test-users"
+          },
+          "value": {
+            "integerValue": "0"
+          }
+        }
+      },
+      "feedback_events/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "app_build": {
+            "stringValue": "42"
+          },
+          "app_id": {
+            "stringValue": "synthetic-app"
+          },
+          "app_version": {
+            "stringValue": "1.2.3+42"
+          },
+          "chat_session_id": {
+            "stringValue": "test-session"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "platform": {
+            "stringValue": "mobile"
+          },
+          "surface": {
+            "stringValue": "chat_text"
+          },
+          "target_created_at": {
+            "timestampValue": "2026-01-02T03:00:00Z"
+          },
+          "target_id": {
+            "stringValue": "msg"
+          },
+          "target_kind": {
+            "stringValue": "chat_message"
+          },
+          "uid": {
+            "stringValue": "uid-test-users"
+          },
+          "value": {
+            "integerValue": "0"
+          }
+        }
+      },
+      "users/uid-test-users/messages/msg": {
+        "fields": {
+          "app_id": {
+            "stringValue": "synthetic-app"
+          },
+          "chat_session_id": {
+            "stringValue": "test-session"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:00:00Z"
+          },
+          "id": {
+            "stringValue": "msg"
+          },
+          "rating": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Synthetic reply"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ],
+      [
+        "X-App-Version",
+        "1.2.3+42"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/users/analytics/chat_message",
+    "query": [
+      [
+        "message_id",
+        "msg"
+      ],
+      [
+        "value",
+        "0"
+      ]
+    ]
+  }
+}

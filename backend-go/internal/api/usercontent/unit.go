@@ -113,14 +113,14 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	const person = "Person not found"
 	return apix.Unit{Name: "user-content", Reasons: []apix.Reason{"content_missing", "content_unavailable", "invalid_visibility"}, Routes: []apix.Route{
 		{Method: "POST", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(rating("memory_id"), "", func(context.Context, apix.Call, Rating) (any, error) {
-			return status("ok"), nil
+			return statusResponse("ok"), nil
 		})},
 		{Method: "GET", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(required("memory_id"), "", func(ctx context.Context, c apix.Call, id string) (any, error) {
 			value, err := s.Ratings.SummaryRating(ctx, c, id)
 			return Record{"has_rating": value != nil && *value != -1, "rating": value}, err
 		})},
 		{Method: "POST", Pattern: root + "/analytics/chat_message", Policy: chat, Handle: route(rating("message_id"), "", func(ctx context.Context, c apix.Call, r Rating) (any, error) {
-			return status("ok"), s.Ratings.ChatRating(ctx, c, r)
+			return statusResponse("ok"), s.Ratings.ChatRating(ctx, c, r)
 		})},
 		{Method: "POST", Pattern: root + "/desktop-usage/daily", Policy: usage, Handle: route(func(in apix.Input) (Usage, *apix.Error) { return decodeUsage(in, now.Now()) }, "", func(ctx context.Context, c apix.Call, u Usage) (any, error) {
 			return Record{"ok": true}, s.Usage.Usage(ctx, c, u)
@@ -132,7 +132,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 			if r.value != "shared" && r.value != "private" {
 				return nil, &apix.Error{Status: 400, Reason: "invalid_visibility", Detail: "Invalid visibility value. Must be 'shared' or 'private'"}
 			}
-			return status("Ok"), s.Recaps.Visibility(ctx, c, r.id, r.value)
+			return statusResponse("Ok"), s.Recaps.Visibility(ctx, c, r.id, r.value)
 		})},
 		{Method: "GET", Pattern: root + "/ai-profile", Policy: query, Handle: route(empty, "", func(ctx context.Context, c apix.Call, _ struct{}) (any, error) {
 			return profileOutput(s.Profiles.Profile(ctx, c))
@@ -148,7 +148,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		})},
 		{Method: "POST", Pattern: root + "/people", Policy: body, Handle: route(personName, person, record(s.People.CreatePerson))},
 		{Method: "PATCH", Pattern: root + "/people/{person_id}/name", Policy: query, Handle: route(change("person_id"), person, func(ctx context.Context, c apix.Call, r edit) (any, error) {
-			return status("ok"), s.People.RenamePerson(ctx, c, r.id, r.value)
+			return statusResponse("ok"), s.People.RenamePerson(ctx, c, r.id, r.value)
 		})},
 		{Method: "GET", Pattern: "/v1/daily-summaries/{summary_id}/shared", Policy: public, Handle: route(path("summary_id"), recap, record(s.Recaps.Shared))},
 	}}
@@ -180,6 +180,7 @@ func listRecaps(s Recaps) func(context.Context, apix.Call, Page) (any, error) {
 	}
 }
 func status(value string) Record               { return Record{"status": value} }
+func statusResponse(value string) Record       { return Record{"status": value, "message": nil} }
 func empty(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil }
 func path(name string) func(apix.Input) (string, *apix.Error) {
 	return func(in apix.Input) (string, *apix.Error) { return in.Path(name), nil }

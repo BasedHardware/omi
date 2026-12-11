@@ -1,0 +1,140 @@
+{
+  "cases": [
+    {
+      "id": "user-content-chat-rating-clear-app",
+      "sha256": "e4b39a462218924bd12d51affdbf046390ff115cc7fa56286dec37254d385708"
+    },
+    {
+      "id": "user-content-chat-rating",
+      "sha256": "d10c8b4ebe631e3f297d414b0ecf03ebdb551a7277113d3d75734d48eb1c6a82"
+    },
+    {
+      "id": "user-content-people-create",
+      "sha256": "14b0894c2f38921e603d69bda33b5e0b928f9d561d0e2833c0466cde317688d3"
+    },
+    {
+      "id": "user-content-people-detail-empty-samples",
+      "sha256": "55beaeee39af8e991e19d5c774e0031ac2686391081a7f982d9ac60206ba5f1f"
+    },
+    {
+      "id": "user-content-people-detail-invalid-speech-option",
+      "sha256": "b1b149fced57d1eb2645db775f13483352570e025782f428a65c39f1130d1953"
+    },
+    {
+      "id": "user-content-people-detail-ready",
+      "sha256": "c051b7687211c8b07270e7d102608d6a275d67cdeddd90dd45e22f4284928120"
+    },
+    {
+      "id": "user-content-people-detail",
+      "sha256": "c0b87ddaef192380b9d6d2a975f7896791c6c175226ee18810717f4272cb2749"
+    },
+    {
+      "id": "user-content-people-list",
+      "sha256": "acbe5c857cd0bab648114f84d45fba782c100bc687e9c18fa4d64bb3c9c88b96"
+    },
+    {
+      "id": "user-content-people-rename",
+      "sha256": "3d4902521cfc1e8d4cd359e5d9c2eb8fb7ea500618a4b1be82e81eb16466d9df"
+    },
+    {
+      "id": "user-content-people-reuse",
+      "sha256": "ff299bc4e4100e498dbcfe6bbccc96b3b43c28f716e0c3ccddd8615e942ad51b"
+    },
+    {
+      "id": "user-content-profile-missing",
+      "sha256": "059b65fe80d2492d7734b0e39d446459bbfe55397cacd91fb5dec86fc6906fc7"
+    },
+    {
+      "id": "user-content-profile-negative-data-sources",
+      "sha256": "dcb40491b76e1cf1af61922b45b6b5fcab6add764bc939e633bfae07543adaee"
+    },
+    {
+      "id": "user-content-profile-patch",
+      "sha256": "0665d898aa75f8b19d8aebd6819896d0538241611e25833188a1ffd6af311c83"
+    },
+    {
+      "id": "user-content-rating-missing",
+      "sha256": "6844c26826154128f1f359ab46f48961a9a3fccb203dd9316ed93d331c6ed407"
+    },
+    {
+      "id": "user-content-rating-noop",
+      "sha256": "e8f91f0de869fdc774e59426d0a1669db9388ca61b02015d7617e6edbd85ed86"
+    },
+    {
+      "id": "user-content-recap-detail",
+      "sha256": "e25d5ffa7775f308e56518307749e0fc8d6190257ec92c2697ddb62d269f9d46"
+    },
+    {
+      "id": "user-content-recap-list-skips-invalid",
+      "sha256": "638054148d6c8aff45f75bd2c81a84673d03a4c510813f75cf09eba1ce256d58"
+    },
+    {
+      "id": "user-content-recap-list",
+      "sha256": "0aecc692dd6eaf7ecb95c1a009d6207514c4757d4782e9a717e4208bfae659e4"
+    },
+    {
+      "id": "user-content-recap-search-highlight",
+      "sha256": "3f9bbcbb996f5af6e2bd27d13c48a275595f6671368a0b4dd82686f44e72cdbc"
+    },
+    {
+      "id": "user-content-recap-search-multiple",
+      "sha256": "e1ede092e7ba0ed52412c999f45c0e35d1a2c3f237c3f423a65bf79557760f86"
+    },
+    {
+      "id": "user-content-recap-search",
+      "sha256": "66178af1e42d7525a4891c97ae2ab6c10078656fda937952674983e5a5e180ad"
+    },
+    {
+      "id": "user-content-shared-private",
+      "sha256": "8983ffd9baf24ac262e40a57d0f183a1fe0f0c9074369f070cc93faf080f9930"
+    },
+    {
+      "id": "user-content-shared",
+      "sha256": "90bc1594bf189cc4d1d8b40066287a0dca2852bfa6fa840e65541f12315b0552"
+    },
+    {
+      "id": "user-content-usage-counter-at-limit",
+      "sha256": "f4e8f3784a4d05e14478ba516542fc9601b3f63026507d43cd15f6c473a527e6"
+    },
+    {
+      "id": "user-content-usage-counter-over-limit",
+      "sha256": "49f845381a7230bb53cc36c059197b11f33ef69ca299c20724c53e3bd1413ad4"
+    },
+    {
+      "id": "user-content-usage-create-owner",
+      "sha256": "9b4e7f5698da617bd51d929eb2dfa10ec004f2bd04a28618f7fa92a9e2a16ebb"
+    },
+    {
+      "id": "user-content-usage-retry",
+      "sha256": "41ef6b0da08f01ba9068d4933ad205f3ae8ebb8d64a7f903750915d24e171dc7"
+    },
+    {
+      "id": "user-content-usage-seed-timezone",
+      "sha256": "cdb40eb50b4cd0e0d67844fe22b5fc02445c4a4e22a9d6eb303f9edd5f6431a8"
+    },
+    {
+      "id": "user-content-visibility-private",
+      "sha256": "08aa112e0b323f1637a742fb7dfcce2903cd069c5ce42892202154828ded9683"
+    },
+    {
+      "id": "user-content-visibility",
+      "sha256": "3553b58d6ea08acad1a740b928d2510764be2408bd48ffb4750c95fbb8058a6f"
+    }
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "78fdae3a24ff6a7ce812c5c1db85e6edf7e12317ce746f5f8068f59f22135976",
+    "backend/database/daily_summaries.py": "acbb3151e32a73fff76eee7ead7880f5ff8cbc6e7e5ef403e2ee24064b68645e",
+    "backend/database/people.py": "3219850ae2d9cd1ef008a619c4f9cd8ecbbfb010d744ca60ba7bfb912c9f5522",
+    "backend/database/person_aliases.py": "360fb7dd738d1464bc4c89c3d4ab472c9882c6fea0e548f9b37590e03150db6d",
+    "backend/database/users.py": "c6d8928548e028fb00e202045c75da478b267a6c69ae244571aabb2288e605c2",
+    "backend/routers/users.py": "f144f0f74618544aee47a142365c27ab35b24852c8ea87127a2b6635860d4771",
+    "backend/utils/daily_summary_search.py": "0d129f728e5d6f33ee1b6aa8d380e95f5b3771e52c1d5cc1d8815dfb14f2ad81",
+    "backend/utils/feedback.py": "972186719989c897dd3214592572e3b5c4d881ec06c69e13dbb451db17f17530"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "user-content"
+}
