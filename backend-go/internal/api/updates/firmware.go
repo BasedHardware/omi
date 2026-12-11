@@ -104,9 +104,11 @@ func (u unit) firmware(ctx context.Context, call apix.Call, req firmwareRequest)
 // a request that needs no account is bucketed exactly as an anonymous one.
 func callerOf(call apix.Call, req firmwareRequest, releases []rules.Release, device rules.Device) rules.Caller {
 	caller := rules.Caller{Known: true, Channel: req.appChannel, DeviceID: req.deviceID, Bootloader: req.bootloader}
-	if uid := call.Tenant(); uid != "" && rules.NeedsUID(releases, device, req.deviceID) {
-		sum := sha256.Sum256([]byte(uid))
-		caller.UIDHash = hex.EncodeToString(sum[:])
+	if rules.NeedsUID(releases, device, req.deviceID) {
+		if uid := call.AudienceUID(); uid != "" {
+			sum := sha256.Sum256([]byte(uid))
+			caller.UIDHash = hex.EncodeToString(sum[:])
+		}
 	}
 	if identifier, ok := rules.RolloutIdentifier(req.deviceID, true, caller.UIDHash); ok {
 		caller.Bucket, caller.HasBucket = rules.Bucket(sha256.Sum256([]byte(identifier))), true

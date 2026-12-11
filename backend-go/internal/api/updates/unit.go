@@ -33,11 +33,8 @@ func public(domain apix.DataDomain, surface apix.Surface) apix.Policy {
 func (u unit) routes() []apix.Route {
 	desktop := public(apix.DomainDesktopUpdates, apix.SurfaceDesktopUpdate)
 	firmware := public(apix.DomainFirmware, apix.SurfaceFirstPartyApp)
-	// The newest-firmware check reads the caller's account only to place it in a release's
-	// audience. A request with no token, or one that does not verify, is an anonymous
-	// request, never a refused one: Firebase is tried first and "none" accepts the rest.
 	latest := firmware
-	latest.Auth = []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthNone}
+	latest.OptionalFirebaseAudience = true
 	latest.Headers = []string{appChannelHeader}
 	admin := desktop
 	admin.Auth, admin.Surface = []apix.AuthClass{apix.AuthAdminKey}, apix.SurfaceAdmin
