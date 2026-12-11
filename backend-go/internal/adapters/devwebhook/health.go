@@ -81,7 +81,7 @@ func (w *Webhooks) recordFailure(ctx context.Context, uid string, hook Webhook, 
 // disable is _handle_dev_webhook_disable for a crossed threshold: toggle the webhook off in
 // Redis, then tell the user.
 func (w *Webhooks) disable(ctx context.Context, uid string, hook Webhook) error {
-	if _, err := w.redis.Do(ctx, "SET", "users:"+uid+":developer:webhook_status:"+string(hook), "false"); err != nil {
+	if _, err := w.redis.Do(ctx, "SET", webhookStatusKey(uid, hook), "false"); err != nil {
 		return err
 	}
 	return w.notify.Notify(ctx, uid, "Developer Webhook Auto-Disabled",
