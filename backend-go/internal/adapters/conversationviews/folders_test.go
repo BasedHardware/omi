@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
@@ -18,21 +19,42 @@ func TestFolderViewsPageAndMoveProjection(t *testing.T) {
 	b := docstoretest.Open(t)
 	store := New(b.Store, crypt.New(""))
 	call := apitest.CallForTest(t, ownerID)
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, id := range []string{"a", "b", "c"} {
-		seedDetail(t, b, id, map[string]any{"folder_id": "work", "discarded": false})
+		seedDetail(t, b, id, map[string]any{
+			"folder_id": "work", "discarded": false, "language": "en",
+			"started_at": started, "finished_at": started,
+			"structured": map[string]any{"title": "Folder note", "category": "work", "emoji": "🧠"},
+		})
 	}
 	row, err := store.One(t.Context(), call, "c")
 	body, ok := row.Body.(map[string]any)
-	if err != nil || !ok || body["id"] != "c" {
+	if err != nil || !ok {
 		t.Fatalf("move view = %+v, %v", row, err)
 	}
+	assertFolderWire(t, body, "c", true)
 	page, err := store.InFolder(t.Context(), call, "work", folders.Page{Limit: 1, Offset: 1})
 	if err != nil || len(page) != 1 {
 		t.Fatalf("folder page = %+v, %v", page, err)
 	}
 	body, ok = page[0].Body.(map[string]any)
-	if !ok || body["id"] != "b" {
+	if !ok {
 		t.Fatalf("folder row = %+v", page[0])
+	}
+	assertFolderWire(t, body, "b", false)
+}
+
+func assertFolderWire(t *testing.T, body map[string]any, id string, hydrated bool) {
+	t.Helper()
+	wire := wireObject(t, body)
+	note, ok := wire["structured"].(map[string]any)
+	if !ok || note["category"] != "work" || note["emoji"] != "🧠" || wire["language"] != "en" || wire["id"] != id {
+		t.Fatalf("folder metadata = %#v", wire)
+	}
+	for _, key := range []string{"updated_at", "arrival_at", "recorded_start", "recorded_end", "clock"} {
+		if (wire[key] != nil) != hydrated {
+			t.Errorf("%s = %v, hydrated=%t", key, wire[key], hydrated)
+		}
 	}
 }
 
@@ -66,7 +88,7 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 		}
 		seedDetail(t, b, "visible", map[string]any{"user_title": "New title"})
 		for _, row := range rows {
-			detail, listErr := store.listCandidate(tx, ownerID, row, true, false, true)
+			detail, listErr := store.listCandidate(tx, ownerID, row, true, false, true, false)
 			switch path.Base(row.Path) {
 			case "visible":
 				if listErr != nil || detail.Title != "Old title" || !detail.UpdatedAt.Equal(old.UpdateTime) {

@@ -38,27 +38,41 @@ func (s *Store) readMedia(ctx context.Context, call apix.Call, id string, allowR
 func (s *Store) Photos(ctx context.Context, call apix.Call, id string) ([]conversations.Photo, error) {
 	var photos []conversations.Photo
 	err := s.readMedia(ctx, call, id, false, func(tx *docstore.Tx, parent docstore.Ref) error {
-		rows, err := tx.ScanChildren(parent, docstore.GroupScan{
-			Collection: "photos", Limit: 500, Fields: []string{"id", "base64", "storage_id", "content_type",
-				"description", "created_at", "discarded", "data_protection_level"},
-		})
-		if err != nil {
-			return err
-		}
-		if len(rows) == 500 {
-			return ErrUnsupported
-		}
-		photos = make([]conversations.Photo, 0, len(rows))
-		for _, row := range rows {
-			photo, err := decodePhoto(row.Fields)
-			if err != nil {
-				return err
-			}
-			photos = append(photos, photo)
-		}
-		return nil
+		var err error
+		photos, err = readPhotos(tx, parent)
+		return err
 	})
 	return photos, err
+}
+
+func readConversationPhotos(tx *docstore.Tx, owner, id string) ([]conversations.Photo, error) {
+	ref, err := docstore.Doc("users", owner, "conversations", id)
+	if err != nil {
+		return nil, err
+	}
+	return readPhotos(tx, ref)
+}
+
+func readPhotos(tx *docstore.Tx, parent docstore.Ref) ([]conversations.Photo, error) {
+	rows, err := tx.ScanChildren(parent, docstore.GroupScan{
+		Collection: "photos", Limit: 500, Fields: []string{"id", "base64", "storage_id", "content_type",
+			"description", "created_at", "discarded", "data_protection_level"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 500 {
+		return nil, ErrUnsupported
+	}
+	photos := make([]conversations.Photo, 0, len(rows))
+	for _, row := range rows {
+		photo, err := decodePhoto(row.Fields)
+		if err != nil {
+			return nil, err
+		}
+		photos = append(photos, photo)
+	}
+	return photos, nil
 }
 
 // Transcripts reads provider diagnostic transcript turns.

@@ -49,8 +49,24 @@ type Segment struct {
 	SpeechProfileProcessed bool    `json:"speech_profile_processed"`
 }
 
+// AppResult is a rendered app result.
+type AppResult struct {
+	AppID   *string `json:"app_id" firestore:"app_id"`
+	Content string  `json:"content" firestore:"content"`
+}
+
+// Timing carries explicit stored timestamps when a caller needs the unhydrated list view.
+type Timing struct {
+	Arrival, Start, End *time.Time
+	Clock               *string
+}
+
 // Detail holds the supported view of a conversation.
 type Detail struct {
+	Language, Emoji, Category              *string
+	Photos                                 []Photo
+	AppResults                             []AppResult
+	StoredTiming                           *Timing
 	ID, Title, Overview                    string
 	Source, Status, Protection, Visibility string
 	CreatedAt, UpdatedAt                   time.Time

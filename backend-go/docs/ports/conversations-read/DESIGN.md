@@ -115,3 +115,29 @@ Detail can heal a locked record, enrich on open, recover an outline in a backgro
 Use a shared typed renderer over one Firestore snapshot, called by both the route and folder embedding. Rendering independently in the two route families would duplicate defaults and make safety rules diverge. Keep protected decoding behind the adapter and pass only supported read-model fields to the wire renderer. No frozen routes or generated code are moved.
 
 The draft is ready for integration review after recording the remaining replay differences. The [oracle](ORACLE.md) tracks replay and adapter evidence.
+
+## Committed conversation view
+
+`conversationviews.RenderCommitted(fields map[string]any, opts RenderOptions) (map[string]any, error)`
+takes the Firestore field map after the caller's fenced mutation commits. R1
+uses the owner projection. R2 sets `ApplyHold` to hide a bare fallback title.
+The write route owns the `{"status":"Ok","conversation":…}` envelope. Pass
+the server commit timestamp as `Version` when available. Without it the
+wire revision is null. The pre-write version or a request clock is not a
+commit timestamp.
+
+Supply already-hydrated standard transcript rows in `Segments` when the
+document holds a multipart reference. Supply `Photos` for a row marked
+`has_photos`. `AppResults` can replace inline app results. The adapter
+validates those inputs without I/O and uses the read unit's wire renderer.
+Protected rows and batch holds requiring live admission or deadline
+projection are outside the supported slice. The current write store does
+not return commit metadata, so exact mutation timestamp parity still
+requires a write-side change.
+
+Folders uses `(*conversationviews.Store).One` and `InFolder` through its
+existing `Views` port. The folder list renders the fenced scan snapshot
+and keeps stored timing fields, with nulls where they are absent. The move
+view uses the hydrated owner projection. Binaries can use the committed
+projector to fill the write and Wave 3 units' own ports. API units cannot
+import their peers, and storage adapters cannot import peer adapters.

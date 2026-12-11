@@ -55,7 +55,7 @@ func (s *Store) List(ctx context.Context, call apix.Call, f conversations.Filter
 	if f.Limit < 1 || f.Limit > 500 || f.Offset < 0 || f.Offset > 500 {
 		return conversations.Page{}, ErrUnsupported
 	}
-	return s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), f.Limit, f.IncludeDiscarded, f.HideHome)
+	return s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), f.Limit, f.IncludeDiscarded, f.HideHome, false)
 }
 
 // Count counts candidates that pass the owner visibility filters.

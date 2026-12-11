@@ -69,37 +69,51 @@ func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.
 }
 
 type storedDetail struct {
-	ID                   string         `firestore:"id"`
-	CreatedAt            time.Time      `firestore:"created_at"`
-	StartedAt            *time.Time     `firestore:"started_at"`
-	FinishedAt           *time.Time     `firestore:"finished_at"`
-	FolderID             *string        `firestore:"folder_id"`
-	Source               *string        `firestore:"source"`
-	Status               *string        `firestore:"status"`
-	HomeHidden           bool           `firestore:"home_hidden"`
-	MergedInto           string         `firestore:"sync_merged_into"`
-	Deleted              bool           `firestore:"deleted"`
-	RecordLaneOwner      string         `firestore:"record_lane_owner"`
-	Deferred             bool           `firestore:"deferred"`
-	Recording            bool           `firestore:"recording"`
-	Starred              bool           `firestore:"starred"`
-	Visibility           *string        `firestore:"visibility"`
-	Locked               bool           `firestore:"is_locked"`
-	Discarded            bool           `firestore:"discarded"`
-	Protection           string         `firestore:"data_protection_level"`
-	Structured           *storedNote    `firestore:"structured"`
-	UserTitle            string         `firestore:"user_title"`
-	Transcript           any            `firestore:"transcript_segments"`
-	Compressed           bool           `firestore:"transcript_segments_compressed"`
-	BridgePending        map[string]any `firestore:"sync_bridge_pending"`
-	RelevanceDecision    map[string]any `firestore:"relevance_decision"`
-	TranscriptionDue     *time.Time     `firestore:"home_transcription_deadline_at"`
-	EpisodeTranscriptDue *time.Time     `firestore:"episode_transcription_deadline_at"`
+	Language             *string                   `firestore:"language"`
+	AppResults           []conversations.AppResult `firestore:"apps_results"`
+	HasPhotos            bool                      `firestore:"has_photos"`
+	UpdatedAt            time.Time                 `firestore:"updated_at"`
+	Arrival              *time.Time                `firestore:"arrival_at"`
+	RecordedStart        *time.Time                `firestore:"recorded_start"`
+	RecordedEnd          *time.Time                `firestore:"recorded_end"`
+	Clock                *string                   `firestore:"clock"`
+	ID                   string                    `firestore:"id"`
+	CreatedAt            time.Time                 `firestore:"created_at"`
+	StartedAt            *time.Time                `firestore:"started_at"`
+	FinishedAt           *time.Time                `firestore:"finished_at"`
+	FolderID             *string                   `firestore:"folder_id"`
+	Source               *string                   `firestore:"source"`
+	Status               *string                   `firestore:"status"`
+	HomeHidden           bool                      `firestore:"home_hidden"`
+	MergedInto           string                    `firestore:"sync_merged_into"`
+	Deleted              bool                      `firestore:"deleted"`
+	RecordLaneOwner      string                    `firestore:"record_lane_owner"`
+	Deferred             bool                      `firestore:"deferred"`
+	Recording            bool                      `firestore:"recording"`
+	Starred              bool                      `firestore:"starred"`
+	Visibility           *string                   `firestore:"visibility"`
+	Locked               bool                      `firestore:"is_locked"`
+	Discarded            bool                      `firestore:"discarded"`
+	Protection           string                    `firestore:"data_protection_level"`
+	Structured           *storedNote               `firestore:"structured"`
+	UserTitle            string                    `firestore:"user_title"`
+	Transcript           any                       `firestore:"transcript_segments"`
+	Compressed           bool                      `firestore:"transcript_segments_compressed"`
+	BridgePending        map[string]any            `firestore:"sync_bridge_pending"`
+	RelevanceDecision    map[string]any            `firestore:"relevance_decision"`
+	TranscriptionDue     *time.Time                `firestore:"home_transcription_deadline_at"`
+	EpisodeTranscriptDue *time.Time                `firestore:"episode_transcription_deadline_at"`
 }
 
 type storedNote struct {
-	Title    string `firestore:"title"`
-	Overview string `firestore:"overview"`
+	Gist        string  `firestore:"gist"`
+	Sections    []any   `firestore:"sections"`
+	Events      []any   `firestore:"events"`
+	ActionItems []any   `firestore:"action_items"`
+	Emoji       *string `firestore:"emoji"`
+	Category    *string `firestore:"category"`
+	Title       string  `firestore:"title"`
+	Overview    string  `firestore:"overview"`
 }
 
 // ReadDetail reads the deletion marker, tombstone and conversation in one snapshot.
@@ -124,15 +138,13 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 				return ErrMissing
 			}
 		}
-		if manifest, ok := row.Transcript.(map[string]any); ok && manifest["format"] == multipartFormat &&
-			row.Protection == "standard" && rules.Detail(row.access(), includeDiscarded) == rules.Visible {
-			parts, partErr := readMultipart(tx, owner, id, manifest)
-			if partErr != nil {
-				return partErr
-			}
-			row.Transcript, row.Compressed = parts, false
+		if hydrateErr := hydrateDetailMultipart(tx, owner, id, &row, includeDiscarded); hydrateErr != nil {
+			return hydrateErr
 		}
 		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
+		if err == nil && row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
+			detail.Photos, err = readConversationPhotos(tx, owner, id)
+		}
 		return err
 	})
 	if err != nil {
@@ -141,12 +153,27 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 	return detail, nil
 }
 
+func hydrateDetailMultipart(tx *docstore.Tx, owner, id string, row *storedDetail, includeDiscarded bool) error {
+	manifest, ok := row.Transcript.(map[string]any)
+	if !ok || manifest["format"] != multipartFormat || row.Protection != "standard" ||
+		rules.Detail(row.access(), includeDiscarded) != rules.Visible {
+		return nil
+	}
+	parts, err := readMultipart(tx, owner, id, manifest)
+	if err != nil {
+		return err
+	}
+	row.Transcript, row.Compressed = parts, false
+	return nil
+}
+
 func (s *Store) decodeOwnerDetail(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
 	if !row.hasMalformedEnhancedTranscript() {
 		return s.decodeDetail(owner, row, version, includeDiscarded, row.canProjectLegacyPending())
 	}
 	// Python owner detail keeps note metadata when legacy enhanced transcript decoding fails.
 	row.Transcript, row.Compressed, row.Protection = nil, false, ""
+	row.AppResults = nil
 	detail, err := s.decodeDetail(owner, row, version, includeDiscarded, false)
 	if err != nil {
 		return Detail{}, err
@@ -222,6 +249,7 @@ func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time,
 	if row.Locked {
 		row.Transcript = nil
 		row.Compressed = false
+		row.AppResults = nil
 	}
 	return s.project(owner, row, version)
 }
@@ -238,13 +266,25 @@ func (s *Store) project(owner string, row storedDetail, version time.Time) (Deta
 	if err != nil {
 		return Detail{}, err
 	}
-	return Detail{
+	detail := Detail{
+		Language: row.Language, Emoji: row.Structured.Emoji, Category: category(row.Structured.Category), AppResults: row.AppResults,
 		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview,
 		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,
 		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, FolderID: row.FolderID,
 		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: row.Compressed,
 		Protection: row.Protection, Visibility: valueOr(row.Visibility, "private"),
-	}, nil
+	}
+	if row.RecordedStart != nil && row.RecordedEnd != nil && !row.RecordedEnd.Before(*row.RecordedStart) {
+		arrival, clock := row.Arrival, row.Clock
+		if arrival == nil {
+			arrival = &row.CreatedAt
+		}
+		if clock == nil {
+			clock = new("legacy")
+		}
+		detail.StoredTiming = &conversations.Timing{Arrival: arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: clock}
+	}
+	return detail, nil
 }
 
 func valueOr(value *string, fallback string) string {
