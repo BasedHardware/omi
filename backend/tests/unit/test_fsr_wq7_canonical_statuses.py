@@ -490,17 +490,30 @@ def test_unindexed_skips_ineligible_searches_and_near_deadline(service_mod, keyw
     assert store.reads == 0
 
 
-def test_historical_scan_transient_error_is_single_attempt(keyword_search):
+@pytest.mark.parametrize('failure_stage', ['source', 'receipts'])
+def test_historical_read_error_preserves_canonical_results(service_mod, keyword_search, monkeypatch, failure_stage):
     from google.api_core.exceptions import ServiceUnavailable
-    from fastapi import HTTPException
 
     repo, store, scan, add, counter = keyword_search
-    scan.stream.side_effect = ServiceUnavailable('temporarily unavailable')
-    with pytest.raises(HTTPException) as failure:
-        repo.search(UID, 'word')
-    assert failure.value.status_code == 503
+    canonical = service_mod.MemorySearchMatch(
+        service_mod.MemoryDB.model_validate(_sample_memory_dict('canonical')), 0.5
+    )
+    repo._canonical.search.return_value = [canonical]
+    add('unchecked', 'word')
+    failure = ServiceUnavailable('temporarily unavailable')
+    if failure_stage == 'source':
+        scan.stream.side_effect = failure
+    else:
+        monkeypatch.setattr(store, 'get_all', Mock(side_effect=failure))
+
+    assert repo.search(UID, 'word', limit=1) == [canonical]
     scan.stream.assert_called_once()
-    counter.labels.assert_called_once_with(outcome='error', window_full='unknown')
+    repo._canonical.search.assert_called_once()
+    if failure_stage == 'receipts':
+        store.get_all.assert_called_once()
+    counter.labels.assert_called_once_with(
+        outcome='error', window_full='unknown' if failure_stage == 'source' else 'false'
+    )
 
 
 def test_keyword_search_reuses_decryption_device_scope_and_result_filter(service_mod, keyword_search):

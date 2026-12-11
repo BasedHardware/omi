@@ -1243,7 +1243,7 @@ def recent_search_memories(uid: str, *, budget: ListReadBudget, firestore_client
     collection = _get_db(firestore_client).collection(users_collection).document(uid).collection(memories_collection)
     query = collection.order_by('created_at', direction=firestore.Query.DESCENDING).limit(HISTORICAL_SEARCH_WINDOW)
     rows = budgeted_stream_list(query, budget)
-    if not rows and budget is not None and not budget.strict_documents:
+    if not rows and not budget.strict_documents:
         budget.charge(1)
     return [{**_typed_doc(row), 'id': row.id} for row in rows]
 

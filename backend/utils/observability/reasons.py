@@ -57,6 +57,14 @@ class MemoryL1Reason(StrEnum):
     UNKNOWN = 'unknown'
 
 
+class HistoricalKeywordSearchOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    EMPTY = 'empty'
+    NO_MATCH = 'no_match'
+    MATCH = 'match'
+    ERROR = 'error'
+
+
 class NotesQualityRepairReason(StrEnum):
     UNKNOWN = 'unknown'
     CAPTURE_AVAILABILITY = 'capture_availability'

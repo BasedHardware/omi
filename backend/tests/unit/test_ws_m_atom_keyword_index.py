@@ -928,6 +928,8 @@ class TestKeywordSearchAndHybrid:
         assert read_batches == [(alias.memory_id,), (survivor.memory_id,)]
 
     def test_memory_service_search_hybrid_for_canonical(self, mock_typesense, monkeypatch):
+        from utils.memory.memory_service import memories_db
+
         _, docs_store = mock_typesense
         item = _long_term_item()
         upsert_atom_keyword_doc(item)
@@ -952,9 +954,14 @@ class TestKeywordSearchAndHybrid:
         def _empty_vector(*args, **kwargs):
             return _EmptyVectorResult()
 
+        recent = MagicMock(return_value=[])
+        monkeypatch.setattr(memories_db, "HISTORICAL_SEARCH_WINDOW", 32)
+        monkeypatch.setattr(memories_db, "recent_search_memories", recent)
+        monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
         with patch("database.vector_db.query_memory_vector_candidates", side_effect=_empty_vector):
             matches = MemoryService().search(CANONICAL_UID, NEEDLE, limit=5)
 
+        recent.assert_called_once_with(CANONICAL_UID, budget=ANY, firestore_client=None)
         assert len(matches) == 1
         assert matches[0].memory.id == item.memory_id
 

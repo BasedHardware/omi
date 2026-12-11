@@ -172,6 +172,8 @@ from utils.metrics import (
     MEMORY_HISTORICAL_SUPPRESSION_TOTAL,
     MEMORY_UNIVERSAL_READ_ORIGIN_TOTAL,
 )
+from utils.observability.fallback import record_fallback
+from utils.observability.reasons import FallbackReason, HistoricalKeywordSearchOutcome, ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
 
@@ -3663,7 +3665,7 @@ class MemoryService:
         if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')
-        outcome, window = 'error', 'unknown'
+        outcome, window = HistoricalKeywordSearchOutcome.ERROR, 'unknown'
         source_allowance = (
             budget.remaining_documents if budget.strict_documents else memories_db.HISTORICAL_SEARCH_WINDOW
         )
@@ -3695,18 +3697,32 @@ class MemoryService:
             )
             masked = set(statuses).union(by_id)
             hits = [m for m in candidates if m.memory.id not in masked and pairs[m.memory.id] not in masked]
-            if hits and hits[0].score and len(results) == capped:
-                results.pop()
-            returned = hits[: capped - len(results)]
-            outcome = 'match' if returned else 'no_match' if rows else 'empty'
-            return results + returned
-        except ListReadBudgetExhausted:
-            raise
+            canonical_count = len(results)
+            if hits and hits[0].score and canonical_count == capped:
+                canonical_count -= 1
+            returned = hits[: capped - canonical_count]
+            outcome = (
+                HistoricalKeywordSearchOutcome.MATCH
+                if returned
+                else HistoricalKeywordSearchOutcome.NO_MATCH if rows else HistoricalKeywordSearchOutcome.EMPTY
+            )
+            return results[:canonical_count] + returned
         except Exception:
-            # Retrying the outer search after this point could repeat the bounded scan.
-            raise HTTPException(status_code=503, detail="Historical memory search unavailable") from None
+            # Keep the canonical page. A failed scan cannot authorize historical hits.
+            record_fallback(
+                component='firestore_read',
+                from_mode='historical_keyword_search',
+                to_mode='canonical_search',
+                reason=FallbackReason.UNAVAILABLE,
+                outcome='degraded',
+                log=logger,
+            )
+            return results
         finally:
-            HISTORICAL_KEYWORD_SEARCHES.labels(outcome=outcome, window_full=window).inc()
+            HISTORICAL_KEYWORD_SEARCHES.labels(
+                outcome=reason_label(ReasonFamily.HISTORICAL_KEYWORD_SEARCH, outcome, HistoricalKeywordSearchOutcome),
+                window_full=window,
+            ).inc()
 
     @staticmethod
     def _is_ledger_history_item(item: MemoryItem, row: MemoryDB) -> bool:
