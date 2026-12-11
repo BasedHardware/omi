@@ -243,7 +243,7 @@ Firestore counts are document reads/writes in business logic, excluding auth. Go
 - Flags read at call time: `BILLING_WEBHOOK_LEDGER_ENABLED` (off), `BILLING_STALE_SUBSCRIPTION_EVENT_GUARD` (on), `BILLING_UID_SUBSCRIPTION_HEAL` (on), `PREPAID_CODE_REDEEM` (off/cohort/on), `PAYMENT_ISSUE_MONTHLY_SWITCH_ENABLED` (on), `OMI_REFERRAL_CAMPAIGN_ENABLED` (off), `TRIAL_DECLINE_PUSH_MODE` (off), `PAYMENT_RECOVERY_NOTIFICATION_ENABLED` (on), `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED`. The last one defaults **on** in code (`rollout_default_on`, `config/summary_guarantee.py:97-101`). It is `'false'` for `desktop_backend` and the Cloud Run `backend` service (`deploy/runtime_env/prod.overlay.yaml:622,862`) but `'true'` for `backend-sync` (`:1397`), so its value depends on the service. It decides whether an entitlement write also maintains `paid_since`, `first_week_trialing` and `first_week_pending_paid_start` (I4). Go reads it per call from the environment of the service it runs in, with the same default-on rule. Go reads the same names. No new flag names are introduced.
 - Fields written beside `subscription`: `paid_since`, `first_week_trialing` and `first_week_pending_paid_start`, written only when the first-week flag is on. The stripped transient keys (`features`, `limits`, `_first_week_*`) never reach Firestore (`users.py:2119-2131,2188-2215`).
 
-## Crash, race, partial-failure and rollback matrix
+## Crash and race table
 
 | Case | Python today | Go design |
 | --- | --- | --- |

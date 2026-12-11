@@ -1,0 +1,83 @@
+{
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "free"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_month"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_month",
+            "recurring": {
+              "interval": "month",
+              "interval_count": 1
+            },
+            "unit_amount": 2999
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_year",
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 26991
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-plans-legacy-free",
+  "normalize": [],
+  "rules": [
+    "payments.plans"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/available-plans",
+    "query": []
+  }
+}

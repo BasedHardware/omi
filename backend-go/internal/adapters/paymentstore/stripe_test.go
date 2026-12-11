@@ -1,0 +1,187 @@
+package paymentstore_test
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/paymentstore"
+	edge "github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/payments"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+)
+
+const (
+	month = `{"id":"price_fixture_month","currency":"usd","active":true,"unit_amount":2999,"recurring":{"interval":"month","interval_count":1}}`
+	year  = `{"id":"price_fixture_year","currency":"usd","active":true,"unit_amount":26991,"recurring":{"interval":"year","interval_count":1}}`
+)
+
+func stripeFixture(t *testing.T, responder func(*http.Request) string) *httptest.Server {
+	t.Helper()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet && (req.Method != http.MethodPost || req.URL.Path != "/v1/invoices/create_preview") {
+			t.Errorf("unexpected provider mutation %s %s", req.Method, req.URL.Path)
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+			return
+		}
+		if req.Header.Get("Stripe-Version") != "2024-11-20.acacia" {
+			t.Error("Stripe API version drift")
+		}
+		if body := responder(req); body != "" {
+			w.Header().Set("Content-Type", "application/json")
+			if _, err := io.WriteString(w, body); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		t.Errorf("unexpected provider request %s %s", req.Method, req.URL.RequestURI())
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	t.Cleanup(provider.Close)
+	return provider
+}
+
+func TestAvailablePlansLocalizesFromSharedReadOnlyPriceCache(t *testing.T) {
+	bench := docstoretest.Open(t)
+	redis := redistest.Open(t, os.Getenv)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	priceID := redistest.Unique(t, "price_fixture_month_")
+	month := strings.Replace(month, "price_fixture_month", priceID, 1)
+	provider := stripeFixture(t, func(req *http.Request) string {
+		if req.URL.Path == "/v1/prices/"+priceID && req.URL.RawQuery == "" {
+			return month
+		}
+		if req.URL.Path == "/v1/prices/price_fixture_year" {
+			if req.URL.Query().Get("expand[0]") == "currency_options" {
+				return withJPY(year, 27000)
+			}
+			return year
+		}
+		return ""
+	})
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", redis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheKey := func(id string) string {
+		return "cache:" + base64.StdEncoding.EncodeToString([]byte("stripe_price_currency_options:"+id))
+	}
+	ctx := t.Context()
+	fixture := withJPY(month, 3000)
+	if err := redis.SetEX(ctx, cacheKey(priceID), fixture, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	config := payments.Config{Prices: map[string]payments.PriceIDs{"unlimited_v2": {Monthly: priceID, Annual: "price_fixture_year"}},
+		CurrencyMode: "android", LocalAmounts: payments.ParseLocalAmounts(`{"countries":{"JP":"jpy"},"currencies":{"jpy":{"monthly":3000,"annual":27000}}}`)}
+	h := handler(t, bench, now, stripe, config)
+	got := serve(t, h, "/v1/payments/available-plans", map[string]string{"X-App-Platform": "android", "X-Omi-Storefront-Region": "JP"})
+	if got.Code != 200 || !strings.Contains(got.Body.String(), `"price_string":"¥3,000/mo"`) ||
+		!strings.Contains(got.Body.String(), `"price_string":"¥2,250/mo"`) || !strings.Contains(got.Body.String(), `"billing_total":"¥27,000"`) {
+		t.Fatalf("localized catalog: %d %s", got.Code, got.Body)
+	}
+	if _, found, err := redis.Get(ctx, cacheKey("price_fixture_year")); err != nil || found {
+		t.Fatalf("GET wrote missing cache entry or cache unavailable: found=%v err=%v", found, err)
+	}
+	if got, found, err := redis.Get(ctx, cacheKey(priceID)); err != nil || !found || got != fixture {
+		t.Fatalf("GET changed cache entry: found=%v err=%v value=%s", found, err, got)
+	}
+	if bench.Exists(t, "users/"+owner) {
+		t.Fatal("catalog provisioned a default subscription")
+	}
+}
+
+func withJPY(price string, amount int) string {
+	return fmt.Sprintf(`%s,"currency_options":{"jpy":{"unit_amount":%d}}}`, strings.TrimSuffix(price, "}"), amount)
+}
+
+type flagSnapshot struct{ rules []edge.FlagRule }
+
+func (s flagSnapshot) Snapshot(_ context.Context, _ apix.Call) edge.FlagSnapshot {
+	return edge.FlagSnapshot{Configured: true, Loaded: true, Rules: s.rules}
+}
+
+func TestYearlyPreviewAndRetentionUseOnlyProviderReads(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	billUser := "users/" + owner
+	seed(t, bench, billUser, map[string]any{"subscription": map[string]any{
+		"plan": "unlimited_v2", "stripe_subscription_id": "sub_fixture", "current_period_end": now.Add(time.Hour).Unix(),
+	}})
+	before := updateTime(t, bench, billUser)
+	renewal := now.AddDate(1, 0, 0).Unix()
+	provider := stripeFixture(t, func(req *http.Request) string {
+		switch req.URL.Path {
+		case "/v1/subscriptions/sub_fixture":
+			return fmt.Sprintf(`{"id":"sub_fixture","customer":"cus_fixture","status":"active","currency":"usd","start_date":%d,"current_period_start":%d,"items":{"data":[{"id":"si_fixture","price":%s}]}}`, now.Unix(), now.Unix(), month)
+		case "/v1/prices/price_fixture_year":
+			return year
+		case "/v1/customers/cus_fixture":
+			return `{"metadata":{"omi_retention_offer_subscription":"sub_fixture"}}`
+		case "/v1/invoices/create_preview":
+			if err := req.ParseForm(); err != nil {
+				t.Error(err)
+			}
+			requirePreview(t, req, now)
+			return fmt.Sprintf(`{"currency":"usd","amount_due":25400,"lines":{"data":[{"proration":true,"period":{"end":%d}},{"period":{"end":%d}}]}}`, renewal+1, renewal)
+		default:
+			return ""
+		}
+	})
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := payments.Config{Prices: map[string]payments.PriceIDs{"unlimited_v2": {Monthly: "price_fixture_month", Annual: "price_fixture_year"}}}
+	h := handler(t, bench, now, stripe, config)
+	requireJSON(t, serve(t, h, "/v1/payments/yearly-switch?preview=t", nil), 200, map[string]any{
+		"eligible": true, "amount_due_today": float64(25400), "renews_at": float64(renewal), "first_billing_period": true,
+		"savings_amount": float64(8997), "first_year_amount": nil, "experiment_arm": nil,
+	})
+	requireJSON(t, serve(t, h, "/v1/payments/retention-offer", nil), 200, map[string]any{
+		"eligible": true, "regular_amount": float64(2999), "discounted_amount": float64(1499), "duration_months": float64(3),
+	})
+	if !updateTime(t, bench, billUser).Equal(before) {
+		t.Fatal("an offer read changed the subscription")
+	}
+}
+
+func requirePreview(t *testing.T, req *http.Request, now time.Time) {
+	t.Helper()
+	if req.Method != http.MethodPost {
+		t.Errorf("preview used %s", req.Method)
+	}
+	for key, want := range map[string]string{
+		"customer": "cus_fixture", "subscription": "sub_fixture",
+		"subscription_details[items][0][id]":       "si_fixture",
+		"subscription_details[items][0][price]":    "price_fixture_year",
+		"subscription_details[proration_behavior]": "always_invoice",
+		"subscription_details[proration_date]":     fmt.Sprint(now.Unix()),
+	} {
+		if got := req.PostForm.Get(key); got != want {
+			t.Errorf("preview %s = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestYearlyFlagArmUsesPersistedCohortHash(t *testing.T) {
+	flags := flagSnapshot{rules: []edge.FlagRule{{Key: "yearly-switch-price-test", Active: true, Rollout: 100}}}
+	access := paymentstore.NewAccess(nil, flags)
+	for uid, want := range map[string]string{
+		"uid-switch-1": "control", "uid-switch-2": "first_year_199", "uid-switch-0": "holdout",
+	} {
+		call := apitest.CallForTest(t, uid)
+		if got := access.YearlyArm(t.Context(), call); got != want {
+			t.Errorf("%s: got %s, want %s", uid, got, want)
+		}
+	}
+}
