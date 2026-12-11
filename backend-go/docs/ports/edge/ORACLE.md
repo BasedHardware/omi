@@ -3,6 +3,45 @@
 The edge lane uses the live Python recorder and the Go shell in `cmd/parityd/unit_edge.go`.
 The Captain owns shared daemon registration. See [the registration request](requests/parityd-registration.md).
 
+## Round 12 verification
+
+Integration base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`, official mutation seed 1.
+The two new Python recordings reject a negative feed limit and preserve a listed hardware
+topic while dropping an empty topic. Adapter tests check the warning from one failed cache
+fill and clipping at the bottom row of a rendered map.
+
+| Check | Baseline | With added coverage |
+| --- | --- | --- |
+| `make parity UNIT=edge` | 50/50 (1.00), 512 comparisons | 52/52 (1.00), 537 comparisons |
+| `make parity-selftest UNIT=edge` | 209/209 detected | 217/217 detected |
+| `make parity-mutate UNIT=edge` | 10/20 killed (50%), 5 by package tests | 14/20 killed (70%), 7 by package tests |
+
+Both replay runs had zero errors, unexplained differences, cost overruns, uncovered rules,
+and stale cases. Both mutation runs had zero must-kill survivors and zero unbuilt mutants.
+The official 16/20 gate remains unmet. The token self-test detected 8/8 in both runs.
+Reverse-order re-recording matched all 53 files, including the manifest.
+Build, vet, architecture, and lint (0 issues) passed. Race tests passed with Firestore
+and Redis required for the edge packages and `cmd/apid`.
+
+### Static-map mutations outside the package-test oracle
+
+Round 12 runs [secondary tests](../../../tools/mutate/main.go) for adapter and production
+mount mutants. The static-map handler is under `internal/api/edge`, so the official run
+scores it through replay. Replay seeds Redis once, sends one request, and observes final
+values. It has no concurrent cache fill schedule or Redis command counts.
+
+Each remaining overlay failed an existing edge test when run directly with
+`go test -count=1 -overlay <overlay> -run '^<test>$' ./internal/api/edge`.
+
+| Mutant | Test that detects the regression |
+| --- | --- |
+| `06` skips the cache poll while waiting for the render | `TestStaticMapWaitsForTheLockHolderAndServesItsRender` |
+| `07` reads the cache twice before asking for the lock | `TestStaticMapRendersAtOnceWhenTheLockStoreIsDown` |
+| `11` skips the cache recheck after taking the lock | `TestStaticMapRechecksTheCacheAfterTakingTheLock` |
+| `15` skips the initial cache read and takes a lock on a hit | `TestStaticMapServesACachedRenderWithoutTheLockOrTheProvider` |
+| `16` caches a successful render twice | `TestStaticMapRendersOnceCachesTheResultAndReleasesTheLock` |
+| `20` reads the cache twice during each poll | `TestStaticMapRendersItselfWhenTheHolderNeverFinishes` |
+
 ## Round 11 baseline
 
 Integration `f310f4d4638f` includes the log-only and equivalent-math filter

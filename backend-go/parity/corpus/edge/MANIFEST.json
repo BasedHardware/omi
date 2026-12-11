@@ -61,6 +61,10 @@
       "sha256": "00b6e6b6f8b715fb212907f255674c15893dcaccc5a313bf82acf698924c5998"
     },
     {
+      "id": "edge-proactivity-feed-negative-limit",
+      "sha256": "7e2957b524cd456ac82dddc4dcf81c508fd3d1d2888c4331f6cfa1327f5955c8"
+    },
+    {
       "id": "edge-proactivity-feed",
       "sha256": "3af73867362f84b529b701b1cce0fa2b499ec90e7c53041d7728d83a7a26385d"
     },
@@ -195,6 +199,10 @@
     {
       "id": "edge-trends-empty",
       "sha256": "b370f1e95e268744591ca124f6c797073d2a35a570668f9754764dc5342f68d0"
+    },
+    {
+      "id": "edge-trends-hardware-topics",
+      "sha256": "7895d08c8e439c518051a98faefade75ab30341e113a962b45ad1946bfe0c357"
     },
     {
       "id": "edge-trends-populated",

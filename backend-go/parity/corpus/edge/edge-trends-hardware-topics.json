@@ -1,0 +1,105 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "trends/cat-hardware-best": {
+        "fields": {
+          "category": {
+            "stringValue": "hardware_product"
+          },
+          "created_at": {
+            "timestampValue": "2024-05-01T12:00:00.250000Z"
+          },
+          "id": {
+            "stringValue": "cat-hardware-best"
+          },
+          "type": {
+            "stringValue": "best"
+          }
+        }
+      },
+      "trends/cat-hardware-best/topics/t1": {
+        "fields": {
+          "id": {
+            "stringValue": "t1"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memory-test-1"
+                }
+              ]
+            }
+          },
+          "topic": {
+            "stringValue": "Tesla Cybertruck"
+          }
+        }
+      },
+      "trends/cat-hardware-best/topics/t2": {
+        "fields": {
+          "id": {
+            "stringValue": "t2"
+          },
+          "topic": {
+            "stringValue": ""
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-trends-hardware-topics",
+  "normalize": [],
+  "python": {
+    "commit": "fe2dd0e09b007c895aaaf6460646dcd20562b77f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "edge.trends.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "category": "hardware_product",
+        "created_at": "2024-05-01T12:00:00.250000Z",
+        "id": "cat-hardware-best",
+        "topics": [
+          {
+            "id": "t1",
+            "memories_count": 1,
+            "topic": "Tesla Cybertruck"
+          }
+        ],
+        "type": "best"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "edge",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/trends",
+    "query": []
+  }
+}
