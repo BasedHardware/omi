@@ -58,17 +58,13 @@ const prodFirestoreProject = "based-hardware"
 
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow, fcm: adapterShadow, custody: adapterOff}
-	if v, ok := lookup("PUSHD_SETTINGS"); ok && v != "" {
-		a.settings = v
-	}
-	if v, ok := lookup("PUSHD_DEV_WEBHOOKS"); ok && v != "" {
-		a.devWebhooks = v
-	}
-	if v, ok := lookup("PUSHD_FCM"); ok && v != "" {
-		a.fcm = v
-	}
-	if v, ok := lookup("PUSHD_CUSTODY"); ok && v != "" {
-		a.custody = v
+	for key, selection := range map[string]*string{
+		"PUSHD_SETTINGS": &a.settings, "PUSHD_DEV_WEBHOOKS": &a.devWebhooks,
+		"PUSHD_FCM": &a.fcm, "PUSHD_CUSTODY": &a.custody,
+	} {
+		if v, ok := lookup(key); ok && v != "" {
+			*selection = v
+		}
 	}
 	switch a.settings {
 	case adapterFixed:
@@ -93,15 +89,8 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 			return adapterConfig{}, err
 		}
 	}
-	switch a.fcm {
-	case adapterShadow:
-	case adapterLive:
-		// The developer webhooks are its only caller, and they are live only in serve mode.
-		if a.devWebhooks != adapterLive {
-			return adapterConfig{}, errors.New("PUSHD_FCM=live sends users push notifications; it needs PUSHD_DEV_WEBHOOKS=live")
-		}
-	default:
-		return adapterConfig{}, fmt.Errorf("PUSHD_FCM must be %q or %q", adapterShadow, adapterLive)
+	if err := a.checkFCM(); err != nil {
+		return adapterConfig{}, err
 	}
 	if mode != modeServe {
 		return a, nil
@@ -130,6 +119,22 @@ func (a *adapterConfig) checkServeOnly(key, value, off, mode, effect string) err
 		return nil
 	default:
 		return fmt.Errorf("%s must be %q or %q", key, off, adapterLive)
+	}
+}
+
+// checkFCM accepts shadow or live for PUSHD_FCM; live needs live developer webhooks.
+func (a *adapterConfig) checkFCM() error {
+	switch a.fcm {
+	case adapterShadow:
+		return nil
+	case adapterLive:
+		// The developer webhooks are its only caller, and they are live only in serve mode.
+		if a.devWebhooks != adapterLive {
+			return errors.New("PUSHD_FCM=live sends users push notifications; it needs PUSHD_DEV_WEBHOOKS=live")
+		}
+		return nil
+	default:
+		return fmt.Errorf("PUSHD_FCM must be %q or %q", adapterShadow, adapterLive)
 	}
 }
 

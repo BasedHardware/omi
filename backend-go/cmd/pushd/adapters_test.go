@@ -36,8 +36,8 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "PUSHD_FCM=live") {
 		t.Fatalf("serve without live FCM: %v", err)
 	}
-	if _, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})); err == nil ||
-		!strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
+	_, err = readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
 		t.Fatalf("serve without live custody: %v", err)
 	}
 	_, err = readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})))
