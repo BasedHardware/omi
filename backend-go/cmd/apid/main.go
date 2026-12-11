@@ -29,7 +29,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
@@ -55,7 +54,7 @@ func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer,
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("usage: apid [-print-env] [-print-routes]")
 	}
-	b := newBuilder(lookup, clock.System{}, logger)
+	b := newBuilder(lookup, logger)
 	if *printEnv || *printRoutes {
 		return printOnly(b, mounts(), stdout, *printEnv, *printRoutes)
 	}
