@@ -37,7 +37,10 @@ func reviewRecapCohort(mode, percent, digests string) func(string) bool {
 	for entry := range strings.SplitSeq(digests, ",") {
 		cohort[strings.ToLower(strings.TrimSpace(entry))] = true
 	}
-	percentage, _ := strconv.ParseFloat(strings.TrimSpace(percent), 64)
+	percentage, err := strconv.ParseFloat(strings.TrimSpace(percent), 64)
+	if err != nil {
+		percentage = 0
+	}
 	return func(uid string) bool {
 		switch strings.ToLower(strings.TrimSpace(mode)) {
 		case "off":

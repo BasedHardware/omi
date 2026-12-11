@@ -150,8 +150,8 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 		return err
 	}
 	if cfg.cutoverEnforced {
-		if err := refuseUnfencedCutover(units); err != nil {
-			return err
+		if cutoverErr := refuseUnfencedCutover(units); cutoverErr != nil {
+			return cutoverErr
 		}
 	}
 	server, err := newServer(cfg, b, registry)

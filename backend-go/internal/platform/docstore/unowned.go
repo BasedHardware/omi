@@ -2,6 +2,7 @@ package docstore
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -78,7 +79,7 @@ func (t *Tree) visitCollection(collection *firestore.CollectionRef, rows *[]Ref,
 	docs := t.tx.tx.DocumentRefs(collection)
 	for len(*rows) < limit {
 		doc, err := docs.Next()
-		if err == iterator.Done {
+		if errors.Is(err, iterator.Done) {
 			return nil
 		}
 		if err != nil {

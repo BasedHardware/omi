@@ -45,9 +45,9 @@ func TestInTreePagesPastMissingParentsAndConfinesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = b.Store.InTree(t.Context(), root, func(tree *docstore.Tree) error {
-		rows, err := tree.Descendants(500)
-		if err != nil || !slices.Equal(rows, []docstore.Ref{inbox}) {
-			return errors.Join(err, errors.New("second page did not contain only the remaining row"))
+		rows, pageErr := tree.Descendants(500)
+		if pageErr != nil || !slices.Equal(rows, []docstore.Ref{inbox}) {
+			return errors.Join(pageErr, errors.New("second page did not contain only the remaining row"))
 		}
 		var fields map[string]any
 		found, err := tree.Root(&fields)
