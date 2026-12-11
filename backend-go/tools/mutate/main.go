@@ -43,7 +43,7 @@ type mutant struct {
 	Class    string `json:"class,omitempty"`
 	MustKill bool   `json:"must_kill"`
 	Detail   string `json:"detail"`
-	// TestPackage is the secondary oracle, when one applies.
+	// TestPackage lists the Go package arguments for the secondary oracle.
 	TestPackage string `json:"test_package,omitempty"`
 	// Overlay is the absolute path of the `go build -overlay` file.
 	Overlay string `json:"overlay"`
@@ -181,6 +181,16 @@ func secondaryOracle(file, class string) string {
 		return ""
 	}
 	rel := strings.TrimPrefix(file, goDir+"/")
+	switch rel {
+	case "internal/api/entitlements/rules/plan.go":
+		// Phone Calls uses these rules through Plans.Plan. The six Entitlements
+		// replay routes never call that port.
+		return packagePath(file) + " ./internal/adapters/entitlementstore"
+	case "internal/api/edge/staticmap.go":
+		// Single-request replay cannot schedule a cache fill between reads or
+		// distinguish two identical Redis writes from one.
+		return packagePath(file)
+	}
 	if strings.HasPrefix(rel, "internal/adapters/") ||
 		(filepath.Dir(rel) == "cmd/apid" && strings.HasPrefix(filepath.Base(rel), "mount_")) {
 		return packagePath(file)

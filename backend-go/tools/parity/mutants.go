@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // mutantKillThreshold is the share of mutants the corpus must notice. parity/mutations.json
@@ -70,8 +71,8 @@ func readPlan(path, unit string) (*mutantPlan, error) {
 	return &plan, nil
 }
 
-// runMutants replays every planned mutant. A surviving adapter or mount mutant can
-// also be killed by a package test that passes on the unmutated draft.
+// runMutants replays every planned mutant. An eligible survivor can also be
+// killed by a package test that passes on the unmutated draft.
 func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cases []*caseFile, opts runOptions, baseline *unitReport) (*mutantTally, error) {
 	if opts.overlay != "" {
 		return nil, fmt.Errorf("-mutants and -overlay cannot be combined: the baseline must be the working tree")
@@ -134,12 +135,12 @@ func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cas
 	return tally, nil
 }
 
-func runPackageTests(ctx context.Context, t tree, pkg, overlay string) (string, error) {
+func runPackageTests(ctx context.Context, t tree, packages, overlay string) (string, error) {
 	args := []string{"test", "-json", "-count=1"}
 	if overlay != "" {
 		args = append(args, "-overlay", overlay)
 	}
-	cmd := exec.CommandContext(ctx, "go", append(args, pkg)...)
+	cmd := exec.CommandContext(ctx, "go", append(args, strings.Fields(packages)...)...)
 	cmd.Dir = t.goPath("")
 	output, err := cmd.Output()
 	if err == nil {

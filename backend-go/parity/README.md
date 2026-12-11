@@ -43,12 +43,13 @@ nonempty compact JWT whose full digest and key names match. The frozen case cloc
 keeps timestamp claims deterministic. Claim values and signatures stay out of
 the corpus and mismatch reports.
 
-Source mutation replay runs every candidate through `parityd` first. If a
-non-must-kill mutant in an adapter or `cmd/apid/mount_*.go` survives replay,
-the runner tests its package on the same local services, first clean and then
-with the mutation overlay. Only a failing named test after a clean baseline earns
-a `PACKAGE-TEST-KILL`. A build or test setup failure cannot earn that result.
-HTTP handlers, rules and all must-kill mutants earn kills only through replay.
+Source mutation replay runs every candidate through `parityd` first. Eligible
+non-must-kill survivors include adapters, `cmd/apid/mount_*.go`, and the two
+files allowlisted by `tools/mutate` for the Phone Calls plan rules and static-map
+cache coordination. The runner tests the selected packages on the same local
+services, first clean and then with the mutation overlay. Only a failing named
+test after a clean baseline earns a `PACKAGE-TEST-KILL`. All must-kill mutants
+and HTTP handlers outside the allowlist earn kills only through replay.
 The gate still requires at least 80% overall and every must-kill mutant killed.
 
 ## Commands
