@@ -497,9 +497,7 @@ def test_resumable_conversation_purge_erases_linked_attempt_evidence(monkeypatch
     monkeypatch.setattr(conversation_purge, 'mirror_refresh', lambda *a, **k: None)
     monkeypatch.setattr(conversation_purge, 'purge_jobstore_owner', lambda *a, **k: 0)
 
-    conversation_purge.purge_conversation(
-        uid, cid, Progress(), firestore_client=client, delete_uri=lambda *_a: None
-    )
+    conversation_purge.purge_conversation(uid, cid, Progress(), firestore_client=client, delete_uri=lambda *_a: None)
 
     assert f'{namespace}_provider_attempt_evidence/dropped-attempt' not in rows
     assert f'{namespace}_provider_attempt_evidence/other-conversation' in rows
