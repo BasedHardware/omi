@@ -29,6 +29,7 @@ from typing import Any
 from routers import messaging
 from routers import (
     fleet_telemetry,
+    pendant_journal,
     budget_choice,
     candidate_integration_sweep,
     chat_receipts,
@@ -66,6 +67,7 @@ from routers import (
     new_owner_offer,
     yearly_switch,
     monthly_switch,
+    paywall_tests,
     play_billing,
     redeem_code,
     storefront,
@@ -185,6 +187,8 @@ class Mount:
 # Order is significant: FastAPI matches the first registered route. Keep it equal to
 # the pre-B8 include order in main.py (asserted by the census test).
 ROUTER_MOUNTS: tuple[Mount, ...] = (
+    Mount(pendant_journal),
+    Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
     Mount(messaging),
     Mount(proactivity),
@@ -258,6 +262,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(new_owner_offer),
     Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call
     Mount(yearly_switch),
+    Mount(paywall_tests),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
     Mount(redeem_code),

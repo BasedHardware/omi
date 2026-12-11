@@ -1,0 +1,42 @@
+# Build from the repository root so the pinned Python model is the only model copied.
+FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS build
+ARG TARGETARCH
+WORKDIR /src
+RUN apt-get update && apt-get install --no-install-recommends -y pkg-config && rm -rf /var/lib/apt/lists/*
+
+# Pin the native dependencies on both architectures. The canary still needs
+# PCM parity against the deployed Python image's libopus.
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      amd64) ort_arch=x64; ort_sha=8627cae49b51544ed15bb70c8ecf25b187f22a301c99c1ced5f4f3af5c36b44c ;; \
+      arm64) ort_arch=aarch64; ort_sha=5e1c92c63086564997e1a99f4e4ca7fad023cc34995d092f90d9cf5131629a00 ;; \
+      *) exit 1 ;; \
+    esac; \
+    curl -fLsS --retry 3 "https://github.com/microsoft/onnxruntime/releases/download/v1.19.0/onnxruntime-linux-${ort_arch}-1.19.0.tgz" -o /tmp/ort.tgz; \
+    echo "${ort_sha}  /tmp/ort.tgz" | sha256sum -c -; \
+    mkdir /ort; tar -xzf /tmp/ort.tgz --strip-components=1 -C /ort
+RUN set -eu; \
+    curl -fLsS --retry 3 https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz -o /tmp/opus.tgz; \
+    echo "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1  /tmp/opus.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/opus.tgz -C /tmp; cd /tmp/opus-1.6.1; \
+    ./configure --prefix=/opus --disable-static --disable-extra-programs; \
+    make -j4; make install
+
+ENV GOTOOLCHAIN=local CGO_ENABLED=1 CGO_CFLAGS=-I/ort/include CGO_LDFLAGS=-L/ort/lib PKG_CONFIG_PATH=/opus/lib/pkgconfig
+COPY backend-go/go.mod backend-go/go.sum ./
+RUN go mod download
+COPY backend-go/internal ./internal
+COPY backend-go/cmd/listend ./cmd/listend
+RUN go build -mod=readonly -trimpath -tags libopus,silero -o /listend ./cmd/listend
+RUN cp -L /opus/lib/libopus.so.0 /libopus.so.0 && cp -L /ort/lib/libonnxruntime.so.1 /libonnxruntime.so.1
+
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
+COPY --from=build /listend /listend
+COPY --from=build /libopus.so.0 /lib/libopus.so.0
+COPY --from=build /libonnxruntime.so.1 /lib/libonnxruntime.so.1
+COPY --from=build /ort/lib/libonnxruntime_providers_shared.so /lib/libonnxruntime_providers_shared.so
+COPY backend/utils/stt/assets/silero_vad.onnx /assets/silero_vad.onnx
+ENV LISTEND_MODEL=/assets/silero_vad.onnx
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/listend"]

@@ -13,6 +13,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 import pytest  # noqa: E402
 
+from database import apps as apps_db  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
 
@@ -61,7 +62,8 @@ def _world(seed):
 def _install(monkeypatch, seed, checked):
     public, private, unapproved, tester, enabled, blocked = _world(seed)
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
-    monkeypatch.setattr(apps_utils, 'get_generic_cache', lambda _key: [dict(r) for r in public])
+    monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: [dict(r) for r in public])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [dict(r) for r in private])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(r) for r in unapproved])
@@ -107,7 +109,8 @@ def test_creator_checks_drop_to_enabled_apps(monkeypatch):
     monkeypatch.delenv('PUSHER_CREATOR_FILTER_FIRST', raising=False)
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
     public = [_record(f'app-{n}', f'creator-{n}') for n in range(50)]
-    monkeypatch.setattr(apps_utils, 'get_generic_cache', lambda _key: [dict(r) for r in public])
+    monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: [dict(r) for r in public])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])

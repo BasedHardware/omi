@@ -9,6 +9,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -57,6 +58,14 @@ func (c *connection) terminal() (int, string) {
 func (c *connection) run(ctx context.Context) {
 	s := c.srv
 	settings, err := c.loadSettings(ctx)
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		// The account is being deleted: nothing of this socket may be stored or delivered.
+		// Python's settings reads do not check the marker; pushd refuses with a policy close
+		// so listen does not count it as a pusher failure.
+		s.m.sessions.WithLabelValues(pushd.SessionOutcome(pushd.ClosePolicy, false), reasonOwnerDeleting).Inc()
+		s.closeSocket(c.ws, pushd.ClosePolicy, "Account deletion in progress")
+		return
+	}
 	if err != nil {
 		// Python lets the settings read raise after accept, so Starlette closes 1011.
 		s.log.Error("pushd settings read failed", "error_type", errorType(err))

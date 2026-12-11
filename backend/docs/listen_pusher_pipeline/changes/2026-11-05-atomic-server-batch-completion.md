@@ -26,4 +26,4 @@ injects failure before commit, lost response after commit and an aborted attempt
 and exercises lease/privacy/binding fences and concurrent redelivery with actual
 projection transforms. No production access or deployed/UI acceptance is claimed.
 
-Ordering contract: [durable finalizer](../../listen_pusher_pipeline.mdx#21-durable-finalization-ownership).
+Ordering contract: [durable finalizer](../conversation-lifecycle.md#21-durable-finalization-ownership).

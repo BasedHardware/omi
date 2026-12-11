@@ -59,6 +59,12 @@ class PullTransaction:
     def get(self, table: str, key: str) -> dict:
         return self._tx.get(table, key)
 
+    def check_journal(self, uid: str, generation: int | None) -> None:
+        """Probe a journal job's generation before staging it; stores without the flush fence skip it."""
+        check = getattr(self._tx, '_check_journal_generation', None)
+        if generation is not None and check is not None:
+            check(uid, generation)
+
     def get_existing(self, table: str, key: str) -> dict | None:
         return self._tx.get_existing(table, key)
 
