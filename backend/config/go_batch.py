@@ -8,36 +8,8 @@ from config.policy.batch import cohort_bucket
 from config.rollout_cohorts import runtime_percent, valid_uid
 
 GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
-STEP0_DAILY_ATTEMPTS_ENV = 'GO_BATCH_STEP0_DAILY_ATTEMPTS'
-DEFAULT_STEP0_DAILY_ATTEMPTS = 20000
-MAX_STEP0_DAILY_ATTEMPTS = 100000
 
 logger = logging.getLogger(__name__)
-
-
-def step0_daily_attempts() -> int:
-    """Per-UTC-day cap on Step 0 cohort admission attempts before the Firestore pin read."""
-    raw = os.getenv(STEP0_DAILY_ATTEMPTS_ENV)
-    if raw is None or not raw.strip():
-        return DEFAULT_STEP0_DAILY_ATTEMPTS
-    try:
-        parsed = int(raw.strip())
-    except ValueError:
-        # Never echo the raw value: a misplaced secret must not reach the logs.
-        logger.warning(
-            '%s must be a positive integer; using default %d',
-            STEP0_DAILY_ATTEMPTS_ENV,
-            DEFAULT_STEP0_DAILY_ATTEMPTS,
-        )
-        return DEFAULT_STEP0_DAILY_ATTEMPTS
-    if parsed < 1:
-        logger.warning(
-            '%s must be >= 1; using default %d',
-            STEP0_DAILY_ATTEMPTS_ENV,
-            DEFAULT_STEP0_DAILY_ATTEMPTS,
-        )
-        return DEFAULT_STEP0_DAILY_ATTEMPTS
-    return min(parsed, MAX_STEP0_DAILY_ATTEMPTS)
 
 
 def workerd_url() -> str:

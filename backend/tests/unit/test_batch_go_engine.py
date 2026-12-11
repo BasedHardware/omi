@@ -429,7 +429,6 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
-    monkeypatch.delenv('GO_BATCH_STEP0_DAILY_ATTEMPTS', raising=False)
     point_read = MagicMock(return_value=EnginePin('go', 4))
     monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
     monkeypatch.setattr(go_session_intake.time, 'time', lambda: go_session_intake.DAY_SECONDS)
@@ -463,26 +462,6 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     assert asyncio.run(go_session_intake.admission_pin('other')) == EnginePin()
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin()
     assert attempts.call_count == 3
-
-
-def test_step0_daily_attempts_env_override_bounds_and_invalid_fallback(monkeypatch, caplog):
-    from config import go_batch
-
-    monkeypatch.delenv('GO_BATCH_STEP0_DAILY_ATTEMPTS', raising=False)
-    assert go_batch.step0_daily_attempts() == 20000
-
-    monkeypatch.setenv('GO_BATCH_STEP0_DAILY_ATTEMPTS', '3500')
-    assert go_batch.step0_daily_attempts() == 3500
-
-    monkeypatch.setenv('GO_BATCH_STEP0_DAILY_ATTEMPTS', '999999')
-    assert go_batch.step0_daily_attempts() == 100000
-
-    with caplog.at_level('WARNING', logger=go_batch.__name__):
-        monkeypatch.setenv('GO_BATCH_STEP0_DAILY_ATTEMPTS', '0')
-        assert go_batch.step0_daily_attempts() == 20000
-        monkeypatch.setenv('GO_BATCH_STEP0_DAILY_ATTEMPTS', 'secret-token-value')
-        assert go_batch.step0_daily_attempts() == 20000
-    assert all('secret-token-value' not in rec.message for rec in caplog.records)
 
 
 def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monkeypatch):
