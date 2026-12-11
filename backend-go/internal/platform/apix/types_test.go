@@ -83,7 +83,7 @@ func TestClosedSetsListEveryValueOnce(t *testing.T) {
 		}
 		return out
 	}
-	check("AuthClasses", strs(len(apix.AuthClasses()), func(i int) string { return string(apix.AuthClasses()[i]) }))
+	check("AuthClasses", strs(len(apix.AuthClasses()), func(i int) string { return apix.AuthClasses()[i].String() }))
 	check("ShellReasons", strs(len(apix.ShellReasons()), func(i int) string { return string(apix.ShellReasons()[i]) }))
 	check("Surfaces", strs(len(apix.Surfaces()), func(i int) string { return string(apix.Surfaces()[i]) }))
 	check("DataDomains", strs(len(apix.DataDomains()), func(i int) string { return string(apix.DataDomains()[i]) }))
@@ -91,7 +91,7 @@ func TestClosedSetsListEveryValueOnce(t *testing.T) {
 	check("RateSubjects", strs(len(apix.RateSubjects()), func(i int) string { return string(apix.RateSubjects()[i]) }))
 	for _, class := range apix.AuthClasses() {
 		if class.Kind() == "" {
-			t.Errorf("auth class %s has no principal kind", class)
+			t.Errorf("auth class %s has no principal kind", class.String())
 		}
 	}
 	for _, class := range apix.TimeoutClasses() {

@@ -68,19 +68,19 @@ type RouteFacts struct {
 	Headers                   []string
 }
 
-// routeMethods are the methods a route may declare. OPTIONS belongs to the shell (CORS).
-var routeMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
-
-// RouteMethods returns the methods a route may declare.
-func RouteMethods() []string { return slices.Clone(routeMethods) }
+// RouteMethods returns the methods a route may declare. The preflight method belongs to the
+// shell (CORS).
+func RouteMethods() []string { return []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"} }
 
 // credentialHeaders may never be handed to a handler.
-var credentialHeaders = []string{"authorization", "proxy-authorization", "cookie", "x-admin-key", "secret-key"}
+func credentialHeaders() []string {
+	return []string{"authorization", "proxy-authorization", "cookie", "x-admin-key", "secret-key"}
+}
 
 // ValidateRoute returns every reason a route may not mount; empty means it may.
 func ValidateRoute(f RouteFacts) []string {
 	var problems []string
-	if !slices.Contains(routeMethods, f.Method) {
+	if !slices.Contains(RouteMethods(), f.Method) {
 		problems = append(problems, "method must be one of GET, POST, PUT, PATCH, DELETE, HEAD")
 	}
 	if !strings.HasPrefix(f.Pattern, "/") || strings.ContainsAny(f.Pattern, " \t") {
@@ -218,7 +218,7 @@ func validateHeaders(headers []string) []string {
 		switch {
 		case name == "" || strings.ContainsAny(name, " \t\r\n:"):
 			problems = append(problems, "Policy.Headers has an empty or malformed name")
-		case slices.Contains(credentialHeaders, name):
+		case slices.Contains(credentialHeaders(), name):
 			problems = append(problems, "Policy.Headers may not list the credential header "+name)
 		case seen[name]:
 			problems = append(problems, "Policy.Headers lists "+name+" twice")
