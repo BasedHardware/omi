@@ -513,7 +513,7 @@ def promote(
         current = initial
         if backend_stage is not None:
             end = (clock() - timedelta(seconds=STAGE_SETTLE_SECONDS)).replace(second=0, microsecond=0)
-            backend_stage.capture(end - timedelta(minutes=1), end)
+            backend_stage.capture(end - timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES), end)
             current = assert_guard_traffic(initial)
             *early_shares, holdback_share, final_share = promotion_shares(plan, staged_backend=True)
             for share in early_shares:
@@ -525,7 +525,11 @@ def promote(
                 current = score_minute(current, hold_start + timedelta(seconds=offset))
             current = guard_window(current, plan['guard_seconds'], hold_start)
             promoted = move(current, final_share)
-            promoted = score_minute(promoted, next_minute())
+            # One minute cannot show sustained throttling: the receipt waits for
+            # as many full-traffic minutes as the guard's 429 window holds.
+            full_start = next_minute()
+            for offset in range(guard_eval.STAGE_THROTTLE_MINUTES):
+                promoted = score_minute(promoted, full_start + timedelta(minutes=offset))
         else:
             *guarded_shares, final_share = promotion_shares(plan)
             windows = (MIN_WINDOW, plan['guard_seconds']) if len(guarded_shares) == 2 else (plan['guard_seconds'],)
