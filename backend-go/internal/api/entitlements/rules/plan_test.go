@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -34,6 +35,9 @@ func TestValidPlan(t *testing.T) {
 		{name: "bad enum", row: map[string]any{"plan": "unknown"}, bad: true},
 		{name: "bad status", row: map[string]any{"status": "unknown"}, bad: true},
 		{name: "bad metadata", row: map[string]any{"limits": map[string]any{"transcription_seconds": "invalid"}}, bad: true},
+		{name: "valid partial limits", row: map[string]any{"limits": map[string]any{"insights_gained": int64(4)}}, want: Basic},
+		{name: "minimum integer limit", row: map[string]any{"limits": map[string]any{"insights_gained": int64(math.MinInt64)}}, want: Basic},
+		{name: "minimum float limit is out of range", row: map[string]any{"limits": map[string]any{"insights_gained": float64(math.MinInt64)}}, bad: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sub, err := ParseSubscription(map[string]any{"subscription": tc.row}, false)

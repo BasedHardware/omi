@@ -27,7 +27,7 @@ Known-answer values in the tests were produced by the Python the unit ports (`re
 | A record takes its owner's level; a missing, empty or non-text level is enhanced; only enhanced seals | `TestARecordTakesItsOwnersLevelAndOnlyEnhancedSeals` |
 | An enhanced record stores no friendly name | `TestAnEnhancedRecordStoresNoFriendlyName` |
 | An owner's record of a number is found by its hash first, then by the plain number | `TestFindPrefersAHashMatchThenThePlainNumber` |
-| The primary number is the first marked primary, else the first; a new record is primary only when it is the first | `TestThePrimaryIsTheFirstMarkedElseTheFirst` |
+| A new record is primary only when it is the first | `TestOnlyTheFirstNumberBecomesPrimary` |
 | The TwiML is byte for byte what the Twilio SDK writes | `TestTheTwiMLIsWhatTheTwilioSDKWrites` |
 | A form keeps a repeated field's last value and decodes plus and percent | `TestAFormKeepsTheLastValueOfAFieldAndDecodesPlusAndPercent` |
 | A number request is an object with a string `phone_number`; each refusal has FastAPI's type and location | `TestANumberRequestIsAnObjectWithAStringPhoneNumber` |

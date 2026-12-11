@@ -1,0 +1,211 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/action_items/t1": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "description": {
+            "stringValue": "Read a chapter"
+          },
+          "due_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "goal_id": {
+            "stringValue": "g1"
+          }
+        }
+      },
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-goals/workstreams/w1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "goal_id": {
+            "stringValue": "g1"
+          },
+          "objective": {
+            "stringValue": "Finish the book"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Reading plan"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "w1"
+          }
+        }
+      },
+      "users/uid-test-goals/workstreams/w2": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "goal_id": {
+            "stringValue": "g1"
+          },
+          "objective": {
+            "stringValue": "Finish the book"
+          },
+          "status": {
+            "stringValue": "archived"
+          },
+          "title": {
+            "stringValue": "Reading plan"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "w2"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-detail-active-thread",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.detail",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "active_threads": [
+        {
+          "created_at": "2026-01-01T14:00:00Z",
+          "current_state_summary": "",
+          "goal_id": "g1",
+          "last_meaningful_progress_at": null,
+          "latest_event_sequence": 0,
+          "next_review_at": null,
+          "objective": "Finish the book",
+          "status": "open",
+          "title": "Reading plan",
+          "updated_at": "2026-01-01T14:00:00Z",
+          "workstream_id": "w1"
+        }
+      ],
+      "goal": {
+        "advice": null,
+        "created_at": "2026-01-01T14:00:00Z",
+        "current_value": 0.0,
+        "desired_outcome": "Read more",
+        "ended_at": null,
+        "focus_rank": null,
+        "goal_id": "g1",
+        "goal_type": "scale",
+        "horizon_at": null,
+        "id": "g1",
+        "is_active": true,
+        "latest_progress_sequence": 0,
+        "max_value": 10.0,
+        "metric": null,
+        "min_value": 0.0,
+        "source": "imported",
+        "status": "background",
+        "success_criteria": [],
+        "target_value": 0.0,
+        "title": "Read more",
+        "unit": null,
+        "updated_at": "2026-01-01T14:00:00Z",
+        "why_it_matters": null
+      },
+      "progress_events": [],
+      "tasks": [
+        {
+          "apple_reminder_id": null,
+          "completed": true,
+          "completed_at": null,
+          "conversation_id": null,
+          "created_at": "2026-01-01T14:00:00Z",
+          "creation_receipt": null,
+          "description": "Read a chapter",
+          "due": null,
+          "due_at": "2026-01-01T14:00:00Z",
+          "due_confidence": null,
+          "export_date": null,
+          "export_platform": null,
+          "exported": false,
+          "goal_id": "g1",
+          "id": "t1",
+          "indent_level": 0,
+          "is_locked": false,
+          "owner": "unknown",
+          "priority": null,
+          "provenance": [],
+          "recurrence_parent_id": null,
+          "recurrence_rule": null,
+          "reminder_origin": null,
+          "sort_order": 0,
+          "source": "legacy",
+          "status": "completed",
+          "superseded_by": null,
+          "task_id": "t1",
+          "updated_at": null,
+          "workstream_id": null
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/goals/g1/detail",
+    "query": []
+  }
+}

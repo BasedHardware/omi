@@ -38,7 +38,7 @@ Route policy: `POST /v1/auth/local-dev/custom-token` has a manifest entry (`back
 ## Reads
 
 - Redis `GETDEL auth_session:{state}` (callback), `GETDEL auth_code:{code}` (token).
-- Request: query, urlencoded form body, `Accept`, `Cookie` (`omi_desktop_referral`, passed to the `Referrals` port only).
+- Request: query, URL-encoded form body and `Accept`. Referral-cookie admission is deferred to the referral program.
 - Configuration, once, in `cmd/apid/mount_authsession.go` through `b.Env`: the variables listed above plus `SERVICE_ACCOUNT_JSON` (signer for `Minter`), `FIREBASE_PROJECT_ID` (display-name update) and `AUTH_REDIRECT_SCHEMES` (new; see A2).
 - No Firestore read. No object read.
 
@@ -174,7 +174,7 @@ internal/api/authsession/
   ports.go       Store, Providers, Identity, Minter, Referrals, IDs, DevIdentity (each ≤ 6 methods, each context-taking method takes apix.Call); Ports and its Validate
   flow.go        Binding, Session, Grant, Credentials; the transitions as methods; Grant.Redeem holds the constant-time comparisons
   handlers.go    decode → flow → encode
-  wire.go        form and query decoding, response encoders; pages go out through Output.Stream
+  wire.go        form and query decoding, response encoders; HTML pages use Output.Raw
   refusals.go    one place that turns a rule refusal or a port error into an *apix.Error
   reasons.go     the unit's Reason constants and Reasons() (`ok` and `invalid_request` are the shell's)
   rules/         rules.go, redirect.go, pkce.go, urls.go, page.go, apple.go, pages_text.go (pure, table- and vector-tested)

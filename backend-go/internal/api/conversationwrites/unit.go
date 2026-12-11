@@ -4,6 +4,7 @@ package conversationwrites
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversationwrites/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -32,9 +33,15 @@ type Edit struct {
 	Values  []bool
 }
 
+// Committed carries the edited row and its server version from the same commit.
+type Committed struct {
+	Fields  map[string]any
+	Version time.Time
+}
+
 // Store applies one edit and returns its committed projection input.
 type Store interface {
-	Apply(context.Context, apix.Call, Edit) (map[string]any, error)
+	Apply(context.Context, apix.Call, Edit) (Committed, error)
 }
 
 // HealResult controls whether the handler opens a fresh edit transaction.
@@ -52,10 +59,8 @@ type Heal interface {
 	Heal(context.Context, apix.Call, string) HealResult
 }
 
-// View renders the edited snapshot for title and starred responses.
-type View interface {
-	Render(context.Context, apix.Call, map[string]any, Kind) (any, error)
-}
+// ViewFunc renders the edited snapshot for title and starred responses.
+type ViewFunc func(context.Context, apix.Call, Committed, Kind) (map[string]any, error)
 
 // Hints refreshes derived caches after commit.
 type Hints interface {
@@ -67,7 +72,7 @@ type Hints interface {
 type Ports struct {
 	Store        Store
 	Heal         Heal
-	View         View
+	View         ViewFunc
 	Hints        Hints
 	IndexedEdits bool
 }
@@ -139,9 +144,14 @@ func (p Ports) apply(ctx context.Context, call apix.Call, edit Edit) (map[string
 	case Events:
 		p.Hints.PeopleStats(ctx, call)
 	case Title, Starred:
-		view, err := p.View.Render(ctx, call, row, edit.Kind)
+		view, err := p.View(ctx, call, row, edit.Kind)
 		if err != nil {
 			return nil, err
+		}
+		// The mutation response carries stored timing. The detail renderer
+		// also derives timing for legacy rows served by the read endpoint.
+		for _, key := range []string{"arrival_at", "clock", "recorded_start", "recorded_end"} {
+			view[key] = row.Fields[key]
 		}
 		body["conversation"] = view
 	case Summary:

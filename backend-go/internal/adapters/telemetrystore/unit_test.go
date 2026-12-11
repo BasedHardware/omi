@@ -1,6 +1,7 @@
 package telemetrystore_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -34,7 +35,8 @@ func mount(t *testing.T) mounted {
 	}
 	unit, err := telemetry.Unit(telemetry.Ports{
 		Batches: b.store, Aggregates: b.store, Operations: b.store, FleetLimiter: limiter, Metrics: metrics,
-		Feedback: b.store, ProductEvents: events, CSAT: b.store, Preferences: b.store, Announcements: b.store,
+		FeedbackActivity: func(context.Context, apix.Call, string, string, string) {},
+		Feedback:         b.store, ProductEvents: events, CSAT: b.store, Preferences: b.store, Announcements: b.store,
 		AnnouncementAdmin: b.store, Notices: telemetrystore.NoNotices{},
 	}, telemetry.Config{UnsubscribeKey: []byte(signingKey)}, clock.Fixed{T: testNow()})
 	if err != nil {

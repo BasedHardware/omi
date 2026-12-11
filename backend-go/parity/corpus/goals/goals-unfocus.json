@@ -1,0 +1,185 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "integerValue": "0"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-unfocus",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.focus",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advice": null,
+      "created_at": "2026-01-01T14:00:00Z",
+      "current_value": 0.0,
+      "desired_outcome": "Walk",
+      "ended_at": null,
+      "focus_rank": null,
+      "goal_id": "g1",
+      "goal_type": "scale",
+      "horizon_at": null,
+      "id": "g1",
+      "is_active": true,
+      "latest_progress_sequence": 0,
+      "max_value": 10.0,
+      "metric": null,
+      "min_value": 0.0,
+      "source": "imported",
+      "status": "background",
+      "success_criteria": [],
+      "target_value": 0.0,
+      "title": "Walk",
+      "unit": null,
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-goals/workflow_mutation_receipts/mutation_d20eff8e96456603f211323a545b5c82": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "request_hash": {
+            "stringValue": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "created_at": {
+                  "timestampValue": "2026-01-01T14:00:00Z"
+                },
+                "desired_outcome": {
+                  "stringValue": "Walk"
+                },
+                "focus_rank": {
+                  "nullValue": null
+                },
+                "goal_id": {
+                  "stringValue": "g1"
+                },
+                "id": {
+                  "stringValue": "g1"
+                },
+                "is_active": {
+                  "booleanValue": true
+                },
+                "latest_progress_sequence": {
+                  "integerValue": "0"
+                },
+                "metric": {
+                  "nullValue": null
+                },
+                "source": {
+                  "stringValue": "imported"
+                },
+                "status": {
+                  "stringValue": "background"
+                },
+                "success_criteria": {
+                  "arrayValue": {}
+                },
+                "title": {
+                  "stringValue": "Walk"
+                },
+                "updated_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "why_it_matters": {
+                  "nullValue": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ],
+      [
+        "Idempotency-Key",
+        "fixture-key"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/goals/g1/focus",
+    "query": []
+  }
+}

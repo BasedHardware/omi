@@ -28,6 +28,7 @@ type mounted struct {
 	reasons  map[Reason]bool
 	timeout  time.Duration
 	headers  map[string]bool
+	fences   []Admit
 }
 
 // Mount adds a unit's routes. It refuses, and mounts nothing of the unit, on: a duplicate
@@ -45,6 +46,9 @@ func (s *Server) Mount(u Unit) error {
 	facts := make([]rules.RouteFacts, len(u.Routes))
 	for i, route := range u.Routes {
 		facts[i] = s.facts(route)
+		if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {
+			problems = append(problems, route.Method+" "+route.Pattern+": invalid Policy.BYOK")
+		}
 		for _, problem := range rules.ValidateRoute(facts[i]) {
 			problems = append(problems, route.Method+" "+route.Pattern+": "+problem)
 		}
@@ -57,6 +61,14 @@ func (s *Server) Mount(u Unit) error {
 		return &MountError{Unit: u.Name, Problems: problems}
 	}
 
+	var fences [][]Admit
+	if len(s.cfg.Fences) > 0 {
+		fences, problems = s.bindFences(u.Routes)
+		if len(problems) > 0 {
+			return &MountError{Unit: u.Name, Problems: problems}
+		}
+	}
+
 	reasons := make(map[Reason]bool, len(u.Reasons))
 	for _, reason := range u.Reasons {
 		reasons[reason] = true
@@ -66,6 +78,9 @@ func (s *Server) Mount(u Unit) error {
 			unit: u.Name, route: route, reasons: reasons,
 			identity: routeIdentity{unit: u.Name, method: route.Method, pattern: route.Pattern},
 			timeout:  s.cfg.Timeouts[route.Policy.Timeout], headers: map[string]bool{},
+		}
+		if fences != nil {
+			m.fences = fences[i]
 		}
 		for _, header := range route.Policy.Headers {
 			m.headers[http.CanonicalHeaderKey(header)] = true
@@ -80,6 +95,27 @@ func (s *Server) Mount(u Unit) error {
 	s.units[u.Name] = true
 	s.series += u.Series()
 	return nil
+}
+
+// bindFences prepares every route before any of the unit's routes are installed.
+func (s *Server) bindFences(routes []Route) ([][]Admit, []string) {
+	bound := make([][]Admit, len(routes))
+	var problems []string
+	for i, route := range routes {
+		for _, fence := range s.cfg.Fences {
+			policy := route.Policy
+			policy.Auth = slices.Clone(policy.Auth)
+			policy.Headers = slices.Clone(policy.Headers)
+			admit, err := fence.For(route.Method, route.Pattern, policy)
+			switch {
+			case err != nil:
+				problems = append(problems, route.Method+" "+route.Pattern+": fence "+fence.Name()+": "+err.Error())
+			case admit != nil:
+				bound[i] = append(bound[i], admit)
+			}
+		}
+	}
+	return bound, problems
 }
 
 // unitProblems checks what belongs to the unit as a whole: its name, its reasons, the

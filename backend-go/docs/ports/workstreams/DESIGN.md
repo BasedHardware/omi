@@ -2,7 +2,7 @@
 
 Go base `cb8d679e2d48898016d15ca0f98250a8a696b72d`.
 Python oracle `a09850cd62db753029556299a53e7c46a9582b2a`.
-Status: staged draft — approved for go-port/integration. Production read and write counts below describe operations in source. Emulator and production measurements are pending.
+Status: staged draft on `go-port/integration`. See [the oracle](ORACLE.md) for emulator coverage.
 
 ## Route inventory
 
@@ -60,8 +60,8 @@ See [composition and ownership](requests/composition.md).
 
 ## Staged implementation coverage
 
-Fifteen routes are present in the draft unit. The work-intent POST, detail GET,
-task-goal link import POST, and pending-work GET still need the interfaces in
-[the composition handoff](requests/composition.md). The workstream PATCH
-commits canonical state and its receipt and accepts an association refresh
-port. The binary composition still needs an implementation of that port.
+The unit mounts 14 routes. The work-intent POST, detail GET, task-goal link
+import POST, and pending-work GET need the interfaces in the
+[Round 10 answer](../integration/answers/workstreams-composition.md).
+Workstream PATCH commits canonical state and its receipt when the
+composition supplies both the write store and the association refresh port.

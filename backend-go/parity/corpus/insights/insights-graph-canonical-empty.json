@@ -1,0 +1,52 @@
+{
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/memory_state/head": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "commit_sequence": {
+            "integerValue": "1"
+          },
+          "head_commit_id": {
+            "stringValue": "synthetic-head"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "source": {
+            "stringValue": "memory_state_head"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-graph-canonical-empty",
+  "normalize": [],
+  "rules": [
+    "insights.graph_canonical"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/knowledge-graph/canonical",
+    "query": []
+  }
+}

@@ -2,11 +2,8 @@ package stagedtasks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
-	"strconv"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -43,49 +40,12 @@ func route(method, pattern string, bytes int64, handler apix.HandlerFunc) apix.R
 	}}
 }
 
-func query(in apix.Input, name string) string {
-	values := in.Query(name)
-	if len(values) == 0 {
-		return ""
-	}
-	return values[len(values)-1]
-}
-
-func invalid(source, name, kind string, received any) *apix.Error {
-	return apix.Invalid(apix.Issue{Type: kind, Loc: []any{source, name}, Input: received})
-}
-
-func integer(in apix.Input, name string, fallback, low, high int) (int, error) {
-	if len(in.Query(name)) == 0 {
-		return fallback, nil
-	}
-	raw := query(in, name)
-	value, err := strconv.Atoi(raw)
-	switch {
-	case err != nil:
-		return 0, invalid("query", name, "int_parsing", raw)
-	case value < low:
-		return 0, invalid("query", name, "greater_than_equal", raw)
-	case value > high:
-		return 0, invalid("query", name, "less_than_equal", raw)
-	default:
-		return value, nil
-	}
-}
-
-func pageArgs(in apix.Input, maxLimit int) (int, int, error) {
-	limit, err := integer(in, "limit", 100, 1, maxLimit)
-	if err != nil {
-		return 0, 0, err
-	}
-	offset, err := integer(in, "offset", 0, 0, int(^uint(0)>>1))
-	return limit, offset, err
-}
-
 func (u unit) staged(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-	limit, offset, err := pageArgs(in, 1000)
-	if err != nil {
-		return apix.Output{}, err
+	var checks validation
+	limit := checks.integer(in, "limit", 100, 1, 1000)
+	offset := checks.offset(in)
+	if len(checks) != 0 {
+		return apix.Output{}, apix.Invalid(checks...)
 	}
 	legacy, candidates, err := u.reader.Projection(ctx, call)
 	if err != nil {
@@ -102,12 +62,13 @@ func retiredMigration(context.Context, apix.Call, apix.Input) (apix.Output, erro
 }
 
 func conversationReceipt(in apix.Input) (Document, error) {
-	if _, err := integer(in, "limit", 50, 1, 100); err != nil {
-		return nil, err
+	var checks validation
+	checks.integer(in, "limit", 50, 1, 100)
+	if cursor, present := query(in, "cursor"); present {
+		checks.length("query", "cursor", cursor, 256)
 	}
-	cursor := query(in, "cursor")
-	if length := utf8.RuneCountInString(cursor); len(in.Query("cursor")) != 0 && (length == 0 || length > 256) {
-		return nil, invalid("query", "cursor", "string_length", cursor)
+	if len(checks) != 0 {
+		return nil, apix.Invalid(checks...)
 	}
 	return Document{"status": "ok", "restored": 0, "skipped_existing": 0, "has_more": false, "next_cursor": nil}, nil
 }
@@ -147,19 +108,21 @@ func (u unit) candidate(ctx context.Context, call apix.Call, in apix.Input) (api
 }
 
 func (u unit) candidates(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-	limit, offset, err := pageArgs(in, 500)
-	if err != nil {
-		return apix.Output{}, err
+	var checks validation
+	status, present := query(in, "status")
+	if present && !slices.Contains([]string{"pending", "accepted", "rejected", "expired"}, status) {
+		checks.add("query", "status", "enum", "Input should be 'pending', 'accepted', 'rejected' or 'expired'", status)
 	}
-	status := query(in, "status")
-	if len(in.Query("status")) != 0 && !slices.Contains([]string{"pending", "accepted", "rejected", "expired"}, status) {
-		return apix.Output{}, invalid("query", "status", "enum", status)
+	limit := checks.integer(in, "limit", 100, 1, 500)
+	offset := checks.offset(in)
+	surface, present := query(in, "surface")
+	if present && surface != "suggested" {
+		checks.add("query", "surface", "literal_error", "Input should be 'suggested'", surface)
 	}
-	if len(in.Query("surface")) != 0 {
-		surface := query(in, "surface")
-		if surface != "suggested" {
-			return apix.Output{}, invalid("query", "surface", "literal_error", surface)
-		}
+	if len(checks) != 0 {
+		return apix.Output{}, apix.Invalid(checks...)
+	}
+	if present {
 		return u.suggested(ctx, call, limit)
 	}
 	page, err := u.reader.Candidates(ctx, call, status, limit, offset)
@@ -170,15 +133,9 @@ func (u unit) candidates(ctx context.Context, call apix.Call, in apix.Input) (ap
 }
 
 func (u unit) inventory(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-	request := struct {
-		After *string `json:"after_id"`
-		Limit int     `json:"limit"`
-	}{Limit: 500}
-	if err := json.Unmarshal(in.Body, &request); err != nil {
-		return apix.Output{}, apix.BadJSON(0)
-	}
-	if request.Limit < 1 || request.Limit > 500 {
-		return apix.Output{}, invalid("body", "limit", "value_error", request.Limit)
+	request, err := decodeInventory(in.Body)
+	if err != nil {
+		return apix.Output{}, err
 	}
 	var after string
 	if request.After != nil {

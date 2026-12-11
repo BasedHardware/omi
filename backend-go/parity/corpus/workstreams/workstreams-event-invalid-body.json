@@ -1,0 +1,99 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-event-invalid-body",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.events"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "expected": "'user_note', 'conversation', 'message', 'screen_observation', 'task_change', 'decision', 'agent_update', 'artifact_version', 'external_update' or 'system'"
+          },
+          "input": "note",
+          "loc": [
+            "body",
+            "kind"
+          ],
+          "msg": "Input should be 'user_note', 'conversation', 'message', 'screen_observation', 'task_change', 'decision', 'agent_update', 'artifact_version', 'external_update' or 'system'",
+          "type": "enum"
+        },
+        {
+          "ctx": {
+            "min_length": 1
+          },
+          "input": "",
+          "loc": [
+            "body",
+            "summary"
+          ],
+          "msg": "String should have at least 1 character",
+          "type": "string_too_short"
+        },
+        {
+          "input": true,
+          "loc": [
+            "body",
+            "extra"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "append"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "extra": true,
+      "kind": "note",
+      "summary": ""
+    },
+    "method": "POST",
+    "path": "/v1/workstreams/thread/events",
+    "query": []
+  }
+}

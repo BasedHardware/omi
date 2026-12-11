@@ -1,0 +1,91 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-candidate-inventory-validation",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "staged-tasks.candidates"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+          },
+          "input": "invalid/id",
+          "loc": [
+            "body",
+            "after_id"
+          ],
+          "msg": "String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:-]*$'",
+          "type": "string_pattern_mismatch"
+        },
+        {
+          "ctx": {
+            "le": 500
+          },
+          "input": 501,
+          "loc": [
+            "body",
+            "limit"
+          ],
+          "msg": "Input should be less than or equal to 500",
+          "type": "less_than_equal"
+        },
+        {
+          "input": true,
+          "loc": [
+            "body",
+            "unexpected"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "after_id": "invalid/id",
+      "limit": 501,
+      "unexpected": true
+    },
+    "method": "POST",
+    "path": "/v1/candidates/migrate-staged",
+    "query": []
+  }
+}

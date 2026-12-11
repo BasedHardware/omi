@@ -57,6 +57,17 @@ func isFeedbackSchema(v string) bool { return v == "mobile_feedback.v1" }
 
 func isTargetKind(v string) bool { return v == rules.TargetConversation || v == rules.TargetRecording }
 
+func (u *unit) feedbackHandler() apix.HandlerFunc {
+	handle := apix.Typed(u.decodeFeedback, u.submitFeedback, encodeFeedback)
+	return func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
+		// FastAPI parses JSON syntax before dependencies and validates the model afterward.
+		if len(in.Body) == 0 || json.Valid(in.Body) {
+			u.ports.FeedbackActivity(ctx, call, in.Header("X-App-Platform"), in.Header("X-Device-Id-Hash"), in.Header("X-App-Version"))
+		}
+		return handle(ctx, call, in)
+	}
+}
+
 // decodeFeedback is MobileFeedbackRequest, field by field in the model's order, then its
 // model validator.
 func (u *unit) decodeFeedback(in apix.Input) (feedbackRequest, *apix.Error) {

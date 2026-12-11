@@ -139,7 +139,13 @@ func (b *builder) phonePlans() *entitlementstore.Plans {
 	})
 }
 
-func refuseUnfencedCutover(units []mounted) error {
+func refuseUnfencedCutover(cfg config, units []mounted) error {
+	if cfg.directoryRouting {
+		return errors.New("DIRECTORY_ROUTING_MODE must be unset or off until apid has a directory routing fence")
+	}
+	if !cfg.cutoverEnforced {
+		return nil
+	}
 	for _, m := range units {
 		for _, route := range m.unit.Routes {
 			for _, class := range route.Policy.Auth {

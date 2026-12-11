@@ -1,0 +1,51 @@
+package insights
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+func TestAdviceInput(t *testing.T) {
+	t.Parallel()
+	draft, err := decodeDraft(apix.Input{Body: []byte(`{"content":" Walk ","category":"","confidence":"0.75","unknown":true}`)})
+	if err != nil || draft.Content != "Walk" || draft.Category != "other" || draft.Confidence != 0.75 {
+		t.Fatalf("draft = %+v, %v", draft, err)
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"content":" "}`, 400}, {`{"content":""}`, 422}, {`{"content":"Walk","confidence":null}`, 422},
+		{`{"content":"Walk","confidence":1.01}`, 422}, {`{"content":"` + strings.Repeat("🟦", 10001) + `"}`, 422},
+	} {
+		_, got := decodeDraft(apix.Input{Body: []byte(tc.body)})
+		if got == nil || got.Status != tc.status {
+			t.Fatalf("expected status %d, got %v", tc.status, got)
+		}
+	}
+	patch, err := decodePatch(apix.Input{Path: func(string) string { return " a1 " }, Body: []byte(`{"is_read":"false"}`)})
+	if err != nil || patch.ID != "a1" || patch.IsRead == nil || *patch.IsRead {
+		t.Fatalf("patch = %+v, %v", patch, err)
+	}
+}
+
+func TestReadInput(t *testing.T) {
+	t.Parallel()
+	in := apix.Input{Query: func(name string) []string {
+		return map[string][]string{"limit": {"0", "1000"}, "offset": {"501"}, "include_dismissed": {"yes"}}[name]
+	}}
+	req, err := decodeAdviceQuery(in)
+	if err != nil || req.Limit != 1000 || req.Offset != 501 || !req.IncludeDismissed {
+		t.Fatalf("query = %+v, %v", req, err)
+	}
+	_, err = decodeGraph(in)
+	if err == nil || err.Status != 422 {
+		t.Fatalf("expected canonical limit error, got %v", err)
+	}
+	_, err = decodeYear(apix.Input{Path: func(string) string { return "2024" }})
+	if err == nil || err.Status != 400 {
+		t.Fatalf("expected unsupported year, got %v", err)
+	}
+}

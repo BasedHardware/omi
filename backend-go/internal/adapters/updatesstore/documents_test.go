@@ -39,3 +39,60 @@ func TestDesktopChannelRegistryDistinguishesMissingPointerFromMissingManifest(t 
 		t.Fatalf("resolved pointer: generation=%d found=%v err=%v", release.Pointer.Generation, found, err)
 	}
 }
+
+func TestBetaCandidateCannotCommitAcrossAPauseAndResume(t *testing.T) {
+	fs := docstoretest.Open(t)
+	b := newBench(t)
+	docs := updatesstore.NewDocuments(fs.Store)
+	pointers, setupErr := updatesstore.NewPointers(b.pointers, docs)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	registry, setupErr := updatesstore.NewRegistry(docs, pointers, fixed)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	ctx, call := t.Context(), apitest.CallForTest(t, "")
+	candidate := manifest(t, nil)
+	tag := candidate.ReleaseID()
+	if _, err := registry.Reserve(ctx, call, tag); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.SetAdmission(ctx, call, true); err != nil {
+		t.Fatal(err)
+	}
+	captured, captureErr := registry.CaptureAdmission(ctx, call, tag)
+	if captureErr != nil {
+		t.Fatal(captureErr)
+	}
+	for _, enabled := range []bool{false, true} {
+		if _, err := registry.SetAdmission(ctx, call, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := registry.Admit(ctx, call, candidate, captured); err == nil {
+		t.Fatal("committed with evidence captured before the fence changed")
+	}
+	if _, found, err := registry.Release(ctx, call, tag); found || err != nil {
+		t.Fatalf("stale attempt retained a manifest: found=%t, err=%v", found, err)
+	}
+	if _, _, found, err := docs.Read(ctx, call, rules.Beta); found || err != nil {
+		t.Fatalf("stale attempt changed Beta: found=%t, err=%v", found, err)
+	}
+	current, err := registry.CaptureAdmission(ctx, call, tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retry := range []bool{false, true} {
+		receipt, err := registry.Admit(ctx, call, candidate, current)
+		if err != nil || receipt.Generation != 1 || receipt.Idempotent != retry {
+			t.Fatalf("admit retry=%t: %+v, %v", retry, receipt, err)
+		}
+	}
+	if result := pointers.Resolve(ctx, call, rules.Beta); !result.Found || result.Release.Pointer.ReleaseID != tag {
+		t.Fatalf("Beta did not move to the verified candidate: %+v", result)
+	}
+	if _, _, found, err := docs.Read(ctx, call, rules.Stable); found || err != nil {
+		t.Fatalf("Beta promotion changed Stable: found=%t, err=%v", found, err)
+	}
+}

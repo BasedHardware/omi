@@ -174,8 +174,8 @@ func TestAListThatFillsThePageIsRefusedNotCutShort(t *testing.T) {
 	if _, err := b.store.List(t.Context(), b.call); !errors.Is(err, phonecalls.ErrNumbersOverflow) {
 		t.Fatalf("500 records: err = %v, want ErrNumbersOverflow", err)
 	}
-	if _, _, err := b.store.Primary(t.Context(), b.call); !errors.Is(err, phonecalls.ErrNumbersOverflow) {
-		t.Fatalf("the primary of 500 records: err = %v, want ErrNumbersOverflow", err)
+	if number, found, err := b.store.Primary(t.Context(), b.call); err != nil || !found || number != phone {
+		t.Fatalf("the primary still resolves in a full collection: %q, %v, %v", number, found, err)
 	}
 }
 
@@ -191,6 +191,7 @@ func TestPrimaryIsTheFirstRecordMarkedPrimaryElseTheFirst(t *testing.T) {
 		t.Fatalf("with none marked, the first: %q, %v", number, err)
 	}
 	b.number(t, "b", phone, true, nil)
+	b.number(t, "c", "+15550100003", true, nil)
 	if number, _, err := b.store.Primary(t.Context(), b.call); err != nil || number != phone {
 		t.Fatalf("the marked one: %q, %v", number, err)
 	}

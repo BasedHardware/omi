@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
@@ -36,6 +37,9 @@ func mountTelemetry(k *Kit) (Mount, error) {
 		Batches: store, Aggregates: store, Operations: store,
 		FleetLimiter: telemetrystore.NewLimiter(k.Redis), Metrics: metrics,
 		Feedback: store, ProductEvents: events, CSAT: store, Preferences: store,
+		FeedbackActivity: telemetrystore.NewFeedbackActivity(usernotificationstore.NewActivity(
+			usernotificationstore.New(k.Docs), k.Redis, k.Clock, k.Log,
+		)),
 		Announcements: store, AnnouncementAdmin: store, Notices: telemetrystore.NoNotices{},
 	}, telemetry.Config{UnsubscribeKey: []byte("test-signing-key")}, k.Clock)
 	if err != nil {

@@ -2,46 +2,58 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [],
     "redis": {
-      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa": {
-        "ttl_seconds": 300,
-        "value": "{\"credentials\": \"{\\\"provider\\\": \\\"google\\\", \\\"id_token\\\": \\\"aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl\\\", \\\"access_token\\\": \\\"access-token-synthetic\\\", \\\"provider_id\\\": \\\"google.com\\\"}\", \"redirect_uri\": \"http://127.0.0.1:51000/callback\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"provider\": \"google\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
-      }
-    }
+      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa": "{\"credentials\": \"{\\\"provider\\\": \\\"google\\\", \\\"id_token\\\": \\\"aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl\\\", \\\"access_token\\\": \\\"access-token-synthetic\\\", \\\"provider_id\\\": \\\"google.com\\\"}\", \"redirect_uri\": \"http://127.0.0.1:51000/callback\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"provider\": \"google\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
+    },
+    "redis_observe": [
+      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa"
+    ]
+  },
+  "go_only_headers": {
+    "cache-control": "no-store",
+    "pragma": "no-cache"
   },
   "id": "authsession-token-loopback-redirect",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "2939b9cb09775106d09ccfb3cd8ddb427719789c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "token.redeem"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "access_token": "access-token-synthetic",
+      "expires_in": 3600,
+      "id_token": "aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl",
+      "provider": "google",
+      "provider_id": "google.com",
+      "token_type": "Bearer"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_after": {
+      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa": null
+    },
+    "status": 200
+  },
   "unit": "authsession",
   "when": {
-    "form": [
-      [
-        "grant_type",
-        "authorization_code"
-      ],
-      [
-        "code",
-        "66666666-7777-4888-8999-aaaaaaaaaaaa"
-      ],
-      [
-        "redirect_uri",
-        "http://127.0.0.1:51000/callback"
-      ],
-      [
-        "code_verifier",
-        "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-      ]
-    ],
     "headers": [
       [
         "content-type",
@@ -50,6 +62,7 @@
     ],
     "method": "POST",
     "path": "/v1/auth/token",
-    "query": []
+    "query": [],
+    "text": "grant_type=authorization_code&code=66666666-7777-4888-8999-aaaaaaaaaaaa&redirect_uri=http%3A%2F%2F127.0.0.1%3A51000%2Fcallback&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
   }
 }

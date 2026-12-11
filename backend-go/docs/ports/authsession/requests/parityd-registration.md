@@ -1,36 +1,27 @@
-# Request: `cmd/parityd` and `apitest.Handler`, so this unit can register with the kit
+# Register the authsession parity unit
 
-To: `wave0-cloud-harness`, `gp-01-apix`. From: `gp-15-authsession`.
+To the Captain and Wave 0 harness owner. Base `f310f4d4638f`.
 
-**What.** `cmd/parityd/main.go` (harness) and a working `apitest.Handler` (apix). When both
-exist this lane adds `cmd/parityd/unit_authsession.go`:
+Add `"authsession": mountAuthSession` to the factory map in
+`backend-go/cmd/parityd/main.go`. The lane owns `unit_authsession.go`.
+The Round 11 map has no registration function and lint rejects `init`.
 
-```go
-func unitAuthSession(k *kit) (http.Handler, error) {
-    schemes := rules.DefaultSchemes()
-    store, err := authsessionstore.New(k.Redis, schemes)
-    providers, err := oauthproviders.New(oauthproviders.Config{
-        Google:    oauthproviders.Google{ClientID: "google-client-test", ClientSecret: "google-secret-synthetic"},
-        Apple:     oauthproviders.Apple{ClientID: "com.example.signin", TeamID: "TEAMTEST01", KeyID: "KEYTEST001", PrivateKeyPEM: k.SyntheticECKey},
-        BaseURL:   "https://api.example.test", FirebaseAPIKey: "firebase-api-key-synthetic", ProjectID: "project-test",
-        Endpoints: oauthproviders.Endpoints{GoogleToken: k.Stub + "/token", AppleToken: k.Stub + "/auth/token", Identity: k.Stub},
-        Dial:      k.LoopbackDial, Clock: k.Clock,
-    })
-    signer, err := oauthproviders.NewSigner(k.SyntheticServiceAccount, k.Clock)
-    return apitest.Handler(authsession.Unit(authsession.Ports{
-        Store: store, Providers: providers, Identity: providers, Minter: signer,
-        Referrals: authsession.NoReferrals{}, IDs: k.IDs, Clock: k.Clock,
-        Consent: authsession.Consent{BaseURL: "https://api.example.test", GoogleClientID: "google-client-test", AppleClientID: "com.example.signin"},
-        Schemes: schemes,
-    }), apitest.Deps{Clock: k.Clock}), nil
-}
-```
+The factory should mount `authsession.Unit` through `k.Serve` with
+`apitest.OpenGate{}` and `apitest.Unlimited{}`, the real
+`authsessionstore.New(k.Redis, rules.DefaultSchemes())`, and an
+`authsession.IDs` adapter whose `New` returns `k.IDs.UUID()`. Point
+`oauthproviders.Endpoints` at the loopback bases in `k.Providers`:
+`oauth.google.token` plus `/token`, `oauth.apple.token` plus
+`/auth/token`, and `firebase.signin` as the Identity Toolkit origin.
+Missing lanes must fail closed instead of falling back to public origins.
+Use the same synthetic OAuth config and signing material in Go and Python.
 
-**Why it is not in this branch.** `cmd/parityd` does not exist on `go-port/integration`
-(read at `72203ffa5ca`): a lone `unit_authsession.go` in a `main` package with no `main`
-breaks `go build ./...`. `apitest.Handler` answers 500 "not built yet".
+In `parity/units.json`, declare the five routes from `authsession.Unit`
+and register the rules named by its fixtures. The Round 11 entry has
+empty `routes` and `rules` arrays, so a zero uncovered count on this base
+does not establish rule coverage. Track `backend/database/redis_db.py`,
+`backend/utils/http_client.py` and the two auth page templates together
+with `backend/routers/auth.py` for golden drift.
 
-**What the kit must supply** (the names above are placeholders for whatever it calls them):
-the Redis client, the provider stub's origin, a loopback dialer, the frozen clock, an id
-source seeded from `given.id_seed` that implements `authsession.IDs`, and one synthetic
-service-account key and one synthetic P-256 key shared with the recorder.
+Each of the missing registration and the recorder changes in
+[Signed effects](harness-signed-effects.md) blocks full replay.

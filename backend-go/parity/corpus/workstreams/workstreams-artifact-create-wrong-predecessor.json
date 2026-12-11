@@ -1,0 +1,430 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T19:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams/workflow_mutation_receipts/mutation_cc95a65925979633c6637bb71e0f681f": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "request_hash": {
+            "stringValue": "ff86d2bfc306d1b366e8c07bd631d3282ef9a155f7a3f444a47b1f35be2183bb"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "artifact_id": {
+                  "stringValue": "artifact_0a64aeb9a78cb0900e8c4f49436d5eee"
+                },
+                "content_hash": {
+                  "stringValue": "0123456789abcdef"
+                },
+                "created_at": {
+                  "timestampValue": "2030-01-15T18:00:00Z"
+                },
+                "evidence_event_ids": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "stringValue": "wse_9b3b71abaa43857c4fe52edbc31d319f"
+                      }
+                    ]
+                  }
+                },
+                "evidence_refs": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "device_id": {
+                              "nullValue": null
+                            },
+                            "end_seconds": {
+                              "doubleValue": 4.0
+                            },
+                            "excerpt_hash": {
+                              "nullValue": null
+                            },
+                            "id": {
+                              "stringValue": "evidence-1"
+                            },
+                            "kind": {
+                              "stringValue": "conversation"
+                            },
+                            "scope": {
+                              "stringValue": "canonical"
+                            },
+                            "start_seconds": {
+                              "doubleValue": 2.0
+                            },
+                            "transcript_segment_ids": {
+                              "nullValue": null
+                            },
+                            "version": {
+                              "nullValue": null
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "kind": {
+                  "stringValue": "document"
+                },
+                "logical_key": {
+                  "stringValue": "brief"
+                },
+                "source_run_id": {
+                  "nullValue": null
+                },
+                "status": {
+                  "stringValue": "draft"
+                },
+                "supersedes_artifact_id": {
+                  "nullValue": null
+                },
+                "uri": {
+                  "stringValue": "synthetic:brief"
+                },
+                "version": {
+                  "integerValue": "1"
+                },
+                "workstream_id": {
+                  "stringValue": "thread"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "last_meaningful_progress_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "5"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/artifact_heads/artifact-head_90de11fc8102a5c0c8385e5938e869af": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "artifact_0a64aeb9a78cb0900e8c4f49436d5eee"
+          },
+          "logical_key": {
+            "stringValue": "brief"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "version": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/artifact_refs/artifact_0a64aeb9a78cb0900e8c4f49436d5eee": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "artifact_0a64aeb9a78cb0900e8c4f49436d5eee"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "evidence_event_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "wse_9b3b71abaa43857c4fe52edbc31d319f"
+                }
+              ]
+            }
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "device_id": {
+                        "nullValue": null
+                      },
+                      "end_seconds": {
+                        "doubleValue": 4.0
+                      },
+                      "excerpt_hash": {
+                        "nullValue": null
+                      },
+                      "id": {
+                        "stringValue": "evidence-1"
+                      },
+                      "kind": {
+                        "stringValue": "conversation"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      },
+                      "start_seconds": {
+                        "doubleValue": 2.0
+                      },
+                      "transcript_segment_ids": {
+                        "nullValue": null
+                      },
+                      "version": {
+                        "nullValue": null
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "brief"
+          },
+          "source_run_id": {
+            "nullValue": null
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "supersedes_artifact_id": {
+            "nullValue": null
+          },
+          "uri": {
+            "stringValue": "synthetic:brief"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/events/event-prior": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "event-prior"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "2"
+          },
+          "summary": {
+            "stringValue": "Older event"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/events/wse_9b3b71abaa43857c4fe52edbc31d319f": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "wse_9b3b71abaa43857c4fe52edbc31d319f"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "4"
+          },
+          "summary": {
+            "stringValue": "Synthetic journal entry"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/events/wse_af5743887eaebf0a4cb0d4d83315208a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "wse_af5743887eaebf0a4cb0d4d83315208a"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "device_id": {
+                        "nullValue": null
+                      },
+                      "end_seconds": {
+                        "doubleValue": 4.0
+                      },
+                      "excerpt_hash": {
+                        "nullValue": null
+                      },
+                      "id": {
+                        "stringValue": "evidence-1"
+                      },
+                      "kind": {
+                        "stringValue": "conversation"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      },
+                      "start_seconds": {
+                        "doubleValue": 2.0
+                      },
+                      "transcript_segment_ids": {
+                        "nullValue": null
+                      },
+                      "version": {
+                        "nullValue": null
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "kind": {
+            "stringValue": "artifact_version"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "5"
+          },
+          "summary": {
+            "stringValue": "Artifact brief version 1 created"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-artifact-create-wrong-predecessor",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.artifacts",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Workflow operation conflicts with current state"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "next-version"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "content_hash": "fedcba9876543210",
+      "evidence_event_ids": [
+        "wse_9b3b71abaa43857c4fe52edbc31d319f"
+      ],
+      "evidence_refs": [
+        {
+          "end_seconds": 4,
+          "id": "evidence-1",
+          "kind": "conversation",
+          "scope": "canonical",
+          "start_seconds": 2
+        }
+      ],
+      "kind": "document",
+      "logical_key": "brief",
+      "supersedes_artifact_id": "unrelated",
+      "uri": "synthetic:brief",
+      "version": 2
+    },
+    "method": "POST",
+    "path": "/v1/workstreams/thread/artifacts",
+    "query": []
+  }
+}

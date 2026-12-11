@@ -1,0 +1,128 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38007,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-debug-device-mismatch",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "device-binding"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Device scope mismatch"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/6a911c666d7f4be322894452b47b514f94f2286f507464f62bd80c255c2ccf87": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "24773065749640f8820064510f977261"
+          }
+        }
+      },
+      "users/uid-test-1": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "last_active_at_desktop": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "last_active_os": {
+            "stringValue": "macos"
+          },
+          "last_active_platform": {
+            "stringValue": "desktop"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "desktop"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "macos"
+          },
+          "signup_platform": {
+            "stringValue": "desktop"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/client_devices/macos_abcdef12": {
+        "fields": {
+          "device_class": {
+            "stringValue": "desktop"
+          },
+          "first_seen_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "last_seen_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "platform": {
+            "stringValue": "macos"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef12"
+      ],
+      [
+        "X-Omi-Debug",
+        "true"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/task-intelligence/debug/evaluations/evaluation-1",
+    "query": [
+      [
+        "device_id",
+        "ios_12345678"
+      ]
+    ]
+  }
+}

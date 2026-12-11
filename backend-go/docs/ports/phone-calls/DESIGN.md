@@ -47,7 +47,8 @@ Production configuration: the deploy workflows pass `TWILIO_ACCOUNT_SID`, `TWILI
 | --- | --- | --- |
 | `account_deletions/{uid}` | every fenced transaction | all |
 | `phone_call_config/default` | read inside the owner's fenced read | all |
-| `users/{uid}/phone_numbers/*` (one projected scan, at most 500) | fenced read or write | all but remove |
+| `users/{uid}/phone_numbers/*` (one projected scan, at most 500) | fenced read or write | verify, check, list |
+| `users/{uid}/phone_numbers/*` (first marked primary, then first record if none is marked) | two limit-one queries at most, in one fenced read | token, TwiML |
 | `users/{uid}/phone_numbers/{id}` | fenced read | remove |
 | `pending_verifications/{sha256(number)}` | fenced read or write | verify, check |
 | `users/{uid}` (`data_protection_level` only) | the transaction that writes a record | check |
@@ -81,8 +82,8 @@ Firestore reads count the marker read of each fenced transaction. `N` is the own
 | check, verified | + 2 Twilio lookups, 1 scan, 2 writes | + **1** Twilio lookup, 1 transaction (marker, pending, scan, owner) with 2 writes |
 | list | N reads | marker + max(1, N) |
 | remove | 1 read, 1 Twilio delete, 1 delete | 2 marker reads, 1 read, 1 Twilio delete, 1 delete |
-| token | 1 to 1+N reads | marker + max(1, N) |
-| twiml | 1 to 1+N reads, 2 subscription reads, 1 Twilio lookup, 2 to 3 Redis commands | marker + max(1, N), marker + config, 1 port call, 1 Twilio lookup, 1 `GET` + (`SET NX`, `INCR`, `EXPIRE`) |
+| token | 1 to 1+N reads | 1 transaction marker + 1–2 primary lookup reads |
+| twiml | 1 to 1+N reads, quota reads, 1 Twilio lookup, 2 to 3 Redis commands | 1 admission marker, 1 transaction marker + 1–2 primary lookup reads, marker + config, 1 plan port call, 1 Twilio lookup, 1 `GET` + (`SET NX`, `INCR`, `EXPIRE`) |
 
 Paid calls: a validation call is one outbound voice call from Twilio to the number; a dialled call is billed per minute until `timeLimit`. Neither price was fetched.
 
@@ -181,10 +182,10 @@ internal/adapters/twilio/           client.go (REST)  signature.go  token.go
 
 Types: `rules.Quota`, `rules.Claim`, `rules.Decision` (closed: `Start`, `Replay`, `Held`, `Already`), `rules.Standing` (closed: `Mine`, `NotMine`, `Expired`), `rules.Level` (`standard`, `enhanced`, other-as-stored), `phonecalls.Number`.
 
-The TwiML route is `AuthSignedToken`: `Route.Verify` checks the signature and names the tenant from the form's `From`. The shell's `SignedVerifier` receives no body today, and Twilio signs the body, so the route cannot mount until the shell passes it (`requests/apix-signed-body-and-raw-output.md`); until then `Verify` refuses every request, which is the safe direction. The answer is XML, which `apix.Output.Body` cannot carry, so it is written through `Output.Stream` (same request).
+The TwiML route is `AuthSignedToken`: `Route.Verify` checks the signature over the bounded form body preserved by the shell and names the tenant from `From`. The shell checks that tenant's deletion marker before admitting the callback. The answer is XML written through `Output.Stream`.
 
 Twilio's REST API takes form bodies and answers 201 and 204; `platform/httpx` sends JSON and treats only 200 as success. The adapter therefore uses `net/http` with an injected client, as `devwebhook` does, with the same properties (no redirects, bounded bodies, a typed fault with no remote text, no retries), and dials through `safehttp.PublicDial` in production (`requests/httpx-form-bodies.md`).
 
-`Entitlements` is not implemented here: resolving a valid subscription (provisioning, promotions, the plan catalog) is the billing unit's rule, and a second copy in this unit would decide who gets a paid feature. `phonecallstore.UnportedPlans` refuses with reason `plans_unported` until that adapter exists (`requests/entitlements-port.md`).
+`entitlementstore.Plans` supplies the `Entitlements` port in both parityd and apid. The billing unit owns subscription validity, promotions and plan defaults.
 
 ETA: 6 hours.

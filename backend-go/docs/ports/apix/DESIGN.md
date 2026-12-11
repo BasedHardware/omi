@@ -127,6 +127,27 @@ Every tenant read or write a handler makes through `docstore.Fenced` / `FencedRe
 - `GateOpen`: the handler runs for a deleting account. Only the routes Python serves through `get_current_user_uid_for_deletion_status` declare it: deletion status, restore, and delete-account (whose handler applies the erase-now rule itself, as `routers/account_deletion.py:62` does). `Mount` refuses `GateOpen` on a route whose `DataDomain` is not `auth`, so the exemption cannot spread by copy and paste.
 - `GateNone`: the route has no tenant (`AuthNone`, admin key, internal OIDC). `Mount` refuses it on a route that accepts a tenant-bearing class, and refuses the other two on a route that accepts none.
 
+## Request fences
+
+`Config.Fences` lists fences in execution order. At `Mount`, each fence's
+`For(method, pattern, policy)` selects an `Admit` function for a route. A nil
+function skips the route, and an error refuses the whole unit. `Policy.BYOK`
+defaults to `BYOKValidate`. The BYOK fence checks whether a route can use
+`BYOKRecovery` at mount time.
+
+Admission runs the selected fences after authentication and the deletion gate,
+before the limiter and handler. Each fence sees the accepting principal and
+the authenticator's request view, including all header values in their original
+bytes and a nil body. A refusal stops admission before a rate slot is spent.
+BYOK refusals use the shell reasons `byok_key_missing` and `byok_key_mismatch`.
+
+Fences may change only `Principal.Keys`. It holds sorted validated provider
+names and is nil when there are none. If a fence changes the tenant, auth class,
+scopes, rate key, or any other principal field, the shell returns HTTP 500 and
+records reason `unknown`. Later fences and the handler receive the validated
+names through the principal. Tests can configure fences through
+`apitest.Deps.Fences` or supply validated names to `apitest.CallForTest`.
+
 ## Rate-limit algorithm and Redis layout
 
 Byte-compatible with Python, because both runtimes will share counters during a ramp.
@@ -185,7 +206,7 @@ Departures specific to the shell:
 
 Not dead, and not ported in this lane (each is listed again in the report):
 - **gzip** of buffered JSON (`main.py:221-223`): transparent to correctness; not built.
-- **BYOK header validation** (`main.py:206`, `endpoints.py:398`), **account cutover fencing** (`endpoints.py:246-261`) and **directory plane resolution** (`endpoints.py:57-68`): fences inside Python's auth dependency whose production state the lane cannot read. They are request [`requests/auth-fences.md`](requests/auth-fences.md); the shell has the seam (an `Authenticator` may refuse with a shell reason) but no implementation.
+- **BYOK header validation** (`main.py:206`, `endpoints.py:398`) uses the request fence port described above. The auth-fences lane owns the adapter. **Account cutover fencing** (`endpoints.py:246-261`) and **directory plane resolution** (`endpoints.py:57-68`) are startup checks owned by `apid`.
 - **Desktop proxy deadline** (`main.py:225`): the desktop proxy unit's.
 
 ## Decision
@@ -203,7 +224,7 @@ internal/platform/apix/
   types.go      Call, Principal, Route, HandlerFunc, Input, Output, StreamWriter, Unit, Typed
   policy.go     Policy and its closed types (AuthClass, RateLimit, TimeoutClass, Surface, DataDomain, DeletionGate)
   errors.go     Error, Reason, the shell's reasons, the 422 helpers
-  ports.go      Authenticator, Gate, Limiter (what the binary fills in)
+  ports.go      Authenticator, Gate, Fence, Limiter (what the binary fills in)
   auth_admin.go, auth_oidc.go   the two mechanisms that live in apix
   server.go, serve.go, mount.go, pipeline.go, admit.go, respond.go, metrics.go, call.go
   rules/        policy validation, error mapping, limiter arithmetic, operation material, log fields, gate decision, CORS
@@ -212,9 +233,16 @@ internal/adapters/apigate/       Gate over docstore.ReadDeletionMarker
 internal/adapters/apiratelimit/  Limiter over redisx (EVAL of Python's script)
 ```
 
-Per-request order (contracts §2, with two clarifications recorded in the delta file): CORS (a preflight has no route); route and method match; request id; panic recovery; clock-skew check; deadline armed; body read under the bound; authentication; deletion gate; rate limit; handler; error mapping; one metric observation and one log line.
+Per-request order (contracts §2, with clarifications recorded in the delta file): CORS (a preflight has no route); route and method match; request id; panic recovery; clock-skew check; deadline armed; body read under the bound; authentication; deletion gate; request fences; rate limit; handler; error mapping; one metric observation and one log line.
 
-Ports `apix` declares for the binary to fill: `Authenticator` (per class), `Gate` (`Status(ctx, tenant) (Marker, error)`), `Limiter` (`Take(ctx, limit, key) (Count, error)`). `apix` imports `clock`, `docstore` (for `ErrOwnerDeleting` and `Live`), Prometheus and `idtoken`, and nothing else from the module.
+`Route.Verify` receives the original body bytes for `AuthSignedToken` before the deletion
+gate. The route decoder receives the same bytes after admission. Other authenticators
+receive headers, path, and query. `BodyNone` skips the read, and a body over
+`Policy.MaxBodyBytes` returns 413 before verification.
+
+The binary supplies an `Authenticator` per class, a `Gate`, an ordered set of
+`Fence` adapters, and a `Limiter`. `apix` imports `clock` and `docstore` (for
+`ErrOwnerDeleting` and `Live`) from this module, plus Prometheus and `idtoken`.
 
 ETA: 12 hours of lane work from this commit (stubs 1 h, rules 2 h, shell 4 h, adapters 1.5 h, `apitest` 2.5 h, departure tests and report 1 h).
 

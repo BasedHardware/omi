@@ -5,7 +5,7 @@ corpus). Python at `origin/main` `e9e08bd04a0830f85bf77a0f7e02686989cde551`.
 
 ## What is compared
 
-`backend/testing/go_port_vectors/gateway_policy/generate_vectors.py` imports the serving
+`backend-go/parity/go_port_vectors/gateway_policy/generate_vectors.py` imports the serving
 functions of `llm_gateway.gateway` (and `utils.llm.vertex_pt_routing`,
 `utils.llm.vertex_reservation_state`, `config.vertex_reservations`), calls them on generated
 inputs and writes the inputs and Python's outputs to
@@ -20,8 +20,8 @@ error code, failure class, parameter and message.
 ```
 cd backend
 env | grep -i -E 'GOOGLE_APPLICATION|CLOUDSDK|GCLOUD'      # must print nothing
-.venv/bin/python testing/go_port_vectors/gateway_policy/export_config.py --check
-.venv/bin/python testing/go_port_vectors/gateway_policy/generate_vectors.py --check
+.venv/bin/python ../backend-go/parity/go_port_vectors/gateway_policy/export_config.py --check
+.venv/bin/python ../backend-go/parity/go_port_vectors/gateway_policy/generate_vectors.py --check
 cd ../backend-go
 go test -race -count=1 ./internal/gatewaypolicy/...
 ```

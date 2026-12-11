@@ -97,18 +97,23 @@ func PointerModes() []PointerMode { return []PointerMode{PointersPrimary, Pointe
 
 // Ports is everything the unit needs from outside.
 type Ports struct {
-	Releases Releases
-	Pointers Pointers
-	Previews Previews
-	Policies Policies
-	Notices  Notices
-	Clock    clock.Clock
+	Registry         Registry
+	Beta             BetaRegistry
+	Evidence         Evidence
+	PreviewKey       string
+	BetaPromotionKey string
+	Releases         Releases
+	Pointers         Pointers
+	Previews         Previews
+	Policies         Policies
+	Notices          Notices
+	Clock            clock.Clock
 	// Mode is typed configuration, read once by the binary.
 	Mode PointerMode
 }
 
 func (p Ports) validate() error {
-	if p.Releases == nil || p.Pointers == nil || p.Previews == nil || p.Policies == nil || p.Notices == nil || p.Clock == nil {
+	if p.Registry == nil || p.Beta == nil || p.Evidence == nil || p.Releases == nil || p.Pointers == nil || p.Previews == nil || p.Policies == nil || p.Notices == nil || p.Clock == nil {
 		return errors.New("updates: every port and a clock are required")
 	}
 	if p.Mode != PointersPrimary && p.Mode != PointersLegacy {
