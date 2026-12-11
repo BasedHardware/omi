@@ -47,7 +47,7 @@ Every route is mounted by `app_roles.py` (`Mount(auto_model)` line 201, `Mount(s
 | V1 | GET | `/v1/tts/voices` | `routers/tts.py:65-70` | uid | none | none | JSON catalogue from `config/assistant_voices.py` | 1 |
 | V2 | GET | `/v1/users/voice` | `routers/tts.py:73-75` | uid | none | none | JSON `{voice_id}` | 1 |
 | V3 | PATCH | `/v1/users/voice` | `routers/tts.py:78-82` | uid | none | none | JSON in/out | 1 |
-| V4 | GET | `/v1/auto/model-pick` | `routers/auto_model.py:99-127` | uid | none per request; at most one vendor fetch per process per 24 h | Artificial Analysis `GET /api/v2/data/llms/models` (`auto_model.py:36,65-68`) | JSON | 1 |
+| V4 | GET | `/v1/auto/model-pick` | `routers/auto_model.py:99-127` | uid | none per request; at most one successful vendor fetch per process per 24 h | Artificial Analysis `GET /api/v2/data/llms/models` (`auto_model.py:36,65-68`) | JSON | 1 |
 | V5 | GET | `/appcast.xml` | `routers/desktop_tts_updates.py:288-296` | public | none | none | `application/xml`, `Cache-Control: max-age=300` | 1 |
 | V6 | GET | `/updates/latest` | `routers/desktop_tts_updates.py:299-313` | public | none | none | JSON | 1 |
 | V7 | GET | `/download` | `routers/desktop_tts_updates.py:316-325` | public | none | none | 307 redirect | 1 |
@@ -328,7 +328,7 @@ Each invariant is a Go test, and a parity rule id where a recorded case can prov
 | M6 | Provider keys never appear in logs, error bodies, metrics labels or a client-derived URL. A test greps the captured log and response streams for each key fixture. | V4, V8–V10 |
 | M7 | No retry may double-bill except the documented desktop OpenAI loop (≤ 3 attempts on the listed statuses). Every other vendor call is single-attempt. | V8–V10 |
 | M8 | Upstream error mapping is a table-driven test that mirrors Python, including desktop Gemini 401 → 502 and the STT 413/503 forwarding. | V8–V10 |
-| M9 | The V4 vendor fetch is single-flight: at most one in flight per process and at most one success per 24 h. The route itself never blocks on more than one fetch. | V4 |
+| M9 | The V4 vendor fetch is single-flight: at most one in flight per process and at most one success per 24 h. Each stale caller rechecks freshness under the lock and initiates at most one fetch. | V4 |
 | M10 | V11 and V12 refuse with 401 "Invalid or missing X-Release-Secret header" when the header is missing or wrong, or the secret is unset or empty. Comparison is constant-time. | V11, V12 |
 
 ## Cost per unit
@@ -341,7 +341,7 @@ Per-unit vendor prices are not quoted here. The current figures are in the Margi
 | V1 | none | none | 0 | 0 |
 | V2 | none | none | 1 read | 0 |
 | V3 | none | none | 1 merge write | 0 |
-| V4 | AA API call | Artificial Analysis | 0 (≤ 1 vendor call per process per 24 h) | 0 |
+| V4 | AA API call | Artificial Analysis | 0 (≤ 1 successful fetch per process per 24 h, warm failures retry on the next stale request) | 0 |
 | V5–V7 | none | none | one ordered query of `desktop_releases` | 0 |
 | V8 | audio-seconds (probed, ceil) | Parakeet (GPU fleet) or Modulate | allowance resolution ×2 (subscription, usage, ladder), the watch-only lease ledger, and one hourly-usage write. Exact counts come from recording | 1 (rate limit) |
 | V9 | input characters | Gemini TTS (input + audio output tokens) or ElevenLabs (characters) | ≤ 1 voice read, 1 time-zone read, generated-compute reads when configured | 2 (rate limit + TTS Lua) |

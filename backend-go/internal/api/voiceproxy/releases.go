@@ -61,10 +61,14 @@ func (p Ports) stableRelease(ctx context.Context, call apix.Call) (Release, erro
 	return Release{}, &apix.Error{Status: 404, Reason: noLiveRelease, Detail: "No live releases found"}
 }
 
-func redirectLocation(r Release) string {
-	location := strings.TrimFunc(r.ManualDownloadURL, func(r rune) bool {
+func pythonStrip(value string) string {
+	return strings.TrimFunc(value, func(r rune) bool {
 		return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 	})
+}
+
+func redirectLocation(r Release) string {
+	location := pythonStrip(r.ManualDownloadURL)
 	if location == "" {
 		location = r.DownloadURL
 		if strings.HasSuffix(location, "/Omi.zip") {

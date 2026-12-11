@@ -70,7 +70,6 @@ type ModelPick struct {
 	clock  clock.Clock
 	source *ArtificialAnalysis
 	lock   chan struct{}
-	next   time.Time
 	last   voiceproxy.Pick
 }
 
@@ -84,7 +83,7 @@ func NewModelPick(c clock.Clock, source *ArtificialAnalysis) (*ModelPick, error)
 }
 
 // Current returns the daily pick. A cold failure caches Gemini; a warm failure
-// keeps the previous pick and its timestamp. Both defer another attempt for a day.
+// keeps the previous pick and its timestamp. The next stale request retries.
 func (m *ModelPick) Current(ctx context.Context, call apix.Call) (voiceproxy.Pick, error) {
 	select {
 	case <-ctx.Done():
@@ -99,28 +98,25 @@ func (m *ModelPick) Current(ctx context.Context, call apix.Call) (voiceproxy.Pic
 		return voiceproxy.Pick{}, err
 	}
 	now := m.clock.Now()
-	if now.Before(m.next) {
+	updatedAt := float64(now.Unix()) + float64(now.Nanosecond())/float64(time.Second)
+	// Python uses the start of the attempt and a strict > TTL comparison.
+	if m.last.Provider != "" && updatedAt-m.last.UpdatedAt <= modelTTL.Seconds() {
 		return m.last, nil
 	}
-	updatedAt := float64(now.Unix()) + float64(now.Nanosecond())/float64(time.Second)
-	m.refresh(ctx, updatedAt)
-	m.next = m.clock.Now().Add(modelTTL)
-	return m.last, nil
-}
-
-func (m *ModelPick) refresh(ctx context.Context, updatedAt float64) {
 	if m.source == nil {
 		m.last = defaultPick(updatedAt, noKey)
-		return
+		return m.last, nil
 	}
 	provider, detail, err := m.source.pick(ctx)
-	if err != nil {
-		if m.last.Provider == "" {
-			m.last = defaultPick(updatedAt, fetchFailed)
-		}
-		return
+	if ctx.Err() != nil {
+		return voiceproxy.Pick{}, ctx.Err()
 	}
-	m.last = voiceproxy.Pick{Provider: provider, UpdatedAt: updatedAt, Detail: detail}
+	if err == nil {
+		m.last = voiceproxy.Pick{Provider: provider, UpdatedAt: updatedAt, Detail: detail}
+	} else if m.last.Provider == "" {
+		m.last = defaultPick(updatedAt, fetchFailed)
+	}
+	return m.last, nil
 }
 
 func defaultPick(updatedAt float64, reason string) voiceproxy.Pick {
@@ -189,7 +185,18 @@ func bestScore(rows []any, substring string) *float64 {
 
 func modelSlug(model map[string]any) any {
 	for _, key := range []string{"slug", "id", "name"} {
-		if v := model[key]; v != nil && v != "" && v != false && v != float64(0) {
+		v := model[key]
+		switch x := v.(type) {
+		case []any:
+			if len(x) == 0 {
+				continue
+			}
+		case map[string]any:
+			if len(x) == 0 {
+				continue
+			}
+		}
+		if v != nil && v != "" && v != false && v != float64(0) {
 			return v
 		}
 	}
@@ -201,7 +208,11 @@ func modelNumber(value any) (float64, bool) {
 	case float64:
 		return v, !math.IsNaN(v)
 	case string:
-		number, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		v = strings.TrimSpace(v)
+		if strings.ContainsAny(v, "xX") {
+			return 0, false
+		}
+		number, err := strconv.ParseFloat(v, 64)
 		return number, err == nil && !math.IsNaN(number)
 	case bool:
 		if v {

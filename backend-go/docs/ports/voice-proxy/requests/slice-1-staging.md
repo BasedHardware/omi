@@ -39,9 +39,19 @@ V8–V12 remain on Python.
 
 Request one ruling for both snapshot departures in rev 2. V5–V7 may serve the last complete
 snapshot on a refresh failure, and a release create or promotion may take up to 60 seconds
-to appear in Go. The draft also spaces V4 attempts by 24 hours after a warm upstream
-failure, keeping the previous pick and timestamp. Confirm that backoff with the model-pick
-owner before traffic.
+to appear in Go.
 
-The staging tests cover release-read channel selection and refresh after a legacy write.
-Release-secret auth, promotion validation and paid-route limiter outages belong to Slice 2.
+## Slice 1 parity review against Python 9c0b5cd8a669
+
+- V1–V3 use the same 30 voices and exact-match fallback. V2 reads a user document and
+  V3 merges only `assistant_voice_id`, with deletion fences. All seven routes have zero
+  route-specific Redis operations. GET bodies are ignored. Python's PATCH schema has
+  no explicit size limit. Keep the staging cap of 1 MiB (413 above it) as a departure.
+  PATCH accepts JSON with no media type, application/json or application/*+json.
+- V4 remains unmounted in serving pending Approval A and the grant. Parity uses a
+  loopback stub. Age is measured from fetch start. Exactly 24 hours is still fresh.
+  Cold failure caches the fallback. Warm failure leaves the timestamp unchanged, so
+  the next stale caller retries under the lock.
+- V5–V7 retry a failed cold read on the next request. A complete snapshot, including
+  an empty one, retains the 60-second refresh window and fallback pending the ruling
+  above. Cancellation during refresh publishes no result.

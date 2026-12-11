@@ -21,7 +21,6 @@ type Releases struct {
 	lock     chan struct{}
 	next     time.Time
 	last     []voiceproxy.Release
-	failure  error
 }
 
 // NewReleases takes the customer store and a counter callback invoked once per
@@ -33,7 +32,7 @@ func NewReleases(docs *docstore.Store, c clock.Clock, rejected func()) (*Release
 	return &Releases{docs: docs, clock: c, rejected: rejected, lock: make(chan struct{}, 1)}, nil
 }
 
-// Live performs at most one refresh per window. A failed scan never publishes a
+// Live retries cold failures on the next request and refreshes a snapshot once per window. A failed scan never publishes a
 // partial list or discards the last complete list, including a valid empty list.
 func (r *Releases) Live(ctx context.Context, call apix.Call) ([]voiceproxy.Release, error) {
 	select {
@@ -51,16 +50,18 @@ func (r *Releases) Live(ctx context.Context, call apix.Call) ([]voiceproxy.Relea
 	now := r.clock.Now()
 	if !now.Before(r.next) {
 		next, err := r.scan(ctx)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil && r.last == nil {
+			return nil, err
+		}
 		r.next = now.Add(releaseTTL)
 		if err == nil {
 			r.last = next
 		}
-		r.failure = err
 	}
-	if r.last != nil {
-		return r.last, nil
-	}
-	return nil, r.failure
+	return r.last, nil
 }
 
 func (r *Releases) scan(ctx context.Context) ([]voiceproxy.Release, error) {

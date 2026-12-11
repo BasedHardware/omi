@@ -34,6 +34,7 @@ func Unit(ports Ports) (apix.Unit, error) {
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
 	write := uid
+	write.Headers = []string{"Content-Type"}
 	write.MaxBodyBytes = 1 << 20
 	public := apix.Policy{
 		Auth: []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
@@ -77,7 +78,7 @@ type modelResponse struct {
 }
 
 func (p Ports) modelPick(ctx context.Context, call apix.Call, _ empty) (modelResponse, error) {
-	if strings.TrimSpace(call.Tenant()) == "" {
+	if pythonStrip(call.Tenant()) == "" {
 		return modelResponse{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Unauthorized"}
 	}
 	pick, err := p.Models.Current(ctx, call)

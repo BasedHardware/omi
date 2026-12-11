@@ -71,9 +71,9 @@ func TestDailyModelPickSingleFlightAndStaleRecovery(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	models, err := voiceproxystore.NewModelPick(c, source)
-	if err != nil {
-		t.Fatal(err)
+	models, setupErr := voiceproxystore.NewModelPick(c, source)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	call := apix.CallForTest(t, apix.TestCall{})
 	var done sync.WaitGroup
@@ -102,19 +102,16 @@ func TestDailyModelPickSingleFlightAndStaleRecovery(t *testing.T) {
 	close(unblock)
 	done.Wait()
 	assertCalls(t, &calls, 1)
-	c.advance(24*time.Hour - time.Nanosecond)
+	c.advance(24 * time.Hour)
 	runBurst(first)
 	done.Wait()
 	assertCalls(t, &calls, 1)
-	c.advance(time.Nanosecond)
-	runBurst(first)
-	done.Wait()
+	c.advance(time.Second)
+	stale, err := models.Current(t.Context(), call)
+	if err != nil || stale.UpdatedAt != first || stale.Provider != "gptRealtime2" {
+		t.Fatalf("warm failure lost original pick: %+v, %v", stale, err)
+	}
 	assertCalls(t, &calls, 2)
-	c.advance(time.Hour)
-	runBurst(first)
-	done.Wait()
-	assertCalls(t, &calls, 2)
-	c.advance(23 * time.Hour)
 	runBurst(float64(c.Now().Unix()))
 	done.Wait()
 	assertCalls(t, &calls, 3)
@@ -322,5 +319,152 @@ func TestArtificialAnalysisRequiresApprovalAndKey(t *testing.T) {
 		if err == nil || source != nil || strings.Contains(err.Error(), fixtureKey) {
 			t.Fatal("configuration without Approval A or a key must fail without disclosing the key")
 		}
+	}
+}
+
+func TestVoicePatchMediaAndBounds(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	c := testClock()
+	ports := makePorts(t, bench.Store, bench.Store, c, nil, func() {})
+	kit := mount(t, ports, emulatorGate{bench.Store}, apitest.Unlimited{}, c)
+	const body = `{"voice_id":"Kore"}`
+	full := body + strings.Repeat(" ", (1<<20)-len(body))
+	for _, tc := range []struct {
+		media, payload string
+		status         int
+		want           string
+	}{
+		{"application/json", "\xef\xbb\xbf{}", 422, `"voice_id"`},
+		{"text/plain", body, 422, `"type":"model_attributes_type"`},
+		{"text/json", body, 422, `"type":"model_attributes_type"`},
+		{"application/json", `{"voice_id":`, 422, `"loc":["body",12]`},
+		{"application/json", `{"é":1,}`, 422, `"loc":["body",7]`},
+		{"application/json", "   ", 422, `"loc":["body",3]`},
+		{"application/json", "{\"voice_id\":\"\xff\"}", 400, "There was an error parsing the body"},
+		{"application/json", full + " ", 413, "Request body too large"},
+		{"Application/Merge-Patch+JSON; charset=utf-8", full, 200, body},
+		{"", body, 200, body},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/users/voice", strings.NewReader(tc.payload))
+		r.Header.Set("Authorization", apitest.Bearer(testUID))
+		if tc.media != "" {
+			r.Header.Set("Content-Type", tc.media)
+		}
+		r.ContentLength = -1
+		out := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(out, r)
+		if out.Code != tc.status || !strings.Contains(out.Body.String(), tc.want) {
+			t.Errorf("%s (%d bytes): got %d %.180s", tc.media, len(tc.payload), out.Code, out.Body.String())
+		}
+		if tc.status != 200 && bench.Exists(t, "users/"+testUID) {
+			t.Errorf("refused patch created user")
+		}
+	}
+	assertUser(t, bench, testUID, map[string]string{"assistant_voice_id": "Kore"})
+}
+
+func TestReleaseBuildValidation(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	c := testClock()
+	for i, raw := range []string{"_9", "8.", "1_000_000_000_000_000_000.00"} {
+		doc := releaseDocument(int64(i), "stable")
+		doc["build_number"] = raw
+		seed(t, bench, fmt.Sprintf("desktop_releases/r%d", i), doc)
+	}
+	rejected := 0
+	ports := makePorts(t, bench.Store, bench.Store, c, nil, func() { rejected++ })
+	rows, err := ports.Releases.Live(t.Context(), apix.CallForTest(t, apix.TestCall{}))
+	if err != nil || rejected != 2 || len(rows) != 1 || rows[0].BuildNumber != 1_000_000_000_000_000_000 {
+		t.Fatalf("rows %+v, rejected %d, err %v", rows, rejected, err)
+	}
+}
+
+func TestColdModelFailureExpiresFromStart(t *testing.T) {
+	t.Parallel()
+	c := testClock()
+	var calls atomic.Int64
+	source := vendorStub(t, c, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			c.advance(5 * time.Second)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if _, writeErr := io.WriteString(w, `{"data":[{"slug":[],"id":"gpt-5","evaluations":{"artificial_analysis_intelligence_index":"9_0"},"median_output_tokens_per_second":250}]}`); writeErr != nil {
+			t.Error(writeErr)
+		}
+	})
+	models, setupErr := voiceproxystore.NewModelPick(c, source)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	call := apix.CallForTest(t, apix.TestCall{})
+	for _, delta := range []time.Duration{0, 24*time.Hour - 5*time.Second} {
+		c.advance(delta)
+		pick, err := models.Current(t.Context(), call)
+		if err != nil || pick.Detail.Reason != "model scoring fetch failed; default to Gemini" {
+			t.Fatalf("cold fallback: %+v %v", pick, err)
+		}
+	}
+	c.advance(time.Second)
+	pick, err := models.Current(t.Context(), call)
+	if err != nil || pick.Provider != "gptRealtime2" {
+		t.Errorf("recovery: %+v %v", pick, err)
+	}
+	assertCalls(t, &calls, 2)
+}
+
+func TestCanceledModelRefreshIsNotCached(t *testing.T) {
+	t.Parallel()
+	c := testClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int64
+	source := vendorStub(t, c, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			cancel()
+			return
+		}
+		if _, writeErr := io.WriteString(w, `{"data":[]}`); writeErr != nil {
+			t.Error(writeErr)
+		}
+	})
+	models, setupErr := voiceproxystore.NewModelPick(c, source)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	call := apix.CallForTest(t, apix.TestCall{})
+	if _, err := models.Current(ctx, call); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancel: %v", err)
+	}
+	pick, err := models.Current(t.Context(), call)
+	if err != nil || pick.Detail.Reason != "no matching AA models" {
+		t.Errorf("recovery: %+v %v", pick, err)
+	}
+	assertCalls(t, &calls, 2)
+}
+
+func TestReleaseBytesAndCanceledRefresh(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	c := testClock()
+	doc := releaseDocument(7, "stable")
+	doc["version"] = []byte("1.7")
+	doc["is_live"] = []byte("yes")
+	doc["changelog"] = []any{[]byte("change")}
+	seed(t, bench, "desktop_releases/bytes", doc)
+	seed(t, bench, "desktop_releases/bad", map[string]any{"build_number": 8})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rejects := 0
+	ports := makePorts(t, bench.Store, bench.Store, c, nil, func() { rejects++; cancel() })
+	call := apix.CallForTest(t, apix.TestCall{})
+	if _, err := ports.Releases.Live(ctx, call); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancel: %v", err)
+	}
+	rows, err := ports.Releases.Live(t.Context(), call)
+	if err != nil || len(rows) != 1 || rows[0].Version != "1.7" || len(rows[0].Changelog) != 1 || rows[0].Changelog[0] != "change" || rejects != 2 {
+		t.Fatalf("rows %+v, rejected %d, err %v", rows, rejects, err)
 	}
 }

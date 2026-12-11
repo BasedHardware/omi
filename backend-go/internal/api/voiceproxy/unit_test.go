@@ -104,7 +104,7 @@ func TestVoicePatchMalformedJSONAndBlankModelUID(t *testing.T) {
 		if route.Pattern != "/v1/auto/model-pick" {
 			continue
 		}
-		call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Tenant: " \t "}})
+		call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Tenant: " \t\x1c "}})
 		_, err := route.Handle(t.Context(), call, apix.Input{})
 		refused, ok := errors.AsType[*apix.Error](err)
 		if !ok || refused.Status != 401 || refused.Detail != "Unauthorized" {

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -55,21 +57,49 @@ type voicePreference struct {
 	ID string `json:"voice_id"`
 }
 
-func decodeVoice(in apix.Input) (string, *apix.Error) {
+func jsonMediaType(value string) bool {
+	if value == "" {
+		return true
+	}
+	media, _, _ := strings.Cut(value, ";")
+	main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
+	return main == "application" && (sub == "json" || strings.HasSuffix(sub, "+json"))
+}
+
+func voiceBody(in apix.Input) (any, *apix.Error) {
+	if len(in.Body) == 0 {
+		return nil, nil
+	}
+	if !jsonMediaType(in.Header("Content-Type")) {
+		return string(in.Body), nil
+	}
+	raw := bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf})
+	if !utf8.Valid(raw) {
+		return nil, &apix.Error{Status: 400, Reason: apix.ReasonBadJSON, Detail: "There was an error parsing the body"}
+	}
+	if !json.Valid(raw) {
+		// FastAPI reports a zero-based character position, including EOF.
+		var probe any
+		err := json.Unmarshal(raw, &probe)
+		offset := int64(len(raw))
+		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok && syntax.Error() != "unexpected end of JSON input" {
+			offset = syntax.Offset - 1
+		}
+		return nil, apix.BadJSON(int64(utf8.RuneCount(raw[:offset])))
+	}
 	var body any
-	if len(in.Body) != 0 {
-		if !json.Valid(in.Body) {
-			err := json.Unmarshal(in.Body, &body)
-			if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
-				return "", apix.BadJSON(syntax.Offset - 1)
-			}
-			return "", apix.BadJSON(0)
-		}
-		decoder := json.NewDecoder(bytes.NewReader(in.Body))
-		decoder.UseNumber()
-		if err := decoder.Decode(&body); err != nil {
-			return "", apix.BadJSON(0)
-		}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&body); err != nil {
+		return nil, apix.BadJSON(0)
+	}
+	return body, nil
+}
+
+func decodeVoice(in apix.Input) (string, *apix.Error) {
+	body, err := voiceBody(in)
+	if err != nil {
+		return "", err
 	}
 	fields, ok := body.(map[string]any)
 	if !ok {
