@@ -1,0 +1,76 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "staticmap:bcd3bbce8013c8f42cb6ddecff538ae1bf0ee0b80025ae2a2eef3ce699868dac": "cached-dark-render"
+    },
+    "redis_down": true,
+    "redis_observe": [
+      "staticmap:bcd3bbce8013c8f42cb6ddecff538ae1bf0ee0b80025ae2a2eef3ce699868dac",
+      "staticmap:bcd3bbce8013c8f42cb6ddecff538ae1bf0ee0b80025ae2a2eef3ce699868dac:render-lock"
+    ]
+  },
+  "id": "edge-static-map-cache-outage-without-provider",
+  "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "edge.map.provider"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Static map is temporarily unavailable"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_after": {
+      "staticmap:bcd3bbce8013c8f42cb6ddecff538ae1bf0ee0b80025ae2a2eef3ce699868dac": "cached-dark-render",
+      "staticmap:bcd3bbce8013c8f42cb6ddecff538ae1bf0ee0b80025ae2a2eef3ce699868dac:render-lock": null
+    },
+    "status": 502
+  },
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/static-map",
+    "query": [
+      [
+        "pins",
+        "37.25,-122.5|37.25000,-122.500"
+      ],
+      [
+        "width",
+        "64"
+      ],
+      [
+        "height",
+        "64"
+      ]
+    ]
+  }
+}
