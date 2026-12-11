@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
@@ -36,12 +37,12 @@ func (s *Store) OpenLoops(ctx context.Context, call apix.Call, zone *time.Locati
 				return err
 			}
 			var stored map[string]any
-			if _, err := tx.Get(ref, &stored); err != nil {
-				return err
+			if _, getErr := tx.Get(ref, &stored); getErr != nil {
+				return getErr
 			}
 			if len(stored) != 0 {
-				results = pendingCards(s.decodeCards(uid, stored["data"]), key)
-				break
+				results, err = pendingCards(s.decodeCards(uid, stored["data"]), key)
+				return err
 			}
 		}
 		return nil
@@ -67,16 +68,10 @@ func ownerZone(tx *docstore.Tx, uid string, zone *time.Location) (*time.Location
 	return time.UTC, nil
 }
 
-func (s *Store) decodeCards(uid string, value any) []map[string]any {
+func (s *Store) decodeCards(uid string, value any) []any {
 	switch raw := value.(type) {
 	case []any:
-		rows := make([]map[string]any, 0, len(raw))
-		for _, entry := range raw {
-			if row, ok := entry.(map[string]any); ok {
-				rows = append(rows, row)
-			}
-		}
-		return rows
+		return raw
 	case string:
 		plain, err := s.codec.Open(uid, raw)
 		if err != nil {
@@ -95,8 +90,10 @@ func (s *Store) decodeCards(uid string, value any) []map[string]any {
 		if closeErr := reader.Close(); err != nil || closeErr != nil || len(jsonBytes) > maxDecoded {
 			return nil
 		}
-		var rows []map[string]any
-		if json.Unmarshal(jsonBytes, &rows) != nil {
+		var rows []any
+		decoder := json.NewDecoder(bytes.NewReader(jsonBytes))
+		decoder.UseNumber()
+		if decoder.Decode(&rows) != nil || decoder.Decode(new(any)) != io.EOF {
 			return nil
 		}
 		return rows
@@ -105,30 +102,43 @@ func (s *Store) decodeCards(uid string, value any) []map[string]any {
 	}
 }
 
-func pendingCards(rows []map[string]any, day string) []review.Card {
+func pendingCards(rows []any, day string) ([]review.Card, error) {
 	cards := []review.Card{}
 	pending := 0
-	for _, row := range rows {
-		if row["state"] != "pending" {
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		if !ok {
+			return nil, review.MalformedProjection()
+		}
+		if row["state"] != "pending" || pending >= 3 {
 			continue
 		}
 		pending++
 		id := cardString(row["id"])
 		question := cardString(row["question"])
-		line := cardString(row["context_line"])
 		if id != "" && question != "" {
-			cards = append(cards, review.Card{ID: id, Date: day, Question: question, ContextLine: line})
-		}
-		if pending == 3 {
-			break
+			cards = append(cards, review.Card{ID: id, Date: day, Question: question, ContextLine: cardString(row["context_line"])})
 		}
 	}
-	return cards
+	return cards, nil
 }
 
 func cardString(value any) string {
-	if text, ok := value.(string); ok {
-		return text
+	switch v := value.(type) {
+	case string:
+		return v
+	case bool:
+		if v {
+			return "True"
+		}
+	case int64:
+		if v != 0 {
+			return strconv.FormatInt(v, 10)
+		}
+	case json.Number:
+		if n, err := v.Float64(); err == nil && n != 0 {
+			return string(v)
+		}
 	}
 	return ""
 }
