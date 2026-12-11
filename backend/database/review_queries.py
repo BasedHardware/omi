@@ -41,4 +41,27 @@ PROJECT_TASKS = Q(
     (F('workstream_id', '==', 'entity_id'),),
     (I('workstream_id', order='ASCENDING'), I('created_at', order='DESCENDING'), I('__name__', order='DESCENDING')),
 )
-REVIEW_QUERY_SPECS = (PROPOSALS, CHANGES, ENTITY_FACTS, CANONICAL_FACTS, PROJECT_TASKS)
+# Relation links touching any identity of a person, newest first.
+RELATION_LINKS_BY_A = Q(
+    'review_relation_links_by_a',
+    'person_relations',
+    'COLLECTION',
+    (F('a', 'in', 'entity_ids'),),
+    (I('a', order='ASCENDING'), I('updated_at', order='DESCENDING'), I('__name__', order='DESCENDING')),
+)
+RELATION_LINKS_BY_B = Q(
+    'review_relation_links_by_b',
+    'person_relations',
+    'COLLECTION',
+    (F('b', 'in', 'entity_ids'),),
+    (I('b', order='ASCENDING'), I('updated_at', order='DESCENDING'), I('__name__', order='DESCENDING')),
+)
+REVIEW_QUERY_SPECS = (
+    PROPOSALS,
+    CHANGES,
+    ENTITY_FACTS,
+    CANONICAL_FACTS,
+    PROJECT_TASKS,
+    RELATION_LINKS_BY_A,
+    RELATION_LINKS_BY_B,
+)

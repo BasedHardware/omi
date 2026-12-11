@@ -3,6 +3,7 @@
 Person identity is person:{people id}; projects use workstream ids verbatim.
 Organization already fits knowledge_nodes.node_type (an unrestricted string),
 so no migration is needed. Summaries are a derived dream cache only.
+Relations may also name the owner, as database.entities.USER_ENTITY_ID.
 """
 
 from utils.conversations.layer import read_product as read_product_conversation
@@ -14,9 +15,11 @@ from fastapi import HTTPException
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
-from database import transcript_multipart
+from database import person_relations, transcript_multipart
+from database.entities import USER_ENTITY_ID
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
-from models.review import EntityRef, ReviewItem
+from models.relations import RelationEndpoint, RelationResponse
+from models.review import NOT_IN_V1_KINDS, EntityRef, ReviewItem
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 MAX_RELATED = 30
@@ -25,6 +28,7 @@ MAX_RELATED = 30
 # with many identities and no matching facts.
 MAX_FACT_LOOKUP_IDS = 20
 MAX_FACT_LOOKUP_QUERIES = 20
+OWNER_LABEL = 'You'
 
 
 def _id(value: str) -> str:
@@ -57,6 +61,7 @@ def resolve_entity(uid: str, entity_id: str, *, budget: Optional[ListReadBudget]
             name=person['name'],
             subtitle=person.get('subtitle') or person.get('role'),
             organization_id=person.get('organization_id') or node.get('organization_id'),
+            is_placeholder=person.get('is_placeholder') is True,
         )
     workstream = budgeted_document_get(store.user(uid).collection('workstreams').document(entity_id), budget).to_dict()
     if workstream and workstream.get('status') not in {'deleted', 'cancelled'}:
@@ -83,6 +88,80 @@ def resolve_entity(uid: str, entity_id: str, *, budget: Optional[ListReadBudget]
 def entity_ref(uid: str, entity_id: str) -> EntityRef:
     node = resolve_entity(uid, entity_id)
     return EntityRef(entity_id=node['entity_id'], type=node['type'], name=node['name'])
+
+
+def relation_endpoint(uid: str, entity_id: str) -> dict:
+    """Current person behind a relation endpoint, following merge redirects.
+
+    ``identities`` are the ids whose stored relations belong to this person.
+    """
+    if entity_id == USER_ENTITY_ID:
+        return {'entity_id': USER_ENTITY_ID, 'name': OWNER_LABEL, 'is_placeholder': False, 'identities': [entity_id]}
+    node = resolve_entity(uid, entity_id)
+    if node['type'] != 'person':
+        raise store.ReviewNotFound('Person not found')
+    return {
+        'entity_id': node['entity_id'],
+        'name': node['name'],
+        'is_placeholder': bool(node.get('is_placeholder')),
+        'identities': [node['entity_id'], *node.get('merged_entity_ids', [])][:10],
+    }
+
+
+def endpoint_ref(resolved: dict) -> RelationEndpoint:
+    return RelationEndpoint(
+        entity_id=resolved['entity_id'], name=resolved['name'], is_placeholder=resolved['is_placeholder']
+    )
+
+
+def _relations_of(uid: str, person: dict) -> list[RelationResponse]:
+    """Newest confirmed and proposed links touching this person, one per current pair.
+
+    The winner of each pair is chosen before rejected links are dropped, so an
+    owner's removal under the current id hides an older link under a merged id.
+    """
+    identities = set(person['identities'])
+    resolved = {identity: person for identity in identities}
+    pairs: dict[tuple[str, str], tuple[dict, list[dict]]] = {}
+    for row in person_relations.links_touching(uid, sorted(identities)):
+        try:
+            ends = []
+            for key in (row['a'], row['b']):
+                if key not in resolved:
+                    resolved[key] = relation_endpoint(uid, key)
+                ends.append(resolved[key])
+        except (store.ReviewNotFound, store.ReviewStale):
+            # A dismissed or unresolvable person hides the link, never the page.
+            continue
+        pair = (ends[0]['entity_id'], ends[1]['entity_id'])
+        if pair[0] == pair[1]:
+            # Both people were merged into one; a relation with oneself is noise.
+            continue
+        if pair not in pairs or person_relations.precedence(row) > person_relations.precedence(pairs[pair][0]):
+            pairs[pair] = (row, ends)
+    result = [
+        RelationResponse(
+            link_id=row['link_id'],
+            a=endpoint_ref(ends[0]),
+            b=endpoint_ref(ends[1]),
+            relation=row['relation'],
+            kind=row['kind'],
+            state=row['state'],
+            decided_by_user=bool(row.get('decided_by_user')),
+            guess=row.get('guess'),
+            sources=list(row.get('sources') or []),
+            updated_at=row['updated_at'],
+        )
+        for row, ends in pairs.values()
+        if row.get('state') in {'confirmed', 'proposed'}
+    ]
+    return sorted(result, key=lambda relation: (relation.updated_at, relation.link_id), reverse=True)[:MAX_RELATED]
+
+
+def entity_relations(uid: str, entity_id: str) -> list[RelationResponse]:
+    """Relation links in both directions, endpoints under their current names."""
+    _id(entity_id)
+    return _relations_of(uid, relation_endpoint(uid, entity_id))
 
 
 def project_refs(uid: str) -> list[EntityRef]:
@@ -356,7 +435,7 @@ def get_entity_page(uid: str, entity_id: str) -> EntityPage:
             )
     pending = None
     for proposal in store.list_proposals(uid):
-        if proposal['item']['kind'] == 'agent_proposal':
+        if proposal['item']['kind'] in NOT_IN_V1_KINDS:
             continue
         item = ReviewItem.model_validate(proposal['item'])
         if item.same_person and {item.same_person.left.entity_id, item.same_person.right.entity_id}.intersection(
@@ -380,6 +459,19 @@ def get_entity_page(uid: str, entity_id: str) -> EntityPage:
         open_tasks=open_tasks[:MAX_RELATED],
         recent_conversations=sorted(recent, key=lambda c: c.started_at, reverse=True)[:10],
         pending_question=pending,
+        relations=(
+            _relations_of(
+                uid,
+                {
+                    'entity_id': entity_id,
+                    'name': node['name'],
+                    'is_placeholder': bool(node.get('is_placeholder')),
+                    'identities': identities,
+                },
+            )
+            if node['type'] == 'person'
+            else []
+        ),
     )
 
 

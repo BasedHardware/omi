@@ -17187,6 +17187,13 @@
             "title": "Recent Conversations",
             "type": "array"
           },
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/RelationResponse"
+            },
+            "title": "Relations",
+            "type": "array"
+          },
           "subtitle": {
             "anyOf": [
               {
@@ -31293,6 +31300,280 @@
         "title": "RejectSpeakerRequest",
         "type": "object"
       },
+      "RelationAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "yes",
+              "no",
+              "not_sure"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "RelationAnswer",
+        "type": "object"
+      },
+      "RelationCreate": {
+        "additionalProperties": false,
+        "description": "The owner's own link. Each side is an entity id, or a name for a placeholder person.",
+        "properties": {
+          "a": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "a_name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A Name"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "b_name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B Name"
+          },
+          "kind": {
+            "enum": [
+              "parent",
+              "child",
+              "partner",
+              "sibling",
+              "grandparent",
+              "grandchild",
+              "in_law",
+              "friend",
+              "colleague",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "relation": {
+            "description": "The owner's or the source's own words.",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Relation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relation",
+          "kind"
+        ],
+        "title": "RelationCreate",
+        "type": "object"
+      },
+      "RelationEndpoint": {
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "is_placeholder": {
+            "default": false,
+            "title": "Is Placeholder",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "name"
+        ],
+        "title": "RelationEndpoint",
+        "type": "object"
+      },
+      "RelationItem": {
+        "description": "Proposed link: ``a`` is ``b``'s ``relation``; ``kind`` places them on a tree.",
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/EntitySummary"
+          },
+          "b": {
+            "$ref": "#/components/schemas/EntitySummary"
+          },
+          "guess": {
+            "description": "Plain-words reason for the guess.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Guess",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "parent",
+              "child",
+              "partner",
+              "sibling",
+              "grandparent",
+              "grandchild",
+              "in_law",
+              "friend",
+              "colleague",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "relation": {
+            "description": "The owner's or the source's own words.",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Relation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "relation",
+          "kind",
+          "guess"
+        ],
+        "title": "RelationItem",
+        "type": "object"
+      },
+      "RelationResponse": {
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/RelationEndpoint"
+          },
+          "b": {
+            "$ref": "#/components/schemas/RelationEndpoint"
+          },
+          "decided_by_user": {
+            "title": "Decided By User",
+            "type": "boolean"
+          },
+          "guess": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guess"
+          },
+          "kind": {
+            "enum": [
+              "parent",
+              "child",
+              "partner",
+              "sibling",
+              "grandparent",
+              "grandchild",
+              "in_law",
+              "friend",
+              "colleague",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "link_id": {
+            "title": "Link Id",
+            "type": "string"
+          },
+          "relation": {
+            "title": "Relation",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "confirmed",
+              "proposed",
+              "rejected"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link_id",
+          "a",
+          "b",
+          "relation",
+          "kind",
+          "state",
+          "decided_by_user",
+          "updated_at"
+        ],
+        "title": "RelationResponse",
+        "type": "object"
+      },
+      "RelationsResponse": {
+        "properties": {
+          "relations": {
+            "items": {
+              "$ref": "#/components/schemas/RelationResponse"
+            },
+            "title": "Relations",
+            "type": "array"
+          }
+        },
+        "title": "RelationsResponse",
+        "type": "object"
+      },
       "ReleaseChannel": {
         "additionalProperties": false,
         "properties": {
@@ -31980,6 +32261,78 @@
         "title": "ReviewAnswerV2",
         "type": "object"
       },
+      "ReviewAnswerV3": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentProposalAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "not_sure": {
+            "default": false,
+            "title": "Not Sure",
+            "type": "boolean"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelationAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same_person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SamePersonAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakerAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spelling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpellingAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ReviewAnswerV3",
+        "type": "object"
+      },
       "ReviewAppRequest": {
         "properties": {
           "response": {
@@ -32573,6 +32926,126 @@
         "title": "ReviewItemV2",
         "type": "object"
       },
+      "ReviewItemV3": {
+        "description": "Adds relation cards; released v2 decoders would reject the new kind.",
+        "properties": {
+          "agent_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentProposalItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "speaker",
+              "task",
+              "same_person",
+              "spelling",
+              "agent_proposal",
+              "relation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelationItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same_person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SamePersonItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeakerItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spelling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpellingItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "kind",
+          "title",
+          "created_at"
+        ],
+        "title": "ReviewItemV3",
+        "type": "object"
+      },
       "ReviewItemsResponse": {
         "properties": {
           "items": {
@@ -32619,6 +33092,30 @@
           "remaining_today"
         ],
         "title": "ReviewItemsResponseV2",
+        "type": "object"
+      },
+      "ReviewItemsResponseV3": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItemV3"
+            },
+            "maxItems": 3,
+            "title": "Items",
+            "type": "array"
+          },
+          "remaining_today": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Remaining Today",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "remaining_today"
+        ],
+        "title": "ReviewItemsResponseV3",
         "type": "object"
       },
       "ReviewResolutionRequest": {
@@ -62136,6 +62633,95 @@
         ]
       }
     },
+    "/v1/entities/{entity_id}/relations": {
+      "get": {
+        "operationId": "get_entity_relations_v1_entities__entity_id__relations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Entity Relations",
+        "tags": [
+          "entity_pages"
+        ]
+      }
+    },
     "/v1/episodes": {
       "get": {
         "operationId": "list_episodes_v1_episodes_get",
@@ -75104,6 +75690,177 @@
           }
         ],
         "summary": "Record Proactivity Outcome"
+      }
+    },
+    "/v1/relations": {
+      "post": {
+        "description": "The owner's own link for a pair, replacing its label; final over any proposal.",
+        "operationId": "create_relation_v1_relations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Create Relation",
+        "tags": [
+          "entity_pages"
+        ]
+      }
+    },
+    "/v1/relations/{link_id}": {
+      "delete": {
+        "description": "Owner removal rejects the link; the same words are never proposed again.",
+        "operationId": "delete_relation_v1_relations__link_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "title": "Link Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Delete Relation",
+        "tags": [
+          "entity_pages"
+        ]
       }
     },
     "/v1/review/changes": {
@@ -95738,6 +96495,179 @@
         "summary": "Update Memory Visibility",
         "tags": [
           "memories"
+        ]
+      }
+    },
+    "/v3/review/items": {
+      "get": {
+        "operationId": "get_review_items_v3_v3_review_items_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewItemsResponseV3"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Review Items V3",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/v3/review/items/{item_id}/answer": {
+      "post": {
+        "operationId": "answer_review_item_v3_v3_review_items__item_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAnswerV3"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewAnswerReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Answer Review Item V3",
+        "tags": [
+          "review"
         ]
       }
     },

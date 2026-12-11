@@ -40,6 +40,7 @@ def entries():
             neutrals={'now': (NOW, 'operand clock only')},
             setup=_changes_seed,
         ),
+        DriverEntry('database.person_relations.links_touching', base={'uid': UID, 'entity_ids': ['person:a', 'user']}),
         DriverEntry('utils.entity_pages.project_refs', base={'uid': UID}),
         DriverEntry('utils.entity_pages._facts', base={'uid': UID, 'entity_ids': ['org'], 'conversation_cache': {}}),
         DriverEntry('utils.entity_pages._entity_page_conversation_page', base={'uid': UID}),

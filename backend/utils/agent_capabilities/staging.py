@@ -5,7 +5,9 @@ from copy import deepcopy
 import json
 from typing import Any
 
+from config.social_tree import relation_questions_enabled
 from database import review_changes, review_store
+from database.entities import USER_ENTITY_ID
 from models.agent_tools import HarnessQuestion
 from models.agent_edit import HarnessEdit
 from models.dream_edit import Term
@@ -43,6 +45,15 @@ def references(operation: HarnessEdit | Term | HarnessQuestion) -> tuple[str, ..
     return tuple(operation.evidence)
 
 
+def question_people(question: HarnessQuestion) -> set[str]:
+    """Entity ids a question names that must come from read records; the owner needs none."""
+    if question.same_person:
+        return {question.same_person.left.entity_id, question.same_person.right.entity_id}
+    if question.relation:
+        return {question.relation.a.entity_id, question.relation.b.entity_id} - {USER_ENTITY_ID}
+    return set()
+
+
 def question_key(question):
     return 'agent:question:' + review_store.fingerprint([question.kind, question.source_ref, question.quote])
 
@@ -52,9 +63,12 @@ async def stage(
 ):
     if authority not in {'user', 'dream'}:
         raise ValueError('agent_invalid_authority')
+    if isinstance(operation, HarnessQuestion) and operation.relation and not relation_questions_enabled():
+        # No released client shows relation cards; never spend a question slot on one.
+        raise ValueError('agent_relation_questions_disabled')
     refs = references(operation)
-    if isinstance(operation, HarnessQuestion) and operation.same_person:
-        people = {operation.same_person.left.entity_id, operation.same_person.right.entity_id}
+    if isinstance(operation, HarnessQuestion) and question_people(operation):
+        people = question_people(operation)
         refs = (*refs, *(ref for ref, row in records.items() if row.get('entity_id') in people))
     for ref in refs:
         if not has_ref(ref, records) or ('#' in ref and cited_value(ref, records) is None):
@@ -84,12 +98,12 @@ async def stage(
             operation.quote, model_view(operation.source_ref, cited_value(operation.source_ref, records))
         ):
             raise ValueError('agent_invalid_question_evidence')
-        if operation.same_person:
+        if question_people(operation):
             entities = {row.get('entity_id') for row in records.values()}
-            if any(
-                person.entity_id not in entities for person in (operation.same_person.left, operation.same_person.right)
-            ):
+            if not question_people(operation) <= entities:
                 raise ValueError('agent_unknown_person')
+        if operation.relation and operation.relation.a.entity_id == operation.relation.b.entity_id:
+            raise ValueError('agent_invalid_relation')
         key = await run_blocking(db_executor, question_key, operation)
         value, why_it_matters = operation.value, operation.why_it_matters
     else:

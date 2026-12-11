@@ -566,6 +566,90 @@ class GeneratedConversationRef {
   }
 }
 
+class GeneratedRelationEndpoint {
+  final String entityId;
+  final bool isPlaceholder;
+  final String name;
+
+  const GeneratedRelationEndpoint({
+    required this.entityId,
+    this.isPlaceholder = false,
+    required this.name,
+  });
+
+  factory GeneratedRelationEndpoint.fromJson(Map<String, dynamic> json) {
+    return GeneratedRelationEndpoint(
+      entityId: _required(_readFieldValue<String>(_readField(json, const ["entity_id"]), "entity_id", _readString, requiredField: true, nullable: false), "entity_id"),
+      isPlaceholder: _required(_readFieldValue<bool>(_readField(json, const ["is_placeholder"]), "is_placeholder", _readBool, requiredField: false, nullable: false, defaultValue: false), "is_placeholder"),
+      name: _required(_readFieldValue<String>(_readField(json, const ["name"]), "name", _readString, requiredField: true, nullable: false), "name"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'entity_id': entityId,
+      'is_placeholder': isPlaceholder,
+      'name': name,
+    };
+  }
+}
+
+class GeneratedRelationResponse {
+  final GeneratedRelationEndpoint a;
+  final GeneratedRelationEndpoint b;
+  final bool decidedByUser;
+  final String? guess;
+  final String kind;
+  final String linkId;
+  final String relation;
+  final List<String>? sources;
+  final String state;
+  final DateTime updatedAt;
+
+  const GeneratedRelationResponse({
+    required this.a,
+    required this.b,
+    required this.decidedByUser,
+    this.guess,
+    required this.kind,
+    required this.linkId,
+    required this.relation,
+    this.sources,
+    required this.state,
+    required this.updatedAt,
+  });
+
+  factory GeneratedRelationResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedRelationResponse(
+      a: _required(_readFieldValue<GeneratedRelationEndpoint>(_readField(json, const ["a"]), "a", (value) => _readObject(value, GeneratedRelationEndpoint.fromJson), requiredField: true, nullable: false), "a"),
+      b: _required(_readFieldValue<GeneratedRelationEndpoint>(_readField(json, const ["b"]), "b", (value) => _readObject(value, GeneratedRelationEndpoint.fromJson), requiredField: true, nullable: false), "b"),
+      decidedByUser: _required(_readFieldValue<bool>(_readField(json, const ["decided_by_user"]), "decided_by_user", _readBool, requiredField: true, nullable: false), "decided_by_user"),
+      guess: _readFieldValue<String>(_readField(json, const ["guess"]), "guess", _readString, requiredField: false, nullable: true),
+      kind: _required(_readFieldValue<String>(_readField(json, const ["kind"]), "kind", _readString, requiredField: true, nullable: false), "kind"),
+      linkId: _required(_readFieldValue<String>(_readField(json, const ["link_id"]), "link_id", _readString, requiredField: true, nullable: false), "link_id"),
+      relation: _required(_readFieldValue<String>(_readField(json, const ["relation"]), "relation", _readString, requiredField: true, nullable: false), "relation"),
+      sources: _readFieldValue<List<String>>(_readField(json, const ["sources"]), "sources", _readStringList, requiredField: false, nullable: true),
+      state: _required(_readFieldValue<String>(_readField(json, const ["state"]), "state", _readString, requiredField: true, nullable: false), "state"),
+      updatedAt: _required(_readFieldValue<DateTime>(_readField(json, const ["updated_at"]), "updated_at", _readDateTime, requiredField: true, nullable: false), "updated_at"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'a': a.toJson(),
+      'b': b.toJson(),
+      'decided_by_user': decidedByUser,
+      'guess': guess,
+      'kind': kind,
+      'link_id': linkId,
+      'relation': relation,
+      'sources': sources,
+      'state': state,
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+}
+
 class GeneratedEntityPage {
   final List<GeneratedFact>? decisions;
   final String entityId;
@@ -577,6 +661,7 @@ class GeneratedEntityPage {
   final List<GeneratedEntityRef>? people;
   final List<GeneratedEntityRef>? projects;
   final List<GeneratedConversationRef>? recentConversations;
+  final List<GeneratedRelationResponse>? relations;
   final String? subtitle;
   final String? summary;
   final DateTime? summaryUpdatedAt;
@@ -593,6 +678,7 @@ class GeneratedEntityPage {
     this.people,
     this.projects,
     this.recentConversations,
+    this.relations,
     this.subtitle,
     this.summary,
     this.summaryUpdatedAt,
@@ -611,6 +697,7 @@ class GeneratedEntityPage {
       people: _readFieldValue<List<GeneratedEntityRef>>(_readField(json, const ["people"]), "people", (value) => _readObjectList(value, GeneratedEntityRef.fromJson), requiredField: false, nullable: true),
       projects: _readFieldValue<List<GeneratedEntityRef>>(_readField(json, const ["projects"]), "projects", (value) => _readObjectList(value, GeneratedEntityRef.fromJson), requiredField: false, nullable: true),
       recentConversations: _readFieldValue<List<GeneratedConversationRef>>(_readField(json, const ["recent_conversations"]), "recent_conversations", (value) => _readObjectList(value, GeneratedConversationRef.fromJson), requiredField: false, nullable: true),
+      relations: _readFieldValue<List<GeneratedRelationResponse>>(_readField(json, const ["relations"]), "relations", (value) => _readObjectList(value, GeneratedRelationResponse.fromJson), requiredField: false, nullable: true),
       subtitle: _readFieldValue<String>(_readField(json, const ["subtitle"]), "subtitle", _readString, requiredField: false, nullable: true),
       summary: _readFieldValue<String>(_readField(json, const ["summary"]), "summary", _readString, requiredField: false, nullable: true),
       summaryUpdatedAt: _readFieldValue<DateTime>(_readField(json, const ["summary_updated_at"]), "summary_updated_at", _readDateTime, requiredField: false, nullable: true),
@@ -630,6 +717,7 @@ class GeneratedEntityPage {
       'people': people?.map((value) => value.toJson()).toList(),
       'projects': projects?.map((value) => value.toJson()).toList(),
       'recent_conversations': recentConversations?.map((value) => value.toJson()).toList(),
+      'relations': relations?.map((value) => value.toJson()).toList(),
       'subtitle': subtitle,
       'summary': summary,
       'summary_updated_at': summaryUpdatedAt?.toUtc().toIso8601String(),

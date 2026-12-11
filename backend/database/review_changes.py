@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from database import (
     entities,
     memory_ledger,
+    person_relations,
     transcript_pointer,
     review_memory_hygiene,
     review_queries,
@@ -224,6 +225,23 @@ def record_agent_change(
     return _wire(result)
 
 
+def merge_order(uid: str, left: str, right: str) -> tuple[str, str]:
+    """Survivor first. A placeholder person never survives a merge with a real one.
+
+    The secondary becomes a redirect, so links known only by the placeholder
+    follow it onto the real person. Review answers and Dream merges share this.
+    """
+    people = {}
+    for entity_id in (left, right):
+        if entity_id.startswith('person:'):
+            people[entity_id] = (
+                store.user(uid).collection('people').document(entity_id.removeprefix('person:')).get().to_dict() or {}
+            )
+    if people.get(left, {}).get('is_placeholder') is True and people.get(right, {}).get('is_placeholder') is not True:
+        return right, left
+    return left, right
+
+
 def merge_review_entities(
     uid: str, change: ReviewChange, left: str, right: str, *, edit_key: str, expected_records: dict | None = None
 ) -> ReviewChange:
@@ -233,6 +251,7 @@ def merge_review_entities(
     Undo restores each node's owned fields through a ledger split mutation.
     """
     store.require_enabled(uid)
+    left, right = merge_order(uid, left, right)
 
     # Older people records need no graph backfill to participate. Materialize
     # only their canonical identity, preserving stable person ids on undo.
@@ -347,6 +366,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         from database.review_transcript_changes import set_undone as set_transcript_undone
 
         return tracked(set_transcript_undone(uid, change_id, undone))
+    if data and data.get('person_relation'):
+        if data['created_at'] < now - WINDOW:
+            raise store.ReviewNotFound('Change is outside the 30-day undo window')
+        return tracked(person_relations.set_review_link_undone(uid, change_id, undone, now=now))
     if data and data.get('memory_edit'):
         if data['created_at'] < now - WINDOW:
             raise store.ReviewNotFound('Change is outside the 30-day undo window')

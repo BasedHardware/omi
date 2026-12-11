@@ -2679,6 +2679,7 @@ export interface EntityPage {
   people?: Array<EntityRef>;
   projects?: Array<EntityRef>;
   recent_conversations?: Array<ConversationRef>;
+  relations?: Array<RelationResponse>;
   subtitle?: string | null;
   summary?: string | null;
   summary_updated_at?: string | null;
@@ -5019,6 +5020,50 @@ export interface RejectSpeakerRequest {
   segment_ids?: Array<string> | null;
 }
 
+export interface RelationAnswer {
+  decision: "yes" | "no" | "not_sure";
+}
+
+export interface RelationCreate {
+  a?: string | null;
+  a_name?: string | null;
+  b?: string | null;
+  b_name?: string | null;
+  kind: "parent" | "child" | "partner" | "sibling" | "grandparent" | "grandchild" | "in_law" | "friend" | "colleague" | "other";
+  relation: string;
+}
+
+export interface RelationEndpoint {
+  entity_id: string;
+  is_placeholder?: boolean;
+  name: string;
+}
+
+export interface RelationItem {
+  a: EntitySummary;
+  b: EntitySummary;
+  guess: string;
+  kind: "parent" | "child" | "partner" | "sibling" | "grandparent" | "grandchild" | "in_law" | "friend" | "colleague" | "other";
+  relation: string;
+}
+
+export interface RelationResponse {
+  a: RelationEndpoint;
+  b: RelationEndpoint;
+  decided_by_user: boolean;
+  guess?: string | null;
+  kind: "parent" | "child" | "partner" | "sibling" | "grandparent" | "grandchild" | "in_law" | "friend" | "colleague" | "other";
+  link_id: string;
+  relation: string;
+  sources?: Array<string>;
+  state: "confirmed" | "proposed" | "rejected";
+  updated_at: string;
+}
+
+export interface RelationsResponse {
+  relations?: Array<RelationResponse>;
+}
+
 export interface ReleaseChannel {
   app_build?: number | null;
   release_channel: "testflight" | "app_store" | "dev";
@@ -5123,6 +5168,16 @@ export interface ReviewAnswerV2 {
   task?: TaskAnswer | null;
 }
 
+export interface ReviewAnswerV3 {
+  agent_proposal?: AgentProposalAnswer | null;
+  not_sure?: boolean;
+  relation?: RelationAnswer | null;
+  same_person?: SamePersonAnswer | null;
+  speaker?: SpeakerAnswer | null;
+  spelling?: SpellingAnswer | null;
+  task?: TaskAnswer | null;
+}
+
 export interface ReviewAppRequest {
   response?: string | null;
   review?: string | null;
@@ -5199,6 +5254,21 @@ export interface ReviewItemV2 {
   title: string;
 }
 
+export interface ReviewItemV3 {
+  agent_proposal?: AgentProposalItem | null;
+  created_at: string;
+  item_id: string;
+  kind: "speaker" | "task" | "same_person" | "spelling" | "agent_proposal" | "relation";
+  quote?: string | null;
+  relation?: RelationItem | null;
+  same_person?: SamePersonItem | null;
+  source_ref?: string | null;
+  speaker?: SpeakerItem | null;
+  spelling?: SpellingItem | null;
+  task?: TaskItem | null;
+  title: string;
+}
+
 export interface ReviewItemsResponse {
   items: Array<ReviewItem>;
   remaining_today: number;
@@ -5206,6 +5276,11 @@ export interface ReviewItemsResponse {
 
 export interface ReviewItemsResponseV2 {
   items: Array<ReviewItemV2>;
+  remaining_today: number;
+}
+
+export interface ReviewItemsResponseV3 {
+  items: Array<ReviewItemV3>;
   remaining_today: number;
 }
 
@@ -7699,6 +7774,12 @@ export interface OmiApiSchemas {
   "ReferralClaimResponse": ReferralClaimResponse;
   "ReferralLinkResponse": ReferralLinkResponse;
   "RejectSpeakerRequest": RejectSpeakerRequest;
+  "RelationAnswer": RelationAnswer;
+  "RelationCreate": RelationCreate;
+  "RelationEndpoint": RelationEndpoint;
+  "RelationItem": RelationItem;
+  "RelationResponse": RelationResponse;
+  "RelationsResponse": RelationsResponse;
   "ReleaseChannel": ReleaseChannel;
   "ReminderIntent": ReminderIntent;
   "ReminderOrigin": ReminderOrigin;
@@ -7711,6 +7792,7 @@ export interface OmiApiSchemas {
   "ReviewAnswer": ReviewAnswer;
   "ReviewAnswerReceipt": ReviewAnswerReceipt;
   "ReviewAnswerV2": ReviewAnswerV2;
+  "ReviewAnswerV3": ReviewAnswerV3;
   "ReviewAppRequest": ReviewAppRequest;
   "ReviewChange": ReviewChange;
   "ReviewChangeDiff": ReviewChangeDiff;
@@ -7718,8 +7800,10 @@ export interface OmiApiSchemas {
   "ReviewEvidence": ReviewEvidence;
   "ReviewItem": ReviewItem;
   "ReviewItemV2": ReviewItemV2;
+  "ReviewItemV3": ReviewItemV3;
   "ReviewItemsResponse": ReviewItemsResponse;
   "ReviewItemsResponseV2": ReviewItemsResponseV2;
+  "ReviewItemsResponseV3": ReviewItemsResponseV3;
   "ReviewResolutionRequest": ReviewResolutionRequest;
   "ReviewResolutionResponse": ReviewResolutionResponse;
   "SamePersonAnswer": SamePersonAnswer;
@@ -10060,6 +10144,17 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/entities/{entity_id}/relations": {
+    get: {
+      operationId: "get_entity_relations_v1_entities__entity_id__relations_get";
+      responses: {
+        "200": RelationsResponse;
+        "401": void;
+        "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/episodes": {
     get: {
       operationId: "list_episodes_v1_episodes_get";
@@ -11538,6 +11633,27 @@ export interface OmiApiPaths {
       responses: {
         "200": ProactivityOutcomeResponse;
         "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/relations": {
+    post: {
+      operationId: "create_relation_v1_relations_post";
+      responses: {
+        "200": RelationResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/relations/{link_id}": {
+    delete: {
+      operationId: "delete_relation_v1_relations__link_id__delete";
+      responses: {
+        "204": void;
+        "401": void;
+        "404": void;
         "422": HTTPValidationError;
       };
     };
@@ -13701,6 +13817,26 @@ export interface OmiApiPaths {
         "409": void;
         "422": HTTPValidationError;
         "503": void;
+      };
+    };
+  };
+  "/v3/review/items": {
+    get: {
+      operationId: "get_review_items_v3_v3_review_items_get";
+      responses: {
+        "200": ReviewItemsResponseV3;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v3/review/items/{item_id}/answer": {
+    post: {
+      operationId: "answer_review_item_v3_v3_review_items__item_id__answer_post";
+      responses: {
+        "200": ReviewAnswerReceipt;
+        "401": void;
+        "422": HTTPValidationError;
       };
     };
   };
@@ -17756,6 +17892,25 @@ export async function get_entity_page_v1_entities__entity_id__page_get(path: { e
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_entity_relations_v1_entities__entity_id__relations_get(path: { entity_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RelationsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/entities/${path.entity_id}/relations`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function list_episodes_v1_episodes_get(query: { from: string, to: string, limit?: number, cursor?: string | null }, header: { X_Omi_App_Channel?: string | null, authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<EpisodeListResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/episodes`;
@@ -20640,6 +20795,46 @@ export async function record_proactivity_outcome(path: { item_id: string }, head
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function create_relation_v1_relations_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: RelationCreate, init?: OmiApiClientInit): Promise<RelationResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/relations`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function delete_relation_v1_relations__link_id__delete(path: { link_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<void> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/relations/${path.link_id}`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "DELETE",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return;
 }
 
 export async function get_review_changes_v1_review_changes_get(query: { cursor?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<ReviewChangesResponse> {
@@ -25045,6 +25240,46 @@ export async function update_memory_visibility_v3_memories__memory_id__visibilit
   const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "PATCH",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function get_review_items_v3_v3_review_items_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<ReviewItemsResponseV3> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v3/review/items`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function answer_review_item_v3_v3_review_items__item_id__answer_post(path: { item_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ReviewAnswerV3, init?: OmiApiClientInit): Promise<ReviewAnswerReceipt> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v3/review/items/${path.item_id}/answer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),

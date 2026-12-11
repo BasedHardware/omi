@@ -5,13 +5,15 @@ from typing import Any
 
 from database import review_changes, review_store
 from database.task_intelligence_control import get_task_workflow_control
-from models.review import AgentProposalItem, ReviewItem, ReviewItemV2
+from models.review import AgentProposalItem, ReviewItem, ReviewItemV2, ReviewItemV3
 from models.agent_refs import base_ref, has_ref, cited_value
 from models.dream_edit import Edit, MemoryHygieneEdit
 from models.agent_edit import HarnessEdit
 from models.review_context import question_source
 from utils.agent_capabilities.guards import vocabulary_rejection, verbatim_quote
 from utils.agent_capabilities.registry import get_kind
+from config.social_tree import relation_questions_enabled
+from utils import relations
 
 
 from utils.agent_capabilities.tools import (
@@ -134,10 +136,12 @@ def suggest_vocabulary(uid, term, records):
 
 
 def ask(uid, item, records, *, run_id=None):
-    if item.kind not in {'same_person', 'spelling'}:
+    if item.kind not in {'same_person', 'spelling', 'relation'}:
         raise ValueError('dream_question_kind')
     if not has_ref(item.source_ref, records) or not verbatim_quote(item.quote, cited_value(item.source_ref, records)):
         raise ValueError('dream_invalid_question_evidence')
+    if item.kind == 'relation':
+        return _ask_relation(uid, item, records, run_id=run_id)
     result = review_store.enqueue_review_proposal(
         uid,
         ReviewItem.model_validate(
@@ -153,6 +157,50 @@ def ask(uid, item, records, *, run_id=None):
     )
     if run_id is not None:
         return result
+
+
+def _ask_relation(uid, item, records, *, run_id=None):
+    """Relation cards are Review v3 only and come only from a leased Dream run.
+
+    The proposed link is written after its card is queued, so a dry run, a
+    suppressed or capped question, or a lost lease leaves nothing behind.
+    """
+    if not relation_questions_enabled():
+        return 'disabled'
+    if run_id is None:
+        raise ValueError('dream_relation_requires_run')
+    proposal = relations.prepare_proposal(uid, item.relation, item.source_ref)
+    if proposal is None:
+        return 'suppressed'
+    item_id = review_store.dream_question_item_id(uid, item.kind, item.source_ref, item.quote)
+    evidence_version = review_store.fingerprint(records)
+    result = review_store.enqueue_review_proposal(
+        uid,
+        ReviewItemV3(
+            item_id=item_id,
+            kind='relation',
+            title=item.title,
+            quote=item.quote,
+            source_ref=item.source_ref,
+            created_at=datetime.now(timezone.utc),
+            relation=proposal.item,
+        ),
+        evidence_version=evidence_version,
+        source={'edit_key': proposal.key, 'evidence_conversation_id': proposal.source_id},
+        edit_key=proposal.key,
+        dream_run_id=run_id,
+    )
+    # A retry after the card committed but the link write failed sees
+    # already_suggested; the link write is idempotent, so it heals here.
+    if result == 'suggested' or (
+        result == 'already_suggested' and review_store.proposal_pending(uid, item_id, evidence_version)
+    ):
+        outcome = relations.record_proposal(uid, proposal)
+        if outcome != 'proposed':
+            # The owner decided the pair after the gate. The card is already
+            # hidden from Review; its question slot stays spent for today.
+            return outcome
+    return result
 
 
 def ask_ranked(uid, item, records, run_id):

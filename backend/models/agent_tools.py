@@ -9,8 +9,9 @@ from models.dream_agent import Feedback
 from models.dream_edit import Strict, Term
 from models.agent_edit import HarnessEdit, DreamHarnessEdit
 from models.agent_refs import canonical_collection
-from models.review import SamePersonItem, SpellingQuestionPayload
+from models.review import RelationItem, SamePersonItem, SpellingQuestionPayload
 from models.dream_edit import QUESTION_VALUE_DESCRIPTION
+from config.social_tree import relation_questions_enabled
 from utils.model_text import TIME_FORMAT_HINT, ToolTimeError, parse_tool_time
 
 _TIME_DESCRIPTION = (
@@ -78,7 +79,7 @@ class DreamProposeEdit(Strict):
 
 
 class HarnessQuestion(Strict):
-    kind: Literal['same_person', 'spelling']
+    kind: Literal['same_person', 'spelling', 'relation']
     title: str = Field(min_length=1, max_length=200)
     source_ref: str = Field(
         min_length=3, max_length=256, description='Fully read owner ref, optionally with its segment id.'
@@ -90,14 +91,21 @@ class HarnessQuestion(Strict):
     )
     spelling: SpellingQuestionPayload | None = None
     same_person: SamePersonItem | None = None
+    relation: RelationItem | None = Field(
+        default=None,
+        description=(
+            "How two people are related, in the speaker's words: a is b's relation (a=Priya, b=user, "
+            "relation='wife', kind='partner'). Use entity id 'user' for the owner. Only for people already "
+            "in the read records."
+        ),
+    )
     value: int = Field(ge=1, le=5, description=QUESTION_VALUE_DESCRIPTION)
     why_it_matters: str = Field(min_length=1, max_length=200)
 
     @model_validator(mode='after')
     def matching_payload(self):
-        if (self.spelling is not None) != (self.kind == 'spelling') or (self.same_person is not None) != (
-            self.kind == 'same_person'
-        ):
+        payloads = {'spelling': self.spelling, 'same_person': self.same_person, 'relation': self.relation}
+        if any((payload is not None) != (self.kind == kind) for kind, payload in payloads.items()):
             raise ValueError('Exactly the matching question payload is required')
         return self
 
@@ -194,6 +202,23 @@ def tool_model(name, authority='user'):
     return DreamProposeEdit if name == 'propose_edit' and authority == 'dream' else TOOLS[name][1]
 
 
+def _without_relation_questions(schema):
+    """The ask schema while relation cards are switched off: the kind is not offered at all."""
+    question = schema['$defs']['HarnessQuestion']
+    kinds = question['properties']['kind']['enum']
+    question['properties']['kind']['enum'] = [kind for kind in kinds if kind != 'relation']
+    question['properties'].pop('relation', None)
+    schema['$defs'].pop('RelationItem', None)
+    return schema
+
+
+def tool_parameters(name, authority='user'):
+    schema = tool_model(name, authority).model_json_schema()
+    if name == 'ask' and not relation_questions_enabled():
+        return _without_relation_questions(schema)
+    return schema
+
+
 def tool_schemas(*, authority='user', defect_reports=False):
     names = [*TOOLS, *([DEFECT_TOOL] if defect_reports and authority == 'dream' else [])]
     return tuple(
@@ -202,7 +227,7 @@ def tool_schemas(*, authority='user', defect_reports=False):
             'function': {
                 'name': name,
                 'description': DEFECT_TOOL_DESCRIPTION if name == DEFECT_TOOL else TOOLS[name][0],
-                'parameters': tool_model(name, authority).model_json_schema(),
+                'parameters': tool_parameters(name, authority),
             },
         }
         for name in names
