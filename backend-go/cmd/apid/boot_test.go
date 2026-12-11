@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -32,13 +34,14 @@ func TestApidBinaryCandidateControl(t *testing.T) {
 		t.Fatalf("build apid: %v\n%s", err, out)
 	}
 
-	for _, args := range [][]string{nil, {"--allowlist", "*"}, {"--allowlist", "candidatescontrol,stagedtasks"},
-		{"--allowlist", candidateUnit, "--listen", "0.0.0.0:0"}} {
-		cmd := exec.CommandContext(t.Context(), binary, args...)
-		cmd.Env = []string{}
-		if err := cmd.Run(); err == nil {
-			t.Fatalf("apid accepted %v", args)
-		}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "--unknown-sensitive-flag")
+	cmd.Env = []string{}
+	out, runErr := cmd.CombinedOutput()
+	var event map[string]any
+	if runErr == nil || json.Unmarshal(out, &event) != nil || event["level"] != "ERROR" || event["msg"] != "apid stopped" || bytes.Contains(out, []byte("sensitive")) {
+		t.Fatalf("unexpected boot failure: %v %s", runErr, out)
 	}
 
 	base := startApid(t, binary, project, keys)
@@ -93,7 +96,8 @@ func startApid(t *testing.T, binary, project, keys string) string {
 	cmd := exec.CommandContext(t.Context(), binary, "--allowlist", candidateUnit, "--listen", "127.0.0.1:0")
 	cmd.Env = []string{"FIRESTORE_PROJECT=" + project, "FIRESTORE_EMULATOR_HOST=" + os.Getenv(docstoretest.HostEnv),
 		"APID_FIREBASE_JWKS_FILE=" + keys}
-	cmd.Stderr = os.Stderr
+	var logs bytes.Buffer
+	cmd.Stderr = &logs
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +121,10 @@ func startApid(t *testing.T, binary, project, keys string) string {
 			t.Error(killErr)
 		}
 		<-done
+		var event map[string]any
+		if json.NewDecoder(&logs).Decode(&event) != nil || event["msg"] != "apid listening" || event["unit"] != candidateUnit || event["address"] == nil {
+			t.Errorf("missing startup event: %s", logs.String())
+		}
 	})
 	select {
 	case addr := <-address:

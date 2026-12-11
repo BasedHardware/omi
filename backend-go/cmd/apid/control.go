@@ -38,7 +38,7 @@ func candidateControl(docs *docstore.Store, verifier *firebaseauth.Verifier) htt
 			return
 		}
 		parts := strings.Split(auth, " ")
-		if len(parts) != 2 {
+		if len(r.Header.Values("Authorization")) != 1 || len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"detail": "Invalid authorization token"})
 			return
 		}

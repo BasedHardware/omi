@@ -22,3 +22,11 @@ including BYOK and account routing, and its desktop transport-failure fixture.
 ```sh
 env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1 -v ./cmd/apid
 ```
+
+Only exact GET paths are served. Both addresses require literal loopback IPs
+and numeric ports. Port zero is allowed only for the listener. Each flag may
+appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
+unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
+The bound address is printed on stdout and JSON logs go to stderr. An unavailable
+emulator returns 503 on readiness while health stays live. SIGTERM and SIGINT
+allow up to ten seconds for HTTP requests to drain.
