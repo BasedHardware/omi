@@ -1,84 +1,112 @@
 {
- "schema": "parity-case/v1",
- "unit": "phone-calls",
- "id": "phone-calls-d5-list-unreadable",
- "rules": [
-  "D5",
-  "phone-calls.protected"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1": {
-    "fields": {
-     "subscription": {
-      "mapValue": {
-       "fields": {
-        "plan": {
-         "stringValue": "unlimited"
-        },
-        "status": {
-         "stringValue": "active"
-        },
-        "current_period_end": {
-         "integerValue": "1799530729"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "enhanced"
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1767994729"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
         }
-       }
+      },
+      "users/uid-test-1/phone_numbers/number-a": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "enhanced"
+          },
+          "friendly_name": {
+            "stringValue": "+15550100001"
+          },
+          "id": {
+            "stringValue": "number-a"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "bm90IGEgc2VhbGVkIHZhbHVl"
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          },
+          "twilio_sid": {
+            "stringValue": "PNtest00000000000000000000000001"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-10T20:38:49+00:00"
+          }
+        }
       }
-     },
-     "data_protection_level": {
-      "stringValue": "enhanced"
-     }
-    }
-   },
-   "users/uid-test-1/phone_numbers/number-a": {
-    "fields": {
-     "id": {
-      "stringValue": "number-a"
-     },
-     "phone_number": {
-      "stringValue": "bm90IGEgc2VhbGVkIHZhbHVl"
-     },
-     "friendly_name": {
-      "stringValue": "+15550100001"
-     },
-     "twilio_sid": {
-      "stringValue": "PNtest00000000000000000000000001"
-     },
-     "verified_at": {
-      "stringValue": "2026-12-10T20:38:49+00:00"
-     },
-     "is_primary": {
-      "booleanValue": true
-     },
-     "data_protection_level": {
-      "stringValue": "enhanced"
-     },
-     "phone_number_hash": {
-      "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/phone/numbers",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
-  ]
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "id": "phone-calls-d5-list-unreadable",
+  "normalize": [],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D5",
+    "phone-calls.protected"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "numbers": [
+        {
+          "friendly_name": "+15550100001",
+          "id": "number-a",
+          "is_primary": true,
+          "phone_number": "bm90IGEgc2VhbGVkIHZhbHVl",
+          "verified_at": "2025-12-10T20:38:49+00:00"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/phone/numbers",
+    "query": []
+  }
 }

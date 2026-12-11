@@ -1,56 +1,77 @@
 {
- "schema": "parity-case/v1",
- "unit": "phone-calls",
- "id": "phone-calls-check-no-claim",
- "rules": [
-  "phone-calls.check",
-  "phone-calls.claim"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1": {
-    "fields": {
-     "subscription": {
-      "mapValue": {
-       "fields": {
-        "plan": {
-         "stringValue": "unlimited"
-        },
-        "status": {
-         "stringValue": "active"
-        },
-        "current_period_end": {
-         "integerValue": "1799530729"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1767994729"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
         }
-       }
       }
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "POST",
-  "path": "/v1/phone/numbers/verify/check",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
+  "id": "phone-calls-check-no-claim",
+  "normalize": [],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "phone-calls.check",
+    "phone-calls.claim"
   ],
-  "json": {
-   "phone_number": "+15550100001"
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "phone_number_id": null,
+      "verified": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "phone_number": "+15550100001"
+    },
+    "method": "POST",
+    "path": "/v1/phone/numbers/verify/check",
+    "query": []
   }
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
 }

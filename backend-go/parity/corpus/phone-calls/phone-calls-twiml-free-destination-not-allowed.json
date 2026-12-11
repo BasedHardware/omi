@@ -7,7 +7,7 @@
   "phone-calls.destination"
  ],
  "given": {
-  "clock": "2026-12-10T21:38:49Z",
+  "clock": "2025-12-10T21:38:49Z",
   "id_seed": 7,
   "firestore": {
    "users/uid-test-1": {
@@ -66,7 +66,7 @@
       "stringValue": "PNtest00000000000000000000000001"
      },
      "verified_at": {
-      "stringValue": "2026-12-10T20:38:49+00:00"
+      "stringValue": "2025-12-10T20:38:49+00:00"
      },
      "is_primary": {
       "booleanValue": true

@@ -1,102 +1,137 @@
 {
- "schema": "parity-case/v1",
- "unit": "phone-calls",
- "id": "phone-calls-list-two-standard",
- "rules": [
-  "phone-calls.list"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1": {
-    "fields": {
-     "subscription": {
-      "mapValue": {
-       "fields": {
-        "plan": {
-         "stringValue": "unlimited"
-        },
-        "status": {
-         "stringValue": "active"
-        },
-        "current_period_end": {
-         "integerValue": "1799530729"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1767994729"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
         }
-       }
+      },
+      "users/uid-test-1/phone_numbers/number-a": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "friendly_name": {
+            "stringValue": "My phone"
+          },
+          "id": {
+            "stringValue": "number-a"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "+15550100001"
+          },
+          "twilio_sid": {
+            "stringValue": "PNtest00000000000000000000000001"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-10T20:38:49+00:00"
+          }
+        }
+      },
+      "users/uid-test-1/phone_numbers/number-b": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "friendly_name": {
+            "stringValue": "Work"
+          },
+          "id": {
+            "stringValue": "number-b"
+          },
+          "is_primary": {
+            "booleanValue": false
+          },
+          "phone_number": {
+            "stringValue": "+15550100003"
+          },
+          "twilio_sid": {
+            "nullValue": null
+          },
+          "verified_at": {
+            "stringValue": "2025-12-10T20:38:49+00:00"
+          }
+        }
       }
-     }
-    }
-   },
-   "users/uid-test-1/phone_numbers/number-a": {
-    "fields": {
-     "id": {
-      "stringValue": "number-a"
-     },
-     "phone_number": {
-      "stringValue": "+15550100001"
-     },
-     "friendly_name": {
-      "stringValue": "My phone"
-     },
-     "twilio_sid": {
-      "stringValue": "PNtest00000000000000000000000001"
-     },
-     "verified_at": {
-      "stringValue": "2026-12-10T20:38:49+00:00"
-     },
-     "is_primary": {
-      "booleanValue": true
-     },
-     "data_protection_level": {
-      "stringValue": "standard"
-     }
-    }
-   },
-   "users/uid-test-1/phone_numbers/number-b": {
-    "fields": {
-     "id": {
-      "stringValue": "number-b"
-     },
-     "phone_number": {
-      "stringValue": "+15550100003"
-     },
-     "friendly_name": {
-      "stringValue": "Work"
-     },
-     "twilio_sid": {
-      "nullValue": null
-     },
-     "verified_at": {
-      "stringValue": "2026-12-10T20:38:49+00:00"
-     },
-     "is_primary": {
-      "booleanValue": false
-     },
-     "data_protection_level": {
-      "stringValue": "standard"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "redis": {},
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "GET",
-  "path": "/v1/phone/numbers",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
-  ]
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
+  "id": "phone-calls-list-two-standard",
+  "normalize": [],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "phone-calls.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "numbers": [
+        {
+          "friendly_name": "My phone",
+          "id": "number-a",
+          "is_primary": true,
+          "phone_number": "+15550100001",
+          "verified_at": "2025-12-10T20:38:49+00:00"
+        },
+        {
+          "friendly_name": "Work",
+          "id": "number-b",
+          "is_primary": false,
+          "phone_number": "+15550100003",
+          "verified_at": "2025-12-10T20:38:49+00:00"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/phone/numbers",
+    "query": []
+  }
 }

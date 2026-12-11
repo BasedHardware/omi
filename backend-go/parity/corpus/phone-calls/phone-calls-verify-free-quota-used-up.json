@@ -1,75 +1,100 @@
 {
- "schema": "parity-case/v1",
- "unit": "phone-calls",
- "id": "phone-calls-verify-free-quota-used-up",
- "rules": [
-  "phone-calls.access"
- ],
- "given": {
-  "clock": "2026-12-10T21:38:49Z",
-  "id_seed": 7,
-  "firestore": {
-   "users/uid-test-1": {
-    "fields": {
-     "subscription": {
-      "mapValue": {
-       "fields": {
-        "plan": {
-         "stringValue": "basic"
-        },
-        "status": {
-         "stringValue": "active"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T21:38:49Z",
+    "faults": [],
+    "firestore": {
+      "phone_call_config/default": {
+        "fields": {
+          "free_plan": {
+            "mapValue": {
+              "fields": {
+                "allowed_countries": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "max_duration_seconds": {
+                  "integerValue": "120"
+                },
+                "monthly_call_limit": {
+                  "integerValue": "3"
+                }
+              }
+            }
+          }
         }
-       }
-      }
-     }
-    }
-   },
-   "phone_call_config/default": {
-    "fields": {
-     "free_plan": {
-      "mapValue": {
-       "fields": {
-        "monthly_call_limit": {
-         "integerValue": "3"
-        },
-        "max_duration_seconds": {
-         "integerValue": "120"
-        },
-        "allowed_countries": {
-         "arrayValue": {
-          "values": []
-         }
+      },
+      "users/uid-test-1": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          }
         }
-       }
       }
-     }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "phone_call_usage:uid-test-1:2025-12": "3"
     }
-   }
   },
-  "redis": {
-   "phone_call_usage:uid-test-1:2026-12": "3"
+  "id": "phone-calls-verify-free-quota-used-up",
+  "normalize": [],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
   },
-  "objects": {},
-  "providers": [],
-  "faults": []
- },
- "when": {
-  "method": "POST",
-  "path": "/v1/phone/numbers/verify",
-  "query": [],
-  "headers": [
-   [
-    "authorization",
-    "Bearer <test admin key>uid-test-1"
-   ]
+  "rules": [
+    "phone-calls.access"
   ],
-  "json": {
-   "phone_number": "+15550100001"
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "error": "phone_call_quota_exceeded",
+        "monthly_limit": 3,
+        "monthly_used": 3,
+        "reset_at": 1767225600
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 402
+  },
+  "unit": "phone-calls",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "phone_number": "+15550100001"
+    },
+    "method": "POST",
+    "path": "/v1/phone/numbers/verify",
+    "query": []
   }
- },
- "then": null,
- "normalize": [],
- "expect_go": null,
- "python": null
 }
