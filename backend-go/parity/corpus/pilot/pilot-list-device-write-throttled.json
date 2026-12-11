@@ -1,0 +1,77 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "uid": {
+            "stringValue": "uid-test-1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "users:uid-test-1:client_device_write:macos_0a1b2c3d": "1",
+      "users:uid-test-1:platform_write:desktop": "1"
+    }
+  },
+  "id": "pilot-list-device-write-throttled",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "pilot.auth.registration-throttled"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "x-omi-memory-canonical-lifecycle-exposed": "true",
+      "x-omi-memory-default-delete-supported": "true",
+      "x-omi-memory-device-scope-supported": "true"
+    },
+    "status": 200
+  },
+  "unit": "pilot",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "x-app-platform",
+        "macos"
+      ],
+      [
+        "x-device-id-hash",
+        "0a1b2c3d"
+      ],
+      [
+        "x-app-version",
+        "0.12.400"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories",
+    "query": []
+  }
+}
