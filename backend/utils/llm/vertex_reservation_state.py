@@ -31,7 +31,7 @@ from config.vertex_reservations import (
     observe,
     observed_state,
 )
-from database.redis_connection import create_async_redis_client
+from database.redis_connection import create_async_redis_client, redis_username_kwargs
 from utils.observability.fallback import record_fallback
 from utils.executors import start_background_task
 from utils.llm.vertex_reservation_response import completed_provisioned_traffic
@@ -76,6 +76,7 @@ class ReservationState:
                 host=host,
                 port=int(os.getenv('REDIS_DB_PORT', '6379')),
                 password=os.getenv('REDIS_DB_PASSWORD'),
+                **redis_username_kwargs(),
                 socket_connect_timeout=0.2,
                 socket_timeout=0.2,
                 decode_responses=True,

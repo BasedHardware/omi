@@ -20,4 +20,4 @@ survivor's later speech.
 The Finish counter records the API kill-switch and owner eligibility exits.
 API outcomes (including a capped live-window lookup), committed whole-record
 resolution, and first derived settlement have separate outcomes.
-See the [v3 pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [v3 pipeline contract](../conversations-v3.md#recording-derived-conversations-v3).
