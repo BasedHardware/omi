@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 )
 
 var _ Reader = (*docstore.Reader)(nil)
@@ -107,10 +108,10 @@ func TestWebhookSecondsFollowPythonParsing(t *testing.T) {
 	} {
 		uid := redistest.Unique(t, "u")
 		if tc.status != "" {
-			b.set(t, "users:"+uid+":developer:webhook_status:audio_bytes", tc.status)
+			b.set(t, webhookkeys.Status(uid, "audio_bytes"), tc.status)
 		}
 		if tc.setting != "" {
-			b.set(t, "users:"+uid+":developer:webhook:audio_bytes", tc.setting)
+			b.set(t, webhookkeys.Setting(uid, "audio_bytes"), tc.setting)
 		}
 		got, err := b.settings.Settings(t.Context(), uid)
 		if err != nil || seconds(got.WebhookSeconds) != tc.want {
@@ -187,8 +188,8 @@ func TestEveryFailedReadFailsTheSessionWithATypedError(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	uid := redistest.Unique(t, "secret-uid-")
-	b.set(t, "users:"+uid+":developer:webhook_status:audio_bytes", "true")
-	if _, err := b.redis.Do(t.Context(), "SADD", "users:"+uid+":developer:webhook:audio_bytes", "x"); err != nil {
+	b.set(t, webhookkeys.Status(uid, "audio_bytes"), "true")
+	if _, err := b.redis.Do(t.Context(), "SADD", webhookkeys.Setting(uid, "audio_bytes"), "x"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := b.settings.Settings(t.Context(), uid)

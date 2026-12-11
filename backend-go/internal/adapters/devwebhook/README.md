@@ -11,6 +11,13 @@ and the backend Python dependencies. It is skipped unless
 OMI_DEVWEBHOOK_PYTHON_REDIS_PARITY=1 ./scripts/with-redis.sh go test -run '^TestPythonRedisKeyParityForBothWebhookTypes$' -v ./internal/adapters/devwebhook
 ```
 
+To also exercise Python-written audio settings through pushd's settings reader, session queue,
+and delivery path, include the Firestore emulator and the cmd test:
+
+```sh
+OMI_DEVWEBHOOK_PYTHON_REDIS_PARITY=1 PYTHON311=/path/to/python3.11 ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -run '^TestPython(RedisKeyParityForBothWebhookTypes|WrittenAudioSettingsReachSessionAndAutoDisable)$' ./internal/adapters/devwebhook ./cmd/pushd
+```
+
 Per delivery, as Python: the toggle and URL are read from Redis
 (`users:{uid}:developer:webhook_status:WebhookType.{type}`,
 `users:{uid}:developer:webhook:WebhookType.{type}`), no cache. The enum prefix is part of

@@ -17,11 +17,13 @@ from models.users import WebhookType
 
 
 mode, uid, hook_name, setting = sys.argv[1:]
-hook = WebhookType[hook_name]
-status_key = f"users:{uid}:developer:webhook_status:{hook}"
-setting_key = f"users:{uid}:developer:webhook:{hook}"
 
-if mode == "write":
+if mode == "probe":
+    print(json.dumps({"ready": True}))
+elif mode == "write":
+    hook = WebhookType[hook_name]
+    status_key = f"users:{uid}:developer:webhook_status:{hook}"
+    setting_key = f"users:{uid}:developer:webhook:{hook}"
     redis_db.set_user_webhook_db(uid, hook, setting)
     redis_db.enable_user_webhook_db(uid, hook)
     stored_setting = redis_db.get_user_webhook_db(uid, hook)
@@ -30,6 +32,7 @@ if mode == "write":
     redis_db.r.expire(status_key, 300)
     print(json.dumps({"enabled": enabled, "setting_matches": stored_setting == setting}))
 elif mode == "read":
+    hook = WebhookType[hook_name]
     enabled = redis_db.user_webhook_status_db(uid, hook)
     print(json.dumps({"enabled": enabled}))
 else:

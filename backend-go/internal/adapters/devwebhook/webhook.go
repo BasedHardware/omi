@@ -20,6 +20,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -240,14 +241,14 @@ func (w *Webhooks) target(ctx context.Context, uid string, hook Webhook) (string
 	return setting, "", nil
 }
 
-// Python formats a (str, Enum) member as "WebhookType.<name>" in these f-string keys.
-// Keep this spelling local to settings keys; health and DLQ keys use the wire value.
+// Python formats a (str, Enum) member as "WebhookType.<name>" in settings keys.
+// Health and DLQ keys keep using the wire value.
 func webhookStatusKey(uid string, hook Webhook) string {
-	return "users:" + uid + ":developer:webhook_status:WebhookType." + string(hook)
+	return webhookkeys.Status(uid, string(hook))
 }
 
 func webhookSettingKey(uid string, hook Webhook) string {
-	return "users:" + uid + ":developer:webhook:WebhookType." + string(hook)
+	return webhookkeys.Setting(uid, string(hook))
 }
 
 // settle applies Python's post-delivery bookkeeping: breaker, Redis health, auto-disable and

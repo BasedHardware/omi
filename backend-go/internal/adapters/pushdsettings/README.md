@@ -9,7 +9,7 @@ Reads per socket, as Python:
 
 | Switch | Python | Reads |
 | --- | --- | --- |
-| Developer audio-bytes webhook interval | `get_audio_bytes_webhook_seconds` | Redis `GET users:{uid}:developer:webhook_status:audio_bytes`, and when it is `true`, `GET users:{uid}:developer:webhook:audio_bytes` |
+| Developer audio-bytes webhook interval | `get_audio_bytes_webhook_seconds` | Redis `GET users:{uid}:developer:webhook_status:WebhookType.audio_bytes`, and when it is `true`, `GET users:{uid}:developer:webhook:WebhookType.audio_bytes` |
 | An enabled app takes audio bytes | `is_audio_bytes_app_enabled` | Redis `SMEMBERS users:{uid}:enabled_plugins`, then one Firestore count query per 30 ids on `plugins_data` until one is non-zero (one read each) |
 | Private cloud sync | `get_user_private_cloud_sync_enabled` | Firestore `users/{uid}` (one read) |
 

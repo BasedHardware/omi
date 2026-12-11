@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -101,14 +102,14 @@ func (s *Settings) Settings(ctx context.Context, uid string) (pushd.Settings, er
 // other shape, including a bare URL, gives 5. The URL itself is not validated here: Python
 // buffers for a ",5" setting too, and delivery then finds no endpoint.
 func (s *Settings) webhookSeconds(ctx context.Context, uid string) (seconds int, on bool, err error) {
-	status, ok, err := s.redis.Get(ctx, "users:"+uid+":developer:webhook_status:audio_bytes")
+	status, ok, err := s.redis.Get(ctx, webhookkeys.Status(uid, "audio_bytes"))
 	if err != nil {
 		return 0, false, &ReadError{Source: SourceRedis, err: err}
 	}
 	if !ok || status != "true" {
 		return 0, false, nil
 	}
-	setting, _, err := s.redis.Get(ctx, "users:"+uid+":developer:webhook:audio_bytes")
+	setting, _, err := s.redis.Get(ctx, webhookkeys.Setting(uid, "audio_bytes"))
 	if err != nil {
 		return 0, false, &ReadError{Source: SourceRedis, err: err}
 	}
