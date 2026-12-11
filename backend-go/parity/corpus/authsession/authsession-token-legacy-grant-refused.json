@@ -1,0 +1,55 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "auth_code:66666666-7777-4888-8999-aaaaaaaaaaaa": {
+        "ttl_seconds": 300,
+        "value": "{\"provider\": \"google\", \"id_token\": \"aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl\", \"access_token\": \"access-token-synthetic\", \"provider_id\": \"google.com\"}"
+      }
+    }
+  },
+  "id": "authsession-token-legacy-grant-refused",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "A12"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "authsession",
+  "when": {
+    "form": [
+      [
+        "grant_type",
+        "authorization_code"
+      ],
+      [
+        "code",
+        "66666666-7777-4888-8999-aaaaaaaaaaaa"
+      ],
+      [
+        "redirect_uri",
+        "omi://auth/callback"
+      ],
+      [
+        "code_verifier",
+        "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+      ]
+    ],
+    "headers": [
+      [
+        "content-type",
+        "application/x-www-form-urlencoded"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/auth/token",
+    "query": []
+  }
+}

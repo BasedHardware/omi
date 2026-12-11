@@ -1,0 +1,1084 @@
+{
+ "apple_user": [
+  {
+   "in": null,
+   "name": null
+  },
+  {
+   "in": "",
+   "name": null
+  },
+  {
+   "in": "{}",
+   "name": null
+  },
+  {
+   "in": "{\"name\": {\"firstName\": \"Ada\", \"lastName\": \"Lovelace\"}}",
+   "name": "Ada Lovelace"
+  },
+  {
+   "in": "{\"name\": {\"firstName\": \" Ada \", \"lastName\": \"\"}}",
+   "name": "Ada"
+  },
+  {
+   "in": "{\"name\": {\"lastName\": \"Lovelace\"}}",
+   "name": "Lovelace"
+  },
+  {
+   "in": "{\"name\": {\"firstName\": \"\", \"lastName\": \"\"}}",
+   "name": null
+  },
+  {
+   "in": "{\"name\": {}}",
+   "name": null
+  },
+  {
+   "in": "{\"name\": null}",
+   "name": null
+  },
+  {
+   "in": "{\"email\": \"synthetic@example.test\"}",
+   "name": null
+  },
+  {
+   "in": "null",
+   "name": null
+  },
+  {
+   "in": "[]",
+   "name": null
+  },
+  {
+   "in": "5",
+   "name": null
+  },
+  {
+   "in": "\"text\"",
+   "name": null
+  },
+  {
+   "in": "not json",
+   "name": null
+  },
+  {
+   "in": "{\"name\": \"Ada\"}",
+   "name": null
+  },
+  {
+   "in": "{\"name\": {\"firstName\": \"\u00c5sa\", \"lastName\": \"\u00d6berg\"}}",
+   "name": "\u00c5sa \u00d6berg"
+  }
+ ],
+ "authorize": [
+  {
+   "apple": "https://appleid.apple.com/auth/authorize?client_id=client-test.apps.example&redirect_uri=https://api.example.test/v1/auth/callback/apple&response_type=code&scope=name%20email&response_mode=form_post&state=11111111-2222-4333-8444-555555555555",
+   "base": "https://api.example.test",
+   "client_id": "client-test.apps.example",
+   "google": "https://accounts.google.com/o/oauth2/v2/auth?client_id=client-test.apps.example&redirect_uri=https%3A//api.example.test/v1/auth/callback/google&response_type=code&scope=openid%20email%20profile&state=11111111-2222-4333-8444-555555555555",
+   "google_select_account": "https://accounts.google.com/o/oauth2/v2/auth?client_id=client-test.apps.example&redirect_uri=https%3A//api.example.test/v1/auth/callback/google&response_type=code&scope=openid%20email%20profile&state=11111111-2222-4333-8444-555555555555&prompt=select_account",
+   "sid": "11111111-2222-4333-8444-555555555555"
+  },
+  {
+   "apple": "https://appleid.apple.com/auth/authorize?client_id=client%20id+test/x&redirect_uri=http://localhost:8080/v1/auth/callback/apple&response_type=code&scope=name%20email&response_mode=form_post&state=s%20id&x=1",
+   "base": "http://localhost:8080",
+   "client_id": "client id+test/x",
+   "google": "https://accounts.google.com/o/oauth2/v2/auth?client_id=client%20id%2Btest/x&redirect_uri=http%3A//localhost%3A8080/v1/auth/callback/google&response_type=code&scope=openid%20email%20profile&state=s%20id%26x%3D1",
+   "google_select_account": "https://accounts.google.com/o/oauth2/v2/auth?client_id=client%20id%2Btest/x&redirect_uri=http%3A//localhost%3A8080/v1/auth/callback/google&response_type=code&scope=openid%20email%20profile&state=s%20id%26x%3D1&prompt=select_account",
+   "sid": "s id&x=1"
+  },
+  {
+   "apple": "https://appleid.apple.com/auth/authorize?client_id=com.example.signin&redirect_uri=https://api.example.test/base%20path/v1/auth/callback/apple&response_type=code&scope=name%20email&response_mode=form_post&state=sid#frag",
+   "base": "https://api.example.test/base path",
+   "client_id": "com.example.signin",
+   "google": "https://accounts.google.com/o/oauth2/v2/auth?client_id=com.example.signin&redirect_uri=https%3A//api.example.test/base%20path/v1/auth/callback/google&response_type=code&scope=openid%20email%20profile&state=sid%23frag",
+   "google_select_account": "https://accounts.google.com/o/oauth2/v2/auth?client_id=com.example.signin&redirect_uri=https%3A//api.example.test/base%20path/v1/auth/callback/google&response_type=code&scope=openid%20email%20profile&state=sid%23frag&prompt=select_account",
+   "sid": "sid#frag"
+  }
+ ],
+ "callback_url": [
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback",
+   "state": null,
+   "url": "omi://auth/callback?code=code-1"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback",
+   "state": "",
+   "url": "omi://auth/callback?code=code-1"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback",
+   "state": "state-1",
+   "url": "omi://auth/callback?code=code-1&state=state-1"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback",
+   "state": "a b&c=d+e/f?g#h%i",
+   "url": "omi://auth/callback?code=code-1&state=a+b%26c%3Dd%2Be%2Ff%3Fg%23h%25i"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback",
+   "state": "\u00e9\ud83d\ude00",
+   "url": "omi://auth/callback?code=code-1&state=%C3%A9%F0%9F%98%80"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "OMI://auth/callback",
+   "state": "s",
+   "url": "omi://auth/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi:auth/callback",
+   "state": "s",
+   "url": "omi:auth/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback?x=1",
+   "state": "s",
+   "url": "omi://auth/callback?x=1&code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback?x=1#frag",
+   "state": "s",
+   "url": "omi://auth/callback?x=1&code=code-1&state=s#frag"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback#frag",
+   "state": "s",
+   "url": "omi://auth/callback?code=code-1&state=s#frag"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback?",
+   "state": "s",
+   "url": "omi://auth/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback#",
+   "state": "s",
+   "url": "omi://auth/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth/callback?a=b?c#d#e",
+   "state": "s",
+   "url": "omi://auth/callback?a=b?c&code=code-1&state=s#d#e"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi://auth",
+   "state": "s",
+   "url": "omi://auth?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "omi:",
+   "state": "s",
+   "url": "omi:?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "com.omi.app://auth/callback",
+   "state": "s",
+   "url": "com.omi.app://auth/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://localhost:51000/callback",
+   "state": "s",
+   "url": "http://localhost:51000/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://localhost",
+   "state": "s",
+   "url": "http://localhost?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://LOCALHOST:8080/callback",
+   "state": "s",
+   "url": "http://LOCALHOST:8080/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "HTTP://localhost:8080/callback",
+   "state": "s",
+   "url": "http://localhost:8080/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://127.0.0.1:51000/callback?next=%2Fhome",
+   "state": "s",
+   "url": "http://127.0.0.1:51000/callback?next=%2Fhome&code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://[::1]:51000/callback",
+   "state": "s",
+   "url": "http://[::1]:51000/callback?code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://localhost?x=1",
+   "state": "s",
+   "url": "http://localhost?x=1&code=code-1&state=s"
+  },
+  {
+   "code": "code-1",
+   "redirect_uri": "http://localhost#frag",
+   "state": "s",
+   "url": "http://localhost?code=code-1&state=s#frag"
+  }
+ ],
+ "challenge": [
+  {
+   "challenge": null,
+   "detail": "code_challenge is required",
+   "method": null,
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "",
+   "detail": "code_challenge is required",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_challenge_method must be S256",
+   "method": null,
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_challenge_method must be S256",
+   "method": "",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "method": "S256",
+   "ok": true,
+   "value": "S256"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "method": "s256",
+   "ok": true,
+   "value": "S256"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "method": " S256 ",
+   "ok": true,
+   "value": "S256"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_challenge_method must be S256",
+   "method": "plain",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_challenge_method must be S256",
+   "method": "S512",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-c",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "method": "S256",
+   "ok": true,
+   "value": "S256"
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "method": "S256",
+   "ok": true,
+   "value": "S256"
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa+",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u00e9",
+   "detail": "code_challenge is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "challenge": "A-Z._~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "method": "S256",
+   "ok": true,
+   "value": "S256"
+  }
+ ],
+ "flow_id": [
+  {
+   "flow_id": "missing",
+   "state": null
+  },
+  {
+   "flow_id": "missing",
+   "state": ""
+  },
+  {
+   "flow_id": "flow-1",
+   "state": "flow-1"
+  },
+  {
+   "flow_id": "flow-1",
+   "state": "flow-1|client-state"
+  },
+  {
+   "flow_id": "missing",
+   "state": "|client-state"
+  },
+  {
+   "flow_id": "a",
+   "state": "a|b|c"
+  },
+  {
+   "flow_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "state": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "flow_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "state": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "flow_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "state": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|tail"
+  },
+  {
+   "flow_id": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+   "state": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+  },
+  {
+   "flow_id": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+   "state": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+  }
+ ],
+ "js": [
+  {
+   "html": "",
+   "in": "",
+   "js": "\"\""
+  },
+  {
+   "html": "plain",
+   "in": "plain",
+   "js": "\"plain\""
+  },
+  {
+   "html": "quote&#34;back\\slash",
+   "in": "quote\"back\\slash",
+   "js": "\"quote\\\"back\\\\slash\""
+  },
+  {
+   "html": "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
+   "in": "</script><script>alert(1)</script>",
+   "js": "\"\\u003c/script\\u003e\\u003cscript\\u003ealert(1)\\u003c/script\\u003e\""
+  },
+  {
+   "html": "a&amp;b&#39;c",
+   "in": "a&b'c",
+   "js": "\"a\\u0026b\\u0027c\""
+  },
+  {
+   "html": "line\nbreak\ttab\rcr",
+   "in": "line\nbreak\ttab\rcr",
+   "js": "\"line\\nbreak\\ttab\\rcr\""
+  },
+  {
+   "html": "\u0000\u0001\u001f\u007f",
+   "in": "\u0000\u0001\u001f\u007f",
+   "js": "\"\\u0000\\u0001\\u001f\\u007f\""
+  },
+  {
+   "html": "\b\f",
+   "in": "\b\f",
+   "js": "\"\\b\\f\""
+  },
+  {
+   "html": "\u00e9\u2028\u2029\uffff",
+   "in": "\u00e9\u2028\u2029\uffff",
+   "js": "\"\\u00e9\\u2028\\u2029\\uffff\""
+  },
+  {
+   "html": "\ud83d\ude00",
+   "in": "\ud83d\ude00",
+   "js": "\"\\ud83d\\ude00\""
+  },
+  {
+   "html": "omi://auth/callback?code=c&amp;state=s",
+   "in": "omi://auth/callback?code=c&state=s",
+   "js": "\"omi://auth/callback?code=c\\u0026state=s\""
+  }
+ ],
+ "pages": [
+  {
+   "code": "code-1",
+   "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Authentication Successful - Omi</title>\n    <style>\n        body {\n            font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n            display: flex;\n            flex-direction: column;\n            align-items: center;\n            justify-content: center;\n            min-height: 100vh;\n            margin: 0;\n            background-color: #f7f7f7;\n            color: #333;\n        }\n\n        .card {\n            background-color: white;\n            border-radius: 8px;\n            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);\n            padding: 48px 32px;\n            text-align: center;\n            max-width: 400px;\n        }\n\n        .icon {\n            font-size: 48px;\n            margin-bottom: 16px;\n        }\n\n        h1 {\n            font-size: 24px;\n            font-weight: 600;\n            margin: 0 0 16px 0;\n        }\n\n        p {\n            font-size: 16px;\n            color: #555;\n            margin: 0;\n        }\n\n        .spinner {\n            display: inline-block;\n            width: 40px;\n            height: 40px;\n            margin-top: 24px;\n            border: 4px solid #f3f3f3;\n            border-top: 4px solid #333;\n            border-radius: 50%;\n            animation: spin 1s linear infinite;\n        }\n\n        @keyframes spin {\n            0% { transform: rotate(0deg); }\n            100% { transform: rotate(360deg); }\n        }\n\n        .error {\n            color: #d32f2f;\n            margin-top: 16px;\n            font-size: 14px;\n        }\n\n        .manual-link {\n            display: inline-block;\n            margin-top: 24px;\n            padding: 12px 24px;\n            background-color: #333;\n            color: white;\n            text-decoration: none;\n            border-radius: 6px;\n            font-weight: 500;\n        }\n\n        .manual-link:hover {\n            background-color: #555;\n        }\n    </style>\n</head>\n<body>\n    <div class=\"card\">\n        <div class=\"icon\">\u2713</div>\n        <h1>Authentication Successful</h1>\n        <p id=\"message\">Redirecting you back to the app...</p>\n        <div class=\"spinner\" id=\"spinner\"></div>\n        <div class=\"error\" id=\"error\"></div>\n        <!-- Keep the server-rendered native-app link visible: mobile browsers\n             can block script-driven custom-scheme navigation, but honor a\n             user-initiated link tap even without JavaScript. -->\n        <a href=\"omi://auth/callback?code=code-1\" id=\"manualLink\" class=\"manual-link\">Open App Manually</a>\n    </div>\n\n    <script>\n        // Get values from template variables (passed from backend).\n        // Use |tojson for safe JS interpolation (prevents XSS via template injection).\n        // ``redirectUrl`` was built from the redirect URI validated server-side\n        // at /authorize time. Re-check the scheme/host before navigating as\n        // defense in depth against a misconfigured upstream.\n        const code = \"code-1\";\n        const state = \"\";\n        const error = \"\";\n        const redirectUrl = \"omi://auth/callback?code=code-1\";\n\n        const errorElement = document.getElementById('error');\n        const messageElement = document.getElementById('message');\n        const spinnerElement = document.getElementById('spinner');\n        const manualLinkElement = document.getElementById('manualLink');\n\n        function isAllowedRedirect(uri) {\n            // Mirrors the server-side allowlist in backend/routers/auth.py\n            // (see _validate_redirect_uri / _FORBIDDEN_REDIRECT_SCHEMES).\n            // Must accept ALL native app schemes the Omi family registers\n            // (omi://, omi-computer://, omi-computer-dev://, com.omi.app://, ...)\n            // plus http loopback for the CLI; reject https and any\n            // browser-executable scheme.\n            if (!uri) return false;\n\n            // Pull out the scheme via regex so we don't depend on URL parser\n            // behavior with unusual custom schemes across browsers.\n            const m = uri.match(/^([a-zA-Z][a-zA-Z0-9+\\-.]*):/);\n            if (!m) return false;\n            const scheme = m[1].toLowerCase();\n\n            const forbidden = ['https', 'javascript', 'data', 'vbscript', 'file', 'blob', 'filesystem', 'about'];\n            if (forbidden.indexOf(scheme) !== -1) return false;\n\n            if (scheme === 'http') {\n                try {\n                    const u = new URL(uri);\n                    // URL.hostname returns the bracketless form for IPv6 \u2014 compare\n                    // against the bare ``::1`` rather than ``[::1]``.\n                    const host = u.hostname.toLowerCase();\n                    return host === 'localhost' || host === '127.0.0.1' || host === '::1';\n                } catch (_) {\n                    return false;\n                }\n            }\n\n            // Native-app custom scheme (omi://, omi-computer://, etc.)\n            return true;\n        }\n\n        if (error) {\n            // Handle OAuth error\n            errorElement.textContent = 'Authentication failed: ' + error;\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        } else if (code) {\n            if (!isAllowedRedirect(redirectUrl)) {\n                errorElement.textContent = 'Invalid redirect target. Please close this window.';\n                spinnerElement.style.display = 'none';\n                manualLinkElement.style.display = 'none';\n                messageElement.textContent = '';\n            } else {\n                const isLoopback = redirectUrl.indexOf('http://') === 0;\n\n                // Loopback users (CLI / desktop apps) get a \"you can close this tab\" hint \u2014\n                // their localhost server picks up the code automatically. Mobile users get\n                // the existing manual-link fallback in case the deep link doesn't fire.\n                if (isLoopback) {\n                    messageElement.textContent = 'Signing you in \u2014 you can close this tab.';\n                } else {\n                    messageElement.textContent = 'Redirecting you back to the app...';\n                }\n\n                if (isLoopback) {\n                    manualLinkElement.textContent = 'Open Manually';\n                }\n\n                // Attempt automatic redirect\n                try {\n                    console.log('Redirecting to:', redirectUrl);\n                    window.location.assign(redirectUrl);\n\n                    // Show manual link after 3 seconds if automatic redirect doesn't work\n                    setTimeout(() => {\n                        if (isLoopback) {\n                            messageElement.textContent = 'If nothing happened, click below:';\n                        } else {\n                            messageElement.textContent = 'If the app doesn\\'t open automatically, click below:';\n                        }\n                        spinnerElement.style.display = 'none';\n                        manualLinkElement.style.display = 'inline-block';\n                    }, 3000);\n                } catch (e) {\n                    console.error('Redirect error:', e);\n                    errorElement.textContent = isLoopback\n                        ? 'Could not automatically continue sign-in.'\n                        : 'Could not automatically redirect to the app.';\n                    messageElement.textContent = 'Please click below to continue:';\n                    spinnerElement.style.display = 'none';\n                    manualLinkElement.style.display = 'inline-block';\n                }\n            }\n        } else {\n            // No code or error in URL\n            errorElement.textContent = 'Invalid authentication response.';\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        }\n    </script>\n</body>\n</html>",
+   "redirect_uri": "omi://auth/callback",
+   "redirect_url": "omi://auth/callback?code=code-1",
+   "state": ""
+  },
+  {
+   "code": "code-1",
+   "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Authentication Successful - Omi</title>\n    <style>\n        body {\n            font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n            display: flex;\n            flex-direction: column;\n            align-items: center;\n            justify-content: center;\n            min-height: 100vh;\n            margin: 0;\n            background-color: #f7f7f7;\n            color: #333;\n        }\n\n        .card {\n            background-color: white;\n            border-radius: 8px;\n            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);\n            padding: 48px 32px;\n            text-align: center;\n            max-width: 400px;\n        }\n\n        .icon {\n            font-size: 48px;\n            margin-bottom: 16px;\n        }\n\n        h1 {\n            font-size: 24px;\n            font-weight: 600;\n            margin: 0 0 16px 0;\n        }\n\n        p {\n            font-size: 16px;\n            color: #555;\n            margin: 0;\n        }\n\n        .spinner {\n            display: inline-block;\n            width: 40px;\n            height: 40px;\n            margin-top: 24px;\n            border: 4px solid #f3f3f3;\n            border-top: 4px solid #333;\n            border-radius: 50%;\n            animation: spin 1s linear infinite;\n        }\n\n        @keyframes spin {\n            0% { transform: rotate(0deg); }\n            100% { transform: rotate(360deg); }\n        }\n\n        .error {\n            color: #d32f2f;\n            margin-top: 16px;\n            font-size: 14px;\n        }\n\n        .manual-link {\n            display: inline-block;\n            margin-top: 24px;\n            padding: 12px 24px;\n            background-color: #333;\n            color: white;\n            text-decoration: none;\n            border-radius: 6px;\n            font-weight: 500;\n        }\n\n        .manual-link:hover {\n            background-color: #555;\n        }\n    </style>\n</head>\n<body>\n    <div class=\"card\">\n        <div class=\"icon\">\u2713</div>\n        <h1>Authentication Successful</h1>\n        <p id=\"message\">Redirecting you back to the app...</p>\n        <div class=\"spinner\" id=\"spinner\"></div>\n        <div class=\"error\" id=\"error\"></div>\n        <!-- Keep the server-rendered native-app link visible: mobile browsers\n             can block script-driven custom-scheme navigation, but honor a\n             user-initiated link tap even without JavaScript. -->\n        <a href=\"omi://auth/callback?code=code-1&amp;state=state-1\" id=\"manualLink\" class=\"manual-link\">Open App Manually</a>\n    </div>\n\n    <script>\n        // Get values from template variables (passed from backend).\n        // Use |tojson for safe JS interpolation (prevents XSS via template injection).\n        // ``redirectUrl`` was built from the redirect URI validated server-side\n        // at /authorize time. Re-check the scheme/host before navigating as\n        // defense in depth against a misconfigured upstream.\n        const code = \"code-1\";\n        const state = \"state-1\";\n        const error = \"\";\n        const redirectUrl = \"omi://auth/callback?code=code-1\\u0026state=state-1\";\n\n        const errorElement = document.getElementById('error');\n        const messageElement = document.getElementById('message');\n        const spinnerElement = document.getElementById('spinner');\n        const manualLinkElement = document.getElementById('manualLink');\n\n        function isAllowedRedirect(uri) {\n            // Mirrors the server-side allowlist in backend/routers/auth.py\n            // (see _validate_redirect_uri / _FORBIDDEN_REDIRECT_SCHEMES).\n            // Must accept ALL native app schemes the Omi family registers\n            // (omi://, omi-computer://, omi-computer-dev://, com.omi.app://, ...)\n            // plus http loopback for the CLI; reject https and any\n            // browser-executable scheme.\n            if (!uri) return false;\n\n            // Pull out the scheme via regex so we don't depend on URL parser\n            // behavior with unusual custom schemes across browsers.\n            const m = uri.match(/^([a-zA-Z][a-zA-Z0-9+\\-.]*):/);\n            if (!m) return false;\n            const scheme = m[1].toLowerCase();\n\n            const forbidden = ['https', 'javascript', 'data', 'vbscript', 'file', 'blob', 'filesystem', 'about'];\n            if (forbidden.indexOf(scheme) !== -1) return false;\n\n            if (scheme === 'http') {\n                try {\n                    const u = new URL(uri);\n                    // URL.hostname returns the bracketless form for IPv6 \u2014 compare\n                    // against the bare ``::1`` rather than ``[::1]``.\n                    const host = u.hostname.toLowerCase();\n                    return host === 'localhost' || host === '127.0.0.1' || host === '::1';\n                } catch (_) {\n                    return false;\n                }\n            }\n\n            // Native-app custom scheme (omi://, omi-computer://, etc.)\n            return true;\n        }\n\n        if (error) {\n            // Handle OAuth error\n            errorElement.textContent = 'Authentication failed: ' + error;\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        } else if (code) {\n            if (!isAllowedRedirect(redirectUrl)) {\n                errorElement.textContent = 'Invalid redirect target. Please close this window.';\n                spinnerElement.style.display = 'none';\n                manualLinkElement.style.display = 'none';\n                messageElement.textContent = '';\n            } else {\n                const isLoopback = redirectUrl.indexOf('http://') === 0;\n\n                // Loopback users (CLI / desktop apps) get a \"you can close this tab\" hint \u2014\n                // their localhost server picks up the code automatically. Mobile users get\n                // the existing manual-link fallback in case the deep link doesn't fire.\n                if (isLoopback) {\n                    messageElement.textContent = 'Signing you in \u2014 you can close this tab.';\n                } else {\n                    messageElement.textContent = 'Redirecting you back to the app...';\n                }\n\n                if (isLoopback) {\n                    manualLinkElement.textContent = 'Open Manually';\n                }\n\n                // Attempt automatic redirect\n                try {\n                    console.log('Redirecting to:', redirectUrl);\n                    window.location.assign(redirectUrl);\n\n                    // Show manual link after 3 seconds if automatic redirect doesn't work\n                    setTimeout(() => {\n                        if (isLoopback) {\n                            messageElement.textContent = 'If nothing happened, click below:';\n                        } else {\n                            messageElement.textContent = 'If the app doesn\\'t open automatically, click below:';\n                        }\n                        spinnerElement.style.display = 'none';\n                        manualLinkElement.style.display = 'inline-block';\n                    }, 3000);\n                } catch (e) {\n                    console.error('Redirect error:', e);\n                    errorElement.textContent = isLoopback\n                        ? 'Could not automatically continue sign-in.'\n                        : 'Could not automatically redirect to the app.';\n                    messageElement.textContent = 'Please click below to continue:';\n                    spinnerElement.style.display = 'none';\n                    manualLinkElement.style.display = 'inline-block';\n                }\n            }\n        } else {\n            // No code or error in URL\n            errorElement.textContent = 'Invalid authentication response.';\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        }\n    </script>\n</body>\n</html>",
+   "redirect_uri": "omi://auth/callback",
+   "redirect_url": "omi://auth/callback?code=code-1&state=state-1",
+   "state": "state-1"
+  },
+  {
+   "code": "c\"<>&'",
+   "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Authentication Successful - Omi</title>\n    <style>\n        body {\n            font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n            display: flex;\n            flex-direction: column;\n            align-items: center;\n            justify-content: center;\n            min-height: 100vh;\n            margin: 0;\n            background-color: #f7f7f7;\n            color: #333;\n        }\n\n        .card {\n            background-color: white;\n            border-radius: 8px;\n            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);\n            padding: 48px 32px;\n            text-align: center;\n            max-width: 400px;\n        }\n\n        .icon {\n            font-size: 48px;\n            margin-bottom: 16px;\n        }\n\n        h1 {\n            font-size: 24px;\n            font-weight: 600;\n            margin: 0 0 16px 0;\n        }\n\n        p {\n            font-size: 16px;\n            color: #555;\n            margin: 0;\n        }\n\n        .spinner {\n            display: inline-block;\n            width: 40px;\n            height: 40px;\n            margin-top: 24px;\n            border: 4px solid #f3f3f3;\n            border-top: 4px solid #333;\n            border-radius: 50%;\n            animation: spin 1s linear infinite;\n        }\n\n        @keyframes spin {\n            0% { transform: rotate(0deg); }\n            100% { transform: rotate(360deg); }\n        }\n\n        .error {\n            color: #d32f2f;\n            margin-top: 16px;\n            font-size: 14px;\n        }\n\n        .manual-link {\n            display: inline-block;\n            margin-top: 24px;\n            padding: 12px 24px;\n            background-color: #333;\n            color: white;\n            text-decoration: none;\n            border-radius: 6px;\n            font-weight: 500;\n        }\n\n        .manual-link:hover {\n            background-color: #555;\n        }\n    </style>\n</head>\n<body>\n    <div class=\"card\">\n        <div class=\"icon\">\u2713</div>\n        <h1>Authentication Successful</h1>\n        <p id=\"message\">Redirecting you back to the app...</p>\n        <div class=\"spinner\" id=\"spinner\"></div>\n        <div class=\"error\" id=\"error\"></div>\n        <!-- Keep the server-rendered native-app link visible: mobile browsers\n             can block script-driven custom-scheme navigation, but honor a\n             user-initiated link tap even without JavaScript. -->\n        <a href=\"omi://auth/callback?x=&#34;&lt;&gt;&amp;&#39;&amp;code=c%22%3C%3E%26%27&amp;state=%3C%2Fscript%3E%26%27%22%C3%A9\" id=\"manualLink\" class=\"manual-link\">Open App Manually</a>\n    </div>\n\n    <script>\n        // Get values from template variables (passed from backend).\n        // Use |tojson for safe JS interpolation (prevents XSS via template injection).\n        // ``redirectUrl`` was built from the redirect URI validated server-side\n        // at /authorize time. Re-check the scheme/host before navigating as\n        // defense in depth against a misconfigured upstream.\n        const code = \"c\\\"\\u003c\\u003e\\u0026\\u0027\";\n        const state = \"\\u003c/script\\u003e\\u0026\\u0027\\\"\\u00e9\";\n        const error = \"\";\n        const redirectUrl = \"omi://auth/callback?x=\\\"\\u003c\\u003e\\u0026\\u0027\\u0026code=c%22%3C%3E%26%27\\u0026state=%3C%2Fscript%3E%26%27%22%C3%A9\";\n\n        const errorElement = document.getElementById('error');\n        const messageElement = document.getElementById('message');\n        const spinnerElement = document.getElementById('spinner');\n        const manualLinkElement = document.getElementById('manualLink');\n\n        function isAllowedRedirect(uri) {\n            // Mirrors the server-side allowlist in backend/routers/auth.py\n            // (see _validate_redirect_uri / _FORBIDDEN_REDIRECT_SCHEMES).\n            // Must accept ALL native app schemes the Omi family registers\n            // (omi://, omi-computer://, omi-computer-dev://, com.omi.app://, ...)\n            // plus http loopback for the CLI; reject https and any\n            // browser-executable scheme.\n            if (!uri) return false;\n\n            // Pull out the scheme via regex so we don't depend on URL parser\n            // behavior with unusual custom schemes across browsers.\n            const m = uri.match(/^([a-zA-Z][a-zA-Z0-9+\\-.]*):/);\n            if (!m) return false;\n            const scheme = m[1].toLowerCase();\n\n            const forbidden = ['https', 'javascript', 'data', 'vbscript', 'file', 'blob', 'filesystem', 'about'];\n            if (forbidden.indexOf(scheme) !== -1) return false;\n\n            if (scheme === 'http') {\n                try {\n                    const u = new URL(uri);\n                    // URL.hostname returns the bracketless form for IPv6 \u2014 compare\n                    // against the bare ``::1`` rather than ``[::1]``.\n                    const host = u.hostname.toLowerCase();\n                    return host === 'localhost' || host === '127.0.0.1' || host === '::1';\n                } catch (_) {\n                    return false;\n                }\n            }\n\n            // Native-app custom scheme (omi://, omi-computer://, etc.)\n            return true;\n        }\n\n        if (error) {\n            // Handle OAuth error\n            errorElement.textContent = 'Authentication failed: ' + error;\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        } else if (code) {\n            if (!isAllowedRedirect(redirectUrl)) {\n                errorElement.textContent = 'Invalid redirect target. Please close this window.';\n                spinnerElement.style.display = 'none';\n                manualLinkElement.style.display = 'none';\n                messageElement.textContent = '';\n            } else {\n                const isLoopback = redirectUrl.indexOf('http://') === 0;\n\n                // Loopback users (CLI / desktop apps) get a \"you can close this tab\" hint \u2014\n                // their localhost server picks up the code automatically. Mobile users get\n                // the existing manual-link fallback in case the deep link doesn't fire.\n                if (isLoopback) {\n                    messageElement.textContent = 'Signing you in \u2014 you can close this tab.';\n                } else {\n                    messageElement.textContent = 'Redirecting you back to the app...';\n                }\n\n                if (isLoopback) {\n                    manualLinkElement.textContent = 'Open Manually';\n                }\n\n                // Attempt automatic redirect\n                try {\n                    console.log('Redirecting to:', redirectUrl);\n                    window.location.assign(redirectUrl);\n\n                    // Show manual link after 3 seconds if automatic redirect doesn't work\n                    setTimeout(() => {\n                        if (isLoopback) {\n                            messageElement.textContent = 'If nothing happened, click below:';\n                        } else {\n                            messageElement.textContent = 'If the app doesn\\'t open automatically, click below:';\n                        }\n                        spinnerElement.style.display = 'none';\n                        manualLinkElement.style.display = 'inline-block';\n                    }, 3000);\n                } catch (e) {\n                    console.error('Redirect error:', e);\n                    errorElement.textContent = isLoopback\n                        ? 'Could not automatically continue sign-in.'\n                        : 'Could not automatically redirect to the app.';\n                    messageElement.textContent = 'Please click below to continue:';\n                    spinnerElement.style.display = 'none';\n                    manualLinkElement.style.display = 'inline-block';\n                }\n            }\n        } else {\n            // No code or error in URL\n            errorElement.textContent = 'Invalid authentication response.';\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        }\n    </script>\n</body>\n</html>",
+   "redirect_uri": "omi://auth/callback?x=\"<>&'",
+   "redirect_url": "omi://auth/callback?x=\"<>&'&code=c%22%3C%3E%26%27&state=%3C%2Fscript%3E%26%27%22%C3%A9",
+   "state": "</script>&'\"\u00e9"
+  },
+  {
+   "code": "code-1",
+   "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Authentication Successful - Omi</title>\n    <style>\n        body {\n            font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n            display: flex;\n            flex-direction: column;\n            align-items: center;\n            justify-content: center;\n            min-height: 100vh;\n            margin: 0;\n            background-color: #f7f7f7;\n            color: #333;\n        }\n\n        .card {\n            background-color: white;\n            border-radius: 8px;\n            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);\n            padding: 48px 32px;\n            text-align: center;\n            max-width: 400px;\n        }\n\n        .icon {\n            font-size: 48px;\n            margin-bottom: 16px;\n        }\n\n        h1 {\n            font-size: 24px;\n            font-weight: 600;\n            margin: 0 0 16px 0;\n        }\n\n        p {\n            font-size: 16px;\n            color: #555;\n            margin: 0;\n        }\n\n        .spinner {\n            display: inline-block;\n            width: 40px;\n            height: 40px;\n            margin-top: 24px;\n            border: 4px solid #f3f3f3;\n            border-top: 4px solid #333;\n            border-radius: 50%;\n            animation: spin 1s linear infinite;\n        }\n\n        @keyframes spin {\n            0% { transform: rotate(0deg); }\n            100% { transform: rotate(360deg); }\n        }\n\n        .error {\n            color: #d32f2f;\n            margin-top: 16px;\n            font-size: 14px;\n        }\n\n        .manual-link {\n            display: inline-block;\n            margin-top: 24px;\n            padding: 12px 24px;\n            background-color: #333;\n            color: white;\n            text-decoration: none;\n            border-radius: 6px;\n            font-weight: 500;\n        }\n\n        .manual-link:hover {\n            background-color: #555;\n        }\n    </style>\n</head>\n<body>\n    <div class=\"card\">\n        <div class=\"icon\">\u2713</div>\n        <h1>Authentication Successful</h1>\n        <p id=\"message\">Redirecting you back to the app...</p>\n        <div class=\"spinner\" id=\"spinner\"></div>\n        <div class=\"error\" id=\"error\"></div>\n        <!-- Keep the server-rendered native-app link visible: mobile browsers\n             can block script-driven custom-scheme navigation, but honor a\n             user-initiated link tap even without JavaScript. -->\n        <a href=\"http://localhost:51000/callback?code=code-1&amp;state=s\" id=\"manualLink\" class=\"manual-link\">Open App Manually</a>\n    </div>\n\n    <script>\n        // Get values from template variables (passed from backend).\n        // Use |tojson for safe JS interpolation (prevents XSS via template injection).\n        // ``redirectUrl`` was built from the redirect URI validated server-side\n        // at /authorize time. Re-check the scheme/host before navigating as\n        // defense in depth against a misconfigured upstream.\n        const code = \"code-1\";\n        const state = \"s\";\n        const error = \"\";\n        const redirectUrl = \"http://localhost:51000/callback?code=code-1\\u0026state=s\";\n\n        const errorElement = document.getElementById('error');\n        const messageElement = document.getElementById('message');\n        const spinnerElement = document.getElementById('spinner');\n        const manualLinkElement = document.getElementById('manualLink');\n\n        function isAllowedRedirect(uri) {\n            // Mirrors the server-side allowlist in backend/routers/auth.py\n            // (see _validate_redirect_uri / _FORBIDDEN_REDIRECT_SCHEMES).\n            // Must accept ALL native app schemes the Omi family registers\n            // (omi://, omi-computer://, omi-computer-dev://, com.omi.app://, ...)\n            // plus http loopback for the CLI; reject https and any\n            // browser-executable scheme.\n            if (!uri) return false;\n\n            // Pull out the scheme via regex so we don't depend on URL parser\n            // behavior with unusual custom schemes across browsers.\n            const m = uri.match(/^([a-zA-Z][a-zA-Z0-9+\\-.]*):/);\n            if (!m) return false;\n            const scheme = m[1].toLowerCase();\n\n            const forbidden = ['https', 'javascript', 'data', 'vbscript', 'file', 'blob', 'filesystem', 'about'];\n            if (forbidden.indexOf(scheme) !== -1) return false;\n\n            if (scheme === 'http') {\n                try {\n                    const u = new URL(uri);\n                    // URL.hostname returns the bracketless form for IPv6 \u2014 compare\n                    // against the bare ``::1`` rather than ``[::1]``.\n                    const host = u.hostname.toLowerCase();\n                    return host === 'localhost' || host === '127.0.0.1' || host === '::1';\n                } catch (_) {\n                    return false;\n                }\n            }\n\n            // Native-app custom scheme (omi://, omi-computer://, etc.)\n            return true;\n        }\n\n        if (error) {\n            // Handle OAuth error\n            errorElement.textContent = 'Authentication failed: ' + error;\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        } else if (code) {\n            if (!isAllowedRedirect(redirectUrl)) {\n                errorElement.textContent = 'Invalid redirect target. Please close this window.';\n                spinnerElement.style.display = 'none';\n                manualLinkElement.style.display = 'none';\n                messageElement.textContent = '';\n            } else {\n                const isLoopback = redirectUrl.indexOf('http://') === 0;\n\n                // Loopback users (CLI / desktop apps) get a \"you can close this tab\" hint \u2014\n                // their localhost server picks up the code automatically. Mobile users get\n                // the existing manual-link fallback in case the deep link doesn't fire.\n                if (isLoopback) {\n                    messageElement.textContent = 'Signing you in \u2014 you can close this tab.';\n                } else {\n                    messageElement.textContent = 'Redirecting you back to the app...';\n                }\n\n                if (isLoopback) {\n                    manualLinkElement.textContent = 'Open Manually';\n                }\n\n                // Attempt automatic redirect\n                try {\n                    console.log('Redirecting to:', redirectUrl);\n                    window.location.assign(redirectUrl);\n\n                    // Show manual link after 3 seconds if automatic redirect doesn't work\n                    setTimeout(() => {\n                        if (isLoopback) {\n                            messageElement.textContent = 'If nothing happened, click below:';\n                        } else {\n                            messageElement.textContent = 'If the app doesn\\'t open automatically, click below:';\n                        }\n                        spinnerElement.style.display = 'none';\n                        manualLinkElement.style.display = 'inline-block';\n                    }, 3000);\n                } catch (e) {\n                    console.error('Redirect error:', e);\n                    errorElement.textContent = isLoopback\n                        ? 'Could not automatically continue sign-in.'\n                        : 'Could not automatically redirect to the app.';\n                    messageElement.textContent = 'Please click below to continue:';\n                    spinnerElement.style.display = 'none';\n                    manualLinkElement.style.display = 'inline-block';\n                }\n            }\n        } else {\n            // No code or error in URL\n            errorElement.textContent = 'Invalid authentication response.';\n            spinnerElement.style.display = 'none';\n            messageElement.textContent = 'Please close this window and try again.';\n        }\n    </script>\n</body>\n</html>",
+   "redirect_uri": "http://localhost:51000/callback",
+   "redirect_url": "http://localhost:51000/callback?code=code-1&state=s",
+   "state": "s"
+  }
+ ],
+ "provider_error": [
+  {
+   "bounded": "access_denied",
+   "in": "access_denied"
+  },
+  {
+   "bounded": "access_denied",
+   "in": "ACCESS_DENIED"
+  },
+  {
+   "bounded": "access_denied",
+   "in": " access_denied "
+  },
+  {
+   "bounded": "access_denied",
+   "in": "access denied"
+  },
+  {
+   "bounded": "server_error",
+   "in": "server_error"
+  },
+  {
+   "bounded": "temporarily_unavailable",
+   "in": "temporarily_unavailable"
+  },
+  {
+   "bounded": "invalid_request",
+   "in": "invalid_request"
+  },
+  {
+   "bounded": "invalid_scope",
+   "in": "invalid_scope"
+  },
+  {
+   "bounded": "unauthorized_client",
+   "in": "unauthorized_client"
+  },
+  {
+   "bounded": "unsupported_response_type",
+   "in": "unsupported_response_type"
+  },
+  {
+   "bounded": "provider_error_other",
+   "in": "user_cancelled_authorize"
+  },
+  {
+   "bounded": "provider_error_other",
+   "in": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "bounded": "provider_error_other",
+   "in": "<script>"
+  }
+ ],
+ "python_source": "backend/routers/auth.py",
+ "redirect": [
+  {
+   "detail": "redirect_uri is required",
+   "in": "",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "in": "omi://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "OMI://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi-computer://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi-computer-dev://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "com.omi.app://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi-fix-rewind://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "example-unlisted://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi:auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi:///auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback?x=1",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback?x=1#frag",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback#frag",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback?",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback#",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi:",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://LOCALHOST:8080/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "HTTP://localhost:8080/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost:51000/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://127.0.0.1:51000/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://127.0.0.1:51000/callback?next=%2Fhome",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://[::1]:51000/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://[::1]/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost:0/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost:65535/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost:65536/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost:/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://localhost:80a/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://localhost./callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://localhost.example.test/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://127.0.0.2/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://127.1/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://[::2]/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://[0:0:0:0:0:0:0:1]/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://example.test/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "in": "http://user@localhost/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://user:pw@localhost/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "http://example.test@localhost/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://localhost@example.test/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "in": "http://example.test\\@localhost/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://localhost\\@example.test/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http://localhost\\.example.test/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http:/localhost/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http:localhost/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "HTTP redirect_uri must point at loopback (localhost, 127.0.0.1, or ::1)",
+   "in": "http:///callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'https' is not permitted",
+   "in": "https://example.test/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'https' is not permitted",
+   "in": "https://localhost/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'javascript' is not permitted",
+   "in": "javascript:alert(1)",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'javascript' is not permitted",
+   "in": "JavaScript:alert(1)",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'data' is not permitted",
+   "in": "data:text/html,x",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'vbscript' is not permitted",
+   "in": "vbscript:x",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'file' is not permitted",
+   "in": "file:///etc/hosts",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'blob' is not permitted",
+   "in": "blob:x",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'filesystem' is not permitted",
+   "in": "filesystem:x",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri scheme 'about' is not permitted",
+   "in": "about:blank",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "://auth/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "/auth/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "auth/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "1omi://auth/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "o mi://auth/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "in": " omi://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback ",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/call back",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "\tomi://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "om\ni://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback\n",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/c\u00e4llback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "\u00f1omi://auth/callback",
+   "ok": false,
+   "status": 400
+  },
+  {
+   "in": "omi://auth/callback\u0000",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi://auth/callback\u007f",
+   "ok": true,
+   "value": null
+  },
+  {
+   "in": "omi+x-y.z://auth/callback",
+   "ok": true,
+   "value": null
+  },
+  {
+   "detail": "redirect_uri must include a scheme",
+   "in": "omi_x://auth/callback",
+   "ok": false,
+   "status": 400
+  }
+ ],
+ "verifier": [
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "method": "S256",
+   "ok": true,
+   "value": null,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "method": "s256",
+   "ok": true,
+   "value": null,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_verifier is required",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": null
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_verifier is required",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": ""
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_verifier is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjX"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_verifier is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk!"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_verifier is malformed",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "invalid code_verifier",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXl"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "invalid code_verifier",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "challenge": null,
+   "detail": "code_challenge is required",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_challenge_method must be S256",
+   "method": null,
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+   "detail": "code_challenge_method must be S256",
+   "method": "plain",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+   "detail": "invalid code_verifier",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cMA",
+   "detail": "invalid code_verifier",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  },
+  {
+   "challenge": "e9melhoa2owvfremtjguchaoek1t8urwbugjsstw-cm",
+   "detail": "invalid code_verifier",
+   "method": "S256",
+   "ok": false,
+   "status": 400,
+   "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  }
+ ]
+}

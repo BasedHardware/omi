@@ -1,0 +1,1 @@
+{"federatedId": "https://accounts.google.com/000000000000000000001", "providerId": "google.com", "emailVerified": true, "localId": "uid-test-existing", "displayName": "Synthetic User", "idToken": "firebase-id-token-synthetic", "refreshToken": "firebase-refresh-synthetic", "expiresIn": "3600", "kind": "identitytoolkit#VerifyAssertionResponse"}

@@ -7,6 +7,7 @@ package main
 func mounts() []mount {
 	return []mount{
 		{name: "appscatalog", build: mountAppsCatalog},
+		{name: "authsession", build: mountAuthSession},
 		{name: "edge", build: mountEdge},
 		{name: "telemetry", build: mountTelemetry},
 	}
