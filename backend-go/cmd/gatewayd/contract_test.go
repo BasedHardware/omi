@@ -44,7 +44,7 @@ func TestTheExistingGoClientCompletesReplaysAndRecoversAgainstThisGateway(t *tes
 		t.Fatalf("one job step wrote %d ledger records, want 1", n)
 	}
 	other := queue.GuardedForTest(t, "uid-test-2", "job-test-1")
-	if _, err := client.Recover(t.Context(), other, request.Step); err == nil {
+	if _, recoverErr := client.Recover(t.Context(), other, request.Step); recoverErr == nil {
 		t.Fatal("another tenant recovered this tenant's completion")
 	}
 }

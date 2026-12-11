@@ -1,0 +1,230 @@
+// Package conversationviews reads the conversation detail snapshot for the staged Go port.
+package conversationviews
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+var (
+	// ErrMissing means the row is absent or excluded from this read.
+	ErrMissing = conversations.ErrMissing
+	// ErrLocked means the stored conversation requires a paid plan.
+	ErrLocked = conversations.ErrLocked
+	// ErrUnsupported means this draft cannot project the stored row yet.
+	ErrUnsupported = conversations.ErrUnsupported
+)
+
+// Store reads a tenant's conversation documents through their deletion fence.
+type Store struct {
+	docs       *docstore.Store
+	codec      crypt.Codec
+	shares     ShareIndex
+	recordings RecordingObjects
+}
+
+// New constructs a read adapter with the configured transcript codec.
+func New(docs *docstore.Store, codec crypt.Codec) *Store {
+	return &Store{docs: docs, codec: codec}
+}
+
+// Detail is the supported owner view.
+type Detail = conversations.Detail
+
+// Segment is a decoded transcript turn.
+type Segment = conversations.Segment
+
+// RecordingObjects checks the owner-scoped recording object without downloading it.
+type RecordingObjects interface {
+	Exists(context.Context, string, string) (bool, error)
+}
+
+// ShareIndex resolves a public share link to a candidate owner.
+type ShareIndex interface {
+	Get(context.Context, string) (string, bool, error)
+}
+
+// WithMedia adds the draft's optional share index and recording object reader.
+func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store {
+	s.shares, s.recordings = shares, recordings
+	return s
+}
+
+// Detail reads one owner view with an optional provenance constraint.
+func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
+	detail, err := s.readDetail(ctx, call, query.ID, query.IncludeDiscarded, query.Source)
+	if errors.Is(err, crypt.ErrUnreadable) {
+		return Detail{}, ErrUnsupported
+	}
+	return detail, err
+}
+
+type storedDetail struct {
+	ID                   string         `firestore:"id"`
+	CreatedAt            time.Time      `firestore:"created_at"`
+	StartedAt            *time.Time     `firestore:"started_at"`
+	FinishedAt           *time.Time     `firestore:"finished_at"`
+	FolderID             *string        `firestore:"folder_id"`
+	Source               *string        `firestore:"source"`
+	Status               *string        `firestore:"status"`
+	HomeHidden           bool           `firestore:"home_hidden"`
+	MergedInto           string         `firestore:"sync_merged_into"`
+	Deleted              bool           `firestore:"deleted"`
+	RecordLaneOwner      string         `firestore:"record_lane_owner"`
+	Deferred             bool           `firestore:"deferred"`
+	Recording            bool           `firestore:"recording"`
+	Starred              bool           `firestore:"starred"`
+	Visibility           *string        `firestore:"visibility"`
+	Locked               bool           `firestore:"is_locked"`
+	Discarded            bool           `firestore:"discarded"`
+	Protection           string         `firestore:"data_protection_level"`
+	Structured           *storedNote    `firestore:"structured"`
+	UserTitle            string         `firestore:"user_title"`
+	Transcript           any            `firestore:"transcript_segments"`
+	Compressed           bool           `firestore:"transcript_segments_compressed"`
+	BridgePending        map[string]any `firestore:"sync_bridge_pending"`
+	RelevanceDecision    map[string]any `firestore:"relevance_decision"`
+	TranscriptionDue     *time.Time     `firestore:"home_transcription_deadline_at"`
+	EpisodeTranscriptDue *time.Time     `firestore:"episode_transcription_deadline_at"`
+}
+
+type storedNote struct {
+	Title    string `firestore:"title"`
+	Overview string `firestore:"overview"`
+}
+
+// ReadDetail reads the deletion marker, tombstone and conversation in one snapshot.
+func (s *Store) ReadDetail(ctx context.Context, call apix.Call, id string, includeDiscarded bool) (Detail, error) {
+	return s.readDetail(ctx, call, id, includeDiscarded, nil)
+}
+
+func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, includeDiscarded bool, source *string) (Detail, error) {
+	owner := call.Tenant()
+	var detail Detail
+	err := s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
+		detail = Detail{}
+		row, version, err := readOwnerRow(tx, owner, id)
+		if err != nil {
+			return err
+		}
+		if source != nil {
+			if *source != "omi" {
+				return conversations.ErrSource
+			}
+			if row.Source == nil || *row.Source != "omi" {
+				return ErrMissing
+			}
+		}
+		if manifest, ok := row.Transcript.(map[string]any); ok && manifest["format"] == multipartFormat &&
+			row.Protection == "standard" && rules.Detail(row.access(), includeDiscarded) == rules.Visible {
+			parts, partErr := readMultipart(tx, owner, id, manifest)
+			if partErr != nil {
+				return partErr
+			}
+			row.Transcript, row.Compressed = parts, false
+		}
+		detail, err = s.decodeDetail(owner, row, version, includeDiscarded, row.canProjectLegacyPending())
+		return err
+	})
+	if err != nil {
+		return Detail{}, err
+	}
+	return detail, nil
+}
+
+func readOwnerRow(tx *docstore.Tx, owner, id string) (storedDetail, time.Time, error) {
+	rowRef, err := docstore.Doc("users", owner, "conversations", id)
+	if err != nil {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	deleted, err := hasTombstone(tx, owner, id)
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if deleted {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	var row storedDetail
+	version, err := tx.GetVersion(rowRef, &row)
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	return row, version, nil
+}
+
+func (row storedDetail) access() rules.Access {
+	return rules.Access{
+		Status: valueOr(row.Status, "completed"), Deleted: row.Deleted, Recording: row.Recording,
+		Locked: row.Locked, Discarded: row.Discarded,
+	}
+}
+
+// Pending batch captures and deferred rows can require additional reads or enrichment.
+func (row storedDetail) canProjectLegacyPending() bool {
+	return row.Status != nil && (*row.Status == "processing" || *row.Status == "in_progress") &&
+		row.RecordLaneOwner == "" && !row.Deferred && row.Transcript == nil && !row.Compressed
+}
+
+func (s *Store) decodeDetail(owner string, row storedDetail, version time.Time, includeDiscarded, legacyPending bool) (Detail, error) {
+	switch rules.Detail(row.access(), includeDiscarded) {
+	case rules.Missing:
+		return Detail{}, ErrMissing
+	case rules.Locked:
+		return Detail{}, ErrLocked
+	case rules.Unsupported:
+		if !legacyPending {
+			return Detail{}, ErrUnsupported
+		}
+	case rules.Visible:
+	}
+	return s.project(owner, row, version)
+}
+
+func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
+	if row.Deleted || row.Recording || row.Status != nil && *row.Status == "failed" || row.Discarded && !includeDiscarded {
+		return Detail{}, ErrMissing
+	}
+	if row.Locked {
+		row.Transcript = nil
+		row.Compressed = false
+	}
+	return s.project(owner, row, version)
+}
+
+func (s *Store) project(owner string, row storedDetail, version time.Time) (Detail, error) {
+	if row.CreatedAt.IsZero() || row.Structured == nil || row.BridgePending != nil ||
+		row.RelevanceDecision != nil || row.TranscriptionDue != nil || row.EpisodeTranscriptDue != nil {
+		return Detail{}, ErrUnsupported
+	}
+	if row.Protection != "" && row.Protection != "standard" {
+		return Detail{}, crypt.ErrUnreadable
+	}
+	segments, err := s.decodeTranscript(owner, row)
+	if err != nil {
+		return Detail{}, err
+	}
+	return Detail{
+		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview,
+		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,
+		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, FolderID: row.FolderID,
+		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: row.Compressed,
+		Protection: row.Protection, Visibility: valueOr(row.Visibility, "private"),
+	}, nil
+}
+
+func valueOr(value *string, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}

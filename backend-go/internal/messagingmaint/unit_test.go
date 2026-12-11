@@ -21,6 +21,15 @@ func instant(t *testing.T, text string) time.Time {
 	return parsed
 }
 
+// kept is a tally's kept counts: one row for each disposition given.
+func kept(dispositions ...messagingmaint.Disposition) map[messagingmaint.Disposition]int {
+	out := make(map[messagingmaint.Disposition]int, len(dispositions))
+	for _, disposition := range dispositions {
+		out[disposition]++
+	}
+	return out
+}
+
 func TestTickIsTheUTCHourSoARetryInTheSameHourIsTheSameJob(t *testing.T) {
 	t.Parallel()
 	first := messagingmaint.TickAt(instant(t, "2026-12-10T21:17:00Z"))
@@ -138,7 +147,7 @@ func TestDecideAppliesThePassRuleToTheScannedFacts(t *testing.T) {
 
 func TestEveryVerdictHasItsOwnDisposition(t *testing.T) {
 	t.Parallel()
-	seen := map[messagingmaint.Disposition]rules.Verdict{}
+	seen := make(map[messagingmaint.Disposition]rules.Verdict)
 	for _, verdict := range rules.Verdicts() {
 		disposition := messagingmaint.FromVerdict(verdict)
 		if other, dup := seen[disposition]; dup {
@@ -167,11 +176,10 @@ func TestReceiptRoundTripsAndHoldsOnlyCountsAndTimes(t *testing.T) {
 	oldest := instant(t, "2026-10-01T00:00:00Z")
 	receipt := messagingmaint.Receipt{
 		RetentionDays: 30, Limit: 100, Examine: 1000, Attempts: 2, Now: instant(t, "2026-12-10T21:17:00Z"),
-		Passes: map[messagingmaint.Pass]messagingmaint.Tally{
-			messagingmaint.PassProofs: {Examined: 3, Removed: 2, Kept: map[messagingmaint.Disposition]int{messagingmaint.KeptOwnerDeleting: 1}, OldestKept: oldest},
-			messagingmaint.PassInbox:  {Exhausted: true},
-		},
+		Passes: make(map[messagingmaint.Pass]messagingmaint.Tally),
 	}
+	receipt.Passes[messagingmaint.PassProofs] = messagingmaint.Tally{Examined: 3, Removed: 2, Kept: kept(messagingmaint.KeptOwnerDeleting), OldestKept: oldest}
+	receipt.Passes[messagingmaint.PassInbox] = messagingmaint.Tally{Exhausted: true}
 	checkpoint, err := messagingmaint.Checkpoint(receipt)
 	if err != nil {
 		t.Fatal(err)

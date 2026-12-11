@@ -42,14 +42,24 @@ type Fake struct {
 func Start(tb testing.TB, fallback Reply, script ...Reply) *Fake {
 	tb.Helper()
 	fake := &Fake{script: script, Default: fallback}
-	server := httptest.NewServer(http.HandlerFunc(fake.serve))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fake.serve(tb, w, r)
+	}))
 	tb.Cleanup(server.Close)
 	fake.URL = server.URL
 	return fake
 }
 
-func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
+func (f *Fake) serve(tb testing.TB, w http.ResponseWriter, r *http.Request) {
+	tb.Helper()
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		if r.Context().Err() == nil {
+			tb.Error(err)
+		}
+		http.Error(w, "request body unavailable", http.StatusBadRequest)
+		return
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, Call{Path: r.URL.Path, Authorization: r.Header.Get("Authorization"), Body: string(body)})
 	reply := f.Default
@@ -71,7 +81,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(reply.Status)
-	_, _ = io.WriteString(w, reply.Body)
+	if _, writeErr := io.WriteString(w, reply.Body); writeErr != nil && r.Context().Err() == nil {
+		tb.Error(writeErr)
+	}
 }
 
 // Calls returns the requests received so far.

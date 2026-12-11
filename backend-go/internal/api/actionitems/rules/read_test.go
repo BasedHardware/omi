@@ -225,7 +225,10 @@ func TestWireVectorsDecodeAsTheBackendContractSays(t *testing.T) {
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			id, _ := tc.Payload["id"].(string)
+			id, named := tc.Payload["id"].(string)
+			if !named {
+				t.Fatalf("%s: the payload has no id", tc.Name)
+			}
 			item, err := rules.Project(id, rules.Fields(tc.Payload))
 			if tc.Expected == nil {
 				if strict := tc.ExpectedByModel["strict_decode"]; strict.Parses || err == nil {

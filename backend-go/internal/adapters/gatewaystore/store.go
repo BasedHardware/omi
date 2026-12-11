@@ -105,10 +105,10 @@ func (s *Store) Claim(ctx context.Context, call apix.Call, op gateway.Operation,
 	attempt := func(create bool) func(*docstore.Tx) error {
 		return func(tx *docstore.Tx) error {
 			out = gateway.Claimed{Token: token}
-			stored, found, err := s.read(tx, at, op, canonical)
-			if err != nil || found {
+			stored, found, readErr := s.read(tx, at, op, canonical)
+			if readErr != nil || found {
 				out.Replay, out.HasReplay = stored, found
-				return err
+				return readErr
 			}
 			if !create {
 				return &gateway.KeyedError{Code: rules.KeyedNotFound}
@@ -140,12 +140,12 @@ func (s *Store) Lookup(ctx context.Context, call apix.Call, op gateway.Operation
 	}
 	var out gateway.Stored
 	err = s.db.FencedRead(ctx, call, op.Owner, func(tx *docstore.Tx) error {
-		stored, found, err := s.read(tx, at, op, nil)
-		if err == nil && !found {
+		stored, found, readErr := s.read(tx, at, op, nil)
+		if readErr == nil && !found {
 			return &gateway.KeyedError{Code: rules.KeyedNotFound}
 		}
 		out = stored
-		return err
+		return readErr
 	})
 	return out, refusal(err)
 }
@@ -160,8 +160,8 @@ func (s *Store) read(tx *docstore.Tx, at refs, op gateway.Operation, canonical [
 	}
 	matches := true
 	if canonical != nil {
-		fingerprint, err := s.keys.fingerprint(op.Owner, claim.KeyVersion, canonical)
-		if err != nil {
+		fingerprint, keyErr := s.keys.fingerprint(op.Owner, claim.KeyVersion, canonical)
+		if keyErr != nil {
 			return gateway.Stored{}, true, &gateway.KeyedError{Code: rules.KeyedStoreUnavailable}
 		}
 		matches = hmacEqual(claim.Fingerprint, fingerprint)
@@ -203,20 +203,20 @@ func (s *Store) Settle(ctx context.Context, call apix.Call, op gateway.Operation
 	var packed, nonce []byte
 	if result != nil {
 		packed, nonce = rules.PackResult(result.Status, result.Body), make([]byte, nonceBytes)
-		if _, err := io.ReadFull(s.rand, nonce); err != nil {
-			return false, err
+		if _, entropyErr := io.ReadFull(s.rand, nonce); entropyErr != nil {
+			return false, entropyErr
 		}
 	}
 	var decision rules.SettleDecision
 	err = s.db.Fenced(ctx, call, op.Owner, func(tx *docstore.Tx) error {
 		var claim claimDoc
-		found, err := tx.Get(at.claim, &claim)
-		if err != nil {
-			return err
+		found, readErr := tx.Get(at.claim, &claim)
+		if readErr != nil {
+			return readErr
 		}
-		sub, err := s.subscription(tx, op.Owner)
-		if err != nil {
-			return err
+		sub, subErr := s.subscription(tx, op.Owner)
+		if subErr != nil {
+			return subErr
 		}
 		now := s.clock.Now().UTC()
 		size := 0
@@ -224,8 +224,8 @@ func (s *Store) Settle(ctx context.Context, call apix.Call, op gateway.Operation
 			size = len(result.Body)
 		}
 		decision = rules.Settle(claim.claim(), found, token, op.Environment, result != nil, size, now)
-		if err := s.settleClaim(tx, at, op, claim, decision, nonce, packed, now); err != nil {
-			return err
+		if settleErr := s.settleClaim(tx, at, op, claim, decision, nonce, packed, now); settleErr != nil {
+			return settleErr
 		}
 		return s.writeEntries(tx, entries, sub)
 	})
@@ -243,8 +243,8 @@ func (s *Store) settleClaim(tx *docstore.Tx, at refs, op gateway.Operation, clai
 			return err
 		}
 		expires := rules.ResultExpiry(now, claim.ExpiresAt)
-		if err := tx.Create(at.result, map[string]any{"sealed": sealed, "expires_at": expires, "environment": op.Environment}); err != nil {
-			return err
+		if createErr := tx.Create(at.result, map[string]any{"sealed": sealed, "expires_at": expires, "environment": op.Environment}); createErr != nil {
+			return createErr
 		}
 		return tx.Update(at.claim, map[string]any{"state": rules.ClaimCommitted.Text(), "result_expires_at": expires})
 	case rules.SettleIndeterminate:

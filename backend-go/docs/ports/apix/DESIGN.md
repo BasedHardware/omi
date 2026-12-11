@@ -10,7 +10,7 @@ There is no single Python shell. The behaviour is spread over the ASGI middlewar
 | --- | --- |
 | Middleware order | `backend/main.py:142-225`. Added in this order, so the last is outermost: CORS `:142`, `TimeoutMiddleware` `:201`, BYOK `:206`, Firestore tier `:210`, two route-specific metric middlewares `:211-212`, listen rollout `:213-214`, gzip `:223`, desktop proxy deadline `:225`. |
 | Deadline | `backend/utils/other/timeout.py:102-161`. Timeout is the per-path value, else the per-method env value, else `HTTP_DEFAULT_TIMEOUT` (120 s) (`:127-130`, `main.py:169-199`). On expiry the response is `504` with an empty body and no content type (`timeout.py:158`). The timer wraps the whole request, including authentication. |
-| Clock-skew refusal | `timeout.py:105-123`: when `x-request-start-time` parses as a float and the request is older than `HTTP_MAXIMUM_AGE_SECONDS + HTTP_CLOCK_SKEW_ALLOWANCE` (300 + 300 s), `408` with `{"error":"clock_skew","message":…,"server_time":…,"client_time":…,"skew_seconds":…,"hint":…}`. An unparsable header is ignored. Checked before authentication. |
+| Clock-skew refusal | `timeout.py:105-123`: when `x-request-start-time` parses as a float and the request is older than `HTTP_MAXIMUM_AGE_SECONDS + HTTP_CLOCK_SKEW_ALLOWANCE` (300 + 300 s), `408` with `{"error":"clock_skew","message":…,"server_time":…,"client_time":…,"skew_seconds":…,"hint":…}`. An unparsable header is ignored, and so is `nan` or an infinity (for `-inf` Python builds the 408, its JSON encoder refuses the infinite number inside the same `try`, and the request proceeds). `float()` accepts digit-group underscores (`1_0`), and so does Go. Checked before authentication. |
 | Firebase user auth | `backend/utils/other/endpoints.py:312-409` (`get_current_user_uid`), variants `:216` (deletion status), `:298` (read-only), `:412` (no BYOK). Missing header: `401 "Authorization header not found"` (`:347`). Header that is not two space-separated parts: `401 "Invalid authorization token"` (`:349`). Key of another family: `401` with the family text (`:352-354`). Invalid token: `401 "Invalid authorization token"` (`:358-360`). `backend/dependencies.py:65-89` is a second Firebase path with `401 "Not authenticated"` / `"Invalid authentication credentials"`. |
 | Admin impersonation form | `endpoints.py:170-188`: a bearer token `<ADMIN_KEY><uid>` with a non-empty uid, compared in constant time, authenticates as that uid when `ADMIN_KEY` is set and `ADMIN_KEY_AUTH_ENABLED` is not `false`. |
 | Admin key | `backend/utils/admin_key.py:7-14`, called from 20 sites in 9 routers. Header `secret-key` answers `403 "You are not authorized to perform this action"` (for example `routers/announcements.py:213-215`); header `X-Admin-Key` answers `403 "Invalid admin key"` (for example `routers/fair_use_admin.py:112-118`). |
@@ -50,6 +50,7 @@ Per request, shell only (the handler's own cost is its unit's):
 | Deletion marker | 1 Firestore read, or 0 on a hit of the Redis-fenced marker cache when its lever is on (`account_deletion_marker.py:37-66`; default off, `backend/database/fsr_read_cache.py:1`) | 1 Firestore read on a gated route. No cache: see Implicit state |
 | Rate limit | 1 Redis script call on a limited route | 1 Redis script call on a limited route |
 | Auth-dependency side effects (`endpoints.py:372-407`: platform and device records, locked-content recovery, rollout cohorts) | up to several Firestore reads and writes per request | 0 in the shell: not ported here, see Departures A4 |
+| Readiness | none: Python's health route reads nothing | 1 Firestore read of `account_deletions/apix-readiness-probe` (a document that does not exist) and 1 Redis `PING` per `/readyz` probe per replica, when the binary registers `apigate.Gate.Ready` and `apiratelimit.Limiter.Ready`. At one probe every 10 s that is 8,640 reads a day per replica |
 | Paid calls | 0 | 0 |
 
 Every tenant read or write a handler makes through `docstore.Fenced` / `FencedRead` reads the marker again inside its own transaction, so a gated Go request that touches tenant data reads the marker twice. The first read is the cheap early refusal with the Python body; the second is the protection.
@@ -62,13 +63,16 @@ Every tenant read or write a handler makes through `docstore.Fenced` / `FencedRe
 
 - **Per-request state** lives in one unexported `call` value made after authentication and dropped when the handler returns. It implements `docstore.Live`; archcheck (captain) forbids storing or capturing it.
 - **The deletion-gate read is not the protection.** Between the gate read and a handler's write the marker can appear. What refuses the write is the marker read inside `docstore.Fenced`'s transaction. The gate is an early exit that carries Python's response body. Tested: `TestGateReadThenDeletionStartsFencedWriteIsRefused`.
+- **The gate read has its own bound.** `apigate.New` takes a required read timeout. The Firestore client retries an unreachable backend until its context ends, so without the bound the request would end at its route deadline with `504`; with it the answer is the `503` of the "marker unreadable" row. Python's read (`backend/database/privacy_check_metrics.py:675-691`, called without a read budget) is bounded by the Firestore client's default. Tested: `TestStatusReturnsAnErrorWhenTheMarkerCannotBeRead`.
 - **No marker cache.** Python can serve the marker from a Redis cache with writer-generation fences. Go has no process-local or shared cache in wave 0: a cached "absent" would be exactly "absence of a record treated as proof". If the read cost matters, the request is a cache keyed and fenced the way Python's is, argued in its own note.
 - **Rate counters** live only in Redis, in Python's keys. The shell holds no counter in memory, so two replicas, and Python beside Go during a ramp, count one budget.
-- **Rate-limit knobs** (`Boost`, `BoostExempt`, `Shadow`) are typed fields of `apiratelimit.Config`, read once by the binary. Python reads the same three from the environment at import (`rate_limit_config.py:47-48,90`).
+- **Rate-limit knobs** (`Boost`, `BoostExempt`, `Shadow`) are typed fields of `apiratelimit.Config`, read once by the binary. A zero `Boost` is refused as an unset field (Python reads `RATE_LIMIT_BOOST=0` as one request per window; in Go that is spelled as a small positive boost). Python reads the same three from the environment at import (`rate_limit_config.py:47-48,85`).
 - **Limits are stated on the route** (`RateLimit.Max`, `RateLimit.Window`), not in a shared table. `Mount` refuses two routes that name one policy with different numbers, because they share one counter.
 - **Deadlines** are a context deadline armed before authentication. The timeout per class is a typed `Config.Timeouts` entry; a class with no entry does not mount.
 - **Request id** is 16 random bytes made by the shell per request. It is in the log line and in `Call.Operation`; it is not taken from, or echoed to, the client.
-- **Drain** is the only server-wide mutable state: one flag set when the serve context ends, read by `/readyz`.
+- **Drain** is the only server-wide mutable state: two flags. `draining` is set when the serve context ends and read by `/readyz`. `stopped` is set when `Config.ShutdownTimeout` elapses with requests still running; from then every `Call.Err()` is non-nil and a request that returns is answered `503` with `Retry-After: 1`, reason `shutdown`.
+- **Limiter fallbacks are counted.** A limited route that serves a request the limiter did not clear (Redis down on an `OutageAllow` route, or a refusal in shadow mode) increments `omi_api_limiter_fallback_total{unit,outcome}` with outcome `outage_allowed` or `shadow_refusal`. Python logs these (`endpoints.py:771,780`); Go counts them.
+- **A streamed response can get its own `Call`.** `Output.StreamWithCall` receives a `Call` valid for the stream's lifetime (bounded by `Config.StreamMax`), because the handler's `Call` ends when the handler returns. `Output.Stream`, without a `Call`, is for a stream that does not leave the process.
 - **Certificates** for OIDC are cached inside `idtoken`; a fetch failure is a refusal (`403`, as Python), never an acceptance.
 - **Clock**: the skew check and the duration use the injected `clock.Clock`. The context deadline itself uses the runtime timer; tests use short class timeouts.
 - **Order of side effects**: the limiter increments before the handler runs, as Python's dependency does. A request refused later (handler error) still spent a slot. Same as Python.
@@ -80,7 +84,7 @@ Every tenant read or write a handler makes through `docstore.Fenced` / `FencedRe
 | Before authentication (request id, body read, skew check) | nothing | nobody | a fresh request | nothing |
 | After the gate read, before the handler's write: deletion starts | nothing from this request | nobody | `403` from the gate | the handler's `docstore.Fenced` transaction reads the marker and returns `ErrOwnerDeleting`; the shell re-reads the marker and answers the gate response. No write lands (`TestGateReadThenDeletionStartsFencedWriteIsRefused`) |
 | After the limiter increment, before the handler | one counted slot in Redis | the key's TTL | the next count | the deletion executor is unaffected: a rate counter is never custody (`contracts §6`) |
-| Limiter Redis is down | nothing | nobody | allowed when the route is `OutageAllow` (Python `fail_open`, `endpoints.py:777`), `503 "Rate limiter unavailable"` when `OutageRefuse` (`:772-776`); reason `limiter_unavailable` is counted in both cases | unaffected |
+| Limiter Redis is down | nothing | nobody | allowed when the route is `OutageAllow` (Python `fail_open`, `endpoints.py:777`), `503 "Rate limiter unavailable"` when `OutageRefuse` (`:772-776`); the refusal is counted with reason `limiter_unavailable`; the request served without clearance is counted in `omi_api_limiter_fallback_total{outcome="outage_allowed"}`, so a fail-open path is never silent | unaffected |
 | Marker cannot be read | nothing | nobody | `503` `account_deletion_state_unavailable`, reason `gate_unavailable`. Never "allowed" (`endpoints.py:103-118`) | the deletion proceeds; the request did no work |
 | Client disconnects mid-handler | whatever the handler committed before `call.Err()` turned non-nil | the client's retry | a fenced transaction that had not committed commits nothing (`docstore.Fenced` checks `live.Err()` before commit); the request is counted `client_closed` (status class `4xx`, 499) | as the row above: the fence |
 | SIGTERM with requests in flight | committed writes | in-flight handlers, until `Config.ShutdownTimeout` | `/readyz` answers 503 at once and for `Config.DrainDelay` the listener still accepts; then `Shutdown` stops accepting and waits; at the timeout every in-flight `call.Err()` turns non-nil and uncommitted fenced writes commit nothing; `Serve` returns an error naming the elapsed deadline | the fence |
@@ -110,6 +114,9 @@ Every tenant read or write a handler makes through `docstore.Fenced` / `FencedRe
 | Deadline exceeded | 504 | empty | | `deadline` | `timeout.py:158` |
 | Clock skew | 408 | `{"error":"clock_skew","message":…,"server_time":…,"client_time":…,"skew_seconds":…,"hint":…}` | | `clock_skew` | `timeout.py:113-123` |
 | No such route / method | 404 `{"detail":"Not Found"}` / 405 `{"detail":"Method Not Allowed"}` with `Allow` | | | `no_route` / `method_not_allowed` | Starlette |
+| The shutdown grace ended while the request ran | 503 | `{"detail":"Service temporarily unavailable. Try again shortly."}` | `Retry-After: 1` | `shutdown` | none: Python's worker is killed at the grace end |
+| A per-uid limit and no tenant / a per-key limit and no key identity | 401 `{"detail":"Authenticated subject missing"}` / 403 `{"detail":"Missing API key identity"}` | | | `unauthenticated` / `forbidden` | `endpoints.py:796-805` |
+| The client left | nothing is written; recorded as 499 | | | `client_closed` | none: Departure A2 |
 | Any other error | 500 | `{"detail":"Internal Server Error"}` | | `unknown` | Python sends the same words as plain text |
 
 ## How a unit declares the gate in `Policy`
@@ -143,7 +150,7 @@ Shared departures the shell asserts (contracts §11), each as a Go test in `apix
 
 | Id | Python | Go | Why | Asserted by |
 | --- | --- | --- | --- | --- |
-| D3 closed-reasons | free-form details; an unhandled exception is an unlabelled 500 | every response has a declared reason; an unclassified error is `500`, reason `unknown`, counted once; a unit with a malformed reason set does not mount; an emitted reason the unit did not declare is counted `unknown` | `unknown > 0` is one alert for every unit | `TestD3InjectedAdapterFaultIsUnknownCountedOnce`, `TestD3MountRefusesUndeclaredReasons` |
+| D3 closed-reasons | free-form details; an unhandled exception is an unlabelled 500 | every response has a declared reason; an unclassified error is `500`, reason `unknown`, counted once; a unit with a malformed reason set does not mount; an emitted reason the unit did not declare is counted `unknown` | `unknown > 0` is one alert for every unit | `TestD3InjectedAdapterFaultIsUnknownCountedOnce`, `TestD3UndeclaredReasonIsServedAndCountedUnknown`, `TestD3MountRefusesUndeclaredReasons` |
 | D4 policy-or-no-mount | 470 routes have no policy entry | a route with a zero or partial `Policy`, or an auth class with no authenticator, does not mount | the policy is the route | `TestD4MountRefusesZeroPolicy`, `TestCheckPoliciesAgainstTheManifest` |
 | D6 nothing-sensitive-in-logs | handlers log uids freely (`endpoints.py:187`) | one shell line with a salted tenant hash | pattern 8 | `TestD6LogLineCarriesNoUID`, `TestScanLogsFailsOnAFixtureUID` |
 | D9 bounded-everything | env plus a per-path map; body limits vary | `Policy.Timeout` and `Policy.MaxBodyBytes` are required | no unbounded route | `TestD9MountRefusesZeroBodyBound`, `TestBodyOverTheBoundIs413` |
@@ -160,17 +167,19 @@ Departures specific to the shell:
 | A5 missing admin header | a required `Header(...)` that is absent is FastAPI's 422 | `403` with the admin detail | one admin mechanism, one refusal | `TestA5MissingAdminKeyIs403` |
 | A6 JSON 500 | plain-text `Internal Server Error` | `{"detail":"Internal Server Error"}` (contracts §4) | one envelope | `TestD3InjectedAdapterFaultIsUnknownCountedOnce` |
 | A7 no implicit HEAD | Starlette answers 405 to `HEAD` on a `GET` route; Go's mux would serve it | `405`, as Python | parity kept on purpose, listed because the Go default differs | `TestA7HeadOnAGetRouteIs405` |
+| A8 full `Allow` | for a path that two routes serve under different methods, Starlette's 405 names only the first matching route's methods in `Allow` | `Allow` lists every method the path accepts, sorted | RFC 9110 section 15.5.6; a client can trust the header | `TestA8AllowListsEveryMethodThePathAccepts` |
+| A9 `json_invalid` without decoder text | the 422 for undecodable JSON carries `ctx.error`, the Python decoder's own message, and `loc` is Python's byte offset | no `ctx`; `loc` is the offset the unit's decoder reports | Python's decoder messages have no Go equivalent; `type`, `msg` and `input` are the same | `TestA9BadJSONIsFastAPIs422WithoutTheDecoderText` |
 
 ## Subtract: what the shell does not port, with the evidence
 
 | Python | Why not here |
 | --- | --- |
-| `LOCAL_DEVELOPMENT` token bypass returning uid `123` (`endpoints.py:194-212`) | inert by its own rule whenever a real credential is configured; tests use the admin-key form instead |
+| `LOCAL_DEVELOPMENT` mode's fixed test uid (`endpoints.py:194-212`) | a test-harness path that the Python source keeps inert whenever a real credential is configured; Go has no such mode, and tests use the admin-key form instead |
 | `dependencies.py:65-89` second Firebase path with its own 401 texts | the unit that mounts those routes sets the detail through its authenticator; one verifier (`firebaseauth`) |
 | Websocket auth and close codes (`endpoints.py:468-682`) | the listen edge is frozen for the swarm (`internal/stream/listen`) |
 | `rate_limit_custom` process dictionary (`endpoints.py:685-742`) | replaced by A3 |
 | `reserve_rate_limit_slot` / `release_rate_limit` (`redis_db.py:1160-1263`) | a refundable reservation is a unit port (proactive LLM), not a route policy; not in wave 0 |
-| `SyncUploadMetricsMiddleware`, `ExternalListMetricsMiddleware` (`main.py:211-212`) | replaced by the shell's three metrics |
+| `SyncUploadMetricsMiddleware`, `ExternalListMetricsMiddleware` (`main.py:211-212`) | replaced by the shell's four metrics (`omi_api_requests_total`, `omi_api_request_seconds`, `omi_api_inflight`, `omi_api_limiter_fallback_total`) |
 | `ListenRolloutMiddleware` (`main.py:213-214`) | listen is frozen |
 | `FirestoreTierMiddleware` (`main.py:210`) | read attribution is `docstore.Accounting`'s job in Go |
 
@@ -196,14 +205,14 @@ internal/platform/apix/
   errors.go     Error, Reason, the shell's reasons, the 422 helpers
   ports.go      Authenticator, Gate, Limiter (what the binary fills in)
   auth_admin.go, auth_oidc.go   the two mechanisms that live in apix
-  server.go, mount.go, pipeline.go, respond.go, metrics.go, call.go
+  server.go, serve.go, mount.go, pipeline.go, admit.go, respond.go, metrics.go, call.go
   rules/        policy validation, error mapping, limiter arithmetic, operation material, log fields, gate decision, CORS
   apitest/      CallForTest, Handler, CheckPolicies (restricted YAML reader), ScanLogs, CheckSeries, CheckDepartures
 internal/adapters/apigate/       Gate over docstore.ReadDeletionMarker
 internal/adapters/apiratelimit/  Limiter over redisx (EVAL of Python's script)
 ```
 
-Per-request order (contracts §2, with two clarifications recorded in the delta file): request id; panic recovery; route and method match; CORS; body bound; clock-skew check and deadline armed; authentication; deletion gate; rate limit; handler; error mapping; one metric observation and one log line.
+Per-request order (contracts §2, with two clarifications recorded in the delta file): CORS (a preflight has no route); route and method match; request id; panic recovery; clock-skew check; deadline armed; body read under the bound; authentication; deletion gate; rate limit; handler; error mapping; one metric observation and one log line.
 
 Ports `apix` declares for the binary to fill: `Authenticator` (per class), `Gate` (`Status(ctx, tenant) (Marker, error)`), `Limiter` (`Take(ctx, limit, key) (Count, error)`). `apix` imports `clock`, `docstore` (for `ErrOwnerDeleting` and `Live`), Prometheus and `idtoken`, and nothing else from the module.
 

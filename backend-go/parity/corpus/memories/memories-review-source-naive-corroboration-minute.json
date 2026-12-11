@@ -1,0 +1,175 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-memory/memory_items/memory": {
+        "fields": {
+          "captured_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "content": {
+            "stringValue": "Sample"
+          },
+          "content_hash": {
+            "stringValue": "h1"
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-02T00:00:00Z"
+          },
+          "last_corroborated_at": {
+            "stringValue": "2026-01-01T01:02"
+          },
+          "ledger_commit_id": {
+            "stringValue": "c1"
+          },
+          "memory_id": {
+            "stringValue": "memory"
+          },
+          "processing_state": {
+            "stringValue": "pending"
+          },
+          "promotion": {
+            "mapValue": {
+              "fields": {
+                "route": {
+                  "stringValue": "review"
+                }
+              }
+            }
+          },
+          "sensitivity_labels": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "source_state": {
+            "stringValue": "active"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "tier": {
+            "stringValue": "short_term"
+          },
+          "uid": {
+            "stringValue": "uid-test-memory"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "user_asserted": {
+            "booleanValue": true
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-memory/memory_review_queue/review": {
+        "fields": {
+          "authority": {
+            "stringValue": "canonical_memory"
+          },
+          "candidate": {
+            "mapValue": {
+              "fields": {
+                "content": {
+                  "stringValue": "Sample"
+                },
+                "id": {
+                  "stringValue": "memory"
+                }
+              }
+            }
+          },
+          "fact_id": {
+            "stringValue": "memory"
+          },
+          "permitted_uses": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "sample"
+                }
+              ]
+            }
+          },
+          "source_commit_id": {
+            "stringValue": "c1"
+          },
+          "source_content_hash": {
+            "stringValue": "h1"
+          },
+          "source_item_revision": {
+            "integerValue": "1"
+          },
+          "status": {
+            "stringValue": "pending_review"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "memories-review-source-naive-corroboration-minute",
+  "normalize": [],
+  "python": {
+    "commit": "6affc59d5cd0019ec5c34947ab0b95eb36acbb86",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "MEMORIES-REVIEW-DETAIL"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "authority": "canonical_memory",
+      "candidate": {
+        "content": "Sample",
+        "id": "memory"
+      },
+      "fact_id": "memory",
+      "permitted_uses": [
+        "sample"
+      ],
+      "review_id": "review",
+      "source_commit_id": "c1",
+      "source_content_hash": "h1",
+      "source_item_revision": 1,
+      "status": "pending_review"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "memories",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-memory"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories/review-queue/review",
+    "query": []
+  }
+}

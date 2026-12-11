@@ -1,0 +1,1 @@
+{"federatedId": "https://appleid.apple.com/000000.synthetic.0001", "providerId": "apple.com", "emailVerified": true, "localId": "uid-test-new", "idToken": "firebase-id-token-synthetic", "refreshToken": "firebase-refresh-synthetic", "expiresIn": "3600", "isNewUser": true, "kind": "identitytoolkit#VerifyAssertionResponse"}

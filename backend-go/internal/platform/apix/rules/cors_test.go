@@ -1,6 +1,7 @@
 package rules_test
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestCORSMatchesStarletteForEveryRecordedCase(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			decision := rules.CORS(rules.CORSFacts{
-				Method: tc.Method, Origin: tc.Headers["origin"],
+				Options: tc.Method == http.MethodOptions, Origin: tc.Headers["origin"],
 				RequestMethod:  tc.Headers["access-control-request-method"],
 				RequestHeaders: tc.Headers["access-control-request-headers"],
 				Allowed:        v.CORS.Allowed,
@@ -29,7 +30,7 @@ func TestCORSMatchesStarletteForEveryRecordedCase(t *testing.T) {
 			if !sameJSON(t, got, tc.CORS) {
 				t.Fatal("the CORS headers differ from Starlette's")
 			}
-			preflight := tc.Method == "OPTIONS" && tc.Headers["access-control-request-method"] != ""
+			preflight := tc.Method == http.MethodOptions && tc.Headers["access-control-request-method"] != ""
 			if decision.Preflight != preflight {
 				t.Fatalf("preflight = %v", decision.Preflight)
 			}

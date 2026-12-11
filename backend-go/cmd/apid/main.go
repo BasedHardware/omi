@@ -28,6 +28,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/apiratelimit"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -142,19 +144,7 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 	if err != nil {
 		return err
 	}
-	auth, err := authenticators(cfg, b.Clock)
-	if err != nil {
-		return err
-	}
-	// CLEANUP-NOTE: the deletion gate (internal/adapters/apigate) and the rate limiter
-	// (internal/adapters/apiratelimit) are lane gp-01-apix's and are not on the integration
-	// branch yet. Until they are constructed here from docs and redis, apix.New refuses to
-	// build a server, so apid cannot serve; it never serves with the gate or the limiter absent.
-	var (
-		gate    apix.Gate
-		limiter apix.Limiter
-	)
-	server, err := apix.New(cfg.shell, auth, gate, limiter, registry, b.Clock, b.Log)
+	server, err := newServer(cfg, b, registry)
 	if err != nil {
 		return err
 	}
@@ -164,4 +154,30 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 		}
 	}
 	return server.Serve(ctx)
+}
+
+func newServer(cfg config, b *builder, registry *prometheus.Registry) (*apix.Server, error) {
+	auth, err := authenticators(cfg, b.Clock)
+	if err != nil {
+		return nil, err
+	}
+	gate, err := apigate.New(b.Docs, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	limiter, err := apiratelimit.New(b.Redis, cfg.rate)
+	if err != nil {
+		return nil, err
+	}
+	server, err := apix.New(cfg.shell, auth, gate, limiter, registry, b.Clock, b.Log)
+	if err != nil {
+		return nil, err
+	}
+	if err := server.AddReadiness("firestore", gate.Ready); err != nil {
+		return nil, err
+	}
+	if err := server.AddReadiness("redis", limiter.Ready); err != nil {
+		return nil, err
+	}
+	return server, nil
 }

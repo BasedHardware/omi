@@ -411,6 +411,25 @@ telemetry:
   - backend/utils/maintenance_notice.py
   - backend/utils/observability/fleet.py
   - backend/utils/product_metrics.py
+authsession:
+  - backend/routers/auth.py
+  - backend/database/redis_db.py
+  - backend/utils/http_client.py
+action-items:
+  - backend/routers/action_items.py
+  - backend/database/action_items.py
+  - backend/database/action_item_codec.py
+  - backend/database/action_item_fence.py
+  - backend/database/action_item_versions.py
+  - backend/database/action_items_cache.py
+  - backend/database/ports/action_items.py
+  - backend/models/action_item.py
+  - backend/utils/action_items_list_guard.py
+  - backend/utils/other/list_budget.py
+  - backend/utils/share_links.py
+  - backend/config/action_item_reminder_triggers.py
+  - backend/utils/task_intelligence/task_source_validation.py
+  - backend/utils/retrieval/tool_services/action_items.py
 apps-catalog:
   - backend/routers/apps.py
   - backend/utils/apps.py
@@ -431,3 +450,31 @@ phone-calls:
   - backend/database/phone_call_config.py
   - backend/utils/phone_calls.py
   - backend/utils/twilio_service.py
+conversations-read:
+  - backend/routers/conversations.py
+  - backend/database/conversations.py
+  - backend/database/transcript_pointer.py
+  - backend/models/conversation.py
+conversations-write:
+  - backend/routers/conversations.py
+  - backend/routers/conversation_mutations.py
+  - backend/routers/recording_speakers.py
+  - backend/database/conversation_mutations.py
+  - backend/database/conversation_revisions.py
+  - backend/database/conversation_tombstones.py
+  - backend/database/conversations.py
+  - backend/database/capture_groups.py
+  - backend/database/review_transcript_changes.py
+  - backend/database/go_conversation_purge.py
+  - backend/utils/speaker_assignment_teaching.py
+  - backend/utils/recording_speakers.py
+  - backend/utils/conversations/share_email.py
+  - backend/utils/conversations/calendar_linking.py
+users:
+  - backend/routers/users.py
+  - backend/database/users.py
+  - backend/database/firestore_cache.py
+  - backend/database/redis_db.py
+  - backend/models/users.py
+  - backend/utils/user_language.py
+  - backend/config/stt_provider_policy.py

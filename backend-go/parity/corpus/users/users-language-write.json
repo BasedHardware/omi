@@ -1,0 +1,98 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users": {
+        "fields": {
+          "name": {
+            "stringValue": "Sample Name"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "users-language-write",
+  "normalize": [
+    "validation-message",
+    "privacy-memo-version"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "USERS-ATOMIC-LANGUAGE"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": null,
+      "single_language_mode": false,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/5dde532fdb98112606a26465009b9ffd35b3d6d35b57ba01856c1607cf3e795b": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-users": {
+        "fields": {
+          "language": {
+            "stringValue": "ja"
+          },
+          "name": {
+            "stringValue": "Sample Name"
+          },
+          "transcription_preferences": {
+            "mapValue": {
+              "fields": {
+                "single_language_mode": {
+                  "booleanValue": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "language": "Japanese"
+    },
+    "method": "PATCH",
+    "path": "/v1/users/language",
+    "query": []
+  }
+}

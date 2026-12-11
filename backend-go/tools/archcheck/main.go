@@ -25,6 +25,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -79,7 +80,8 @@ type tree struct {
 	migrations []string
 	// designs maps a unit's docs directory name, the <unit> of docs/ports/<unit>/DESIGN.md,
 	// to that note's contents.
-	designs map[string]string
+	designs     map[string]string
+	designUnits map[string][]string
 }
 
 func check(root string) ([]string, error) {
@@ -148,6 +150,29 @@ func (t *tree) add(path, rel string) error {
 			path: rel, dir: filepath.ToSlash(filepath.Dir(rel)), test: strings.HasSuffix(rel, "_test.go"),
 			lines: strings.Count(string(data), "\n"), file: file, fset: fset,
 		})
+	case rel == "parity/units.json":
+		var registry struct {
+			Units map[string]struct {
+				GoPaths []string `json:"go_paths"`
+			} `json:"units"`
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &registry); err != nil {
+			return fmt.Errorf("parse %s: %w", rel, err)
+		}
+		t.designUnits = make(map[string][]string)
+		for name, unit := range registry.Units {
+			for _, pattern := range unit.GoPaths {
+				dir := strings.TrimSuffix(pattern, "/**")
+				pkg, ok := strings.CutPrefix(dir, "internal/"+apiDir+"/")
+				if ok && pkg != "" && !strings.ContainsAny(pkg, "/*?[") {
+					t.designUnits[pkg] = append(t.designUnits[pkg], name)
+				}
+			}
+		}
 	case filepath.Base(rel) == "README.md":
 		data, err := os.ReadFile(path)
 		if err != nil {

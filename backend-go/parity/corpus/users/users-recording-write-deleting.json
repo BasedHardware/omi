@@ -1,0 +1,78 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "account_deletions/uid-test-users": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "pending_deletion"
+          }
+        }
+      },
+      "users/uid-test-users": {
+        "fields": {
+          "name": {
+            "stringValue": "Sample Name"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "users-recording-write-deleting",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "retryable": false,
+        "status": "pending_deletion"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/users/store-recording-permission",
+    "query": [
+      [
+        "value",
+        "true"
+      ]
+    ]
+  }
+}

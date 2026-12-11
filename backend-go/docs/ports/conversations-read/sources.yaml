@@ -1,0 +1,7 @@
+unit: conversations-read
+python_commit: 27e89f32a434a2118b38613f0d9fd05562c38cf1
+sources:
+  - backend/routers/conversations.py
+  - backend/database/conversations.py
+  - backend/database/transcript_pointer.py
+  - backend/models/conversation.py

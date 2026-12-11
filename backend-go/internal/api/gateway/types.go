@@ -180,15 +180,12 @@ const (
 	DeliveryFailed         Delivery = "failed"
 	// DeliveryDisabled is the accounting kill switch.
 	DeliveryDisabled Delivery = "disabled"
-	// DeliveryUnowned is an attempt with no owner, which the store can not yet write
-	// (docs/ports/gateway/requests/docstore-create-unowned.md).
-	DeliveryUnowned Delivery = "unowned_unsupported"
 )
 
 // Deliveries lists every delivery.
 func Deliveries() []Delivery {
 	return []Delivery{
-		DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled, DeliveryUnowned,
+		DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled,
 	}
 }
 

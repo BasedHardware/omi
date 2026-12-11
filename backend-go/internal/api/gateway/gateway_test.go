@@ -119,7 +119,10 @@ func (r *recorder) After(d time.Duration) <-chan time.Time {
 func route(refs ...string) PlanRoute {
 	out := PlanRoute{ArtifactID: "route-test", MaxAttempts: 1, Timeout: time.Minute, PaidBy: OmiPaid}
 	for _, model := range refs {
-		request, _ := rules.ParseJSON([]byte(`{"model":"` + model + `","prompt_cache_key":"shared-key"}`))
+		request := rules.Value{Kind: rules.KindObject, Obj: []rules.Member{
+			{Key: "model", Val: rules.String(model)},
+			{Key: "prompt_cache_key", Val: rules.String("shared-key")},
+		}}
 		out.Steps = append(out.Steps, Step{Ref: ProviderRef{Provider: "openai", Model: model}, Request: request})
 	}
 	return out
@@ -150,7 +153,7 @@ func input(headers map[string]string, body string) apix.Input {
 func (f fixture) post(t *testing.T, pattern string, in apix.Input) (apix.Output, error) {
 	t.Helper()
 	for _, r := range f.unit.Routes {
-		if r.Pattern == pattern && r.Method == "POST" {
+		if r.Pattern == pattern && r.Method == methodPost {
 			call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthSignedToken, Tenant: "uid-test-1"}})
 			return r.Handle(t.Context(), call, in)
 		}
@@ -170,7 +173,7 @@ func text(t *testing.T, out apix.Output) string {
 
 func TestEveryReasonIsListedOnceAndEveryRouteDeclaresItsPolicy(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]bool{}
+	seen := make(map[apix.Reason]bool)
 	for _, reason := range Reasons() {
 		if seen[reason] || reason == "" {
 			t.Errorf("reason %q is listed twice or empty", reason)
@@ -354,14 +357,14 @@ func TestAnUnexpectedFaultIsAnErrorForTheShellNotAnInventedAnswer(t *testing.T) 
 	}
 }
 
-func TestTheLedgerSwitchAndAnUnownedAttemptAreCountedNotWritten(t *testing.T) {
+func TestTheLedgerSwitchAlsoControlsUnownedAttempts(t *testing.T) {
 	t.Parallel()
 	plan := ChatPlan{LaneID: "lane", Model: "lane", Serving: route("m1")}
 	f := build(plan)
 	if _, err := f.post(t, RouteChat, input(map[string]string{headerUserUID: ""}, `{"model":"lane"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.rec.written) != 0 || len(f.rec.delivery) != 1 || f.rec.delivery[0] != DeliveryUnowned {
+	if len(f.rec.written) != 1 || len(f.rec.written[0]) != 1 || f.rec.written[0][0].Invocation.Caller.UserUID != "" || len(f.rec.delivery) != 1 || f.rec.delivery[0] != DeliveryWritten {
 		t.Fatalf("an unowned attempt: %+v %v", f.rec.written, f.rec.delivery)
 	}
 	provider, rec := &scripted{}, &recorder{now: testNow}
@@ -375,7 +378,7 @@ func TestTheLedgerSwitchAndAnUnownedAttemptAreCountedNotWritten(t *testing.T) {
 	if len(rec.written) != 0 || len(rec.delivery) != 1 || rec.delivery[0] != DeliveryDisabled {
 		t.Fatalf("accounting switched off: %+v %v", rec.written, rec.delivery)
 	}
-	if !slices.Equal(Deliveries(), []Delivery{DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled, DeliveryUnowned}) {
+	if !slices.Equal(Deliveries(), []Delivery{DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled}) {
 		t.Fatal("the delivery set changed")
 	}
 }

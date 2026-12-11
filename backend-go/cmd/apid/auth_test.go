@@ -23,7 +23,9 @@ func headerInput(authorization string) apix.Input {
 
 func TestEveryWiredAuthClassHasOneAuthenticator(t *testing.T) {
 	t.Parallel()
-	cfg, err := readConfig(envOf(validEnv()))
+	env := validEnv()
+	env["ADMIN_KEY"] = "test-admin-key-only"
+	cfg, err := readConfig(envOf(env))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +33,7 @@ func TestEveryWiredAuthClassHasOneAuthenticator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wired := wiredAuthClasses()
+	wired := []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKey, apix.AuthAdminKeyUID}
 	if len(auth) != len(wired) {
 		t.Fatalf("authenticators has %d entries, wiredAuthClasses %d", len(auth), len(wired))
 	}
@@ -42,6 +44,9 @@ func TestEveryWiredAuthClassHasOneAuthenticator(t *testing.T) {
 		if !slices.Contains(apix.AuthClasses(), class) {
 			t.Errorf("%s is not one of the shell's classes", class)
 		}
+	}
+	if auth[apix.AuthAdminKey] != auth[apix.AuthAdminKeyUID] {
+		t.Error("the admin classes must share one authenticator")
 	}
 	// A class the shell verifies itself needs no entry, and must not be given one here.
 	for _, class := range []apix.AuthClass{apix.AuthNone, apix.AuthSignedToken} {

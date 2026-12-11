@@ -163,8 +163,9 @@ Firestore operations per request, Python today against this design. "tx" means i
 | Request | Python | Go |
 | --- | --- | --- |
 | Unkeyed chat or embeddings, with uid, one attempt | 2 reads of `users/{uid}` + tx(1 marker read, 1 create, 1 merge) | tx(1 marker read, 1 read of `users/{uid}`, 1 create, 1 merge): one read fewer |
-| Same, no uid | 1 create | 1 create |
-| Same, N attempts | N times the row above, concurrently | one transaction: 1 marker read, 1 user read, N creates, 1 merge |
+| Same, no uid | 1 create | tx(1 create), no marker or rollup |
+| With uid, N attempts | N times the attributed row, concurrently | one transaction: 1 marker read, 1 user read, N creates, 1 merge |
+| No uid, N attempts | N creates | one transaction: N creates |
 | Keyed POST, first time | tx(marker, claim read, claim create) + provider + tx(marker, claim read, result create, claim update) + the unkeyed ledger write (2 reads + tx of 1 read, 2 writes) = 7 reads, 5 writes, 3 transactions | tx(marker, claim read, claim create) + provider + tx(marker, claim read, user read, result create, claim update, attempt create, rollup merge) = 5 reads, 5 writes, 2 transactions |
 | Keyed POST, replay | tx(marker, claim, result) | the same 3 reads |
 | Keyed GET | tx(marker, claim, result) | the same |
@@ -225,7 +226,7 @@ Paid calls per request are never more than Python's: the same attempt bounds, an
 
 ## Departures from Python
 
-Shared departures this unit instantiates: D1, D2, D3, D6, D7, D9, D10 of the contracts. Unit departures are `G1` to `G5`.
+Shared departures this unit instantiates: D1, D2, D3, D6, D7, D9, D10 of the contracts. Unit departures are `G1` to `G4`, plus the redacted finding below.
 
 | Id | Python | Go | Why it is healthier | Case |
 | --- | --- | --- | --- | --- |
@@ -237,7 +238,7 @@ Shared departures this unit instantiates: D1, D2, D3, D6, D7, D9, D10 of the con
 | G2 | `users/{uid}` is read twice outside the ledger transaction (`llm_gateway_accounting.py:98-100`) | Read once, inside it | One read fewer per attributed attempt; tier and plan come from one snapshot | cost counters of `gateway-chat-success-writes-one-attempt` |
 | G3 | N attempts of one request are N concurrent transactions (`accounting_sink.py:59`) | One transaction for the trace | All attempts of a request are recorded or none; the rollup increments once per attempt in the same commit | `gateway-chat-retry-then-success-writes-two-attempts` |
 | G4 | `LLM_GATEWAY_EXPOSE_PROVIDER_ERROR_DETAILS=true` puts sanitised provider error text into the client-visible message (`executor.py:1332-1339`, `providers.py:1355-1359`) | Not ported: the message is always `provider request failed: <class>` | Remote text never reaches a response or a log (pattern 8). The flag is absent from the prod values file (dev sets it) | `gateway-provider-4xx-message-is-bounded` |
-| G5 | Uid shape is checked where a document is addressed (`idempotency_store.py:55-56`, `llm_gateway_accounting.py:86-87`); `auth.py:81-87` checks presence and length | A uid that cannot be a document id (`/`, `\`, `.`, `..`, `__x__`) is refused at the boundary as `403 invalid service caller` | One place decides what an owner id is; the ledger never sees one it cannot fence | `gateway-auth-uid-not-a-document-id` |
+SECURITY-FINDING: count=1 (redacted — see private tracker SCA-8351)
 
 Not departures (parity required): every status code and body above, header names, the claim and result documents, the fingerprint and sealing bytes, the attempt document fields this lane writes.
 
@@ -317,7 +318,7 @@ The sketch above was written before `internal/platform/apix` existed. What is in
 - Ports take `apix.Call` (the real sealed type). `Resolver` returns data-only plans (`ChatPlan`, `PlanRoute`, `Step` with the finished provider request and the failure classes after which the next step may be tried); there are no predicate callbacks. `Providers` has `Known`, `Chat`, `Embed` (no `StreamChat` yet). `Operations.Settle` returns whether the result was committed. `Ledger.Record` returns a `Delivery`. `Entropy` also supplies the backoff jitter. `Observer` counts outcomes by route and reason and ledger deliveries.
 - Service authentication is `apix.AuthSignedToken` with `Route.Verify`: the closed auth-class set has no service-token class. The tenant of the call is the asserted user. The shell's deletion gate is `GateNone`; the unit's own writes are fenced.
 - A handler returns `apix.Output` with a `gateway.Body` (finished bytes). Gateway error bodies are `{"error":…}`, not `{"detail":…}`, so they are outputs, not `*apix.Error`; the reason is reported through `Observer` until the shell can carry one on an output.
-- The unkeyed ledger write runs before the response is returned. An attempt with no owner is counted (`unowned_unsupported`) and not written: the fenced store has no unowned write (`requests/docstore-create-unowned.md`).
+- The unkeyed ledger write runs before the response is returned. Attempts with no owner use the global ledger transaction and produce no user rollup.
 - A request with a proactivity envelope, and a streaming request, are refused (`capability_not_supported`) rather than served without their budget or stream.
 - The apix shell is type stubs only (`Server.Mount` returns "not built yet"), so `cmd/gatewayd` builds and wires but does not serve. End-to-end tests serve the unit through a test-only front in `cmd/gatewayd/shell_test.go`.
 - The policy plane (gp-10) is not on the integration branch: `gatewaypolicybridge.Unavailable` refuses every request; tests use the table resolver `internal/api/gateway/gatewaytest`.

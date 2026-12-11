@@ -12,6 +12,8 @@ package apix
 import (
 	"context"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
 // Call is the capability of one authenticated request. Only this package mints one, after
@@ -110,8 +112,13 @@ type Output struct {
 	// Header is added to the response.
 	Header map[string]string
 	// Stream writes a streamed response (SSE or chunked) after the headers; nil for a
-	// plain response. Body is ignored when Stream is set.
+	// plain response. Body is ignored when a stream is set.
 	Stream func(ctx context.Context, w StreamWriter) error
+	// StreamWithCall is Stream for a stream that leaves the process (a fenced read or
+	// write, a paid call). The shell passes it a Call that is valid for the stream's
+	// lifetime: the handler's own Call ends when the handler returns, and a returned
+	// function may not capture it. Set one of the two; when both are set, this one runs.
+	StreamWithCall func(ctx context.Context, call Call, w StreamWriter) error
 }
 
 // StreamWriter is what a streamed response writes to.
@@ -129,6 +136,13 @@ type Unit struct {
 	// Reasons names every reason the unit can emit, each once. An emitted reason that is
 	// not listed is counted as unknown.
 	Reasons []Reason
+}
+
+// Series is the upper bound of request-counter series the unit adds: each route can carry
+// each of the unit's reasons and each of the shell's. Mount charges it against
+// Config.MaxSeries.
+func (u Unit) Series() int {
+	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
 // TestCall describes the Call that CallForTest mints.

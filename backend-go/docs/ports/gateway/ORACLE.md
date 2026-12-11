@@ -9,7 +9,7 @@ files with `given` and `when`, and `"then": null`, `"expect_go": null`, `"python
 every one. No expected outcome was typed. They are written by
 `backend/testing/go_port_vectors/gateway_http/gen_cases.py`, which builds the claim and
 sealed-result documents of the keyed cases with the Python gateway's own
-`canonical_request` and key derivation. The harness has no gateway target yet
+`canonical_request` and key derivation. Integration at `518c37903b4` has no gateway target yet
 (`requests/harness-gateway-target.md`), `cmd/parityd` does not exist, and so
 `cmd/parityd/unit_gateway.go` is not written and `make parity UNIT=gateway` has never run.
 
@@ -30,12 +30,12 @@ protocol headers (`X-Omi-Idempotency-Key`, `Cache-Control`, `Retry-After`,
 `WWW-Authenticate`), the provider calls, the number of ledger attempts and ten fields of
 each, the number of rollup documents, the claim states and the number of stored results.
 
-Result: 55 cases equal Python; 3 are listed differences, each asserted in the test:
+Result: 56 cases equal Python. Two differences are asserted in the test.
+
+SECURITY-FINDING: count=1 (redacted — see private tracker SCA-8351)
 
 | Case | Python | Go | Kind |
 | --- | --- | --- | --- |
-| `gateway-auth-uid-not-a-document-id` | 200 | 403 `invalid service caller`, no provider call | departure G5 |
-| `gateway-chat-no-owner` | one attempt document with a null uid | no attempt document, counted `unowned_unsupported` | not done (`requests/docstore-create-unowned.md`) |
 | `gateway-ready-authenticated` | 503 (a managed provider key is not set in the recording environment) | 200 from the table resolver | policy plane, not this unit |
 
 ## What this comparison does not cover
@@ -61,7 +61,6 @@ Result: 55 cases equal Python; 3 are listed differences, each asserted in the te
 | G1 | `gateway-keyed-first-post-commits-result-and-attempt` | result, claim state, attempt and rollup in one commit |
 | G3 | `gateway-chat-retry-then-success-writes-two-attempts` | Python's lane makes one attempt, so this case records one; the two-attempt path is covered by `TestARetriedProviderFailureRecordsEveryAttempt` |
 | G4 | `gateway-provider-4xx-message-is-bounded` | no provider text in the body |
-| G5 | `gateway-auth-uid-not-a-document-id` | needs `expect_go` (the captain's) |
 | P1 (proposal, not implemented) | `gateway-keyed-managed-429-proposal` | Go equals Python today |
 
 ## Mutation

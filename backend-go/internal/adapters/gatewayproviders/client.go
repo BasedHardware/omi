@@ -121,11 +121,21 @@ func (c *Client) post(ctx context.Context, call apix.Call, path string, step gat
 	if err != nil {
 		return rules.Value{}, transportFault(ctx)
 	}
-	defer func() { _ = response.Body.Close() }()
+	value, providerFault := c.readResponse(ctx, response, byok)
+	if closeErr := response.Body.Close(); closeErr != nil && providerFault == nil {
+		return rules.Value{}, transportFault(ctx)
+	}
+	return value, providerFault
+}
+
+func (c *Client) readResponse(ctx context.Context, response *http.Response, byok bool) (rules.Value, *rules.ProviderFault) {
 	if response.StatusCode >= 400 {
 		// Only a bounded preview is read, so a huge error body can not change the class
 		// its status already decided.
-		preview, _ := io.ReadAll(io.LimitReader(response.Body, errorPreviewBytes))
+		preview, readErr := io.ReadAll(io.LimitReader(response.Body, errorPreviewBytes))
+		if readErr != nil {
+			preview = nil
+		}
 		fault := rules.ClassifyStatus(response.StatusCode, preview, byok, response.Header.Get("Retry-After"))
 		return rules.Value{}, &fault
 	}

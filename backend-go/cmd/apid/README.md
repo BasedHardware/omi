@@ -4,11 +4,9 @@ The binary for the `api` runtime profile: it serves the HTTP API units ported fr
 backend, each mounted on the one shell, `internal/platform/apix`. It is a draft on the Go port
 swarm's integration branch. It is not deployed and nothing routes to it.
 
-**State.** `-print-env` and `-print-routes` work. Serving does not yet: the shell's `Mount`
-and `Serve`, the deletion gate (`internal/adapters/apigate`) and the rate limiter
-(`internal/adapters/apiratelimit`) are lane `gp-01-apix`'s and are not finished. Until the gate
-and the limiter are constructed in `serve`, `apix.New` refuses to build a server; apid never
-serves with either absent.
+The server uses the Firestore deletion gate with a five-second read budget and the Redis
+rate limiter. Each adapter also provides a readiness check. Action-items serving requires
+the queue and its effects job family.
 
 ```
 apid                 serve
@@ -73,13 +71,17 @@ Read once, in `config.go`. Everything else is a unit's, read through `b.Env`.
 | `SHUTDOWN_SECONDS` | time in-flight requests get after the drain delay | `30` |
 | `APID_MAX_SERIES` | budget of request-metric series over all units | `5000` |
 | `APID_TRUSTED_PROXY_HOPS` | proxies in front that append to `X-Forwarded-For` | `0` |
+| `ADMIN_KEY` | shared key for the two admin classes, at least 16 bytes when configured | unset |
+| `ADMIN_KEY_AUTH_ENABLED` | permits the key-plus-UID form of Authorization | `true` |
+| `RATE_LIMIT_BOOST` | multiplier for non-exempt rate policies | `1` |
+| `RATE_LIMIT_BOOST_EXEMPT` | comma-separated exempt policies | Python's default list |
+| `RATE_LIMIT_SHADOW_MODE` | count and report rate refusals without enforcing them | `false` |
 
 ## Authentication
 
 `auth.go` wires one authenticator per mechanism; a route whose policy names a class with none
-does not mount. Wired: `AuthFirebaseUser`, over `internal/adapters/firebaseauth`. The admin-key
-classes and internal OIDC are added when `apix` exports them. Key-based classes (developer API,
-MCP, support) are ports of the units that own those keys.
+does not mount. Firebase user authentication uses `internal/adapters/firebaseauth`.
+When configured, both admin classes use the same `apix.NewAdminKey` authenticator.
 
 The Firebase authenticator only identifies the caller. It answers as Python's user dependency
 does for a missing header, a malformed header, an API key of another family and a refused token

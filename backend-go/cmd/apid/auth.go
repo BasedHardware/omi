@@ -14,11 +14,6 @@ import (
 // authenticators builds the one authenticator per mechanism that apid wires. A route whose
 // Policy names a class with no entry here does not mount (apix.Server.Mount), so a class is
 // added in this function or it cannot serve.
-//
-// Wired today: AuthFirebaseUser. The admin-key comparer (AuthAdminKey, AuthAdminKeyUID) and
-// the internal OIDC verifier (AuthInternalOIDC) live in apix and are added here when that
-// package exports them; the key-based classes (developer API, MCP, support) are the ports of
-// the units that own those keys.
 func authenticators(cfg config, c clock.Clock) (apix.Authenticators, error) {
 	verifier, err := firebaseauth.New(firebaseauth.Config{
 		ProjectID:  cfg.firebaseProject,
@@ -29,21 +24,16 @@ func authenticators(cfg config, c clock.Clock) (apix.Authenticators, error) {
 		return nil, err
 	}
 	auth := make(apix.Authenticators)
-	for _, class := range apix.AuthClasses() {
-		switch class {
-		case apix.AuthFirebaseUser:
-			auth[class] = firebaseUser{verify: verifier.Verify}
-		case apix.AuthNone, apix.AuthAdminKeyUID, apix.AuthDevAPIKey, apix.AuthMCPKey, apix.AuthMCPOAuth,
-			apix.AuthAdminKey, apix.AuthInternalOIDC, apix.AuthSupportCaller, apix.AuthSignedToken:
-			// Not wired: a route whose policy names only these classes does not mount.
+	auth[apix.AuthFirebaseUser] = firebaseUser{verify: verifier.Verify}
+	if cfg.adminKey != "" {
+		admin, err := apix.NewAdminKey(cfg.adminKey, cfg.adminKeyUID)
+		if err != nil {
+			return nil, err
 		}
+		auth[apix.AuthAdminKey] = admin
+		auth[apix.AuthAdminKeyUID] = admin
 	}
 	return auth, nil
-}
-
-// wiredAuthClasses lists the classes authenticators fills in.
-func wiredAuthClasses() []apix.AuthClass {
-	return []apix.AuthClass{apix.AuthFirebaseUser}
 }
 
 // firebaseUser authenticates a Firebase ID token, as Python's user dependency does

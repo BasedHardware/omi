@@ -241,6 +241,8 @@ func TestConfigRefusesWhatWouldServeWrongly(t *testing.T) {
 		"a listener that is not host:port":   {"APID_LISTEN_ADDR", "localhost", "APID_LISTEN_ADDR must be host:port"},
 		"a shutdown that is not a number":    {"SHUTDOWN_SECONDS", "soon", "SHUTDOWN_SECONDS"},
 		"a shutdown of zero":                 {"SHUTDOWN_SECONDS", "0", "SHUTDOWN_SECONDS"},
+		"a rate boost of zero":               {"RATE_LIMIT_BOOST", "0", "RATE_LIMIT_BOOST"},
+		"a non-finite rate boost":            {"RATE_LIMIT_BOOST", "NaN", "RATE_LIMIT_BOOST"},
 		"a series budget of zero":            {"APID_MAX_SERIES", "0", "APID_MAX_SERIES"},
 		"too many trusted proxies":           {"APID_TRUSTED_PROXY_HOPS", "40", "APID_TRUSTED_PROXY_HOPS"},
 		"a firebase project that is not one": {"FIREBASE_PROJECT_ID", "x", "FIREBASE_PROJECT_ID"},

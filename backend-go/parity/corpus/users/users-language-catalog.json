@@ -1,0 +1,335 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "users-language-catalog",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "users.available-languages"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "languages": [
+        {
+          "code": "en",
+          "name": "English"
+        },
+        {
+          "code": "en-US",
+          "name": "English (US)"
+        },
+        {
+          "code": "en-GB",
+          "name": "English (UK)"
+        },
+        {
+          "code": "en-AU",
+          "name": "English (Australia)"
+        },
+        {
+          "code": "en-NZ",
+          "name": "English (New Zealand)"
+        },
+        {
+          "code": "en-IN",
+          "name": "English (India)"
+        },
+        {
+          "code": "es",
+          "name": "Spanish"
+        },
+        {
+          "code": "es-419",
+          "name": "Spanish (Latin America)"
+        },
+        {
+          "code": "zh",
+          "name": "Chinese (Mandarin, Simplified)"
+        },
+        {
+          "code": "zh-CN",
+          "name": "Chinese (Mandarin, Simplified, CN)"
+        },
+        {
+          "code": "zh-Hans",
+          "name": "Chinese (Mandarin, Simplified, Hans)"
+        },
+        {
+          "code": "hi",
+          "name": "Hindi"
+        },
+        {
+          "code": "pt",
+          "name": "Portuguese"
+        },
+        {
+          "code": "pt-BR",
+          "name": "Portuguese (Brazil)"
+        },
+        {
+          "code": "pt-PT",
+          "name": "Portuguese (Portugal)"
+        },
+        {
+          "code": "ru",
+          "name": "Russian"
+        },
+        {
+          "code": "ja",
+          "name": "Japanese"
+        },
+        {
+          "code": "de",
+          "name": "German"
+        },
+        {
+          "code": "ar",
+          "name": "Arabic"
+        },
+        {
+          "code": "be",
+          "name": "Belarusian"
+        },
+        {
+          "code": "bn",
+          "name": "Bengali"
+        },
+        {
+          "code": "bs",
+          "name": "Bosnian"
+        },
+        {
+          "code": "bg",
+          "name": "Bulgarian"
+        },
+        {
+          "code": "ca",
+          "name": "Catalan"
+        },
+        {
+          "code": "zh-TW",
+          "name": "Chinese (Mandarin, Traditional)"
+        },
+        {
+          "code": "zh-Hant",
+          "name": "Chinese (Mandarin, Traditional, Hant)"
+        },
+        {
+          "code": "zh-HK",
+          "name": "Chinese (Cantonese, Traditional)"
+        },
+        {
+          "code": "hr",
+          "name": "Croatian"
+        },
+        {
+          "code": "cs",
+          "name": "Czech"
+        },
+        {
+          "code": "da",
+          "name": "Danish"
+        },
+        {
+          "code": "da-DK",
+          "name": "Danish (Denmark)"
+        },
+        {
+          "code": "nl",
+          "name": "Dutch"
+        },
+        {
+          "code": "et",
+          "name": "Estonian"
+        },
+        {
+          "code": "fi",
+          "name": "Finnish"
+        },
+        {
+          "code": "nl-BE",
+          "name": "Flemish"
+        },
+        {
+          "code": "fr",
+          "name": "French"
+        },
+        {
+          "code": "fr-CA",
+          "name": "French (Canada)"
+        },
+        {
+          "code": "de-CH",
+          "name": "German (Switzerland)"
+        },
+        {
+          "code": "el",
+          "name": "Greek"
+        },
+        {
+          "code": "he",
+          "name": "Hebrew"
+        },
+        {
+          "code": "hu",
+          "name": "Hungarian"
+        },
+        {
+          "code": "id",
+          "name": "Indonesian"
+        },
+        {
+          "code": "it",
+          "name": "Italian"
+        },
+        {
+          "code": "kn",
+          "name": "Kannada"
+        },
+        {
+          "code": "ko",
+          "name": "Korean"
+        },
+        {
+          "code": "ko-KR",
+          "name": "Korean (Korea)"
+        },
+        {
+          "code": "lv",
+          "name": "Latvian"
+        },
+        {
+          "code": "lt",
+          "name": "Lithuanian"
+        },
+        {
+          "code": "mk",
+          "name": "Macedonian"
+        },
+        {
+          "code": "ms",
+          "name": "Malay"
+        },
+        {
+          "code": "mr",
+          "name": "Marathi"
+        },
+        {
+          "code": "no",
+          "name": "Norwegian"
+        },
+        {
+          "code": "fa",
+          "name": "Persian"
+        },
+        {
+          "code": "pa",
+          "name": "Punjabi"
+        },
+        {
+          "code": "pl",
+          "name": "Polish"
+        },
+        {
+          "code": "ro",
+          "name": "Romanian"
+        },
+        {
+          "code": "sr",
+          "name": "Serbian"
+        },
+        {
+          "code": "sk",
+          "name": "Slovak"
+        },
+        {
+          "code": "sl",
+          "name": "Slovenian"
+        },
+        {
+          "code": "sv",
+          "name": "Swedish"
+        },
+        {
+          "code": "sv-SE",
+          "name": "Swedish (Sweden)"
+        },
+        {
+          "code": "tl",
+          "name": "Tagalog"
+        },
+        {
+          "code": "ta",
+          "name": "Tamil"
+        },
+        {
+          "code": "te",
+          "name": "Telugu"
+        },
+        {
+          "code": "th",
+          "name": "Thai"
+        },
+        {
+          "code": "th-TH",
+          "name": "Thai (Thailand)"
+        },
+        {
+          "code": "tr",
+          "name": "Turkish"
+        },
+        {
+          "code": "uk",
+          "name": "Ukrainian"
+        },
+        {
+          "code": "ur",
+          "name": "Urdu"
+        },
+        {
+          "code": "vi",
+          "name": "Vietnamese"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/available-languages",
+    "query": []
+  }
+}

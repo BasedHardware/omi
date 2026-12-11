@@ -835,6 +835,11 @@
    "status": 503
   }
  },
+ "manifest": {
+  "canonical_sha256": "08e58792f56114d1052ac3ea0c09eac49df22b564b0dd378c14c851870f4a433",
+  "routes": 345,
+  "sha256": "ebf5d9a3ae318d7a72baf411ba3e7a9924469c34362f013187a3ac7bc112ff52"
+ },
  "oidc": [
   {
    "audience": "",
@@ -1392,8 +1397,417 @@
    }
   ]
  },
+ "rate_policies": {
+  "policies": {
+   "action_items:list": [
+    12,
+    60
+   ],
+   "action_items:list_hot_client": [
+    4,
+    60
+   ],
+   "action_items:write": [
+    120,
+    3600
+   ],
+   "agent:execute_tool": [
+    120,
+    3600
+   ],
+   "apps:generate_prompts": [
+    30,
+    3600
+   ],
+   "apps:twitter_initial_message": [
+    30,
+    3600
+   ],
+   "chat:device_tool_result": [
+    600,
+    3600
+   ],
+   "chat:initial": [
+    60,
+    3600
+   ],
+   "chat:send_message": [
+    120,
+    3600
+   ],
+   "connectors:synthesize": [
+    30,
+    3600
+   ],
+   "conversations:create": [
+    10,
+    3600
+   ],
+   "conversations:from-segments": [
+    30,
+    3600
+   ],
+   "conversations:historical_summary_open": [
+    30,
+    3600
+   ],
+   "conversations:historical_summary_open_daily": [
+    100,
+    86400
+   ],
+   "conversations:merge": [
+    5,
+    3600
+   ],
+   "conversations:reprocess": [
+    10,
+    3600
+   ],
+   "conversations:search": [
+    60,
+    3600
+   ],
+   "conversations:task-presence": [
+    120,
+    3600
+   ],
+   "conversations:topic": [
+    60,
+    3600
+   ],
+   "dev:action_items_read": [
+    120,
+    3600
+   ],
+   "dev:action_items_write": [
+    120,
+    3600
+   ],
+   "dev:ask": [
+    25,
+    3600
+   ],
+   "dev:conversation_detail_read": [
+    60,
+    3600
+   ],
+   "dev:conversation_reads_total": [
+    60,
+    3600
+   ],
+   "dev:conversation_transcript_read": [
+    25,
+    3600
+   ],
+   "dev:conversations": [
+    25,
+    3600
+   ],
+   "dev:conversations_from_segments": [
+    30,
+    3600
+   ],
+   "dev:conversations_read": [
+    60,
+    3600
+   ],
+   "dev:goals_read": [
+    120,
+    3600
+   ],
+   "dev:goals_write": [
+    120,
+    3600
+   ],
+   "dev:key_read": [
+    120,
+    3600
+   ],
+   "dev:memories": [
+    120,
+    3600
+   ],
+   "dev:memories_batch": [
+    15,
+    3600
+   ],
+   "dev:memories_read": [
+    120,
+    3600
+   ],
+   "dev:memories_write_burst": [
+    30,
+    60
+   ],
+   "diagnostics:chunk-upload": [
+    96,
+    3600
+   ],
+   "episodes:write": [
+    60,
+    3600
+   ],
+   "file:upload": [
+    40,
+    3600
+   ],
+   "frame_requests:read": [
+    120,
+    3600
+   ],
+   "frame_requests:upload": [
+    30,
+    3600
+   ],
+   "frame_requests:write": [
+    120,
+    3600
+   ],
+   "goals:advice": [
+    30,
+    3600
+   ],
+   "goals:extract": [
+    30,
+    3600
+   ],
+   "goals:suggest": [
+    30,
+    3600
+   ],
+   "google_calendar:selection": [
+    10,
+    60
+   ],
+   "home:prepare": [
+    12,
+    60
+   ],
+   "import:upload": [
+    30,
+    3600
+   ],
+   "integration:conversations": [
+    10,
+    3600
+   ],
+   "integration:memories": [
+    60,
+    3600
+   ],
+   "knowledge_graph:canonical": [
+    120,
+    3600
+   ],
+   "knowledge_graph:extract": [
+    30,
+    3600
+   ],
+   "knowledge_graph:rebuild": [
+    2,
+    3600
+   ],
+   "mcp:memories_read": [
+    120,
+    3600
+   ],
+   "mcp:memories_write": [
+    120,
+    3600
+   ],
+   "mcp:oauth_url_client": [
+    30,
+    60
+   ],
+   "mcp:oauth_url_client_global": [
+    600,
+    60
+   ],
+   "mcp:read": [
+    300,
+    3600
+   ],
+   "mcp:sse": [
+    2000,
+    3600
+   ],
+   "memories:batch": [
+    30,
+    3600
+   ],
+   "memories:create": [
+    60,
+    3600
+   ],
+   "memories:delete": [
+    60,
+    3600
+   ],
+   "memories:delete_all": [
+    2,
+    3600
+   ],
+   "memories:delete_batch": [
+    10,
+    3600
+   ],
+   "memories:extract": [
+    30,
+    3600
+   ],
+   "memories:modify": [
+    120,
+    3600
+   ],
+   "memories:review": [
+    120,
+    3600
+   ],
+   "memory_imports:batch": [
+    60,
+    3600
+   ],
+   "payments:play_verify": [
+    30,
+    3600
+   ],
+   "payments:prepaid_code": [
+    10,
+    3600
+   ],
+   "payments:redeem_code": [
+    10,
+    3600
+   ],
+   "proactivity:api": [
+    120,
+    60
+   ],
+   "review:read": [
+    120,
+    3600
+   ],
+   "review:write": [
+    30,
+    3600
+   ],
+   "screen_activity:sync": [
+    600,
+    3600
+   ],
+   "screen_task:gate": [
+    30,
+    60
+   ],
+   "screen_task:gate_daily": [
+    6000,
+    86400
+   ],
+   "screenshots:adjudicate": [
+    30,
+    3600
+   ],
+   "spaces:changes": [
+    600,
+    60
+   ],
+   "spaces:cursors": [
+    600,
+    60
+   ],
+   "spaces:mutations": [
+    120,
+    3600
+   ],
+   "spaces:snapshot": [
+    30,
+    3600
+   ],
+   "spaces:snapshot_page": [
+    600,
+    60
+   ],
+   "speaker_tag_prompts:answer": [
+    60,
+    3600
+   ],
+   "speaker_tag_prompts:clip": [
+    60,
+    3600
+   ],
+   "speaker_tag_prompts:list": [
+    20,
+    3600
+   ],
+   "static_map:get": [
+    240,
+    3600
+   ],
+   "storefront:plans": [
+    12,
+    60
+   ],
+   "stt:transcribe": [
+    60,
+    3600
+   ],
+   "test:prompt": [
+    30,
+    3600
+   ],
+   "tools:mutate": [
+    60,
+    3600
+   ],
+   "tools:search": [
+    60,
+    3600
+   ],
+   "tts:synthesize": [
+    300,
+    3600
+   ],
+   "users:ai_profile_refresh": [
+    8,
+    86400
+   ],
+   "users:ai_profile_synthesize": [
+    8,
+    86400
+   ],
+   "users:budget_choice": [
+    6,
+    60
+   ],
+   "users:desktop_usage_daily": [
+    600,
+    3600
+   ],
+   "users:surface_state": [
+    60,
+    60
+   ],
+   "voice:message": [
+    60,
+    3600
+   ],
+   "voice:transcribe": [
+    60,
+    3600
+   ],
+   "voice:transcribe_stream": [
+    60,
+    3600
+   ],
+   "wrapped:generate": [
+    2,
+    86400
+   ]
+  },
+  "sha256": "e68dbd5be22c762ac72532db3b7d39ef5b85394d85b0225d32f631635d751082"
+ },
  "recorded_from": {
-  "commit": "7c9f8642cc0a8ecb1c262c8906ecf3123dcdc64d",
+  "commit": "1cb42baba6dbeca9441744bd931724960efa770f",
   "note": "Every value under a \"python\" key, and every status and body, is what the real Python function returned.",
   "recorder": "backend-go/internal/platform/apix/testdata/python_vectors.py"
  },

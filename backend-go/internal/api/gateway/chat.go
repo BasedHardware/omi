@@ -132,8 +132,8 @@ func (u *unit) embeddings(ctx context.Context, call apix.Call, in apix.Input) (a
 	}
 	cred := u.credentials(in)
 	inv := u.invocation(u.ports.Entropy.UUID(), requestID, caller, surfaceEmbeddings, cred, plan.LaneID)
-	if failure := checkMode(plan.Route, cred); failure != nil {
-		return u.refuse(RouteEmbeddings, *failure, headers)
+	if blocked := checkMode(plan.Route, cred); blocked != nil {
+		return u.refuse(RouteEmbeddings, *blocked, headers)
 	}
 	j := job{
 		lane: plan.LaneID, cred: cred, deadline: u.ports.Clock.Now().Add(plan.Route.Timeout), trace: &trace{},

@@ -1,0 +1,10 @@
+unit: users
+python_commit: 27e89f32a434a2118b38613f0d9fd05562c38cf1
+sources:
+  - backend/routers/users.py
+  - backend/database/users.py
+  - backend/database/firestore_cache.py
+  - backend/database/redis_db.py
+  - backend/models/users.py
+  - backend/utils/user_language.py
+  - backend/config/stt_provider_policy.py

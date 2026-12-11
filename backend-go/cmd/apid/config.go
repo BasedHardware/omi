@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/apiratelimit"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -38,6 +40,9 @@ type config struct {
 	hasFlagStore    bool
 	redis           redisx.Config
 	firebaseProject string
+	rate            apiratelimit.Config
+	adminKey        string
+	adminKeyUID     bool
 }
 
 // raw holds the process's keys exactly as read. readRaw reads all of them before anything is
@@ -50,6 +55,11 @@ type raw struct {
 	redisHost, redisPort, redisPassword string
 	logSalt, cors                       string
 	shutdown, maxSeries, proxyHops      string
+	rateBoost, rateShadow               string
+	rateExempt                          string
+	rateExemptSet                       bool
+	adminKey                            string
+	adminKeyUID                         bool
 }
 
 func readRaw(env lookupEnv) raw {
@@ -57,7 +67,13 @@ func readRaw(env lookupEnv) raw {
 		value, _ := env(key)
 		return strings.TrimSpace(value)
 	}
+	adminKey, _ := env("ADMIN_KEY")
+	adminKeyAuth, adminKeyAuthSet := env("ADMIN_KEY_AUTH_ENABLED")
+	rateExempt, rateExemptSet := env("RATE_LIMIT_BOOST_EXEMPT")
 	return raw{
+		adminKey: adminKey, adminKeyUID: !adminKeyAuthSet || strings.EqualFold(adminKeyAuth, "true"),
+		rateBoost: get("RATE_LIMIT_BOOST"), rateShadow: get("RATE_LIMIT_SHADOW_MODE"),
+		rateExempt: rateExempt, rateExemptSet: rateExemptSet,
 		listen: get("APID_LISTEN_ADDR"), ops: get("APID_OPS_ADDR"),
 		project: get("FIRESTORE_PROJECT"), database: get("FIRESTORE_DATABASE_ID"), emulator: get("FIRESTORE_EMULATOR_HOST"),
 		flagProject: get("OMI_FLAGS_FIRESTORE_PROJECT"), flagDatabase: get("OMI_FLAGS_FIRESTORE_DATABASE"),
@@ -111,7 +127,29 @@ func readConfig(env lookupEnv) (config, error) {
 	cfg.redis = redisx.Config{
 		Addr: net.JoinHostPort(r.redisHost, orDefault(r.redisPort, defaultRedisPort)), Username: "default", Password: r.redisPassword,
 	}
-	return cfg, nil
+	cfg.adminKey = r.adminKey
+	cfg.adminKeyUID = r.adminKeyUID
+	cfg.rate, err = readRateConfig(r)
+	return cfg, err
+}
+
+func readRateConfig(r raw) (apiratelimit.Config, error) {
+	boost, err := strconv.ParseFloat(orDefault(r.rateBoost, "1"), 64)
+	if err != nil || math.IsNaN(boost) || math.IsInf(boost, 0) || boost <= 0 {
+		return apiratelimit.Config{}, errors.New("RATE_LIMIT_BOOST must be a finite number above zero")
+	}
+	exempt := apiratelimit.DefaultBoostExempt()
+	if r.rateExemptSet {
+		exempt = nil
+		for name := range strings.SplitSeq(r.rateExempt, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				exempt = append(exempt, name)
+			}
+		}
+	}
+	return apiratelimit.Config{
+		Boost: boost, BoostExempt: exempt, Shadow: strings.EqualFold(r.rateShadow, "true"),
+	}, nil
 }
 
 func readListeners(api, ops string) error {

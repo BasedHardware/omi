@@ -117,15 +117,18 @@ func TestKeysAreByteCompatibleWithPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	var v struct {
-		Secret, Owner, Canonical, Fingerprint string
-		KeyVersion                            string `json:"key_version"`
-		DocumentID                            string `json:"document_id"`
-		NonceHex                              string `json:"nonce_hex"`
-		PlaintextHex                          string `json:"plaintext_hex"`
-		SealedHex                             string `json:"sealed_hex"`
+		Secret       string `json:"secret"`
+		Owner        string `json:"owner"`
+		Canonical    string `json:"canonical"`
+		Fingerprint  string `json:"fingerprint"`
+		KeyVersion   string `json:"key_version"`
+		DocumentID   string `json:"document_id"`
+		NonceHex     string `json:"nonce_hex"`
+		PlaintextHex string `json:"plaintext_hex"`
+		SealedHex    string `json:"sealed_hex"`
 	}
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(raw, &v); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	ring, err := newKeyRing(v.Secret, "")
 	if err != nil {
@@ -134,11 +137,18 @@ func TestKeysAreByteCompatibleWithPython(t *testing.T) {
 	if ring.active != v.KeyVersion {
 		t.Fatalf("key version %s, Python %s", ring.active, v.KeyVersion)
 	}
-	if got, _ := ring.fingerprint(v.Owner, ring.active, []byte(v.Canonical)); got != v.Fingerprint {
-		t.Fatalf("fingerprint %s, Python %s", got, v.Fingerprint)
+	got, err := ring.fingerprint(v.Owner, ring.active, []byte(v.Canonical))
+	if err != nil || got != v.Fingerprint {
+		t.Fatalf("fingerprint %s (%v), Python %s", got, err, v.Fingerprint)
 	}
-	nonce, _ := hex.DecodeString(v.NonceHex)
-	plain, _ := hex.DecodeString(v.PlaintextHex)
+	nonce, err := hex.DecodeString(v.NonceHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := hex.DecodeString(v.PlaintextHex)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sealed, err := ring.seal(v.Owner, ring.active, v.DocumentID, nonce, plain)
 	if err != nil || hex.EncodeToString(sealed) != v.SealedHex {
 		t.Fatalf("sealed %x (%v), Python %s", sealed, err, v.SealedHex)
@@ -167,14 +177,14 @@ func TestACommittedOperationIsReplayedAndItsLedgerRecordIsWrittenWithIt(t *testi
 	if err != nil || first.HasReplay {
 		t.Fatalf("first claim: %+v %v", first, err)
 	}
-	if _, err := b.store.Claim(t.Context(), call, op, "token-b", canonical); keyedCode(t, err) != rules.KeyedPending {
-		t.Fatalf("a second request while the first runs: %v", err)
+	if _, actionErr := b.store.Claim(t.Context(), call, op, "token-b", canonical); keyedCode(t, actionErr) != rules.KeyedPending {
+		t.Fatalf("a second request while the first runs: %v", actionErr)
 	}
-	if _, err := b.store.Claim(t.Context(), call, op, "token-b", []byte(`other`)); keyedCode(t, err) != rules.KeyedConflict {
-		t.Fatalf("a different body under the same key: %v", err)
+	if _, actionErr := b.store.Claim(t.Context(), call, op, "token-b", []byte(`other`)); keyedCode(t, actionErr) != rules.KeyedConflict {
+		t.Fatalf("a different body under the same key: %v", actionErr)
 	}
-	if _, err := b.store.Lookup(t.Context(), call, op); keyedCode(t, err) != rules.KeyedPending {
-		t.Fatalf("lookup while pending: %v", err)
+	if _, actionErr := b.store.Lookup(t.Context(), call, op); keyedCode(t, actionErr) != rules.KeyedPending {
+		t.Fatalf("lookup while pending: %v", actionErr)
 	}
 	body := []byte(`{"id":"chatcmpl-test"}`)
 	e := entry(op.ID, 1, 250)
@@ -192,7 +202,7 @@ func TestACommittedOperationIsReplayedAndItsLedgerRecordIsWrittenWithIt(t *testi
 		t.Fatalf("lookup: %+v %v", looked, err)
 	}
 	result := b.fields(t, "users/"+testOwner+"/"+resultsCollection+"/"+op.ID)
-	if sealed, _ := result["sealed"].([]byte); len(sealed) == 0 || bytes.Contains(sealed, []byte("chatcmpl")) {
+	if sealed, ok := result["sealed"].([]byte); !ok || len(sealed) == 0 || bytes.Contains(sealed, []byte("chatcmpl")) {
 		t.Fatalf("the stored result is not sealed: %v", result)
 	}
 	attempt := b.fields(t, attemptsCollection+"/"+op.ID+":1")
@@ -387,6 +397,32 @@ func TestRecordWritesEachAttemptOnceAndAttributesThePlan(t *testing.T) {
 	}
 	if got := b.store.Record(t.Context(), callFor(t, "uid-test-2"), testOwner, entries); got != gateway.DeliveryFailed {
 		t.Fatalf("a call for one tenant writing another's ledger: %s", got)
+	}
+}
+
+func TestUnownedLedgerOnlyAcceptsUnownedAttempts(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	call := callFor(t, "")
+	owned := entry("inv-owned", 1, 10)
+	unowned := entry("inv-unowned", 1, 10)
+	unowned.Invocation.Caller.UserUID = ""
+	if got := b.store.Record(t.Context(), call, "", []gateway.LedgerEntry{unowned, owned}); got != gateway.DeliveryFailed {
+		t.Fatalf("mixed batch: %s", got)
+	}
+	if got := b.store.Record(t.Context(), callFor(t, testOwner), "", []gateway.LedgerEntry{unowned}); got != gateway.DeliveryFailed {
+		t.Fatalf("owned call: %s", got)
+	}
+	entries := []gateway.LedgerEntry{unowned}
+	if got := b.store.Record(t.Context(), call, "", entries); got != gateway.DeliveryWritten {
+		t.Fatalf("first unowned write: %s", got)
+	}
+	if got := b.store.Record(t.Context(), call, "", entries); got != gateway.DeliveryDuplicate {
+		t.Fatalf("repeated unowned write: %s", got)
+	}
+	fields := b.fields(t, attemptsCollection+"/inv-unowned:1")
+	if uid, present := fields["user_uid"]; !present || uid != nil {
+		t.Fatalf("unowned user_uid: %v, present=%t", uid, present)
 	}
 }
 

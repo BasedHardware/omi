@@ -1,7 +1,7 @@
 # backend-go: start here
 
-New backend runtime code is written here, in Go. This file is a map. The rules are enforced by
-`make check`; the reasons are in [docs/patterns.md](docs/patterns.md).
+New backend runtime code is written here, in Go. This file is a map: `make check` enforces the
+rules; [docs/patterns.md](docs/patterns.md) has the reasons.
 
 ## Where things are
 
@@ -22,8 +22,7 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
    pure decisions), `ports.go` (what it needs from outside), `service.go` (admission and handler).
 2. Write its adapters under `internal/adapters/`, and add one entry to `kinds()` and one to the
    handler map in the binary. Nothing in the queue or the lint config changes.
-3. Test the handler on real workers with `internal/queue/queuetest`, and list each rule with its
-   test in the package README.
+3. Test the handler on real workers with `internal/queue/queuetest`; list each rule with its test in the README.
 
 ## The rules you will hit first
 
@@ -48,7 +47,8 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
 
 | Command | Does |
 | --- | --- |
-| `make check` | vet, lint, structural rules, every test with the race detector. Starts its own Postgres and Firestore emulator; fails if Postgres is missing. |
-| `make quick` | The tests that need no database, for a fast loop. Not a substitute. |
-| `make test-public KIT=/path/to/kit` | The conformance kit's public suite against `bin/jobd`. |
+| `make check` | vet, lint, structural rules, every test under `-race`, on its own Postgres and Firestore emulator; fails without Postgres. |
+| `make quick` | Tests needing no database: a fast loop, not a substitute. |
+| `make test-public KIT=<dir>` | The conformance kit's public suite on `bin/jobd`. |
 | `make fmt` | Format. |
+| `make parity UNIT=<id>` | Go port score: `docs/port-lane.md`. |

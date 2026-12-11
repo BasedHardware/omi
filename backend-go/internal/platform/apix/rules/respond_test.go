@@ -25,7 +25,7 @@ func TestClockSkewMatchesPythonForEveryRecordedHeader(t *testing.T) {
 			if !refused {
 				return
 			}
-			if response.Status != 408 || response.Reason != rules.ReasonClockSkew || !sameJSON(t, response.Body, tc.Body) {
+			if response.Status != 408 || response.Reason != rules.ReasonClockSkew || !sameJSON(t, response.Body(), tc.Body) {
 				t.Fatal("the 408 differs from Python's")
 			}
 		})
@@ -37,7 +37,7 @@ func TestDeadlineExceededIsPythonsBare504(t *testing.T) {
 	t.Parallel()
 	v := loadVectors(t)
 	response := rules.DeadlineExceeded()
-	if response.Status != v.Timeout.Deadline.Status || response.Body != nil || v.Timeout.Deadline.Body != "" {
+	if response.Status != v.Timeout.Deadline.Status || response.Body() != nil || v.Timeout.Deadline.Body != "" {
 		t.Fatalf("got %+v, Python %+v", response, v.Timeout.Deadline)
 	}
 }
@@ -47,23 +47,23 @@ func TestRoutingResponsesMatchFastAPI(t *testing.T) {
 	t.Parallel()
 	v := loadVectors(t)
 	notFound := rules.NoRoute()
-	if want := v.FastAPI["no_route"]; notFound.Status != want.Status || !sameJSON(t, notFound.Body, want.Body) {
+	if want := v.FastAPI["no_route"]; notFound.Status != want.Status || !sameJSON(t, notFound.Body(), want.Body) {
 		t.Fatal("404 differs")
 	}
 	notAllowed := rules.MethodNotAllowed([]string{"POST"})
 	want := v.FastAPI["method_not_allowed"]
-	if notAllowed.Status != want.Status || !sameJSON(t, notAllowed.Body, want.Body) || notAllowed.Header["Allow"] != want.Allow {
+	if notAllowed.Status != want.Status || !sameJSON(t, notAllowed.Body(), want.Body) || notAllowed.Header["Allow"] != want.Allow {
 		t.Fatalf("405 differs: %+v", notAllowed)
 	}
 	if got := rules.MethodNotAllowed([]string{"POST", "GET"}).Header["Allow"]; got != "GET, POST" {
 		t.Fatalf("Allow = %q", got)
 	}
 	erased := rules.Erased()
-	if erased.Status != 410 || !sameJSON(t, erased.Body, map[string]any{"detail": "Account has been erased."}) {
+	if erased.Status != 410 || !sameJSON(t, erased.Body(), map[string]any{"detail": "Account has been erased."}) {
 		t.Fatalf("410 differs: %+v", erased)
 	}
 	internal := rules.Internal("unknown")
-	if internal.Status != 500 || !sameJSON(t, internal.Body, map[string]any{"detail": "Internal Server Error"}) {
+	if internal.Status != 500 || !sameJSON(t, internal.Body(), map[string]any{"detail": "Internal Server Error"}) {
 		t.Fatalf("500 differs: %+v", internal)
 	}
 	if words, ok := v.FastAPI["unhandled"].Body.(string); !ok || words != "Internal Server Error" {
@@ -99,7 +99,7 @@ func TestBearerMatchesPythonForEveryRecordedHeader(t *testing.T) {
 				}
 				response = rules.InvalidAuthorization()
 			}
-			if response.Status != tc.Python.Status || !sameJSON(t, response.Body, map[string]any{"detail": tc.Python.Detail}) {
+			if response.Status != tc.Python.Status || !sameJSON(t, response.Body(), map[string]any{"detail": tc.Python.Detail}) {
 				t.Fatalf("Go %d, Python %d %v", response.Status, tc.Python.Status, tc.Python.Detail)
 			}
 		})
@@ -137,8 +137,8 @@ func TestOIDCRefusalsMatchPython(t *testing.T) {
 				t.Fatalf("no Go problem mapped for recorded case %q", tc.Name)
 			}
 			response := rules.OIDCRefused(problem)
-			if response.Status != tc.Python.Status || !sameJSON(t, response.Body, map[string]any{"detail": tc.Python.Detail}) {
-				t.Fatalf("Go %d %v, Python %d %v", response.Status, response.Body, tc.Python.Status, tc.Python.Detail)
+			if response.Status != tc.Python.Status || !sameJSON(t, response.Body(), map[string]any{"detail": tc.Python.Detail}) {
+				t.Fatalf("Go %d %v, Python %d %v", response.Status, response.Body(), tc.Python.Status, tc.Python.Detail)
 			}
 		})
 	}
@@ -148,10 +148,10 @@ func TestOIDCRefusalsMatchPython(t *testing.T) {
 // backend/routers/announcements.py:213-215.
 func TestAdminRefusedNamesTheHeaderThatWasSent(t *testing.T) {
 	t.Parallel()
-	if got := rules.AdminRefused(true); got.Status != 403 || !sameJSON(t, got.Body, map[string]any{"detail": "Invalid admin key"}) {
+	if got := rules.AdminRefused(true); got.Status != 403 || !sameJSON(t, got.Body(), map[string]any{"detail": "Invalid admin key"}) {
 		t.Fatalf("X-Admin-Key refusal: %+v", got)
 	}
-	if got := rules.AdminRefused(false); got.Status != 403 || !sameJSON(t, got.Body, map[string]any{"detail": "You are not authorized to perform this action"}) {
+	if got := rules.AdminRefused(false); got.Status != 403 || !sameJSON(t, got.Body(), map[string]any{"detail": "You are not authorized to perform this action"}) {
 		t.Fatalf("secret-key refusal: %+v", got)
 	}
 }
@@ -179,6 +179,7 @@ func TestClientAddress(t *testing.T) {
 		{"two trusted proxies skip the nearest entry", "10.0.0.1:1", []string{"198.51.100.1, 203.0.113.7"}, 2, "198.51.100.1"},
 		{"a client cannot push its own entry past the trusted hops", "10.0.0.1:1", []string{"6.6.6.6", "198.51.100.1, 203.0.113.7"}, 1, "203.0.113.7"},
 		{"a header shorter than the trusted hops falls back to the connection", "10.0.0.1:1", []string{"198.51.100.1"}, 2, "10.0.0.1"},
+		{"a forwarded entry longer than any address is not used as a key", "10.0.0.1:1", []string{strings.Repeat("9", 65)}, 1, "10.0.0.1"},
 		{"an IPv6 connection loses its brackets and port", "[2001:db8::1]:443", nil, 0, "2001:db8::1"},
 		{"an address with no port is used as it is", "2001:db8::1", nil, 0, "2001:db8::1"},
 	}

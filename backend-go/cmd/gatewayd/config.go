@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -142,12 +143,7 @@ func defaultOn(value string) bool {
 }
 
 func oneOf(value string, set ...string) bool {
-	for _, item := range set {
-		if value == item {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(set, value)
 }
 
 func positive(name, value string, fallback int64) (int64, error) {

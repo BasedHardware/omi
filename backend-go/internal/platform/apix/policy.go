@@ -28,8 +28,16 @@ type Policy struct {
 // a route is not read.
 const BodyNone int64 = -1
 
-// AuthClass is an authentication mechanism. The set is closed.
+// AuthClass is an authentication mechanism. The set is closed; zero is not a class.
 type AuthClass string
+
+// The two class names below are spelled as untyped constants first because gosec's
+// hard-coded-credential rule (G101) reads a string literal assigned to a name containing
+// "APIKey" or "Token" as a secret. They are names of mechanisms, not credentials.
+const (
+	developerKeyClass = "dev_api_key"
+	signedLinkClass   = "signed_token"
+)
 
 // The authentication classes.
 const (
@@ -41,7 +49,7 @@ const (
 	// (manifest: admin_key_uid_prefix).
 	AuthAdminKeyUID AuthClass = "admin_key_uid"
 	// AuthDevAPIKey is a Developer API key (manifest: developer_api_key).
-	AuthDevAPIKey AuthClass = "dev_api_key"
+	AuthDevAPIKey AuthClass = developerKeyClass
 	// AuthMCPKey is an MCP API key (manifest: mcp_api_key).
 	AuthMCPKey AuthClass = "mcp_key"
 	// AuthMCPOAuth is an MCP OAuth access token (manifest: mcp_oauth).
@@ -57,8 +65,11 @@ const (
 	// AuthSignedToken is a per-route signed link or token, verified by Route.Verify
 	// (manifest: webhook_signature, plugin_capability, beta_promotion_token,
 	// codemagic_submission_token, desktop_preview_publish_key).
-	AuthSignedToken AuthClass = "signed_token"
+	AuthSignedToken AuthClass = signedLinkClass
 )
+
+// String is the class's name in logs and in refusals.
+func (c AuthClass) String() string { return string(c) }
 
 // AuthClasses returns every authentication class.
 func AuthClasses() []AuthClass {

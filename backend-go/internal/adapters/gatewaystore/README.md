@@ -25,5 +25,4 @@ the same transaction, so nothing is written for an account being deleted.
 The tests run on the Firestore emulator (`scripts/with-firestore.sh`); there is no fake.
 
 Not written yet: the usage-units annotation on an attempt and the shadow fields of the
-rollup (`docs/ports/gateway/requests/usage-units-shadow.md`), and attempts with no owner
-(`docs/ports/gateway/requests/docstore-create-unowned.md`).
+rollup (`docs/ports/gateway/requests/usage-units-shadow.md`).

@@ -1,0 +1,14 @@
+# Exact repo-relative Python source paths this unit ports, for the port-drift hook.
+# A change to any of these is a change the Go unit must be checked against.
+authsession:
+  - backend/routers/auth.py
+  - backend/database/redis_db.py
+  - backend/templates/auth_callback.html
+  - backend/templates/auth_link_expired.html
+  - backend/utils/http_client.py
+  - backend/route_policy_manifest.yaml
+  - backend/route_policy_legacy_missing_routes.txt
+# Read for the design, not ported: the referral hook (requests/referral-claim-port.md).
+authsession_not_ported:
+  - backend/database/referrals.py
+  - backend/utils/referrals.py

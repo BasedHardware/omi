@@ -42,7 +42,7 @@ type job struct {
 // failure the earlier step allows to move on, and never under a budget.
 func (u *unit) runRoute(ctx context.Context, call apix.Call, j job, route PlanRoute, reason rules.FailureClass) (rules.Value, *rules.Failure) {
 	if len(route.Steps) == 0 {
-		return rules.Value{}, routeConfig("route "+route.ArtifactID+" has no provider refs", "")
+		return rules.Value{}, routeConfig("route " + route.ArtifactID + " has no provider refs")
 	}
 	var last *rules.Failure
 	for i, step := range route.Steps {
@@ -123,7 +123,7 @@ func (u *unit) stepAllowed(step Step, cred Credentials) *rules.Failure {
 				Message: "BYOK provider is not supported for this route: " + provider, Param: "provider", HasParam: true,
 			}
 		}
-		return routeConfig("provider is not supported for this route: "+provider, "")
+		return routeConfig("provider is not supported for this route: " + provider)
 	}
 	if _, ok := cred.Key(provider); cred.Mode == BYOK && !ok {
 		return &rules.Failure{
@@ -154,19 +154,19 @@ func (u *unit) pause(call apix.Call, fault rules.ProviderFault, retry, attempts 
 func checkMode(route PlanRoute, cred Credentials) *rules.Failure {
 	if cred.Mode == BYOK {
 		if route.AllowsBYOKToOmiFallback {
-			return routeConfig("route "+route.ArtifactID+" must not allow BYOK to Omi-paid fallback", "")
+			return routeConfig("route " + route.ArtifactID + " must not allow BYOK to Omi-paid fallback")
 		}
 		return nil
 	}
 	if route.PaidBy != cred.Mode {
-		return routeConfig("route "+route.ArtifactID+" credential mode does not match request context", "")
+		return routeConfig("route " + route.ArtifactID + " credential mode does not match request context")
 	}
 	return nil
 }
 
-func routeConfig(message, param string) *rules.Failure {
+func routeConfig(message string) *rules.Failure {
 	return &rules.Failure{
-		Code: rules.CodeInvalidRouteConfig, Class: rules.InvalidConfig, Message: message, Param: param, HasParam: param != "",
+		Code: rules.CodeInvalidRouteConfig, Class: rules.InvalidConfig, Message: message,
 	}
 }
 
@@ -217,11 +217,7 @@ func (u *unit) record(ctx context.Context, call apix.Call, owner string, entries
 		return
 	}
 	delivery := DeliveryDisabled
-	switch {
-	case !u.cfg.AccountingEnabled:
-	case owner == "":
-		delivery = DeliveryUnowned
-	default:
+	if u.cfg.AccountingEnabled {
 		delivery = u.ports.Ledger.Record(ctx, call, owner, entries)
 	}
 	u.ports.Observer.Ledger(delivery, len(entries))

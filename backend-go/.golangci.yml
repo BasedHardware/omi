@@ -180,6 +180,10 @@ linters:
       - path: (^|/)internal/adapters/twilio/signature\.go$
         text: "G505"
         linters: [gosec]
+      # Preserve PostHog rollout cohorts with the same SHA-1 bucket as Python.
+      - path: (^|/)internal/api/edge/hash\.go$
+        text: "G401|G505"
+        linters: [gosec]
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

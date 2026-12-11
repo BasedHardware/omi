@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -88,10 +87,6 @@ func differences() map[string]difference {
 		"gateway-auth-uid-not-a-document-id": {
 			why:    "departure G5 (DESIGN.md): refused at the boundary, before any provider call",
 			status: 403, body: `{"detail":"invalid service caller"}`,
-		},
-		"gateway-chat-no-owner": {
-			why:    "not done: the fenced store has no unowned write (requests/docstore-create-unowned.md); Python writes this attempt",
-			status: 200, calls: 1,
 		},
 		"gateway-ready-authenticated": {
 			why:    "readiness is the policy plane's answer; the table resolver reports ready, Python's real configuration reports a provider key missing",
@@ -205,7 +200,11 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = response.Body.Close() }()
+	defer func() {
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
 	text, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +220,12 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 	}
 	got.Attempts = g.collection("llm_gateway_attempts")
 	sort.Slice(got.Attempts, func(i, j int) bool {
-		return got.Attempts[i]["retry_ordinal"].(int64) < got.Attempts[j]["retry_ordinal"].(int64)
+		left, leftOK := got.Attempts[i]["retry_ordinal"].(int64)
+		right, rightOK := got.Attempts[j]["retry_ordinal"].(int64)
+		if !leftOK || !rightOK {
+			t.Fatal("ledger attempt missing integer retry_ordinal")
+		}
+		return left < right
 	})
 	got.UserDays = len(g.collection("llm_gateway_user_days"))
 	if uid != "" && !bytes.ContainsRune([]byte(uid), '/') {
@@ -333,11 +337,18 @@ func compare(t *testing.T, want, got recordedCase) {
 
 // sameValue compares a Firestore value with its JSON form (numbers arrive as float64).
 func sameValue(firestoreValue, jsonValue any) bool {
-	if n, ok := firestoreValue.(int64); ok {
-		f, isNumber := jsonValue.(float64)
-		return isNumber && float64(n) == f
+	switch value := firestoreValue.(type) {
+	case int64:
+		number, ok := jsonValue.(float64)
+		return ok && float64(value) == number
+	case string:
+		text, ok := jsonValue.(string)
+		return ok && value == text
+	case nil:
+		return jsonValue == nil
+	default:
+		return false
 	}
-	return reflect.DeepEqual(firestoreValue, jsonValue)
 }
 
 // assertDifference checks a known difference is exactly the stated one: Go does what the

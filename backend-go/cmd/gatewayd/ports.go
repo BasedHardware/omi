@@ -17,7 +17,9 @@ type entropy struct{}
 // UUID returns a random version-4 UUID in canonical text form.
 func (entropy) UUID() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	text := hex.EncodeToString(b[:])
@@ -27,7 +29,9 @@ func (entropy) UUID() string {
 // Jitter returns a random number in [0, 1).
 func (entropy) Jitter() float64 {
 	var b [8]byte
-	_, _ = rand.Read(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0
+	}
 	return float64(binary.BigEndian.Uint64(b[:])>>11) / (1 << 53)
 }
 

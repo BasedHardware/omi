@@ -1,0 +1,219 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/memories/mem-test-1": {
+        "fields": {
+          "category": {
+            "stringValue": "manual"
+          },
+          "content": {
+            "stringValue": "Prefers green tea in the morning"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T10:00:00Z"
+          },
+          "edited": {
+            "booleanValue": false
+          },
+          "id": {
+            "stringValue": "mem-test-1"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "manually_added": {
+            "booleanValue": true
+          },
+          "reviewed": {
+            "booleanValue": false
+          },
+          "tags": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "tea"
+                }
+              ]
+            }
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T10:00:00Z"
+          },
+          "user_review": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-1/memories/mem-test-2": {
+        "fields": {
+          "category": {
+            "stringValue": "manual"
+          },
+          "content": {
+            "stringValue": "Works from the library on Fridays"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T10:00:00Z"
+          },
+          "edited": {
+            "booleanValue": false
+          },
+          "id": {
+            "stringValue": "mem-test-2"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "manually_added": {
+            "booleanValue": true
+          },
+          "reviewed": {
+            "booleanValue": false
+          },
+          "tags": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "tea"
+                }
+              ]
+            }
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T10:00:00Z"
+          },
+          "user_review": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "pilot-list-limit-one",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "pilot.list.limit"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_id": null,
+        "arguments": {},
+        "body": null,
+        "canonical_memory_id": null,
+        "capture_confidence": null,
+        "capture_context": null,
+        "capture_device_ids": [],
+        "category": "manual",
+        "content": "Works from the library on Fridays",
+        "conversation_id": null,
+        "created_at": "2025-12-31T10:00:00+00:00",
+        "curation_weight": 0,
+        "data_protection_level": null,
+        "durability": null,
+        "edited": false,
+        "evidence": [],
+        "extracted_at": null,
+        "headline": null,
+        "id": "mem-test-2",
+        "intent_backed": false,
+        "invalid_at": null,
+        "is_baseline": false,
+        "is_dismissed": false,
+        "is_locked": false,
+        "is_read": false,
+        "kg_extracted": false,
+        "kind": null,
+        "layer": "long_term",
+        "ledger_schema_version": null,
+        "ledger_status": null,
+        "manually_added": true,
+        "memory_id": "mem-test-2",
+        "memory_tier": "long_term",
+        "object_entity_ids": [],
+        "predicate": null,
+        "primary_capture_device": null,
+        "qualifiers": {},
+        "reviewed": false,
+        "scoring": null,
+        "slot": null,
+        "source_at": null,
+        "subject_attribution": "unknown",
+        "subject_entity_id": null,
+        "subject_scope": null,
+        "superseded_by": null,
+        "tags": [
+          "tea"
+        ],
+        "trigger_condition": {},
+        "uid": "uid-test-1",
+        "uncertainty_reasons": [],
+        "updated_at": "2025-12-31T10:00:00+00:00",
+        "user_review": true,
+        "valid_at": null,
+        "valid_to": null,
+        "veracity": null,
+        "visibility": "private",
+        "write_reason": null
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 9,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "x-omi-memory-canonical-lifecycle-exposed": "true",
+      "x-omi-memory-default-delete-supported": "true",
+      "x-omi-memory-device-scope-supported": "true"
+    },
+    "status": 200
+  },
+  "unit": "pilot",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories",
+    "query": [
+      [
+        "limit",
+        "1"
+      ]
+    ]
+  }
+}

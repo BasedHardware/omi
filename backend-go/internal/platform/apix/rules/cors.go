@@ -5,19 +5,22 @@ import (
 	"strings"
 )
 
-// exposedHeaders is the list at backend/main.py:148-160.
-var exposedHeaders = []string{
-	"X-Omi-Effective-Limit", "X-Omi-Has-More", "X-Omi-Next-Offset", "X-Omi-Next-Cursor", "X-Next-Cursor",
-	"X-Scan-Truncated", "X-Omi-Memory-Canonical-Lifecycle-Exposed", "X-Omi-Memory-Default-Delete-Supported",
-	"X-Omi-Memory-Device-Scope-Supported", "X-Omi-Memory-Next-Cursor", "X-Omi-List-Truncated",
-}
+// exposedHeaders is the list at backend/main.py:148-160, joined as Starlette sends it.
+const exposedHeaders = "X-Omi-Effective-Limit, X-Omi-Has-More, X-Omi-Next-Offset, X-Omi-Next-Cursor, " +
+	"X-Next-Cursor, X-Scan-Truncated, X-Omi-Memory-Canonical-Lifecycle-Exposed, " +
+	"X-Omi-Memory-Default-Delete-Supported, X-Omi-Memory-Device-Scope-Supported, " +
+	"X-Omi-Memory-Next-Cursor, X-Omi-List-Truncated"
+
+// preflightMethod is the method of a CORS preflight request.
+const preflightMethod = "OPTIONS"
 
 // corsMethods is what Starlette answers for allow_methods=["*"].
 const corsMethods = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
 
 // CORSFacts is the part of a request the CORS decision reads.
 type CORSFacts struct {
-	Method string
+	// Options is true for the preflight method.
+	Options bool
 	// Origin is the Origin header; empty for a request that is not cross-origin.
 	Origin string
 	// RequestMethod and RequestHeaders are the two Access-Control-Request-* headers.
@@ -47,7 +50,7 @@ func CORS(f CORSFacts) CORSDecision {
 		return CORSDecision{}
 	}
 	allowed := slices.Contains(f.Allowed, f.Origin)
-	if f.Method == "OPTIONS" && f.RequestMethod != "" {
+	if f.Options && f.RequestMethod != "" {
 		header := map[string]string{
 			"Access-Control-Allow-Methods": corsMethods,
 			"Access-Control-Max-Age":       "600",
@@ -62,12 +65,11 @@ func CORS(f CORSFacts) CORSDecision {
 		header["Access-Control-Allow-Origin"] = f.Origin
 		return CORSDecision{Preflight: true, Status: 200, Body: "OK", Header: header}
 	}
-	exposed := strings.Join(exposedHeaders, ", ")
 	if !allowed {
-		return CORSDecision{Header: map[string]string{"Access-Control-Expose-Headers": exposed}}
+		return CORSDecision{Header: map[string]string{"Access-Control-Expose-Headers": exposedHeaders}}
 	}
 	return CORSDecision{Header: map[string]string{
-		"Access-Control-Allow-Origin": f.Origin, "Access-Control-Expose-Headers": exposed, "Vary": "Origin",
+		"Access-Control-Allow-Origin": f.Origin, "Access-Control-Expose-Headers": exposedHeaders, "Vary": "Origin",
 	}}
 }
 
