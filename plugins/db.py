@@ -70,6 +70,12 @@ class CredentialStoreUnavailable(redis.exceptions.RedisError):
     """The durable credential store failed; callers already map RedisError to 503."""
 
 
+# Mirrors backend/utils/staging_fence.py (PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES):
+# production data lives in the named `omi-uc1` database, and `(default)` is fenced.
+PROD_FIRESTORE_PROJECT = 'based-hardware'
+PROD_FIRESTORE_DATABASES = frozenset({'omi-uc1'})
+PROD_DEFAULT_DATABASE = 'omi-uc1'
+
 _firestore_client = None
 _firestore_missing = False
 _firestore_lock = threading.Lock()
@@ -91,6 +97,17 @@ def _store_epoch() -> int:
         return 1
 
 
+def firestore_database(project: str | None) -> str:
+    """The Firestore database for `project`, chosen the way backend operator clients choose it."""
+    database = (os.getenv('FIRESTORE_DATABASE_ID') or '').strip()
+    if project != PROD_FIRESTORE_PROJECT or os.getenv('FIRESTORE_EMULATOR_HOST'):
+        return database or '(default)'
+    selected = database or PROD_DEFAULT_DATABASE
+    if selected not in PROD_FIRESTORE_DATABASES:
+        raise ValueError(f'FIRESTORE_DATABASE_ID must be one of {sorted(PROD_FIRESTORE_DATABASES)} in {project}')
+    return selected
+
+
 def _get_firestore():
     """Return the process Firestore client, or None when this host has no Google credentials."""
     global _firestore_client, _firestore_missing
@@ -99,6 +116,7 @@ def _get_firestore():
     with _firestore_lock:
         if _firestore_client is None and not _firestore_missing:
             try:
+                import google.auth
                 from google.auth.exceptions import DefaultCredentialsError
                 from google.cloud import firestore
             except ImportError:
@@ -106,11 +124,15 @@ def _get_firestore():
                 _log('degraded', 'firestore library missing')
                 return None
             try:
-                _firestore_client = firestore.Client()
-            except (DefaultCredentialsError, EnvironmentError) as e:
+                credentials, project = google.auth.default()
+            except DefaultCredentialsError as e:
                 # Local development without ADC; production always has it.
                 _firestore_missing = True
                 _log('degraded', f'no firestore credentials {type(e).__name__}')
+                return None
+            # A bad database selector raises (not cached): reads fall back, writes fail closed.
+            database = firestore_database(project)
+            _firestore_client = firestore.Client(project=project, credentials=credentials, database=database)
     return _firestore_client
 
 
@@ -135,7 +157,11 @@ def _redis_snapshot(uid: str) -> dict:
     values = r.mget(*[f'{field}:{uid}' for field in _SCALAR_FIELDS])
     snapshot = {field: _text(value) for field, value in zip(_SCALAR_FIELDS, values) if value is not None}
     members = r.smembers(f'{_SET_FIELD}:{uid}')
-    if members:
+    # SREM of the last hook deletes the key, so an empty set is indistinguishable
+    # from a flush by itself. While Redis still holds any credential for this user
+    # it is complete (dual writes mirror every change), so its set is taken as-is,
+    # including empty; with no credential at all (a flush) Firestore keeps its list.
+    if members or snapshot:
         snapshot[_SET_FIELD] = sorted(_text(member) for member in members)
     return snapshot
 
@@ -183,8 +209,12 @@ def migrate_user_credentials(uid: str) -> bool:
         raise CredentialStoreUnavailable(f'firestore migration failed: {type(e).__name__}') from None
 
 
-def _load_state(uid: str) -> dict | None:
-    """Firestore state for `uid`, or None when the caller must use the legacy Redis read."""
+def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
+    """Firestore state for `uid`, or None when the caller must use the legacy Redis read.
+
+    `fail_closed` callers (Zapier authorization) never fall back to Redis on a
+    Firestore error: a revoke may have committed to Firestore without its mirror.
+    """
     mode = _store_mode()
     if mode == 'redis':
         return None
@@ -212,7 +242,8 @@ def _load_state(uid: str) -> dict | None:
     except redis.exceptions.RedisError:
         raise
     except Exception as e:
-        if mode == 'firestore':
+        if mode == 'firestore' or fail_closed:
+            _log('read_error', type(e).__name__)
             raise CredentialStoreUnavailable(f'firestore read failed: {type(e).__name__}') from None
         _log('fallback_read', type(e).__name__)
         return None
@@ -257,8 +288,8 @@ def _write_state(uid: str, mutate, legacy_write, mirror) -> bool:
     return written
 
 
-def _get_scalar(uid: str, field: str) -> str | None:
-    state = _load_state(uid)
+def _get_scalar(uid: str, field: str, fail_closed: bool = False) -> str | None:
+    state = _load_state(uid, fail_closed)
     if state is None:
         return _text(r.get(f'{field}:{uid}'))
     return _text(state.get(field))
@@ -304,7 +335,7 @@ def _encoded(value) -> bytes | None:
 
 
 def get_zapier_connection(uid: str) -> tuple[bytes | None, bytes | None]:
-    state = _load_state(uid)
+    state = _load_state(uid, fail_closed=True)
     if state is None:
         status, slot = r.mget(f'zapier_user_status:{uid}', f'zapier_connection_id:{uid}')
         return status, slot
@@ -344,7 +375,7 @@ def store_zapier_connection(uid: str, status: str, slot: str, expected: tuple) -
 
 
 def get_zapier_user_status(uid: str) -> str | None:
-    return _get_scalar(uid, 'zapier_user_status')
+    return _get_scalar(uid, 'zapier_user_status', fail_closed=True)
 
 
 def get_zapier_subscribes(uid: str):

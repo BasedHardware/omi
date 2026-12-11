@@ -310,9 +310,25 @@ class DualMigrationTests(StoreTestCase):
         self.fs.fail_reads = True
         with mock.patch('builtins.print') as log:
             self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
-            self.assertEqual(db.get_zapier_connection(UID), (b'enabled', b'slot-1'))
+            self.assertEqual(db.get_multion_user_id(UID), 'multion-1')
+            self.assertEqual(len(db.get_zapier_subscribes(UID)), 2)
         self.assertIn('event=fallback_read', log.call_args_list[0].args[0])
         self.assertNotIn(UID, str(log.call_args_list))
+
+    def test_zapier_authorization_reads_fail_closed_on_firestore_error(self):
+        # A revoke committed to Firestore whose Redis mirror failed must not be
+        # undone by a later Firestore read error falling back to stale Redis.
+        self.redis.store[f'zapier_user_status:{UID}'] = b'enabled'
+        self.redis.store[f'zapier_connection_id:{UID}'] = b'old-slot'
+        self.fs.put(UID, {'zapier_user_status': 'disabled', 'zapier_connection_id': 'revoked', db.EPOCH_FIELD: 1})
+        self.fs.fail_reads = True
+        with mock.patch('builtins.print') as log:
+            with self.assertRaises(db.CredentialStoreUnavailable) as caught:
+                db.get_zapier_connection(UID)
+            self.assertIsInstance(caught.exception, RedisError, 'security.connection_slot maps RedisError to 503')
+            with self.assertRaises(db.CredentialStoreUnavailable):
+                db.get_zapier_user_status(UID)
+        self.assertIn('event=read_error', log.call_args_list[0].args[0])
 
     def test_firestore_commit_error_on_migration_falls_back_to_redis(self):
         self.seed_redis()
@@ -345,6 +361,15 @@ class DualMigrationTests(StoreTestCase):
         self.redis.store.clear()
         with mock.patch.dict(os.environ, {'PLUGIN_CREDENTIAL_STORE_EPOCH': '2'}):
             self.assertEqual(len(db.get_zapier_subscribes(UID)), 2)
+
+    def test_epoch_bump_after_last_unsubscribe_in_redis_mode_clears_hooks(self):
+        self.seed_redis()
+        db.get_zapier_subscribes(UID)
+        # Kill-switch window: SREM of the last hook deletes the Redis key.
+        del self.redis.store[f'zapier_subscribes:{UID}']
+        with mock.patch.dict(os.environ, {'PLUGIN_CREDENTIAL_STORE_EPOCH': '2'}):
+            self.assertEqual(db.get_zapier_subscribes(UID), set())
+        self.assertEqual(self.fs.data(UID)['zapier_subscribes'], [])
 
     def test_invalid_epoch_uses_one(self):
         with mock.patch.dict(os.environ, {'PLUGIN_CREDENTIAL_STORE_EPOCH': 'x'}), mock.patch('builtins.print'):
@@ -525,20 +550,65 @@ class ClientConfigurationTests(unittest.TestCase):
         from google.auth.exceptions import DefaultCredentialsError
 
         self._reset_client()
-        with mock.patch('google.cloud.firestore.Client', side_effect=DefaultCredentialsError('no adc')) as client, mock.patch(
-            'builtins.print'
-        ):
+        with mock.patch('google.auth.default', side_effect=DefaultCredentialsError('no adc')) as adc, mock.patch(
+            'google.cloud.firestore.Client'
+        ) as client, mock.patch('builtins.print'):
             self.assertIsNone(db._get_firestore())
             self.assertIsNone(db._get_firestore())
-        self.assertEqual(client.call_count, 1)
+        self.assertEqual(adc.call_count, 1)
+        client.assert_not_called()
 
     @unittest.skipUnless(HAS_FIRESTORE, 'google-cloud-firestore not installed')
     def test_transient_client_error_is_not_cached(self):
         self._reset_client()
-        with mock.patch('google.cloud.firestore.Client', side_effect=[RuntimeError('boom'), 'client']):
+        with mock.patch('google.auth.default', return_value=('creds', 'dev-project')), mock.patch(
+            'google.cloud.firestore.Client', side_effect=[RuntimeError('boom'), 'client']
+        ):
             with self.assertRaises(RuntimeError):
                 db._get_firestore()
             self.assertEqual(db._get_firestore(), 'client')
+
+    @unittest.skipUnless(HAS_FIRESTORE, 'google-cloud-firestore not installed')
+    def test_production_client_targets_the_named_database(self):
+        self._reset_client()
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch(
+            'google.auth.default', return_value=('creds', 'based-hardware')
+        ), mock.patch('google.cloud.firestore.Client', return_value='client') as client:
+            os.environ.pop('FIRESTORE_DATABASE_ID', None)
+            os.environ.pop('FIRESTORE_EMULATOR_HOST', None)
+            self.assertEqual(db._get_firestore(), 'client')
+        client.assert_called_once_with(project='based-hardware', credentials='creds', database='omi-uc1')
+
+    def test_database_selection(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('FIRESTORE_DATABASE_ID', None)
+            os.environ.pop('FIRESTORE_EMULATOR_HOST', None)
+            self.assertEqual(db.firestore_database('based-hardware'), 'omi-uc1')
+            self.assertEqual(db.firestore_database('based-hardware-dev'), '(default)')
+            self.assertEqual(db.firestore_database(None), '(default)')
+            os.environ['FIRESTORE_DATABASE_ID'] = '(default)'
+            with self.assertRaises(ValueError):
+                db.firestore_database('based-hardware')
+            os.environ['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
+            self.assertEqual(db.firestore_database('based-hardware'), 'omi-uc1')
+
+    def test_production_database_list_matches_backend_fence(self):
+        fence = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'backend', 'utils', 'staging_fence.py')
+        if not os.path.exists(fence):
+            self.skipTest('backend tree not present')
+        import ast
+
+        values = {}
+        for node in ast.parse(open(fence).read()).body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name == 'PROD_FIRESTORE_PROJECT':
+                    values[name] = ast.literal_eval(node.value)
+                elif name == 'PROD_NAMED_DATABASES':
+                    values[name] = set(ast.literal_eval(node.value.args[0]))
+        self.assertEqual(values['PROD_FIRESTORE_PROJECT'], db.PROD_FIRESTORE_PROJECT)
+        self.assertEqual(values['PROD_NAMED_DATABASES'], set(db.PROD_FIRESTORE_DATABASES))
+        self.assertIn(db.PROD_DEFAULT_DATABASE, db.PROD_FIRESTORE_DATABASES)
 
     def test_transient_client_error_reads_fall_back_and_writes_fail_closed(self):
         self.redis.store[f'multion_user_id:{UID}'] = b'm'
