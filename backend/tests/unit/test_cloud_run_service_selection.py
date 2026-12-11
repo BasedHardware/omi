@@ -330,7 +330,7 @@ def test_step_census_refuses_an_unclassified_new_step():
     assert memory['if'] == (
         "${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && "
         "(inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || "
-        "inputs.cloud_run_service == 'backend-sync') }}"
+        "inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}"
     )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
