@@ -4,7 +4,7 @@ DESIGN: Port the Developer API in two slices on one new authenticator. Slice 1 i
 
 Python source: `BasedHardware/omi` `origin/main` at `a09850cd62d`. Integration base: `08132ca50cd`. Routers are mounted by `backend/app_roles.py:265-270`. `developer_read` is included inside `developer` at `backend/routers/developer.py:1499-1501`, ahead of the `{conversation_id}` routes. The public contract is `docs/api-reference/openapi.json`. It lists 37 operations, which are the 42 routes below minus the four MCP key routes and the Firebase `POST /v1/conversations/from-segments`. Production flag values, traffic and Redis state were not read.
 
-Go paths: `internal/api/developer` (unit), `internal/adapters/devapistore` (key store, grant document and developer reads), and `cmd/apid/auth_devapikey.go` (authenticator). This draft adds no code.
+Go paths: `internal/api/developer` (unit), `internal/adapters/devapistore` (key store, grant document and developer reads), with the authenticator in the key adapter. See [Slice 1 handoff](SLICE-1.md) for shared wiring.
 
 ## Route inventory and slices
 
@@ -38,7 +38,7 @@ Order inside Slice 1: route 1 first, because it proves the authenticator with no
 
 | # | Method and path | Python | Auth, scope | Buckets | Writes | Waits on |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | POST `/v1/dev/keys` (mint) | `api_key_management.py:107-145`, `database/dev_api_key.py:70-121` | F | see SCA-8351 | `dev_api_keys/{uuid4}`, then a merge on the grant doc; drops the in-process developer-status cache | apix item 5; a fenced batch (crash row) |
+| 1 | POST `/v1/dev/keys` (mint) | `api_key_management.py:107-145`, `database/dev_api_key.py:70-121` | F | gated | `dev_api_keys/{uuid4}`, then a merge on the grant doc; drops the in-process developer-status cache | apix item 5; a fenced batch (crash row) |
 | 2 | DELETE `/v1/dev/keys/{key_id}` (revoke) | `api_key_management.py:148-162`, `database/dev_api_key.py:167-189` | F | none | Redis deny marker, cache purge, key delete, grant field delete | Redis port |
 | 3 | POST `/v1/mcp/keys` | `api_key_management.py:52-75`, `database/mcp_api_key.py:201-259` | F | none | `mcp_api_keys/{uuid4}`, MCP grant seed, telemetry | apix item 5 |
 | 4 | DELETE `/v1/mcp/keys/{key_id}` | `api_key_management.py:78-91`, `database/mcp_api_key.py:307-335` | F | none | MCP marker, cache purge, key delete, grant update | Redis port |
@@ -88,7 +88,7 @@ Totals: 17 Slice 1, 16 Slice 2 and 9 subtract, which is 42.
 
 **Lookup and revocation fence** (`database/dev_api_key.py:221-336`, `database/api_key_cache.py`). The marker is `api_key:revoked:dev:{hash}`: permanent `"1"`, no TTL. A nil reply means not revoked, a non-empty reply means revoked, and anything else is unknown. The positive cache is `dev_api_key:{hash}`, holding JSON `{user_id, scopes, key_id, app_id, auth_context_version: 1}` for 3600 s. It is filled only by the Lua check-and-set (`api_key_cache.py:25-31,74-78`). The marker is read at entry, after a valid cache hit, after the Firestore query and after the durable update.
 
-- An unknown marker at entry restarts the lookup with the positive cache disabled.
+- An unknown marker at entry disables the positive cache for that lookup. An unknown marker at the final checkpoint refuses authentication.
 - A cache hit is honored only when the version is 1, `user_id` and `key_id` are valid, `app_id` is `developer_api` and the scopes need no repair.
 - On a miss, the lookup queries `where hashed_key == h limit 1`, fills the cache through Lua, then updates `{id, last_used_at: now, app_id, scopes(normalized)}`. A `NotFound` from that update denies. **This update is part of the fence**, not bookkeeping ([apix request](requests/apix-devapikey.md) item 4).
 
@@ -127,8 +127,7 @@ There is no BYOK fence (G3) on API-key routes. The four F routes run steps 1-4 w
 | Path | Firestore reads | Firestore writes | Redis | Other |
 | --- | --- | --- | --- | --- |
 | Auth, cache hit | 0 | 0 | 4 GET (entry marker, marker, cache, marker; `read_context` reads the marker again, `database/api_key_cache.py:87`) | none |
-| Auth, cache miss | 1 query | 1 update | 3-4 GET and 1 Lua fill | none |
-| Auth with Redis down | 1 query | 1 update | failed GETs | then 503 at the fail-closed limiter, after the write |
+| Auth, valid-key cache miss | 1 query | 1 update | 5 GET and 1 Lua fill | none |
 | Deletion gate | 0-1 (Redis first, Firestore authority) | 0 | 0-1 | none |
 | Each bucket | 0 | 0 | 1 Lua | none |
 | GET `/v1/dev/key` | 1 point | 0 | none | none |
@@ -163,16 +162,12 @@ The list caches are AES-GCM per uid and keyed by uid, key id and a credential ha
 | Concurrent revokes of one key, or revoke of another user's or a missing key | 204 every time, nothing changes, and there is no ownership oracle. |
 | Concurrent mints | The grant merge is a deep merge, so both key entries survive. |
 | Cache fill vs revoke | The Lua script checks the marker and sets in one Redis operation, so a fill cannot revive a revoked key. |
-| Redis unreachable | Auth falls to Firestore and still writes. The fail-closed limiter then answers 503. |
 | Account erasure during a Slice 1 read | The gate checks once at admission. Handler reads go through the deletion-fenced read path (`apix.Call` as `docstore.Live`), as in sibling units. |
 | Scope change after a cached auth | Cannot happen, because no route changes scopes. A future scope route would have to purge the cache the way revoke does. |
 
 ## Departures and integration
 
-- Lookup cost parity: see SCA-8351.
 - Proposed departure: commit the mint key and grant in one batch (crash table). Every other refusal string and order matches Python, and the recorder must confirm that.
 - Requests: [apix](requests/apix-devapikey.md), [integration](requests/integration.md), [consumer ports](requests/consumer-ports.md).
 
 ETA: Slice 1 routes 1-4 and 12-17, with the authenticator and parity cases, take 10-14 hours after apix items 1-4 land. Routes 5-11 add 8-12 hours once gp-16, gp-19, gp-21 and gp-23 expose their read ports. Slice 2 key lifecycle takes 6-8 hours plus Opus review. Slice 2 data writes follow their owning lanes' write ports.
-
-SECURITY-FINDING: count=3 (redacted — see private tracker SCA-8351)
