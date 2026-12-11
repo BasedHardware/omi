@@ -918,11 +918,13 @@ def set_memory_summary_rating(
     '/v1/users/analytics/memory_summary',
     tags=['v1'],
     response_model=MemorySummaryRatingResponse,
-    dependencies=[Depends(auth.get_current_user_uid)],
 )
-def get_memory_summary_rating(memory_id: str):
+def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_current_user_uid)):
     rating = get_conversation_summary_rating_score(memory_id)
-    if not rating:
+    if not rating or rating.get('uid') != uid:
+        return {'has_rating': False}
+    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
+    if owner_record is None or owner_record.get('deleted'):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 
@@ -945,7 +947,9 @@ def set_chat_message_analytics(
         reason: Optional reason for thumbs down. Enum keys only.
     """
     rating_value = None if value == 0 else value
-    snapshot = chat_db.update_message_rating(uid, message_id, rating_value) or {}
+    snapshot = chat_db.update_message_rating(uid, message_id, rating_value)
+    if snapshot is None:
+        return {'status': 'ok'}
     triage = extract_rating_triage_fields(snapshot)
     normalized_reason = normalize_rating_reason(reason)
     app_version = (x_app_version or '').strip()[:64] or None

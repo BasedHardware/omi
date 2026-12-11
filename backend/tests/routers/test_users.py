@@ -37,8 +37,9 @@ def test_delete_account_delegates_to_service():
     start_account_deletion = MagicMock(return_value={'status': 'ok', 'message': 'Account deletion started'})
     request = deletion_router.DeleteAccountRequest(reason='reason', reason_details='details')
 
-    with patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'), patch.object(
-        deletion_router, 'start_account_deletion', start_account_deletion
+    with (
+        patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'),
+        patch.object(deletion_router, 'start_account_deletion', start_account_deletion),
     ):
         result = deletion_router.delete_account(request=request, uid='uid1')
 
@@ -51,8 +52,9 @@ def test_delete_account_delegates_to_service():
 def test_delete_account_forwards_explicit_grace_opt_in():
     start_account_deletion = MagicMock(return_value={'status': 'ok', 'message': 'Account deletion started'})
 
-    with patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'), patch.object(
-        deletion_router, 'start_account_deletion', start_account_deletion
+    with (
+        patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'),
+        patch.object(deletion_router, 'start_account_deletion', start_account_deletion),
     ):
         result = deletion_router.delete_account(request=deletion_router.DeleteAccountRequest(), grace=True, uid='uid1')
 
@@ -73,8 +75,9 @@ def test_delete_account_forwards_explicit_erase_now():
     )
     request = deletion_router.DeleteAccountRequest(erase_now=True)
 
-    with patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'), patch.object(
-        deletion_router, 'start_account_deletion', start_account_deletion
+    with (
+        patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'),
+        patch.object(deletion_router, 'start_account_deletion', start_account_deletion),
     ):
         result = deletion_router.delete_account(request=request, uid='uid1')
 
@@ -115,8 +118,9 @@ def test_restore_account_endpoint_rejects_non_restorable_state():
 
 def test_delete_account_maps_unexpected_service_error_to_500():
     start_account_deletion = MagicMock(side_effect=Exception('boom'))
-    with patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'), patch.object(
-        deletion_router, 'start_account_deletion', start_account_deletion
+    with (
+        patch.object(deletion_router.auth, 'enforce_account_deletion_http_access'),
+        patch.object(deletion_router, 'start_account_deletion', start_account_deletion),
     ):
         with pytest.raises(HTTPException) as exc:
             deletion_router.delete_account(request=deletion_router.DeleteAccountRequest(), uid='uid1')
@@ -129,8 +133,9 @@ def test_invalid_geolocation_is_ignored_without_cache_access():
     cache_read = MagicMock()
     cache_write = MagicMock()
 
-    with patch.object(users_router, 'get_cached_user_geolocation', cache_read), patch.object(
-        users_router, 'cache_user_geolocation', cache_write
+    with (
+        patch.object(users_router, 'get_cached_user_geolocation', cache_read),
+        patch.object(users_router, 'cache_user_geolocation', cache_write),
     ):
         result = users_router.set_user_geolocation(
             users_router.GeolocationInput(latitude=90.1, longitude=0), uid='uid1'
@@ -567,18 +572,21 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     from utils.subscription import TranscriptionAllowance
 
     basic_limits = users_router.PlanLimits(transcription_seconds=600, words_transcribed=8000)
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
-        users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(users_router, 'get_byok_key', MagicMock(return_value=None)), patch.object(
-        users_router, 'get_basic_plan_limits', MagicMock(return_value=basic_limits)
-    ), patch.object(
-        users_router,
-        'get_monthly_usage_for_subscription',
-        MagicMock(return_value={'transcription_seconds': 120, 'words_transcribed': 500}),
-    ), patch.object(
-        users_router,
-        'resolve_transcription_allowance',
-        MagicMock(return_value=TranscriptionAllowance('managed', 480, 'plan_within_allowance', limit_seconds=600)),
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)),
+        patch.object(users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)),
+        patch.object(users_router, 'get_byok_key', MagicMock(return_value=None)),
+        patch.object(users_router, 'get_basic_plan_limits', MagicMock(return_value=basic_limits)),
+        patch.object(
+            users_router,
+            'get_monthly_usage_for_subscription',
+            MagicMock(return_value={'transcription_seconds': 120, 'words_transcribed': 500}),
+        ),
+        patch.object(
+            users_router,
+            'resolve_transcription_allowance',
+            MagicMock(return_value=TranscriptionAllowance('managed', 480, 'plan_within_allowance', limit_seconds=600)),
+        ),
     ):
         response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='uid1')
 
@@ -601,10 +609,12 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
 def test_byok_llm_deepgram_subscription_returns_fully_unlimited_plan(real_subscription_authority):
     # With a validated x-byok-deepgram header the whole snapshot is unlimited,
     # including transcription (None in the catalog, wire 0).
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
-        users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)),
+        patch.object(users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)),
+        patch.object(
+            users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
+        ),
     ):
         response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='uid1')
 
@@ -621,8 +631,9 @@ def test_byok_llm_deepgram_subscription_returns_fully_unlimited_plan(real_subscr
 
 def test_marketplace_reviewer_subscription_endpoint_returns_unlimited_plan(real_subscription_authority):
     # Same missing import on the reviewer branch (routers/users.py:1193).
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': 'reviewer-uid'}
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)),
+        patch.dict(users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': 'reviewer-uid'}),
     ):
         response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='reviewer-uid')
 
@@ -636,26 +647,27 @@ def test_subscription_endpoint_falls_back_to_basic_when_no_valid_subscription():
     # `get_default_basic_subscription` was called at routers/users.py:1220 without being
     # imported, so a user whose subscription is missing or expired got NameError -> 500
     # instead of the basic plan the branch exists to return.
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
-        users_router, 'get_user_subscription', MagicMock(return_value=None)
-    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()), patch.object(
-        users_router, 'get_user_valid_subscription', MagicMock(return_value=None)
-    ), patch.object(
-        users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={})
-    ), patch.object(
-        users_router.users_db, 'get_stripe_customer_id', MagicMock(return_value=None)
-    ), patch.object(
-        users_router, 'get_paid_plan_definitions', MagicMock(return_value=[])
-    ), patch.object(
-        users_router, 'should_hide_subscription_ui', MagicMock(return_value=False)
-    ), patch.object(
-        users_router,
-        'get_phone_call_quota_snapshot',
-        MagicMock(return_value=MagicMock(to_client_dict=lambda: {'has_access': False, 'is_paid': False})),
-    ), patch.object(
-        users_router,
-        'get_chat_quota_snapshot',
-        MagicMock(return_value={'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None}),
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)),
+        patch.object(users_router, 'get_user_subscription', MagicMock(return_value=None)),
+        patch.object(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()),
+        patch.object(users_router, 'get_user_valid_subscription', MagicMock(return_value=None)),
+        patch.object(users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={})),
+        patch.object(users_router.users_db, 'get_stripe_customer_id', MagicMock(return_value=None)),
+        patch.object(users_router, 'get_paid_plan_definitions', MagicMock(return_value=[])),
+        patch.object(users_router, 'should_hide_subscription_ui', MagicMock(return_value=False)),
+        patch.object(
+            users_router,
+            'get_phone_call_quota_snapshot',
+            MagicMock(return_value=MagicMock(to_client_dict=lambda: {'has_access': False, 'is_paid': False})),
+        ),
+        patch.object(
+            users_router,
+            'get_chat_quota_snapshot',
+            MagicMock(
+                return_value={'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None}
+            ),
+        ),
     ):
         response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}),
@@ -686,9 +698,11 @@ def test_usage_quota_endpoint_reads_customer_firestore_like_desktop_enforcement(
             'reset_at': None,
         }
     )
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
-        users_router, 'get_customer_firestore_client', MagicMock(return_value=sentinel_customer_client)
-    ), patch.object(users_router, 'get_chat_quota_snapshot', snapshot_mock):
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)),
+        patch.object(users_router, 'get_customer_firestore_client', MagicMock(return_value=sentinel_customer_client)),
+        patch.object(users_router, 'get_chat_quota_snapshot', snapshot_mock),
+    ):
         users_router.get_user_chat_usage_quota(uid='uid1', x_app_platform='desktop')
 
     snapshot_mock.assert_called_once_with(
@@ -835,9 +849,11 @@ def test_usage_quota_endpoint_reports_catalog_exhaustion_policy(plan, expected_o
             'reset_at': 1_760_000_000,
         }
     )
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
-        users_router, 'get_customer_firestore_client', MagicMock(return_value=object())
-    ), patch.object(users_router, 'get_chat_quota_snapshot', snapshot_mock):
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)),
+        patch.object(users_router, 'get_customer_firestore_client', MagicMock(return_value=object())),
+        patch.object(users_router, 'get_chat_quota_snapshot', snapshot_mock),
+    ):
         quota = users_router.get_user_chat_usage_quota(uid='uid1', x_app_platform='desktop')
 
     assert quota.is_overage_plan is expected_overage
@@ -855,12 +871,13 @@ def test_subscription_snapshot_carries_the_one_transcription_allowance_answer(re
         seen.append((uid, source))
         return TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted')
 
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
-        users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
-    ), patch.object(
-        users_router, 'resolve_transcription_allowance', resolver
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)),
+        patch.object(users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)),
+        patch.object(
+            users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
+        ),
+        patch.object(users_router, 'resolve_transcription_allowance', resolver),
     ):
         response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
@@ -926,47 +943,46 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
         return TranscriptionAllowance('managed', 5, 'plan_within_allowance')
 
     stripe_subscription = {'id': 'sub_synthetic', 'items': {'data': [{'price': {'id': refreshed_price}}]}}
-    with patch.object(
-        users_router.screen_vector_entitlements,
-        'read_stripe_subscription',
-        (
-            MagicMock(return_value=stripe_subscription)
-            if refreshed_price
-            else MagicMock(side_effect=RuntimeError('Stripe unavailable'))
+    with (
+        patch.object(
+            users_router.screen_vector_entitlements,
+            'read_stripe_subscription',
+            (
+                MagicMock(return_value=stripe_subscription)
+                if refreshed_price
+                else MagicMock(side_effect=RuntimeError('Stripe unavailable'))
+            ),
+        ) as billed_identity,
+        patch.object(users_router, 'should_show_new_plans', MagicMock(return_value=True)),
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)),
+        patch.object(users_router, 'get_user_subscription', MagicMock(return_value=subscription)),
+        patch.object(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()),
+        patch.object(users_router, 'get_user_valid_subscription', MagicMock(return_value=subscription)),
+        patch.object(
+            users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={'transcription_seconds': 9})
         ),
-    ) as billed_identity, patch.object(
-        users_router, 'should_show_new_plans', MagicMock(return_value=True)
-    ), patch.object(
-        users_router.users_db, 'is_byok_active', MagicMock(return_value=False)
-    ), patch.object(
-        users_router, 'get_user_subscription', MagicMock(return_value=subscription)
-    ), patch.object(
-        users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()
-    ), patch.object(
-        users_router, 'get_user_valid_subscription', MagicMock(return_value=subscription)
-    ), patch.object(
-        users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={'transcription_seconds': 9})
-    ), patch.object(
-        users_router, 'get_paid_plan_definitions', MagicMock(return_value=[])
-    ), patch.object(
-        users_router, 'should_hide_subscription_ui', MagicMock(return_value=False)
-    ), patch.object(
-        users_router,
-        'get_phone_call_quota_snapshot',
-        MagicMock(return_value=MagicMock(to_client_dict=lambda: {'has_access': False, 'is_paid': False})),
-    ), patch.object(
-        users_router,
-        'get_chat_quota_snapshot',
-        MagicMock(return_value={'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None}),
-    ), patch.object(
-        users_router, 'resolve_transcription_allowance', resolver
-    ), patch.object(
-        # A legacy client is shown a remapped plan; the allowance must not see the remap.
-        users_router,
-        'wire_plan_for_client',
-        MagicMock(return_value=users_router.PlanType.unlimited),
-    ), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
+        patch.object(users_router, 'get_paid_plan_definitions', MagicMock(return_value=[])),
+        patch.object(users_router, 'should_hide_subscription_ui', MagicMock(return_value=False)),
+        patch.object(
+            users_router,
+            'get_phone_call_quota_snapshot',
+            MagicMock(return_value=MagicMock(to_client_dict=lambda: {'has_access': False, 'is_paid': False})),
+        ),
+        patch.object(
+            users_router,
+            'get_chat_quota_snapshot',
+            MagicMock(
+                return_value={'used': 0.0, 'limit': None, 'unit': 'questions', 'allowed': True, 'reset_at': None}
+            ),
+        ),
+        patch.object(users_router, 'resolve_transcription_allowance', resolver),
+        patch.object(
+            # A legacy client is shown a remapped plan; the allowance must not see the remap.
+            users_router,
+            'wire_plan_for_client',
+            MagicMock(return_value=users_router.PlanType.unlimited),
+        ),
+        patch.dict(users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}),
     ):
         response = read_subscription_endpoint(
             request=Request(
@@ -996,21 +1012,23 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
     and the snapshot the endpoint already built is still returned."""
     import utils.subscription as subscription_module
 
-    with patch.object(
-        subscription_module, 'get_byok_key', side_effect=RuntimeError('firestore unavailable')
-    ), patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
-        users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
-    ), patch.object(
-        users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
-    ), patch.object(
-        users_router.users_db,
-        'get_user_valid_subscription',
-        MagicMock(side_effect=RuntimeError('subscription authority unavailable')),
-    ), patch.object(
-        users_router, 'record_fallback', MagicMock()
-    ) as fallback:
+    with (
+        patch.object(subscription_module, 'get_byok_key', side_effect=RuntimeError('firestore unavailable')),
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)),
+        patch.object(users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)),
+        patch.object(
+            users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'dg-key' if p == 'deepgram' else None)
+        ),
+        patch.object(
+            users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
+        ),
+        patch.object(
+            users_router.users_db,
+            'get_user_valid_subscription',
+            MagicMock(side_effect=RuntimeError('subscription authority unavailable')),
+        ),
+        patch.object(users_router, 'record_fallback', MagicMock()) as fallback,
+    ):
         response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='desktop'
         )
@@ -1055,14 +1073,19 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
         status=users_router.SubscriptionStatus.active,
         current_period_end=int(time.time()) - 86_400,
     )
-    with patch.object(genuine_users_db, 'get_user_subscription', MagicMock(return_value=expired_plus)), patch.object(
-        subscription_module.users_db, 'get_user_valid_subscription', genuine_users_db.get_user_valid_subscription
-    ), patch.object(subscription_module.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
-        subscription_module, 'get_byok_key', MagicMock(return_value=None)
-    ), patch.object(
-        subscription_module, 'get_monthly_usage_for_subscription', MagicMock(return_value={'transcription_seconds': 0})
-    ), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
+    with (
+        patch.object(genuine_users_db, 'get_user_subscription', MagicMock(return_value=expired_plus)),
+        patch.object(
+            subscription_module.users_db, 'get_user_valid_subscription', genuine_users_db.get_user_valid_subscription
+        ),
+        patch.object(subscription_module.users_db, 'is_byok_active', MagicMock(return_value=False)),
+        patch.object(subscription_module, 'get_byok_key', MagicMock(return_value=None)),
+        patch.object(
+            subscription_module,
+            'get_monthly_usage_for_subscription',
+            MagicMock(return_value={'transcription_seconds': 0}),
+        ),
+        patch.dict(users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}),
     ):
         assert genuine_users_db.get_user_valid_subscription('expired-plus-uid').plan is users_router.PlanType.basic
         allowance = subscription_module.resolve_transcription_allowance('expired-plus-uid')
@@ -1082,28 +1105,28 @@ def test_llm_only_byok_snapshot_reads_monthly_usage_once_for_snapshot_and_allowa
     import utils.subscription as subscription_module
 
     usage_reads = MagicMock(return_value={'transcription_seconds': 17_000})
-    with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
-        users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
-    ), patch.object(
-        users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'llm-key' if p == 'openai' else None)
-    ), patch.object(
-        users_router, 'get_monthly_usage_for_subscription', usage_reads
-    ), patch.object(
-        users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
-    ), patch.object(
-        subscription_module, 'get_byok_key', MagicMock(return_value=None)
-    ), patch.object(
-        subscription_module.users_db,
-        'get_user_valid_subscription',
-        MagicMock(
-            return_value=users_router.Subscription(
-                plan=users_router.PlanType.basic, status=users_router.SubscriptionStatus.active
-            )
+    with (
+        patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)),
+        patch.object(users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)),
+        patch.object(
+            users_router, 'get_byok_key', MagicMock(side_effect=lambda p: 'llm-key' if p == 'openai' else None)
         ),
-    ), patch.object(
-        subscription_module, 'get_monthly_usage_for_subscription', usage_reads
-    ), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
+        patch.object(users_router, 'get_monthly_usage_for_subscription', usage_reads),
+        patch.object(
+            users_router, 'resolve_transcription_allowance', subscription_module.resolve_transcription_allowance
+        ),
+        patch.object(subscription_module, 'get_byok_key', MagicMock(return_value=None)),
+        patch.object(
+            subscription_module.users_db,
+            'get_user_valid_subscription',
+            MagicMock(
+                return_value=users_router.Subscription(
+                    plan=users_router.PlanType.basic, status=users_router.SubscriptionStatus.active
+                )
+            ),
+        ),
+        patch.object(subscription_module, 'get_monthly_usage_for_subscription', usage_reads),
+        patch.dict(users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}),
     ):
         response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='ios'
@@ -1141,18 +1164,49 @@ def test_get_memory_summary_rating_route_requires_auth():
 
 
 def test_get_memory_summary_rating_returns_stored_score():
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value={'value': 1}) as fetch:
-        result = users_router.get_memory_summary_rating(memory_id='mem-1')
+    with (
+        patch.object(
+            users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
+        ) as fetch,
+        patch.object(users_router.conversations_db, 'get_conversation_raw_snapshot', return_value={}),
+    ):
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     fetch.assert_called_once_with('mem-1')
     assert result == {'has_rating': True, 'rating': 1}
 
 
-def test_get_memory_summary_rating_without_score():
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=None):
-        result = users_router.get_memory_summary_rating(memory_id='mem-1')
+@pytest.mark.parametrize('stored_rating', [None, {'uid': 'another-owner', 'value': 1}])
+def test_get_memory_summary_rating_without_an_owned_score(stored_rating):
+    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=stored_rating):
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     assert result == {'has_rating': False}
+
+
+@pytest.mark.parametrize('owner_record', [None, {'deleted': True}])
+def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record):
+    with (
+        patch.object(users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}),
+        patch.object(users_router.conversations_db, 'get_conversation_raw_snapshot', return_value=owner_record) as read,
+    ):
+        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
+
+    assert result == {'has_rating': False}
+    read.assert_called_once_with('owner', 'mem-1', field_paths=['deleted'])
+
+
+def test_chat_rating_reporting_requires_a_saved_owner_rating():
+    with (
+        patch.object(users_router.chat_db, 'update_message_rating', return_value=None) as update,
+        patch.object(users_router, 'set_chat_message_rating_score') as score,
+        patch.object(users_router, 'record_chat_message_feedback') as report,
+    ):
+        assert users_router.set_chat_message_analytics('message', 1, uid='owner') == {'status': 'ok'}
+
+    update.assert_called_once_with('owner', 'message', 1)
+    score.assert_not_called()
+    report.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1166,9 +1220,10 @@ def test_get_memory_summary_rating_without_score():
     ],
 )
 def test_onboarding_patch_writes_only_submitted_fields(payload):
-    with patch.object(users_router, 'get_user_onboarding_state') as read, patch.object(
-        users_router, 'set_user_onboarding_state'
-    ) as write:
+    with (
+        patch.object(users_router, 'get_user_onboarding_state') as read,
+        patch.object(users_router, 'set_user_onboarding_state') as write,
+    ):
         result = users_router.update_onboarding_state(users_router.OnboardingStateUpdate(**payload), uid='owner')
     assert result == {'status': 'ok'}
     read.assert_not_called()
