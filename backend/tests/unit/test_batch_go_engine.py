@@ -423,7 +423,7 @@ def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go
     point_read.assert_called_once_with(OWNER, None)
 
 
-def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypatch):
+def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypatch, caplog):
     from database import redis_db
     from redis.exceptions import ConnectionError
 
@@ -435,19 +435,28 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     attempts = MagicMock(side_effect=[(True, 1, 86400), (False, 0, None), ConnectionError()])
     monkeypatch.setattr(redis_db, 'reserve_rate_limit_slot', attempts)
 
+    limit_before = go_session_intake.GO_STEP0_REFUSALS.labels('daily_attempt_limit')._value.get()
+    unavail_before = go_session_intake.GO_STEP0_REFUSALS.labels('counter_unavailable')._value.get()
+
     assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin()
     attempts.assert_not_called()
 
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
-    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='daily attempt limit'):
-        asyncio.run(go_session_intake.admission_pin(OWNER))
-    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='counter unavailable'):
-        asyncio.run(go_session_intake.admission_pin(OWNER))
+    with caplog.at_level('WARNING', logger=go_session_intake.__name__):
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='daily attempt limit'):
+            asyncio.run(go_session_intake.admission_pin(OWNER))
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='counter unavailable'):
+            asyncio.run(go_session_intake.admission_pin(OWNER))
     point_read.assert_called_once_with(OWNER, None)
     assert attempts.call_count == 3
     key, policy, limit, window = attempts.call_args.args
     assert key.startswith('1:') and OWNER not in key
-    assert (policy, limit, window) == ('batch-session-step0', 500, 86400)
+    assert (policy, limit, window) == ('batch-session-step0', 20000, 86400)
+    assert go_session_intake.GO_STEP0_REFUSALS.labels('daily_attempt_limit')._value.get() == limit_before + 1
+    assert go_session_intake.GO_STEP0_REFUSALS.labels('counter_unavailable')._value.get() == unavail_before + 1
+    assert any('reason=daily_attempt_limit limit=20000' in rec.message for rec in caplog.records)
+    assert any('reason=counter_unavailable' in rec.message for rec in caplog.records)
+    assert all(OWNER not in rec.message for rec in caplog.records)
 
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', f'{OWNER},other')
     assert asyncio.run(go_session_intake.admission_pin('other')) == EnginePin()
