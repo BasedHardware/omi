@@ -8,8 +8,8 @@ Unit `support-admin`. Exclusive paths under `backend-go`:
 
 - `internal/api/supportadmin`
 - `internal/adapters/supportadminstore`
-- `cmd/apid/mount_support_admin.go`
-- `cmd/parityd/unit_support_admin.go`
+- `cmd/apid/mount_supportadmin.go`
+- `cmd/parityd/unit_support-admin.go`
 - `docs/ports/support-admin`
 - `parity/corpus/support-admin`
 

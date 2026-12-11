@@ -1,0 +1,34 @@
+{
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "supportadmin-audit-no-args-digest",
+  "normalize": [],
+  "rules": [
+    "SA-D13"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "fixture-operator"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/admin/fair-use/flagged",
+    "query": []
+  }
+}
