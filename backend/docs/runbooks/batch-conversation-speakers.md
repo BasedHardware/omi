@@ -279,9 +279,10 @@ GPU work: `BATCH_FINAL_PASS_DAILY_AUDIO_HOURS=1200`,
 Invalid budgets or Redis failure refuse the pass. These are capacity limits, not
 new admission. Per-unit diarization remains in place, so inference cost is additive.
 
-Serve at **100% immediately** on release. There is no staged cohort or expansion
-step. Keep the existing `BATCH_FINAL_PASS_ENABLED=true` binding explicit on every
-production processing runtime. Observe combined terminal outcomes, final-pass
+Production serves the pass **off** since 2026-12-10 (see the note at the top of this
+section). Keep `BATCH_FINAL_PASS_ENABLED=false` explicit on every production processing
+runtime; a new final-pass host must be added with `false`. Re-enabling means `true` on
+every host in one config train (the validator rejects a partial state). When it is on, observe combined terminal outcomes, final-pass
 agreement and latency, owner-parity delta, processing p95 enrichment latency and
 `omi_diarization_v2_queue_depth`. The sync GMP keep-list retains `_bucket`, `_sum`
 and `_count` for `omi_transcription_final_pass_agreement`,
