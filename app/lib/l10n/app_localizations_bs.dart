@@ -16308,7 +16308,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nije na listi? Uključite ga, držite blizu telefona, pa ga uparite kao novi uređaj.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Naučite Omi da prepoznaje glasove';

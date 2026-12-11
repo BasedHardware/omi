@@ -12407,7 +12407,7 @@
     "pairingRemoveDevice": "הסרה מ-Omi",
     "pairingRemoveDeviceFailed": "לא ניתן להסיר את המכשיר. אפשר לנסות שוב או להסיר אותו דרך הגדרות > Omi > אביזרים.",
     "pairingPairNewDevice": "צימוד מכשיר חדש",
-    "pairingNewDeviceHint": "המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "למדו את Omi לזהות קולות",
     "voiceSetupProgress": "{done}/{total} הושלמו",
     "voiceSetupReadyTitle": "זיהוי קולות מופעל",

@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Eemalda Omi rakendusest",
     "pairingRemoveDeviceFailed": "Seda seadet ei õnnestunud eemaldada. Proovige uuesti või eemaldage see menüüst Seaded > Omi > Tarvikud.",
     "pairingPairNewDevice": "Seo uus seade",
-    "pairingNewDeviceHint": "Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Õpeta Omit hääli ära tundma",
     "voiceSetupProgress": "{done}/{total} tehtud",
     "voiceSetupReadyTitle": "Hääletuvastus on sisse lülitatud",

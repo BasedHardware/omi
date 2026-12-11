@@ -16287,7 +16287,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Lær Omi å kjenne igjen stemmer';

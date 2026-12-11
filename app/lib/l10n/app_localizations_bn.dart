@@ -16276,7 +16276,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'তালিকায় নেই? এটি চালু করুন, ফোনের কাছে রাখুন, তারপর নতুন ডিভাইস হিসেবে পেয়ার করুন।';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'কণ্ঠস্বর চিনতে Omi-কে শেখান';

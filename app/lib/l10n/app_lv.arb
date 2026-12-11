@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Noņemt no Omi",
     "pairingRemoveDeviceFailed": "Neizdevās noņemt šo ierīci. Mēģiniet vēlreiz vai noņemiet to sadaļā Iestatījumi > Omi > Piederumi.",
     "pairingPairNewDevice": "Savienot pārī jaunu ierīci",
-    "pairingNewDeviceHint": "Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Iemāciet Omi atpazīt balsis",
     "voiceSetupProgress": "{done}/{total} pabeigti",
     "voiceSetupReadyTitle": "Balss atpazīšana ir ieslēgta",

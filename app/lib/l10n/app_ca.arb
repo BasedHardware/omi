@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Elimina d'Omi",
     "pairingRemoveDeviceFailed": "No s'ha pogut eliminar aquest dispositiu. Torna-ho a provar o elimina'l a Configuració > Omi > Accessoris.",
     "pairingPairNewDevice": "Vincula un dispositiu nou",
-    "pairingNewDeviceHint": "No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula'l com a dispositiu nou.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Ensenya a Omi a reconèixer les veus",
     "voiceSetupProgress": "Completat: {done}/{total}",
     "voiceSetupReadyTitle": "El reconeixement de veu està activat",

@@ -16278,7 +16278,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Õpeta Omit hääli ära tundma';

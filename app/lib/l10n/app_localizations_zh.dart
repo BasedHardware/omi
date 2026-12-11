@@ -16013,7 +16013,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPairNewDevice => '配对新设备';
 
   @override
-  String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
+  String get pairingNewDeviceHint =>
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => '教 Omi 识别声音';

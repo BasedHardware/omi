@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Omiから削除",
     "pairingRemoveDeviceFailed": "このデバイスを削除できませんでした。もう一度お試しいただくか、「設定」>「Omi」>「アクセサリ」から削除してください。",
     "pairingPairNewDevice": "新しいデバイスをペアリング",
-    "pairingNewDeviceHint": "一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Omiに声を覚えさせる",
     "voiceSetupProgress": "{done}/{total} 完了",
     "voiceSetupReadyTitle": "音声認識が有効です",

@@ -16206,7 +16206,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingPairNewDevice => 'จับคู่อุปกรณ์ใหม่';
 
   @override
-  String get pairingNewDeviceHint => 'ไม่เห็นในรายการใช่ไหม เปิดอุปกรณ์ วางไว้ใกล้โทรศัพท์ แล้วจับคู่เป็นอุปกรณ์ใหม่';
+  String get pairingNewDeviceHint =>
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'สอนให้ Omi จดจำเสียงพูด';

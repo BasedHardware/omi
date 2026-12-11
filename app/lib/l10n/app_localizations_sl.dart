@@ -16312,7 +16312,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ni na seznamu? Vklopite jo, pridržite blizu telefona in jo nato seznanite kot novo napravo.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Naučite Omi prepoznavati glasove';

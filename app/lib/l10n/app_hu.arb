@@ -4997,7 +4997,7 @@
     "pairingRemoveDevice": "Eltávolítás az Omiból",
     "pairingRemoveDeviceFailed": "Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.",
     "pairingPairNewDevice": "Új eszköz párosítása",
-    "pairingNewDeviceHint": "Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Tanítsd meg Ominek a hangok felismerését",
     "voiceSetupProgress": "{done}/{total} kész",
     "voiceSetupReadyTitle": "A hangfelismerés be van kapcsolva",

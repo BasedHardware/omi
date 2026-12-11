@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Poista Omi-sovelluksesta",
     "pairingRemoveDeviceFailed": "Laitteen poistaminen epäonnistui. Yritä uudelleen tai poista se kohdassa Asetukset > Omi > Lisälaitteet.",
     "pairingPairNewDevice": "Parita uusi laite",
-    "pairingNewDeviceHint": "Eikö laite näy luettelossa? Käynnistä se, pidä sitä lähellä puhelinta ja parita se uutena laitteena.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Opeta Omi tunnistamaan äänet",
     "voiceSetupProgress": "{done}/{total} tehty",
     "voiceSetupReadyTitle": "Äänentunnistus on käytössä",

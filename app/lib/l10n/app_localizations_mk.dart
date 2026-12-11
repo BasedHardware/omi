@@ -16353,7 +16353,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Не е на списокот? Вклучете го уредот, држете го блиску до телефонот и спарете го како нов уред.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Научете го Omi да препознава гласови';

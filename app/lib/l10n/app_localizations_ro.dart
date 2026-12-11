@@ -16354,7 +16354,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';

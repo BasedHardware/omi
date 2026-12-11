@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Odstrániť z Omi",
     "pairingRemoveDeviceFailed": "Toto zariadenie sa nepodarilo odstrániť. Skúste to znova alebo ho odstráňte v Nastaveniach > Omi > Príslušenstvo.",
     "pairingPairNewDevice": "Spárovať nové zariadenie",
-    "pairingNewDeviceHint": "Nie je v zozname? Zapnite ho, podržte ho blízko telefónu a potom ho spárujte ako nové zariadenie.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Naučte Omi rozpoznávať hlasy",
     "voiceSetupProgress": "{done}/{total} hotovo",
     "voiceSetupReadyTitle": "Rozpoznávanie hlasu je zapnuté",

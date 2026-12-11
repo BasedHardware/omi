@@ -16365,7 +16365,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula\'l com a dispositiu nou.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Ensenya a Omi a reconèixer les veus';

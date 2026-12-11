@@ -16340,7 +16340,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Не е в списъка? Включете го, дръжте го близо до телефона си и го сдвоете като ново устройство.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Научете Omi да разпознава гласове';

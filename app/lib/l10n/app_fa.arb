@@ -12407,7 +12407,7 @@
     "pairingRemoveDevice": "حذف از Omi",
     "pairingRemoveDeviceFailed": "حذف این دستگاه ممکن نشد. دوباره تلاش کنید یا آن را از تنظیمات > Omi > لوازم جانبی حذف کنید.",
     "pairingPairNewDevice": "جفت‌سازی دستگاه جدید",
-    "pairingNewDeviceHint": "در فهرست نیست؟ آن را روشن کنید، نزدیک تلفن نگه دارید و سپس به‌عنوان دستگاهی جدید جفت‌سازی کنید.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "به Omi یاد بدهید صداها را تشخیص دهد",
     "voiceSetupProgress": "{done}/{total} انجام‌شده",
     "voiceSetupReadyTitle": "تشخیص صدا روشن است",

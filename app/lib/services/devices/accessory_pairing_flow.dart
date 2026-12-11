@@ -306,6 +306,10 @@ class AccessoryPairingFlow extends ChangeNotifier {
     switch (pick.outcome) {
       case AccessoryPickOutcome.cancelled:
         _set(AccessoryPairingPhase.cancelled);
+        // Apple's sheet hides every device already set up for this app, so a person looking for one of
+        // those finds nothing there and closes it: check what is set up and nearby again at once, so a
+        // device in hand shows up under "Your devices".
+        if (listsDevices && _choices.isNotEmpty) unawaited(loadChoices());
         return;
       case AccessoryPickOutcome.unavailable:
         _set(AccessoryPairingPhase.failed, failure: AccessoryPairingFailure.pickerUnavailable);

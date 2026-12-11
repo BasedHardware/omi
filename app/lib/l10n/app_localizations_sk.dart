@@ -16283,7 +16283,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nie je v zozname? Zapnite ho, podržte ho blízko telefónu a potom ho spárujte ako nové zariadenie.';
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'Naučte Omi rozpoznávať hlasy';

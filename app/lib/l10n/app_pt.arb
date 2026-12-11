@@ -4936,7 +4936,7 @@
     "pairingRemoveDevice": "Remover do Omi",
     "pairingRemoveDeviceFailed": "Não foi possível remover este dispositivo. Tente novamente ou remova-o em Configurações > Omi > Acessórios.",
     "pairingPairNewDevice": "Emparelhar novo dispositivo",
-    "pairingNewDeviceHint": "Não está na lista? Ligue-o, mantenha-o perto do celular e emparelhe-o como um novo dispositivo.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Ensine a Omi a reconhecer vozes",
     "voiceSetupProgress": "{done}/{total} concluídos",
     "voiceSetupReadyTitle": "O reconhecimento de voz está ativado",

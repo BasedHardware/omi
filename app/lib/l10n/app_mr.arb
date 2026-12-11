@@ -12407,7 +12407,7 @@
     "pairingRemoveDevice": "Omi मधून काढा",
     "pairingRemoveDeviceFailed": "हे डिव्हाइस काढता आले नाही. पुन्हा प्रयत्न करा किंवा सेटिंग्ज > Omi > अ‍ॅक्सेसरीज मधून काढा.",
     "pairingPairNewDevice": "नवीन डिव्हाइस पेअर करा",
-    "pairingNewDeviceHint": "यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "आवाज ओळखण्यासाठी Omi ला शिकवा",
     "voiceSetupProgress": "{done}/{total} पूर्ण",
     "voiceSetupReadyTitle": "आवाज ओळख सुरू आहे",

@@ -16188,7 +16188,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingPairNewDevice => 'إقران جهاز جديد';
 
   @override
-  String get pairingNewDeviceHint => 'غير مدرج؟ شغّله، وأبقِه قريبًا من هاتفك، ثم أقرنه كجهاز جديد.';
+  String get pairingNewDeviceHint =>
+      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
 
   @override
   String get voiceSetupTitle => 'علّم Omi التعرّف على الأصوات';

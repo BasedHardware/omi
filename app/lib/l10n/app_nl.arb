@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Verwijderen uit Omi",
     "pairingRemoveDeviceFailed": "Dit apparaat kan niet worden verwijderd. Probeer het opnieuw of verwijder het via Instellingen > Omi > Accessoires.",
     "pairingPairNewDevice": "Nieuw apparaat koppelen",
-    "pairingNewDeviceHint": "Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Leer Omi stemmen herkennen",
     "voiceSetupProgress": "{done}/{total} voltooid",
     "voiceSetupReadyTitle": "Stemherkenning staat aan",

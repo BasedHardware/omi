@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Gỡ khỏi Omi",
     "pairingRemoveDeviceFailed": "Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.",
     "pairingPairNewDevice": "Ghép nối thiết bị mới",
-    "pairingNewDeviceHint": "Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Dạy Omi nhận biết giọng nói",
     "voiceSetupProgress": "{done}/{total} hoàn tất",
     "voiceSetupReadyTitle": "Đã bật nhận diện giọng nói",

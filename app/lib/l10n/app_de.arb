@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Aus Omi entfernen",
     "pairingRemoveDeviceFailed": "Dieses Gerät konnte nicht entfernt werden. Versuche es erneut oder entferne es unter Einstellungen > Omi > Zubehör.",
     "pairingPairNewDevice": "Neues Gerät koppeln",
-    "pairingNewDeviceHint": "Nicht aufgelistet? Schalte es ein, halte es in die Nähe deines Smartphones und kopple es dann als neues Gerät.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Bring Omi bei, Stimmen zu erkennen",
     "voiceSetupProgress": "Erledigt: {done}/{total}",
     "voiceSetupReadyTitle": "Stimmerkennung ist eingeschaltet",

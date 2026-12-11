@@ -4936,7 +4936,7 @@
     "pairingRemoveDevice": "Удалить из Omi",
     "pairingRemoveDeviceFailed": "Не удалось удалить это устройство. Попробуйте ещё раз или удалите его в разделе «Настройки» > Omi > «Аксессуары».",
     "pairingPairNewDevice": "Подключить новое устройство",
-    "pairingNewDeviceHint": "Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "Научите Omi распознавать голоса",
     "voiceSetupProgress": "{done}/{total} готово",
     "voiceSetupReadyTitle": "Распознавание голоса включено",

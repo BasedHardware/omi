@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "إزالة من Omi",
     "pairingRemoveDeviceFailed": "تعذّرت إزالة هذا الجهاز. حاول مرة أخرى، أو أزله من الإعدادات > Omi > الملحقات.",
     "pairingPairNewDevice": "إقران جهاز جديد",
-    "pairingNewDeviceHint": "غير مدرج؟ شغّله، وأبقِه قريبًا من هاتفك، ثم أقرنه كجهاز جديد.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "voiceSetupTitle": "علّم Omi التعرّف على الأصوات",
     "voiceSetupProgress": "اكتمل: {done}/{total}",
     "voiceSetupReadyTitle": "التعرّف على الصوت مفعّل",

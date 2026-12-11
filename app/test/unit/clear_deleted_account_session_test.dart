@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 
 void main() {
@@ -206,6 +208,77 @@ void main() {
 
     expect(order, ['providers', 'wal', 'preferences', 'remember']);
     expect(gateway.signOutCalls, 1);
+  });
+
+  group('paired devices on account deletion', () {
+    Future<List<String>> run(
+      Future<void> Function() forget, {
+      Duration timeout = deletedAccountPairingCleanupTimeout,
+    }) async {
+      SharedPreferences.setMockInitialValues({'uid': 'user-1'});
+      await SharedPreferencesUtil.init();
+      final service = AuthService.forTesting(
+        tokenGateway: _DeletionGateway(Completer<RefreshedAuthToken?>()),
+        refreshDelay: (_) async {},
+      );
+      final order = <String>[];
+      await clearDeletedAccountSession(
+        authService: service,
+        clearUserState: () => order.add('providers'),
+        clearWal: () async => order.add('wal'),
+        clearPreferences: () async => order.add('preferences'),
+        rememberDeletedAccount: () async => order.add('remember'),
+        forgetPairedDevices: () async {
+          order.add('forget');
+          await forget();
+        },
+        pairingCleanupTimeout: timeout,
+      );
+      return order;
+    }
+
+    test('are given up before the preferences that list them are wiped', () async {
+      expect(await run(() async {}), ['providers', 'wal', 'forget', 'preferences', 'remember']);
+    });
+
+    test('a failing cleanup never blocks or fails the deletion', () async {
+      expect(await run(() async => throw StateError('native gone')),
+          ['providers', 'wal', 'forget', 'preferences', 'remember']);
+    });
+
+    test('a cleanup that never answers is abandoned after its bound', () async {
+      final hung = Completer<void>();
+      final order =
+          await run(() => hung.future, timeout: const Duration(milliseconds: 20)).timeout(const Duration(seconds: 5));
+      expect(order, ['providers', 'wal', 'forget', 'preferences', 'remember']);
+      expect(deletedAccountPairingCleanupTimeout, const Duration(seconds: 5));
+    });
+
+    test('forgets every saved Bluetooth device, then sweeps the rest of the native state', () async {
+      final calls = <String>[];
+      await forgetPairedDevicesForDeletedAccount(
+        savedDeviceIds: ['A', 'B'],
+        forgetDevice: (id) async {
+          calls.add('forget:$id');
+          if (id == 'A') throw StateError('not connected');
+        },
+        removeAllAccessories: () async {
+          calls.add('removeAll');
+          return 2;
+        },
+      );
+      expect(calls, ['forget:A', 'forget:B', 'removeAll']);
+    });
+
+    test('the saved ids are the current and previous Bluetooth devices, not Watch or Ray-Ban', () async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      final prefs = SharedPreferencesUtil();
+      await prefs.btDeviceAdd(BtDevice(id: 'OLD', name: 'Omi', type: DeviceType.omi, rssi: 0));
+      await prefs.btDeviceAdd(BtDevice(id: 'WATCH', name: 'Watch', type: DeviceType.appleWatch, rssi: 0));
+      await prefs.btDeviceAdd(BtDevice(id: 'CURRENT', name: 'Omi', type: DeviceType.omi, rssi: 0));
+      expect(savedBluetoothDeviceIds(prefs), unorderedEquals(['CURRENT', 'OLD']));
+    });
   });
 
   test('remembered deleted accounts are deduplicated, newest last and bounded', () {
