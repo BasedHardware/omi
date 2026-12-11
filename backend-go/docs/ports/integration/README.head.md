@@ -14,11 +14,11 @@ Rewritten by `docs/ports/integration/round.sh finish` at the end of each merge r
 Three fences run inside Python's user-auth dependency and are ported by no lane of waves 0
 and 1 ([answer](integration/answers/apix-auth-fences.md)). Each is ported behind the shell's
 `Fence` port, or shown to be off in production with the values file as evidence, before a
-route that accepts `AuthFirebaseUser` takes traffic.
+route with a tenant principal takes traffic.
 
 | Gate | Python | State |
 | --- | --- | --- |
-| G1 account cutover | `backend/utils/other/endpoints.py:246-261` | not ported; production state unread |
+| G1 account cutover | `backend/utils/other/endpoints.py:246-261` | apid refuses tenant-capable routes at startup when enforcement is on. [Production evidence pending](integration/answers/account-lifecycle-cutover-fence-evidence.md). |
 | G2 directory plane resolution | `backend/utils/other/endpoints.py:57-68` | not ported; production state unread |
 | G3 BYOK enrolment validation | `backend/utils/other/endpoints.py:398` | not ported; production state unread |
 
@@ -31,7 +31,6 @@ be in. It takes no traffic until the named piece exists.
 | --- | --- | --- |
 | `GET /v2/desktop/update-policy` | a reader of the flag store rule `maintenance_notice` ([answer](integration/answers/updates-flagstore-notice.md)) | serves the policy with no notice overlay, which equals Python only while the rule is off |
 | `GET /v1/announcements/pending`, `POST /v1/announcements/{announcement_id}/dismiss` | the same reader ([answer](integration/answers/telemetry-omi-flags-port.md)) | treat the rule as off for everyone |
-| every user route of the phone-calls unit | the subscription rules, which no lane ports ([answer](integration/answers/phone-calls-entitlements-port.md)) | answer `500` with reason `plans_unported` and place no call |
 | `GET /v1/folders/{folder_id}/conversations`, `PATCH /v1/conversations/{conversation_id}/folder` | the conversations unit ([answer](integration/answers/folders-conversation-views.md)) | answer `500` with reason `views_unported` and write nothing |
 
 ## Round 9 parity
@@ -54,6 +53,13 @@ be in. It takes no traffic until the named piece exists.
 | Users | 59/59 | 1.00 | Full corpus |
 
 See the [Round 9 record](integration/rounds/2026-12-11-round-9.md) for replay evidence and rulings.
+
+## Round 10 draft registration
+
+parityd now registers 19 API fixtures, including workstreams, entitlements,
+user-content, staged-tasks and review. Their apid routes are draft mounts.
+The new fixture inputs need oracle recording or refreshed evidence before
+they can support a traffic decision.
 
 ## Units
 

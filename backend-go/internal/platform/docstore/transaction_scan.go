@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ScanChildren reads one bounded, projected page from a direct child collection
+// ScanChildren reads one bounded page from a direct child collection
 // of users/{uid} or one of its descendant documents. The parent must belong to
 // the fenced owner. Call before writing. To resume a page, pass the ordered
 // field values in After and the last row's relative path in AfterPath.
@@ -43,12 +43,15 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 
 func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (firestore.Query, error) {
 	doc := client.Doc(parent.path)
-	if doc == nil || !scan.validPage() || len(scan.Fields) == 0 ||
+	if doc == nil || !scan.validPage() || scan.FullDocument == (len(scan.Fields) > 0) ||
 		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
 		return firestore.Query{}, ErrPath
 	}
 	collection := doc.Collection(scan.Collection)
-	query := collection.Select(scan.Fields...)
+	query := collection.Query
+	if !scan.FullDocument {
+		query = query.Select(scan.Fields...)
+	}
 	for _, filter := range scan.Filters {
 		query = query.Where(filter.Field, filter.Operator, filter.Value)
 	}
@@ -60,6 +63,14 @@ func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (fires
 		query = query.OrderBy(order.Field, direction)
 	}
 	query = scan.orderPage(query)
+	if scan.StartPath != "" {
+		start := client.Doc(scan.StartPath)
+		if start == nil || start.Parent.Path != collection.Path || len(scan.Orders) != 0 ||
+			scan.DocumentIDDescending || scan.Offset != 0 || scan.AfterPath != "" {
+			return firestore.Query{}, ErrPath
+		}
+		query = query.StartAt(start)
+	}
 	if scan.AfterPath != "" {
 		cursor := client.Doc(scan.AfterPath)
 		if cursor == nil || cursor.Parent.Path != collection.Path || len(scan.After) != len(scan.Orders) {

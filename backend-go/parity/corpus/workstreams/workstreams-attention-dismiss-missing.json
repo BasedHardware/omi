@@ -1,0 +1,26 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "workstreams",
+  "id": "workstreams-attention-dismiss-missing",
+  "rules": [
+    "workstreams.attention-dismiss"
+  ],
+  "given": {
+    "clock": "2026-12-11T18:00:00Z",
+    "id_seed": 1,
+    "firestore": {},
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/attention-items/missing/dismiss",
+    "query": {},
+    "headers": {
+      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+    },
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

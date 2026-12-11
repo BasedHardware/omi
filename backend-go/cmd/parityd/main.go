@@ -99,15 +99,20 @@ var registered = map[string]unitFactory{
 	"conversations-read":  mountConversationsRead,
 	"conversations-write": mountConversationsWrite,
 	"edge":                mountEdge,
+	"entitlements":        mountEntitlements,
 	"folders":             mountFolders,
 	"goals":               mountGoals,
 	"memories":            mountMemories,
 	"phone-calls":         mountPhoneCalls,
 	"pilot":               mountPilot,
+	"review":              mountReview,
+	"staged-tasks":        mountStagedTasks,
 	"telemetry":           mountTelemetry,
 	"updates":             mountUpdates,
+	"user-content":        mountUserContent,
 	"user-notifications":  mountUserNotifications,
 	"users":               mountUsers,
+	"workstreams":         mountWorkstreams,
 }
 
 func unitIDs() []string {

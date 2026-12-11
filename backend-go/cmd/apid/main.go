@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -64,7 +65,11 @@ func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer,
 	if err != nil {
 		return err
 	}
-	return serve(ctx, cfg, b, mounts())
+	list := mounts()
+	if webhook, _ := b.Env("APID_TWILIO_WEBHOOK_URL"); webhook == "" {
+		list = slices.DeleteFunc(list, func(m mount) bool { return m.name == "phonecalls" })
+	}
+	return serve(ctx, cfg, b, list)
 }
 
 // printOnly mounts every unit with nothing opened and prints what was asked. A unit that
@@ -143,6 +148,11 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 	units, err := b.mountAll(list)
 	if err != nil {
 		return err
+	}
+	if cfg.cutoverEnforced {
+		if cutoverErr := refuseUnfencedCutover(units); cutoverErr != nil {
+			return cutoverErr
+		}
 	}
 	server, err := newServer(cfg, b, registry)
 	if err != nil {
