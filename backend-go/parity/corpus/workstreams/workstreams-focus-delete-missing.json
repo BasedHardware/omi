@@ -1,0 +1,26 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "workstreams",
+  "id": "workstreams-focus-delete-missing",
+  "rules": [
+    "workstreams.focus-delete"
+  ],
+  "given": {
+    "clock": "2026-12-11T18:00:00Z",
+    "id_seed": 1,
+    "firestore": {},
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "DELETE",
+    "path": "/v1/focus-sessions/missing",
+    "query": {},
+    "headers": {
+      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+    },
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}
