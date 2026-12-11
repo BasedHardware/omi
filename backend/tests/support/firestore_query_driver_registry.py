@@ -179,7 +179,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'ed90d930da0af91723c70f0e641568735e99c26a46ffda32f6915f8fb905131e',
+    'database.conversations_v3.commit_projection': '77dbadecf2b05f363b8f8fef5f316d76792a77c95e9588f3bfa61f732d226718',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -3772,7 +3772,8 @@ for entry in (
         'Re-reviewed 2026-12-09 (#27655): a source claim update is size-guarded against the source snapshot the '
         'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
         'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
-        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first.',
+        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
+        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
