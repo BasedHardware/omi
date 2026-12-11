@@ -1,6 +1,6 @@
 """The private-sync caller counter must survive every Cloud Run GMP keep rule that keeps its GET sibling.
 
-The sync, backend-sync, Integration and projection-pump sidecars keep an explicit allow-list
+The sync, backend-sync and Integration sidecars keep an explicit allow-list
 instead of ``omi_.*``. A counter missing from it reads as "no series", which is
 indistinguishable from no traffic (FC-metric-dropped-by-scrape-allowlist).
 """
@@ -16,7 +16,6 @@ PROFILES = (
     'cloud_run_gmp_sync.yaml',
     'cloud_run_gmp_backend_sync.yaml',
     'cloud_run_gmp_backend_integration.yaml',
-    'cloud_run_gmp_projection_pump.yaml',
 )
 
 

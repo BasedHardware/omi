@@ -250,7 +250,7 @@ Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` (or `off`) on every serv
 v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`) to disable
 the own-word floor. Validated manual finishes remain visible at every setting.
 `CONVERSATIONS_V3_HOME_LIST_SHORT` (default `off`; `on` in prod for `backend`, `backend-sync`,
-`backend-sync-backfill`, `backend-integration` and `backend-projection-pump`) keeps a finished automatic
+`backend-sync-backfill` and `backend-integration`) keeps a finished automatic
 conversation under either word minimum listed on Home when it stands alone. With the default-on
 `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER`, an uncertain-background fragment under 20 own words stays hidden, and a
 completed full card can hide an already-loaded neighbouring short. Turn that switch off to restore the prior rules

@@ -213,7 +213,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
     'database.conversation_batch_purge_jobs.run_job': '9dacbd7acb165dee4c34f88b06979add2ec784a458aa75a75a81b979e8b71f81',
-    'database.batch_pipeline_store.promote_record_recoveries': 'ce853ebe262f00a49241f670f28e23dfa0951d37cda42e1da34a966899c1ecd1',
+    'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
     'database.action_items.FirestoreActionItems.list_ids': '3948d1bcd948a5e6a36d39aef7d4a69bf19562b5fab40edf1e6775aa1165f7d7',
@@ -258,10 +258,11 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.control_candidates': 'c1ce9e8170a7fde0e6a82c44a2db0c0c18909cba723e9cefd402cfe1f7993df9',
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',
-    'database.batch_pipeline_staging.reap': '39b0e41ad13a7bc50bb8f987b6f78d11253663fd15baf39ca6663fb9f1fde377',
+    'database.batch_pipeline_staging.reap': '4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
     'database.batch_pipeline_store.FirestoreStore.projection_pending': '4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
+    'database.batch_pipeline_store.FirestoreStore.due_page': '9062788cf933f10d83e1782a608f90c7b65c9cceb9232b3d9cbbb238879fba83',
     'database.batch_pipeline_store.FirestoreTransaction.first_pending': '48a4a9544add4433487df790e5884203eec835b9f8b16ed977c4743b88b596ea',
     'database.batch_pipeline_store.FirestoreTransaction.pending_page': '3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending': '3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
@@ -3502,6 +3503,16 @@ _add(DriverEntry('database.user_usage.get_yearly_usage_stats', base={'uid': UID,
 _add(DriverEntry('database.users.count_people', base={'uid': UID}))
 _add(DriverEntry('database.users.get_all_ratings', domains={'rating_type': ['memory_summary', 'other']}))
 _add(
+    CoveredByEntry(
+        'database.users._StatusPage.stream',
+        covered_by=('database.users.get_pending_deletion_wipes',),
+        reason=(
+            'the reconciler\'s bounded per-status page (SCA-7909): equality on wipe_status ordered by document id, '
+            'limit max(limit, 200); a later pass adds start_after on the same order, served by the same index'
+        ),
+    )
+)
+_add(
     DriverEntry(
         'database.users.get_pending_deletion_wipes',
         neutrals={
@@ -4555,12 +4566,48 @@ _add(
         'database.summary_auto_retry.due_page',
         base={'now': T0},
         neutrals={'limit': _LIMIT},
+        # SCA-7909 resume cursor: the implicit (due_at, __name__) order, so no new index.
+        domains={'after': [None, (T0, 'users/synthetic/summary_auto_retry/c1')]},
     )
 )
 _add(
     DriverEntry(
         'database.cap_hold_redrive.fleet_snapshot',
         neutrals={'timeout': (60.0, 'per-RPC budget; does not change the query shape')},
+    )
+)
+
+
+_add(
+    DriverEntry(
+        'database.pendant_journal_queries.due_rows',
+        base={'now': 123.0},
+        domains={
+            'collection': [
+                ref_collection('pendant_journal_dispatch_dev'),
+                ref_collection('pendant_journal_dispatch_prod'),
+                ref_collection('pendant_journal_erasures_dev'),
+                ref_collection('pendant_journal_erasures_prod'),
+            ]
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.pendant_journal_queries.child_rows',
+        domains={
+            'parent': [ref_document('pendant_journal_dev/owner'), ref_document('pendant_journal_prod/owner')],
+            'name': [
+                'intents',
+                'pendant_journal_work',
+                'pages',
+                'epochs',
+                'quota',
+                'batch_inputs',
+                'pendant_journal_prior_attempts',
+            ],
+        },
     )
 )
 
@@ -4720,6 +4767,8 @@ _add(
         'database.batch_final_pass_retry.FinalPassRetries.due',
         base={'self': FinalPassRetries()},
         neutrals={'now': (T0.timestamp(), 'due-time range operand only'), 'limit': _LIMIT},
+        # SCA-7909 resume cursor: the implicit (repair_after, __name__) order, so no new index.
+        domains={'after': [None, (T0.timestamp(), 'synthetic-obligation')]},
         patchers=(_stub('utils.sync.stage.current_stage', 'prod'),),
     )
 )

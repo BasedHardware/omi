@@ -294,5 +294,37 @@ void main() {
       await tester.pumpAndSettle();
       await pending;
     });
+
+    testWidgets('trial-page openers (Settings upgrade, home sheet) give an enrolled reader Superwall', (tester) async {
+      PaywallRouter.superwallForTesting = (context, source) async => true;
+      superwallPage(presents: true);
+      final context = await _context(tester, freeReader());
+      final exposures = <String>[];
+      final pending = PaywallRouter.openSuperwallInstead(context, source: 'settings', record: (key, variant) {
+        exposures.add('$key=$variant');
+        return true;
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('superwall paywall for settings'), findsOneWidget);
+      expect(exposures, ['superwall-paywalls=superwall']);
+      Navigator.of(tester.element(find.text('superwall paywall for settings'))).pop(true);
+      await tester.pumpAndSettle();
+      expect(await pending, isTrue, reason: 'Superwall was shown; the opener must not add its trial page');
+    });
+
+    testWidgets('trial-page openers keep their own page for a reader the flag leaves out', (tester) async {
+      PaywallRouter.superwallForTesting = (context, source) async => false;
+      PaywallRouter.superwallPageForTesting =
+          ({required source, onPresented, onOfferPresented}) => throw StateError('never built');
+      final context = await _context(tester, freeReader());
+      final exposures = <String>[];
+      expect(
+          await PaywallRouter.openSuperwallInstead(context, source: 'home_next_launch', record: (key, variant) {
+            exposures.add('$key=$variant');
+            return true;
+          }),
+          isFalse);
+      expect(exposures, isEmpty);
+    });
   });
 }

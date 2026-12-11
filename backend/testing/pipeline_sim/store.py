@@ -308,6 +308,18 @@ class SimStore:
         candidates.sort()
         return [segment_id for _, segment_id in candidates[: max(1, min(limit, 100))]]
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        if state not in _DUE_FIELDS:
+            raise ValueError('only recoverable states may be scanned')
+        field = _DUE_FIELDS[state]
+        candidates = []
+        for segment_id in self._by_state.get(state, ()):
+            value = self.rows[('jobs', segment_id)].get(field)
+            if value is not None and value <= now and (after is None or (value, segment_id) > tuple(after)):
+                candidates.append((value, segment_id))
+        candidates.sort()
+        return [(segment_id, value) for value, segment_id in candidates[: max(1, min(limit, 100))]]
+
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
 

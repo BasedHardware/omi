@@ -15,6 +15,7 @@ import fakeredis
 from google.api_core import exceptions as google_errors
 import pytest
 
+from config import refactor_modes
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
 from database import batch_privacy_owner_cache as storage
@@ -33,9 +34,7 @@ def _bpp_shadow_not_expired(monkeypatch):
     (BPP_CERT_MODE: 2026-12-11), which turned main red at 00:00Z that day. The expiry
     behaviour keeps its own test (test_bpp_cert.py::test_expired_shadow_is_off).
     """
-    from config import refactor_modes
-
-    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
+    keep_shadow_active(monkeypatch)
 
 
 UID = 'cert-test-owner'
@@ -50,8 +49,14 @@ EPOCH = (cert.EPOCH_COLLECTION, cert.EPOCH_DOCUMENT)
 T0 = datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc)
 
 
+def keep_shadow_active(monkeypatch):
+    # Behavior tests exercise the shadow window independently of its rollout deadline.
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, cert.BPP_CERT_MODE_ENV, '2999-01-01')
+
+
 class World:
     def __init__(self, monkeypatch):
+        keep_shadow_active(monkeypatch)
         self.db = StrictFirestore(
             {
                 USER: {'data_protection_level': 'standard'},
@@ -91,10 +96,6 @@ class World:
         monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
         monkeypatch.setenv('REDIS_DB_HOST', 'synthetic')
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_shared_owner_cache': 100}))
-        from config import refactor_modes
-
-        # Keep shadow-mode unit tests independent of the wall clock after BPP_CERT_MODE's shadow expiry.
-        monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
         monkeypatch.setenv('BPP_CERT_MODE', 'on')
 
     def transaction(self):
@@ -162,17 +163,12 @@ def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account
     'raw, expected',
     [('', 'off'), ('off', 'off'), ('shadow', 'shadow'), ('ON', 'on'), ('serve', 'off'), ('true', 'off'), ('1', 'off')],
 )
-def test_unknown_values_are_off(raw, expected, monkeypatch):
-    from config import refactor_modes
-
-    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
+def test_unknown_values_are_off(raw, expected):
     assert cert.mode({'BPP_CERT_MODE': raw}) == expected
 
 
 def test_expired_shadow_is_off(monkeypatch):
-    from config import refactor_modes
-
-    monkeypatch.setattr(refactor_modes, 'SHADOW_EXPIRES', {'BPP_CERT_MODE': '2026-01-01'})
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, cert.BPP_CERT_MODE_ENV, '2026-01-01')
     assert cert.mode({'BPP_CERT_MODE': 'shadow'}) == 'off'
     assert cert.mode({'BPP_CERT_MODE': 'on'}) == 'on'
 
@@ -678,7 +674,6 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ):
         (line,) = [line for line in (root / config).read_text().splitlines() if 'privacy_ttl_cache_disabled' in line]
         pattern = line.split('regex:', 1)[1].strip().strip("'")
@@ -1003,7 +998,6 @@ def test_transactional_site_is_not_a_precall_site(w):
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ],
 )
 def test_cloud_run_scrapes_keep_the_certificate_metrics(config):

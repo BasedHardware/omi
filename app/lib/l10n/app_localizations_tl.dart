@@ -17339,6 +17339,69 @@ class AppLocalizationsTl extends AppLocalizations {
   String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Makakuha ng $days pang araw nang libre. Tatagal na ngayon ang iyong trial hanggang $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Kumuha ng $days Pang Araw nang Libre';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Tapos na. Tatagal na ngayon ang iyong libreng trial hanggang $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/buwan sa unang taon mo';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/buwan sa susunod na taon mo';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Sinisingil isang beses kada taon: $amount sa $date, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Magiging taunan ang iyong plan. Sinisingil isang beses kada taon: $amount sa $date, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Manatili sa $price/buwan';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Tapos na. Sisingilin ka ng $amount sa $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount na sisingilin sa $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Katumbas ito ng $price/buwan sa loob ng isang taon, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Magiging taunan ang iyong plan. Katumbas ito ng $price/buwan sa loob ng isang taon, pagkatapos $renewal kada taon. Walang sisingilin ngayong araw.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Panatilihin ang Plan Ko';
+
+  @override
   String get deviceCalendarTitle => 'Calendar sa Device';
 
   @override

@@ -107,9 +107,7 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     )
 
 
-@pytest.mark.parametrize(
-    'profile', [SYNC_PROFILE, TRIAL_PROFILE, BACKEND / 'deploy/cloud_run_gmp_projection_pump.yaml']
-)
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
     relabels = _relabels(profile)
     for suffix in ('bucket', 'count', 'sum'):

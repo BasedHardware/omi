@@ -577,6 +577,12 @@ def test_merge_rule_preserves_platforms_unless_replaced_or_cleared():
     assert current == {'platforms': ['ios']}
 
 
+def test_superwall_paywall_rule_accepts_an_ios_only_limit():
+    entry = cli.registry_entry(cli.load_registry(), omi_flags.SUPERWALL_PAYWALL_FLAG_KEY)
+    rule = cli.merge_rule(None, entry, {'active': True, 'rollout_percentage': 50, 'platforms': ['ios']})
+    assert rule['platforms'] == ['ios'] and rule['surfaces'] == ['mobile']
+
+
 @pytest.mark.parametrize('surfaces', [['macos'], ['backend', 'mobile']])
 def test_merge_rule_refuses_platform_targeting_for_non_mobile_only_keys(surfaces):
     with pytest.raises(cli.FlagCliError, match='requires a mobile-only flag'):

@@ -143,25 +143,6 @@ environments:
           min_backoff: 5s
         attempt_deadline: 180s
         owner: backend/docs/runbooks/messaging-channels.md
-      - name: day3-reengagement-email-daily
-        region: us-central1
-        schedule: "0 15 * * *"
-        time_zone: Etc/UTC
-        state: ENABLED
-        target:
-          type: http
-          uri: https://run.googleapis.com/v2/projects/based-hardware/locations/us-central1/jobs/day3-reengagement-email-job:run
-          method: POST
-          oauth:
-            service_account: memory-maintenance-scheduler@based-hardware.iam.gserviceaccount.com
-            scope: https://www.googleapis.com/auth/cloud-platform
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        attempt_deadline: 180s
-        owner: .github/workflows/gcp_day3_reengagement_email_job.yml
       - name: notifications-job-scheduler-trigger
         region: us-central1
         # Local delivery is configured by hour. Include :15/:30/:45 UTC for
@@ -209,17 +190,19 @@ environments:
       - name: dream-agent-sweep-hourly
         region: us-central1
         # :00 and :30 (David 2026-10-30: fill idle reservation); each drain is 28 min, so ticks never
-        # overlap. Kill switch for the :30 tick: DREAM_HALF_HOUR_SWEEP_ENABLED=false on backend-sync-backfill.
+        # overlap. Kill switch for the :30 tick: DREAM_HALF_HOUR_SWEEP_ENABLED=false on the target service.
+        # SCA-7911: declared as deployed (backend-sync). The 2026-11-01 move to backend-sync-backfill
+        # (9de4cf67a94) was never applied in prod; re-declare it and dispatch the reconcile to make that move.
         schedule: "0,30 * * * *"
         time_zone: UTC
         state: ENABLED
         target:
           type: http
-          uri: https://backend-sync-backfill-208440318997.us-central1.run.app/v2/dream-agent/sweep
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/dream-agent/sweep
           method: POST
           oidc:
             service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
-            audience: https://backend-sync-backfill-208440318997.us-central1.run.app/v2/sync-jobs/run
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
         retry:
           max_backoff: 3600s
           max_doublings: 5
@@ -327,46 +310,6 @@ environments:
           min_backoff: 5s
         attempt_deadline: 180s
         owner: unassigned; manually created; David decision required
-      - name: frame-request-retention-hourly
-        lifecycle: planned
-        region: us-central1
-        schedule: "0 * * * *"
-        time_zone: Etc/UTC
-        state: ENABLED
-        target:
-          type: http
-          uri: https://run.googleapis.com/v2/projects/based-hardware/locations/us-central1/jobs/frame-request-retention-job:run
-          method: POST
-          oauth:
-            service_account: frame-retention-scheduler@based-hardware.iam.gserviceaccount.com
-            scope: https://www.googleapis.com/auth/cloud-platform
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        attempt_deadline: 180s
-        owner: .github/workflows/gcp_frame_request_retention_job.yml
-      - name: omi-tv-rollup-daily
-        lifecycle: planned
-        region: us-central1
-        schedule: "15 2 * * *"
-        time_zone: Etc/UTC
-        state: PAUSED
-        target:
-          type: http
-          uri: https://run.googleapis.com/v2/projects/based-hardware/locations/us-central1/jobs/omi-tv-rollup:run
-          method: POST
-          oauth:
-            service_account: finops-unit-cost-scheduler@based-hardware.iam.gserviceaccount.com
-            scope: https://www.googleapis.com/auth/cloud-platform
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        attempt_deadline: 180s
-        owner: web/admin/jobs/omi-tv-rollup/README.md
       - name: cap-hold-durable-redrive
         region: us-central1
         schedule: "*/2 * * * *"
@@ -412,87 +355,6 @@ environments:
         # a slow Firestore pass finishes instead of being killed and retried.
         attempt_deadline: 1800s
         owner: backend/docs/runbooks/batch-stuck-census.md
-      - name: batch-stock-census-ages
-        lifecycle: planned
-        region: us-central1
-        schedule: "5 * * * *"
-        time_zone: UTC
-        state: ENABLED
-        target:
-          type: http
-          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/batch-census/run?age_distribution=true
-          method: POST
-          oidc:
-            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
-            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        attempt_deadline: 1800s
-        owner: backend/docs/runbooks/batch-stuck-census.md
-      - name: error-class-alerts-sweep
-        region: us-central1
-        schedule: "*/15 * * * *"
-        time_zone: UTC
-        state: ENABLED
-        target:
-          type: http
-          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/error-class-alerts/sweep
-          method: POST
-          oidc:
-            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
-            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        # Two bounded log passes plus paging: measured ~90s on the ro-prod
-        # sentinel; 600s leaves headroom without straddling the next tick.
-        attempt_deadline: 600s
-        owner: backend/docs/runbooks/error-class-alerts.md
-      - name: summary-auto-retry-sweep
-        region: us-central1
-        schedule: "*/15 * * * *"
-        time_zone: UTC
-        state: ENABLED
-        target:
-          type: http
-          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/summary-auto-retry/sweep
-          method: POST
-          oidc:
-            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
-            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        # At most 6 retries, 3 at a time, each under the 165 s reprocess budget:
-        # two waves fit in 600s and never straddle the next tick (SCA-6950).
-        attempt_deadline: 600s
-        owner: backend/docs/pending-work.md
-      - name: app-review-config-sweep-hourly
-        region: us-central1
-        schedule: "17 * * * *"
-        time_zone: Etc/UTC
-        state: ENABLED
-        target:
-          type: http
-          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/app-review-config/sweep
-          method: POST
-          oidc:
-            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
-            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
-        retry:
-          max_backoff: 3600s
-          max_doublings: 5
-          max_retry: 0s
-          min_backoff: 5s
-        attempt_deadline: 300s
-        owner: backend/docs/runbooks/app-review-config.md
       # conversations v3: prod only. Dev's data plane is production Firestore, so a dev sweeper would
       # rebuild real users' conversations with dev code; these jobs are not declared for based-hardware-dev.
       - name: conversations-v3-sweep
@@ -533,15 +395,37 @@ environments:
           min_backoff: 5s
         attempt_deadline: 600s
         owner: backend/docs/runbooks/conversations-v3.md
-      # Prod only, like conversations v3: a dev sweeper would push real users from production Firestore.
-      - name: new-owner-offer-last-call-hourly
+      - name: day3-reengagement-email-daily
         region: us-central1
-        schedule: "7 * * * *"
+        schedule: "0 15 * * *"
         time_zone: Etc/UTC
-        state: ENABLED
+        # SCA-7911: PAUSED in prod since 2026-12-05 and declared PAUSED to match. It emails users;
+        # resume only when its owner asks. The day3 deploy workflow re-applies this state.
+        state: PAUSED
         target:
           type: http
-          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v1/payments/new-owner-offer/last-call-sweep
+          uri: https://run.googleapis.com/v2/projects/based-hardware/locations/us-central1/jobs/day3-reengagement-email-job:run
+          method: POST
+          oauth:
+            service_account: memory-maintenance-scheduler@based-hardware.iam.gserviceaccount.com
+            scope: https://www.googleapis.com/auth/cloud-platform
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 180s
+        owner: .github/workflows/gcp_day3_reengagement_email_job.yml
+      - name: app-review-config-sweep-hourly
+        region: us-central1
+        schedule: "17 * * * *"
+        time_zone: Etc/UTC
+        # SCA-7911: PAUSED in prod since 2026-11-15 and declared PAUSED to match; resume only when
+        # its owner asks (backend/docs/runbooks/app-review-config.md).
+        state: PAUSED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/app-review-config/sweep
           method: POST
           oidc:
             service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
@@ -552,4 +436,126 @@ environments:
           max_retry: 0s
           min_backoff: 5s
         attempt_deadline: 300s
-        owner: backend/routers/new_owner_offer.py
+        owner: backend/docs/runbooks/app-review-config.md
+      # SCA-7911 step 2: internal sweeps re-declared for their first prod apply (one-job
+      # gcp_scheduler_reconcile.yml dispatch each). Roll back by pausing the job, then declare it PAUSED.
+      - name: summary-auto-retry-sweep
+        region: us-central1
+        schedule: "*/15 * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/summary-auto-retry/sweep
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        # At most 6 retries, 3 at a time, each under the 165 s reprocess budget:
+        # two waves fit in 600s and never straddle the next tick (SCA-6950).
+        attempt_deadline: 600s
+        owner: backend/docs/pending-work.md
+      - name: batch-stock-census-ages
+        region: us-central1
+        schedule: "5 * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://backend-sync-hhibjajaja-uc.a.run.app/v2/batch-census/run?age_distribution=true
+          method: POST
+          oidc:
+            service_account: sync-tasks-invoker@based-hardware.iam.gserviceaccount.com
+            audience: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 1800s
+        owner: backend/docs/runbooks/batch-stuck-census.md
+      # SCA-7911: the four jobs below were live in prod but undeclared until 2026-12-09.
+      # Declared exactly as deployed (ro-prod list, 2026-12-09T23:24Z) so a full apply changes nothing.
+      - name: play-billing-reconcile-hourly
+        region: us-central1
+        schedule: "23 * * * *"
+        time_zone: Etc/UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://api.omi.me/v2/internal/play-billing/reconcile
+          method: POST
+          oidc:
+            service_account: play-billing-reconcile@based-hardware.iam.gserviceaccount.com
+            audience: https://api.omi.me/v2/internal/play-billing/reconcile
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+          retry_count: 1
+        attempt_deadline: 300s
+        owner: backend/routers/play_billing.py
+      - name: omi-margin-hourly
+        region: us-central1
+        schedule: "12 * * * *"
+        time_zone: UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://run.googleapis.com/v2/projects/based-hardware/locations/us-central1/jobs/omi-margin-hourly:run
+          method: POST
+          oauth:
+            service_account: finops-unit-cost-scheduler@based-hardware.iam.gserviceaccount.com
+            scope: https://www.googleapis.com/auth/cloud-platform
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 180s
+        owner: backend/scripts/provision_margin_scheduler.py
+      - name: x-connector-sync-6h
+        region: us-central1
+        # Twice daily despite the name; the deploy workflow validates this trigger
+        # with backend/scripts/validate_x_connector_sync_scheduler.py.
+        schedule: "0 3,15 * * *"
+        time_zone: Etc/UTC
+        state: ENABLED
+        target:
+          type: http
+          uri: https://run.googleapis.com/v2/projects/based-hardware/locations/us-central1/jobs/x-connector-sync-job:run
+          method: POST
+          oauth:
+            service_account: x-connector-sync-scheduler@based-hardware.iam.gserviceaccount.com
+            scope: https://www.googleapis.com/auth/cloud-platform
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 180s
+        owner: .github/workflows/gcp_x_connector_sync_job.yml
+      - name: sentry-feedback-poll
+        region: us-central1
+        # Paused since at least 2026-10-22. Its /v1/webhooks/sentry/poll handler is not on
+        # main, so keep it PAUSED; delete it only through an owner decision.
+        schedule: "*/5 * * * *"
+        time_zone: Etc/UTC
+        state: PAUSED
+        target:
+          type: http
+          uri: https://desktop-backend-208440318997.us-central1.run.app/v1/webhooks/sentry/poll
+          method: POST
+        retry:
+          max_backoff: 3600s
+          max_doublings: 5
+          max_retry: 0s
+          min_backoff: 5s
+        attempt_deadline: 60s
+        owner: unassigned; manually created; no handler on main

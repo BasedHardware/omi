@@ -61,6 +61,9 @@ def test_postgres_batch_selector_contract():
         store.allowance_owners: [((now, 20), {})],
         store.allowance_page: [((owner, (0, segment), 100), {}), ((None, None, 100), {})],
         store.due: [((state, now), {}) for state in ('leased', 'retry', 'result_ready', 'record_pending')],
+        store.due_page: [
+            ((state, now), {'after': after}) for state in ('leased', 'retry') for after in (None, (0, segment))
+        ],
         store.protected_page_in: [
             ((connection, 'ready', now, 8), {'owner_key': owner, 'priority': 1}),
             ((connection, 'retry', now, 100), {'after': (0, segment)}),

@@ -11,6 +11,8 @@ the connection, disconnect and reconnect diagrams. Every other contract lives in
 [`listen_pusher_pipeline/`](listen_pusher_pipeline/); what changed and why lives in a dated note under
 [`listen_pusher_pipeline/changes/`](listen_pusher_pipeline/changes/README.md).
 
+The [pendant journal serving contract](./listen_pusher_pipeline/changes/2026-12-03-pendant-journal-serving.md) documents optional epoch registration, STORED, worker recovery and owner erasure.
+
 ## Where things are
 
 | Topic | File | Owns |
@@ -185,6 +187,11 @@ on the flush and receive paths and never tears down the freshly installed
 connection.
 
 ## 6. Event Wire Protocol
+
+For relay auth shadowing, `/v4/listen` accepts the upstream request header
+`X-Omi-Edge-Auth-Shadow: 1`. On credential rejection it marks the HTTP 403
+upgrade refusal with `X-Omi-Edge-Auth-Verdict: rejected`. The relay consumes
+the verdict and forwards the refusal status to the client.
 
 ### Server → Client (JSON over WS text frames)
 
