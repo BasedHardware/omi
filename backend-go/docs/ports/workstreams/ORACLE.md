@@ -31,6 +31,14 @@ specified in the [Round 10 answer](../integration/answers/workstreams-compositio
 | Screen-activity list and summary | U-13 screen-frame store |
 | Attention retry and retry-all | Python retry claims and background pipeline. Preserve the auth and idempotency headers. |
 
+## Round 10 measurements
+
+Replay matched 60 of 60 cases with zero read-cost overruns. Reverse recording
+reproduced all 61 files, including the manifest. The comparator detected 270
+of 270 injected differences. Source mutation killed 19 of 20 mutants and
+every must-kill mutant. The survivor changed the source of the generated
+focus UUID while preserving the response and document identity contract.
+
 Run `make parity-record UNIT=workstreams`, `make parity-rerecord UNIT=workstreams`,
 `make parity UNIT=workstreams`, `make parity-selftest UNIT=workstreams`, and
 `make parity-mutate UNIT=workstreams` from `backend-go`.
