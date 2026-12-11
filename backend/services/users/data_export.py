@@ -10,6 +10,7 @@ from typing import IO, Any, Generator, Iterable, Iterator, Mapping, Optional, Se
 from database import chat as chat_db
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
+from database.plugin_user_state import export_plugin_user_state
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
 from services.users import data_export_iterators as _export_iterators
@@ -323,6 +324,10 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     # normal product and MCP reads hide them.
     people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
     yield '  "people": ' + _dumps(people, indent=2) + ",\n"
+
+    # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.
+    plugin_state = export_plugin_user_state(uid)
+    yield '  "plugin_integrations": ' + _dumps(plugin_state, indent=2) + ",\n"
 
     yield '  "action_items": '
     yield from _yield_json_array(iter_all_action_items(uid))
