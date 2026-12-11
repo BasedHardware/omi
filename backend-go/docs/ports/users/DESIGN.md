@@ -115,7 +115,7 @@ Go's document-only GETs are one marker read and one user read. Document-only wri
 - Recording permission defaults false and is read by capture-side privacy and upload decisions. Private-cloud sync has a legacy true default and is read by pipeline and authority consumers. New reads at the decision boundary must see committed changes; a session that previously read a grant needs a fresh check before retention. Coordination with capture owners is required before traffic.
 - Training opt-in is a review request. It does not grant use of recordings. The request has a notification side effect and may enable private sync under separate consent. Python exposes no standalone training revocation in this inventory.
 - Location disclosure uses an uncached Firestore authority and an expiring grant. Redis holds location, not authorization. Lost cache deletion must leave disclosure blocked and the location may remain stored until its Redis expiry.
-- Transcription uses a Python process-local projection and explicit invalidation. Go reads primary state each time. Language changes the preferred code and the single-language mode together. Existing Python readers may still serve their process-local projection until expiry.
+- Transcription uses a Python optional Redis projection and explicit invalidation. Go reads primary state each time. Language changes the preferred code and the single-language mode together. Existing Python readers may still serve their Redis projection until expiry.
 - Python onboarding GET issues a short-lived backend admission. Keep that route on Python until the listen owner supplies a compatible admission port. A read of the settings alone cannot substitute for issuance.
 - Profile output needs an explicit client-field projection and contract review before cutover. Retain nullable documented values on older documents.
 - Rejecting unsupported cross-unit operations leaves their side effects with the Python owner. No goroutine may inherit a request capability.
@@ -129,16 +129,32 @@ Go's document-only GETs are one marker read and one user read. Document-only wri
 | Consent revoked during live capture | The next custody boundary must reread or compare the authoritative consent version. Existing buffers remain under capture ownership until that decision. |
 | User document absent | GET returns the route default or 410. Only routes with Python upsert semantics can create a partial document. Transaction retries must converge on the same owner path. |
 | Owner deletion starts mid-write | Transaction reads the marker before tenant I/O. Marker conflict retries against the latest state and refuses the write. |
-| Audio reads during write | Reader sees one committed document version. Python process-local transcription projection can be older; it is outside this lane. |
+| Audio reads during write | Reader sees one committed document version. Python Redis transcription projection can be older; it is outside this lane. |
 
 ## Departures from Python
 
-- D1. Every Go document write is fenced. Oracle case `recording-write-deleting`.
-- USERS-ATOMIC-LANGUAGE. Python `users.py:1031` writes language and mode separately. Go must commit them together. Oracle case `language-write`.
-- USERS-PROFILE-PROJECTION. Python `users.py:245,363` permits document extensions. Limit the Go response to the documented projection pending owner review. Oracle case `profile-old-shape`.
+- D1. Every Go document write is fenced. Oracle case `users-recording-write-deleting`.
+- USERS-ATOMIC-LANGUAGE. Python `users.py:1031` writes language and mode separately. Go must commit them together. Oracle case `users-language-write`.
+- USERS-PROFILE-PROJECTION. Python `users.py:245,363` permits document extensions. Limit the Go response to the documented projection pending owner review. Oracle case `users-profile-old-shape`.
 
 ## Decision
 
 Use typed setting ports and a Firestore adapter with field-specific writes. A generic user-document API would couple clients to internal field layout and make it harder to enforce per-route mutations. Retain Python operations with unresolved dependencies intact until their owners supply ports. The two account-deletion task targets, recording deletion, data migration, and generation are outside the slice. No dead route removal is justified by this inventory.
 
 ETA: 8 hours for the document slice and initial emulator oracle. The remaining cross-unit contracts need owner estimates.
+
+### Draft boundary and cache retention
+
+The first Go draft mounts 13 operations in the parity binary. The apid mount
+function awaits the captain's generated registration. The other operations in
+the profile/settings destination remain on Python while their contracts and
+parity are unresolved.
+
+Language and transcription caches are optional shared Redis projections
+(`backend/database/firestore_cache.py:39–77`), keyed
+`fs:v{global}:{namespace}:v1:b64:{encodedUid}`. Nominal TTLs are 300s and
+120s respectively, each with up to 10% jitter. Go invalidates matching keys
+after the commit and reads Firestore directly. A lost invalidation can affect
+Python readers until TTL expiry. Location Redis retention is 30 minutes
+(`backend/database/redis_db.py:532–559`); location consent authorization
+uses Firestore.

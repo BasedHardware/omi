@@ -1,0 +1,89 @@
+package userstore_test
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/users"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+)
+
+func TestLanguageAndProfileReadThroughShell(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	const uid = "uid-test-language"
+	ref := bench.Raw.Doc("users/" + uid)
+	if _, err := ref.Set(t.Context(), map[string]any{"name": "Sample Name", "transcription_preferences": map[string]any{"vocabulary": []string{"sample"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
+	handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	for _, check := range []struct{ method, path, body, want string }{
+		{"PATCH", "language", `{"language":"Japanese"}`, `"status":"ok"`},
+		{"GET", "transcription-preferences", "", `"vocabulary":["sample"]`},
+		{"GET", "profile", "", `"name":"Sample Name"`},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), check.method, "/v1/users/"+check.path, strings.NewReader(check.body))
+		req.Header.Set("Authorization", apitest.Bearer(uid))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), check.want) {
+			t.Fatalf("%s %s: %d %s", check.method, check.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestDeletingOwnerCannotWrite(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	const uid = "uid-test-deleting"
+	bench.Mark(t, uid, map[string]any{"wipe_status": "pending_deletion"})
+	s := userstore.New(bench.Store, nil, "", nil)
+	complete := true
+	err := s.Write(t.Context(), apitest.CallForTest(t, uid), users.Patch{Onboarding: &users.Onboarding{Completed: &complete}})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) || bench.Exists(t, "users/"+uid) {
+		t.Fatalf("expected refused write, got %v", err)
+	}
+}
+
+func TestRevocationRemainsAuthoritativeWhenRedisCleanupIsLost(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	uid := redistest.Unique(t, "uid-test-consent-")
+	key := "users:" + uid + ":geolocation"
+	if err := cache.SetEX(t.Context(), key, `{"latitude":0,"longitude":0}`, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	call := apitest.CallForTest(t, uid)
+	value := users.Consent{Status: "revoked", Purpose: "chat_city_context", GrantedAt: now, ExpiresAt: now, RevokedAt: &now}
+	withoutRedis := userstore.New(bench.Store, nil, "", nil)
+	if err := withoutRedis.Write(t.Context(), call, users.Patch{Consent: &value}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := withoutRedis.Read(t.Context(), call)
+	if err != nil || state.Consent.Status != "revoked" {
+		t.Fatalf("consent %q (%v)", state.Consent.Status, err)
+	}
+	if _, ok, err := cache.Get(t.Context(), key); err != nil || !ok {
+		t.Fatalf("expected retained cache entry (%v)", err)
+	}
+	withRedis := userstore.New(bench.Store, cache, "", nil)
+	if err := withRedis.Write(t.Context(), call, users.Patch{Consent: &value}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := cache.Get(t.Context(), key); err != nil || ok {
+		t.Fatalf("expected cleaned cache entry (%v)", err)
+	}
+}

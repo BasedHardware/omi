@@ -4,7 +4,8 @@ import "testing"
 
 func TestLanguagePreservesQualifierAndResolvesNames(t *testing.T) {
 	t.Parallel()
-	for raw, want := range map[string]string{" EN_us ": "en-us", "japanese": "ja", "en-US-extra": "", "unknown": ""} {
+	for _, item := range [][2]string{{" EN_us ", "en-us"}, {"japanese", "ja"}, {"en-US-extra", ""}, {"unknown", ""}} {
+		raw, want := item[0], item[1]
 		got, _ := Language(raw)
 		if got != want {
 			t.Errorf("Language(%q) = %q, want %q", raw, got, want)
