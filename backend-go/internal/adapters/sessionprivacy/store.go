@@ -26,6 +26,9 @@ var purgeSchema string
 //go:embed migrations/005_refused_staging.sql
 var refusedStagingSchema string
 
+//go:embed migrations/006_publication.sql
+var publicationSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct{ pool *pgxpool.Pool }
 
@@ -38,7 +41,7 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema)
+		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema)
 		return err
 	})
 }
@@ -46,7 +49,8 @@ func (s Store) Migrate(ctx context.Context) error {
 // Ready checks that the session privacy schema is available.
 func (s Store) Ready(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
-		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks LIMIT 0`)
+		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks,
+		session_publication_targets(clock_timestamp(), 0) LIMIT 0`)
 	return err
 }
 
