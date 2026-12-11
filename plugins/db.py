@@ -3,7 +3,7 @@ import hashlib
 import os
 import threading
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 
 import redis
 
@@ -553,6 +553,24 @@ def get_notion_crm_api_key(uid: str) -> str:
 
 def get_notion_database_id(uid: str) -> str:
     return _get_scalar(uid, 'notion_database_id')
+
+
+def store_notion_state_token(state: str, signed_record: str, ttl: int):
+    """Store a single-use Notion OAuth state record; it self-expires after ``ttl`` seconds."""
+    r.setex(f'notion_state_token:{state}', ttl, signed_record)
+
+
+def consume_notion_state_token(state: str) -> Optional[str]:
+    """Consume a single-use Notion OAuth state, returning its record exactly once.
+
+    A state is redeemable once, so the read and the removal must be one atomic
+    operation: a separate GET then DELETE lets concurrent callbacks carrying the
+    same state each read the value before either delete runs. GETDEL removes it
+    atomically, so only the first callback receives the record; every later one
+    sees None.
+    """
+    val = r.getdel(f'notion_state_token:{state}')
+    return val.decode('utf-8') if val else None
 
 
 # **********************************************************

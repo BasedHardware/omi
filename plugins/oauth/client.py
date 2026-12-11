@@ -1,12 +1,19 @@
 import base64
 import hashlib
 import hmac
+import json
 import os
-from typing import Any, List
+import secrets
+import time
+from typing import Any, List, Optional
 
 import requests
 
 DEFAULT_TIMEOUT = 10.0
+
+# A single-use OAuth state is short-lived: it is issued when the setup page
+# renders and must be spent before Notion redirects back, within minutes.
+STATE_TOKEN_TTL_SECONDS = 600
 
 
 def _safe_json(resp: requests.Response) -> dict:
@@ -121,29 +128,61 @@ class NotionClient:
         self.oauth_redirect_uri = oauth_redirect_uri
         self.auth_url = auth_url
 
-    def sign_state(self, uid: str) -> str:
-        """Bind the uid to an OAuth state value this server issued (HMAC-SHA256)."""
-        sig = hmac.new(
+    def _state_mac(self, payload: str) -> str:
+        """Integrity MAC over a stored state record (never over the uid alone)."""
+        return hmac.new(
             (self.oauth_client_secret or "").encode("utf-8"),
-            uid.encode("utf-8"),
+            payload.encode("utf-8"),
             hashlib.sha256,
-        ).hexdigest()[:32]
-        return f"{uid}:{sig}"
+        ).hexdigest()
 
-    def uid_from_state(self, state):
-        """Return the uid bound into a signed state, or None if it was not issued here."""
+    def issue_state_token(self, uid: str, ttl: int = STATE_TOKEN_TTL_SECONDS) -> str:
+        """Issue a single-use OAuth state bound to ``uid`` that expires after ``ttl`` seconds.
+
+        The state is a random token; the record it names lives server-side and
+        carries the uid, an issue time and the expiry, MAC-protected for
+        integrity. Two issues for the same uid never produce the same state, and
+        the record is consumable exactly once (the store removes it atomically).
+        """
+        import db
+
+        token = secrets.token_urlsafe(32)
+        record = json.dumps(
+            {"uid": uid, "created_at": int(time.time()), "ttl": ttl},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        db.store_notion_state_token(token, f"{record}.{self._state_mac(record)}", ttl)
+        return token
+
+    def consume_state_token(self, state: str) -> Optional[str]:
+        """Atomically consume a state this server issued, returning its bound uid.
+
+        Returns None when the state was never issued here, already consumed,
+        expired (its record aged out of the store), or its record fails the
+        integrity check.
+        """
         if not state:
             return None
-        uid, sep, sig = state.rpartition(":")
-        if not sep or not uid:
+        import db
+
+        raw = db.consume_notion_state_token(state)
+        if not raw:
             return None
-        expected = self.sign_state(uid).rpartition(":")[2]
-        if not hmac.compare_digest(expected, sig):
+        record_json, sep, mac = raw.rpartition(".")
+        if not sep or not record_json:
             return None
-        return uid
+        if not hmac.compare_digest(self._state_mac(record_json), mac):
+            return None
+        try:
+            record = json.loads(record_json)
+        except ValueError:
+            return None
+        uid = record.get("uid") if isinstance(record, dict) else None
+        return uid if uid else None
 
     def get_oauth_url(self, uid: str):
-        state = self.sign_state(uid)
+        state = self.issue_state_token(uid)
         return f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
 
     def get_database(self, database_id: str, access_token: str, timeout: float = DEFAULT_TIMEOUT):
