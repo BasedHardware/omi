@@ -52,7 +52,8 @@ func (s *Store) Marker(ctx context.Context, owner string) (exists bool, status a
 
 // Register records where the request came from: the platform on users/{owner} and the
 // device under users/{owner}/client_devices. Each write is skipped while its Redis throttle
-// key is held, and both happen in one fenced transaction.
+// key is held, and both happen in one fenced transaction. The user document must exist: a
+// first-seen user is outside the fixture (ErrOutsideFixture).
 func (s *Store) Register(ctx context.Context, live docstore.Live, owner string, client pilot.Device) error {
 	platform, wantPlatform := client.PlatformWrite()
 	if wantPlatform {
@@ -93,9 +94,14 @@ func (r registration) apply(tx *docstore.Tx) error {
 		if userExists, err = tx.Get(userRef, &user); err != nil {
 			return err
 		}
+		// A user seen for the first time also gets a privacy token document in Python.
+		// The fixture does not reproduce that, so it refuses instead of writing half of it.
+		if !userExists {
+			return ErrOutsideFixture
+		}
 	}
 	if !r.wantDevice {
-		return r.writePlatform(tx, userRef, userExists, user)
+		return r.writePlatform(tx, userRef, user)
 	}
 	deviceRef, err := docstore.Doc("users", r.owner, "client_devices", r.device.ID)
 	if err != nil {
@@ -107,23 +113,20 @@ func (r registration) apply(tx *docstore.Tx) error {
 		return err
 	}
 	if r.wantPlatform {
-		if err = r.writePlatform(tx, userRef, userExists, user); err != nil {
+		if err = r.writePlatform(tx, userRef, user); err != nil {
 			return err
 		}
 	}
 	return tx.Merge(deviceRef, r.device.Fields(r.now, !deviceExists))
 }
 
-func (r registration) writePlatform(tx *docstore.Tx, ref docstore.Ref, exists bool, user map[string]any) error {
+// writePlatform updates a user document that exists.
+func (r registration) writePlatform(tx *docstore.Tx, ref docstore.Ref, user map[string]any) error {
 	var used []any
 	if stored, ok := user["platforms_used"].([]any); ok {
 		used = stored
 	}
-	fields := r.platform.Fields(r.now, exists, user["signup_platform"], user["created_at"], used)
-	if exists {
-		return tx.Update(ref, fields)
-	}
-	return tx.Merge(ref, fields)
+	return tx.Update(ref, r.platform.Fields(r.now, user["signup_platform"], user["created_at"], used))
 }
 
 // acquire takes a throttle key. It fails open, as Python does: a Redis fault lets the

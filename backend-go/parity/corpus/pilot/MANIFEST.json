@@ -85,6 +85,10 @@
       "sha256": "6391ff02f3fb52682d3376eb91b49e5a80e6485c24af7d43d807ce251f78b335"
     },
     {
+      "id": "pilot-list-registration-preserves-signup",
+      "sha256": "7b73b939a97c37fc2515e3be52e2014708af60a4949f75142633fc8e335aa7c2"
+    },
+    {
       "id": "pilot-list-scope-current-without-device",
       "sha256": "cbefa3959b45aa57f97bd50c26a7365b3e09da6e5e5e26cc9042a2af1e409e7a"
     },

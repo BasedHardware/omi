@@ -195,22 +195,22 @@ func TestPlatformFieldsSetSignupOnceAndUnionThePlatformsUsed(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	created := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
 	write := PlatformWrite{Coarse: "desktop", OS: "macos"}
-	first := write.Fields(now, true, nil, created, nil)
+	first := write.Fields(now, nil, created, nil)
 	if first["signup_platform"] != "desktop" || first["signup_platform_at"] != created || first["last_active_at_desktop"] != now {
 		t.Errorf("first request of an existing user = %v", first)
 	}
-	later := write.Fields(now, true, "mobile", created, []any{"mobile"})
+	later := write.Fields(now, "mobile", created, []any{"mobile"})
 	if _, set := later["signup_platform"]; set {
 		t.Errorf("signup platform is set once: %v", later)
 	}
 	if used, ok := later["platforms_used"].([]any); !ok || len(used) != 2 {
 		t.Errorf("platforms_used = %v", later["platforms_used"])
 	}
-	if again, ok := write.Fields(now, true, "desktop", created, []any{"desktop"})["platforms_used"].([]any); !ok || len(again) != 1 {
+	if again, ok := write.Fields(now, "desktop", created, []any{"desktop"})["platforms_used"].([]any); !ok || len(again) != 1 {
 		t.Errorf("a platform already used is not added twice: %v", again)
 	}
-	if fresh := write.Fields(now, false, nil, nil, nil); fresh["signup_platform_at"] != now {
-		t.Errorf("a first-seen user signs up now: %v", fresh)
+	if undated := write.Fields(now, nil, nil, nil); undated["signup_platform_at"] != now {
+		t.Errorf("a user document with no created_at signs up now: %v", undated)
 	}
 	device := DeviceWrite{ID: "macos_0a1b2c3d", Platform: "macos", Class: "desktop", Version: "1.2"}
 	if fields := device.Fields(now, true); fields["first_seen_at"] != now || fields["app_version"] != "1.2" {

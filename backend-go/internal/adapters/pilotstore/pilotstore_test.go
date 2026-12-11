@@ -34,6 +34,16 @@ func TestRegisterWritesThePlatformAndTheDeviceInOneFencedTransaction(t *testing.
 	b := docstoretest.Open(t)
 	store := pilotstore.New(b.Store, nil, clock.Fixed{T: now})
 	owner := "uid-test-1"
+	// A user seen for the first time is outside the fixture: nothing is written.
+	if err := store.Register(t.Context(), apitest.CallForTest(t, owner), owner, laptop); !errors.Is(err, pilotstore.ErrOutsideFixture) {
+		t.Fatalf("register for a user with no document: %v, want ErrOutsideFixture", err)
+	}
+	if b.Exists(t, "users/"+owner) || b.Exists(t, "users/"+owner+"/client_devices/macos_0a1b2c3d") {
+		t.Fatal("a refused registration wrote a document")
+	}
+	if _, err := b.Raw.Doc("users/"+owner).Set(t.Context(), map[string]any{"uid": owner}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Register(t.Context(), apitest.CallForTest(t, owner), owner, laptop); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +103,9 @@ func TestRegisterSkipsAWriteWhileItsThrottleKeyIsHeld(t *testing.T) {
 	redis := redistest.Open(t, os.Getenv)
 	owner := redistest.Unique(t, "uid-test-")
 	store := pilotstore.New(b.Store, redis, clock.Fixed{T: now})
+	if _, err := b.Raw.Doc("users/"+owner).Set(t.Context(), map[string]any{"uid": owner}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Register(t.Context(), apitest.CallForTest(t, owner), owner, laptop); err != nil {
 		t.Fatal(err)
 	}
@@ -100,15 +113,16 @@ func TestRegisterSkipsAWriteWhileItsThrottleKeyIsHeld(t *testing.T) {
 	if !b.Exists(t, device) {
 		t.Fatal("the first request did not register the device")
 	}
-	for _, path := range []string{device, "users/" + owner} {
-		if _, err := b.Raw.Doc(path).Delete(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := b.Raw.Doc(device).Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Raw.Doc("users/"+owner).Set(t.Context(), map[string]any{"uid": owner}); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.Register(t.Context(), apitest.CallForTest(t, owner), owner, laptop); err != nil {
 		t.Fatal(err)
 	}
-	if b.Exists(t, device) || b.Exists(t, "users/"+owner) {
+	if b.Exists(t, device) || fields(t, b, "users/"+owner)["last_active_platform"] != nil {
 		t.Error("a throttled request wrote again")
 	}
 }

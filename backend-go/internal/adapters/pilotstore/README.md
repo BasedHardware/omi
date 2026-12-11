@@ -11,7 +11,7 @@ memories port deletes it with the pilot. The tests need the Firestore emulator a
 
 | Rule | Test |
 | --- | --- |
-| The platform goes on `users/{uid}` and the device on `users/{uid}/client_devices/{id}` in one fenced transaction; a later request keeps the first sighting and the sign-up platform | `TestRegisterWritesThePlatformAndTheDeviceInOneFencedTransaction` |
+| The platform goes on an existing `users/{uid}` and the device on `users/{uid}/client_devices/{id}` in one fenced transaction; a user with no document is refused and nothing is written; a later request keeps the first sighting and the sign-up platform | `TestRegisterWritesThePlatformAndTheDeviceInOneFencedTransaction` |
 | Headers that name no known platform or device write nothing | `TestRegisterWritesNothingForHeadersThatNameNoDevice` |
 | A write is skipped while its Redis throttle key is held, as Python's ten-minute lock does | `TestRegisterSkipsAWriteWhileItsThrottleKeyIsHeld` |
 | An owner being deleted gets nothing written and nothing listed; the marker's raw status is returned for the gate | `TestAnOwnerBeingDeletedGetsNothingWrittenAndNothingRead` |

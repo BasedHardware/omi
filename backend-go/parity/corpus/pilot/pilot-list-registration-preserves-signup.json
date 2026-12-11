@@ -1,0 +1,159 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-11-01T00:00:00Z"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2025-10-01T00:00:00Z"
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "pilot-list-registration-preserves-signup",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "pilot.auth.client-device-registered",
+    "pilot.auth.platform-recorded"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-11-01T00:00:00Z"
+          },
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_desktop": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "macos"
+          },
+          "last_active_platform": {
+            "stringValue": "desktop"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                },
+                {
+                  "stringValue": "desktop"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2025-10-01T00:00:00Z"
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          }
+        }
+      },
+      "users/uid-test-1/client_devices/macos_0a1b2c3d": {
+        "fields": {
+          "app_version": {
+            "stringValue": "0.12.400"
+          },
+          "device_class": {
+            "stringValue": "desktop"
+          },
+          "first_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "platform": {
+            "stringValue": "macos"
+          }
+        }
+      }
+    },
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "x-omi-memory-canonical-lifecycle-exposed": "true",
+      "x-omi-memory-default-delete-supported": "true",
+      "x-omi-memory-device-scope-supported": "true"
+    },
+    "status": 200
+  },
+  "unit": "pilot",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "x-app-platform",
+        "macos"
+      ],
+      [
+        "x-device-id-hash",
+        "0a1b2c3d"
+      ],
+      [
+        "x-app-version",
+        "0.12.400"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories",
+    "query": []
+  }
+}

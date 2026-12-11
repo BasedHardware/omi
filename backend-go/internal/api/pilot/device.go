@@ -80,10 +80,10 @@ func coarsePlatform(os string) string {
 	}
 }
 
-// Fields is the field update for users/{uid}. used is the stored platforms_used
+// Fields is the field update for an existing users/{uid}. used is the stored platforms_used
 // array; signup and createdAt are the stored signup_platform and created_at, which decide
 // whether this request also records the sign-up platform.
-func (w PlatformWrite) Fields(now time.Time, exists bool, signup, createdAt any, used []any) map[string]any {
+func (w PlatformWrite) Fields(now time.Time, signup, createdAt any, used []any) map[string]any {
 	fields := map[string]any{
 		"last_active_platform":       w.Coarse,
 		"last_active_os":             w.OS,
@@ -91,13 +91,13 @@ func (w PlatformWrite) Fields(now time.Time, exists bool, signup, createdAt any,
 		"last_active_at_" + w.Coarse: now,
 		"platforms_used":             union(used, w.Coarse),
 	}
-	if text, isText := signup.(string); exists && isText && text != "" {
+	if text, isText := signup.(string); isText && text != "" {
 		return fields
 	}
 	fields["signup_platform"] = w.Coarse
 	fields["signup_os"] = w.OS
 	fields["signup_platform_at"] = now
-	if exists && createdAt != nil {
+	if createdAt != nil {
 		fields["signup_platform_at"] = createdAt
 	}
 	return fields
