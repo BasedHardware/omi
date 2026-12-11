@@ -26,6 +26,7 @@ EXPECTED = [
     'Google Auth',
     'Set up gcloud',
     'Get GKE credentials',
+    'Resolve the production Listen slot',
     'Authenticate digest inspection for the protected Listen route',
     'Produce private-overlay effect receipt without mutation',
     'Upload only the sanitized overlay receipt',
@@ -50,6 +51,9 @@ EXPECTED = [
     'Helm diff (dry run)',
     'Upgrade backend-secrets Helm chart',
     'Prove private listen env is unchanged',
+    'Load the pinned artifact action for in-job requests',
+    'Run the protected weighted Listen rollout',
+    'Upload the weighted Listen terminal receipt',
     'Upgrade backend-listen Helm chart',
     'Roll back backend-listen Helm release',
     'Replace only the admitted Listen image',
@@ -85,6 +89,7 @@ MIGRATE = {
 }
 DIGEST_READ = 'Authenticate digest inspection for the protected Listen route'
 FORWARD_SOURCE = 'Bind the forward Listen digest source for the index gate'
+FORWARD_LISTEN_MODE = "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}"
 
 EVIDENCE = {
     'Checkout trusted overlay evidence controls',
@@ -98,6 +103,7 @@ EVIDENCE = {
 
 def qualify(doc):
     job = doc['jobs']['helm-upgrade']
+    assert job['permissions'] == {'contents': 'read', 'id-token': 'write'}
     assert job['if'] == "${{ inputs.mode != 'canary-permissions' }}"
     assert [s['name'] for s in job['steps']] == EXPECTED
     guard = job['steps'][2]
@@ -113,7 +119,7 @@ def qualify(doc):
             continue
         if step['name'] in NATIVE:
             if step['name'] == 'Resolve backend-listen image tag':
-                assert step['if'] == ("${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}")
+                assert step['if'] == FORWARD_LISTEN_MODE
                 assert step['run'].count('BACKEND_LISTEN_SOURCE_SHA') == 1
             else:
                 assert step['if'] == "${{ env.BACKEND_LISTEN_SOURCE_SHA != '' }}"
@@ -148,6 +154,7 @@ def test_all_steps_and_downstream_jobs_refuse_evidence_writers():
     clean = next(s for s in doc['jobs']['helm-upgrade']['steps'] if s['name'] == 'Remove evidence private files')
     assert {step['name'] for step in doc['jobs']['helm-upgrade']['steps'] if 'always()' in step.get('if', '')} == {
         'Remove evidence private files',
+        'Upload the weighted Listen terminal receipt',
         'Show listen-edge pod status',
         'Remove private listen-edge values file',
         'Show pod status',
@@ -249,7 +256,7 @@ def test_native_index_gate_cannot_run_for_evidence_or_digest_rollback():
     steps = doc['jobs']['helm-upgrade']['steps']
     writers = {s['name']: s['if'] for s in steps if 'echo "BACKEND_LISTEN_SOURCE_SHA=' in s.get('run', '')}
     assert writers == {
-        'Resolve backend-listen image tag': ("${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}"),
+        'Resolve backend-listen image tag': FORWARD_LISTEN_MODE,
         FORWARD_SOURCE: (
             "${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' "
             "&& fromJSON(inputs.evidence_request).operation == 'deploy' }}"

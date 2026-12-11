@@ -257,6 +257,7 @@ _LISTEN_SELECT_STEP = 'Resolve backend-listen image tag'
 _LISTEN_DEPLOY_IF = {
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}",
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'image-only' }}",
+    "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}",
 }
 _DOCKER_PUSH = re.compile(r'\b(?:docker|podman)\s+push\s+([^\s;&|]+)')
 _DOCKER_BUILD = re.compile(r'\b(?:docker|podman)\s+(?:buildx\s+)?build\b')

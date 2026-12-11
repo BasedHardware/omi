@@ -4,6 +4,8 @@ import importlib.util
 import io
 import json
 import re
+import shutil
+import subprocess
 from email.message import Message
 from pathlib import Path
 
@@ -80,6 +82,48 @@ def test_committed_inventory_is_current():
     committed = json.loads((s.MONITORING / 'gmp-query-migration-inventory.json').read_text())
     assert committed == s.inventory()
     assert committed['combined_equals_split']
+
+
+def test_listen_zero_ready_pages_only_for_a_deployment_with_desired_replicas(tmp_path):
+    rules = json.loads((s.MONITORING / 'alerts/traffic-zero.json').read_text())
+    rule = next(rule for rule in rules if rule['uid'] == 'tz_backend_listen_pods_zero')
+    query, _, threshold = rule['data']
+    assert rule['condition'] == threshold['refId']
+    assert threshold['model']['conditions'][0]['evaluator'] == {'type': 'gt', 'params': [0]}
+    promtool = shutil.which('promtool')
+    if promtool is None:
+        pytest.skip('promtool is required to evaluate the alert expression')
+
+    def series(metric, deployment, values):
+        return {'series': f'{metric}{{namespace="prod-omi-backend",deployment="{deployment}"}}', 'values': values}
+
+    incumbent = 'prod-omi-backend-listen'
+    candidate = 'prod-omi-backend-listen-slot-b'
+    expr = f'({query["model"]["expr"]}) > 0'
+    fixture = {
+        'tests': [
+            {
+                'interval': '1m',
+                'input_series': [
+                    series('kube_deployment_spec_replicas', incumbent, '4 0'),
+                    series('kube_deployment_status_replicas_ready', incumbent, '0 0'),
+                    series('kube_deployment_spec_replicas', candidate, '4 4'),
+                    series('kube_deployment_status_replicas_ready', candidate, '4 4'),
+                ],
+                'promql_expr_test': [
+                    {
+                        'expr': expr,
+                        'eval_time': '0m',
+                        'exp_samples': [{'labels': f'{{deployment="{incumbent}"}}', 'value': 1}],
+                    },
+                    {'expr': expr, 'eval_time': '1m', 'exp_samples': []},
+                ],
+            }
+        ]
+    }
+    fixture_path = tmp_path / 'listen-zero-ready.test.yml'
+    fixture_path.write_text(json.dumps(fixture))
+    subprocess.run([promtool, 'test', 'rules', str(fixture_path)], check=True, timeout=30)
 
 
 def test_mapping_names_are_explicit_and_custom_metrics_keep_source():

@@ -70,6 +70,28 @@ BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     ),
 }
 API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
+SLOT_B_PODS = 'pod=~"prod-omi-backend-listen-slot-b-.*"'
+SLOT_B_TRAFFIC = (
+    'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
+    '{backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"}'
+)
+SLOT_B_LISTEN_RULES = (
+    {
+        'name': {'as': 'backend_listen_active_ws_connections_per_pod_slot_b'},
+        'seriesQuery': f'backend_listen_active_ws_connections{{{SLOT_B_PODS}}}',
+        'metricsQuery': f'avg(backend_listen_active_ws_connections{{job="backend-listen-metrics",{SLOT_B_PODS}}})',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    },
+    {
+        'name': {'as': 'backend_listen_requests_per_pod_slot_b'},
+        'seriesQuery': SLOT_B_TRAFFIC,
+        'metricsQuery': (
+            f'avg_over_time((sum({SLOT_B_TRAFFIC})'
+            '/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:])'
+        ),
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    },
+)
 RECORD_SEAL_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_record_seal_backlog{namespace!="",worker_release!=""}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -117,16 +139,25 @@ def expected_config(live):
         'seriesQuery': (
             'backend_listen_active_ws_connections',
             'backend_listen_active_ws_connections{listen_track!="canary"}',
+            'backend_listen_active_ws_connections{listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"}',
         ),
         'metricsQuery': (
             'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})',
             'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})',
+            'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary",'
+            'pod!~"prod-omi-backend-listen-slot-b-.*"})',
         ),
     }
-    for field, (before, after) in changes.items():
-        if rule[field] not in (before, after):
+    for field, queries in changes.items():
+        if rule[field] not in queries:
             raise ValueError(f'Unexpected live listen {field}: reconcile and review first')
-        rule[field] = after
+        rule[field] = queries[-1]
+    for slot_b_rule in SLOT_B_LISTEN_RULES:
+        existing = [rule for rule in expected['externalRules'] if rule['name'] == slot_b_rule['name']]
+        if existing and existing != [slot_b_rule]:
+            raise ValueError('Unexpected live Listen slot B rule: reconcile and review first')
+        if not existing:
+            expected['externalRules'].append(copy.deepcopy(slot_b_rule))
     gpu_rules = [rule for rule in expected['externalRules'] if rule['name']['as'] == 'parakeet_gpu_utilization']
     if len(gpu_rules) != 1:
         raise ValueError('Unexpected live Parakeet GPU rule count: reconcile and review first')
