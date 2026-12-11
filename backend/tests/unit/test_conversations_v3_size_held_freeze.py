@@ -53,11 +53,12 @@ def test_freezing_keeps_exactly_the_lines_a_claim_owns():
     assert store.freeze_size_held(row) == 1
     assert row[store.SIZE_HELD] is True
     assert row['transcript_segments'] == [segment(0)]
-    # A line that only touches a claim span is kept: every row the recording feeds is planned from the same lines.
-    row = held_source(claims=[claim('do', AT + timedelta(seconds=TAIL + 10), 5)])
-    assert store.freeze_size_held(row) == 1 and row['transcript_segments'] == [
-        segment(TAIL, text='speech nobody has placed yet')
-    ]
+    # A contiguous line starting at a claim's end lies outside the claim and stays owed (normal STT boundary).
+    row = held_source(
+        transcript_segments=[segment(0, 10), segment(10, 10, text='contiguous unclaimed line')],
+        claims=[claim('do', AT, 10)],
+    )
+    assert store.freeze_size_held(row) == 1 and row['transcript_segments'] == [segment(0, 10)]
     # No claims: nothing is planned from it, and every line stays owed.
     row = held_source(claims=[])
     assert store.freeze_size_held(row) == 2 and row['transcript_segments'] == []
@@ -294,3 +295,27 @@ async def test_successive_full_recordings_are_each_set_aside(owner, monkeypatch)
     assert all(rows[C + rid]['v3_pending'] is True for rid in held)
     stamps = rows[LEASE][store.SIZE_QUARANTINE_AT_FIELD]
     assert all(datetime.now(timezone.utc) - stamps[rid] < store.SIZE_QUARANTINE_HOLD for rid in held)
+
+
+@pytest.mark.asyncio
+async def test_contiguous_segment_at_claim_end_leaves_held_recording_unwritten(owner, monkeypatch):
+    """Contiguous STT output starts the next unclaimed line at claim.end; holding must not grow the open window."""
+    rows = owner.rows
+    open_window(rows)
+    o_at = AT + timedelta(hours=9)
+    rows[C + 'o'] = held_source(
+        'o',
+        at=o_at,
+        finished_at=o_at + timedelta(seconds=20),
+        transcript_segments=[segment(0, 10), segment(10, 10, text='contiguous speech right at claim end')],
+        claims=[claim('do', o_at, 10)],
+        v3_pending_since=AT + timedelta(hours=5),
+    )
+    rows[LEASE].update(hold('o'))
+    stored = dict(rows[C + 'o'])
+    calls = []
+    monkeypatch.setattr(service, '_commit', _growth_commit(owner, calls))
+
+    assert await service.reconcile('u') == 'committed'
+    assert calls[-1]['held'] and calls[-1]['lines'] == 1 and calls[-1]['grows'] == []
+    assert rows[C + 'o'] == stored and rows[C + 'o']['v3_pending'] is True

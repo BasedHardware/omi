@@ -401,7 +401,7 @@ guard.
 
 The cap budgets `transcript_segments` only. A finished row that predates it, a source recording
 already at 1 MiB, or recording aliases can still fill a document. `CONVERSATIONS_V3_SIZE_QUARANTINE`
-defaults to on. When a live pass that seeded exactly one pending recording parks on `document_too_large`,
+defaults to on. When a live pass parks on `document_too_large`,
 it may set work aside in `v3_size_quarantine` on the builder lease (all or nothing, at most 64 ids):
 - **Attribution.** Firestore's error must name the oversize document. A pending recording it names is set
   aside on its own, on any pass, whichever seed or open window loaded it (#27655): its own document has no room
@@ -414,7 +414,7 @@ it may set work aside in `v3_size_quarantine` on the builder lease (all or nothi
   already own (`event=v3_size_held_frozen recordings= owed_lines=`). Its other speech stays in the recording,
   unwritten and owed. The commit changes only its claims, as the rows it already feeds change: never
   `v3_pending`, `v3_pending_since` or `v3_audio_purge_pending`. A held recording no claim owns is not planned.
-- **The set** is the seed plus the pending sources the rejected commit writes for the seed's rows. Time
+- **The set.** Otherwise, on a one-seed pass, the set is the seed plus the pending sources the rejected commit writes for the seed's rows. Time
   siblings of unrelated rows are not set aside. The early attempt is re-armed, so the next seed runs on the
   following wake.
 - **Skipping.** Seeding is the only thing that skips quarantined ids: closures still load them, so claims

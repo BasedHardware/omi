@@ -478,9 +478,9 @@ SIZE_HELD = '_v3_size_held'
 def freeze_size_held(row):
     """Keep only the lines ``row``'s claims already own for planning; mark it held. Returns the lines left owed.
 
-    A line is kept when its recorded time meets a claim span (the outline's own clock: ``started_at`` plus the
-    segment offsets), so every row the recording already feeds is planned from the same lines as before and gains
-    no new span. A line whose timing cannot be read is kept, as the outline would read it.
+    A line is kept only when its recorded time lies within a claim span (the outline's own clock: ``started_at``
+    plus the segment offsets), so every row the recording already feeds keeps its lines and never gains an
+    adjacent unclaimed span. A line whose timing cannot be read is kept, as the outline would read it.
     """
     origin = row.get('started_at') or row.get('recorded_start')
     spans = [
@@ -494,7 +494,7 @@ def freeze_size_held(row):
             begin = float(segment.get('start') or 0)
             start = origin + timedelta(seconds=begin)
             end = origin + timedelta(seconds=max(float(segment.get('end') or 0), begin))
-            claimed = any(a <= end and start <= b for a, b in spans)
+            claimed = any(a <= start and end <= b for a, b in spans)
         except (AttributeError, TypeError, ValueError):
             claimed = True
         if claimed:
