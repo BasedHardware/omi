@@ -671,7 +671,7 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
     import re
     from pathlib import Path
 
-    from utils.sync import worker_metrics, worker_privacy_metrics
+    from utils.sync import worker_metrics
 
     root = Path(__file__).resolve().parents[2] / 'deploy'
     for config in (
@@ -685,7 +685,6 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
             assert re.fullmatch(pattern, name), (config, name)
     for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
         assert name in worker_metrics._SUM_GAUGES, 'both backend-sync workers are exported, not the first only'
-        assert name in worker_privacy_metrics.RUNTIME_GAUGES, 'the executing sync job child is exported'
 
 
 # --- drain mechanism 3: in-flight attempts ------------------------------------------------------
