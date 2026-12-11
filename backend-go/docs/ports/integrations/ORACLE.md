@@ -1,40 +1,30 @@
 # Slice 1a oracle
 
-Round 12 base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`. The recorded Python source
-commit is `e30f1df08688c5a4dfdf9f3319072f8717418e10`. The Go replay harness digest is
-`58981b0b233a`.
+Round 13 base `4eea163ae93f5d84aabd7a75c7ad367708a26f55`. The stock Go replay
+used loopback Firestore and Redis, the Python recording at
+`e30f1df08688c5a4dfdf9f3319072f8717418e10`, and harness digest `64c899de79eb`.
 
-| Check | Result |
+| Check | Round 13 result |
 | --- | --- |
-| `make parity-record UNIT=integrations` | 47 live Python cases across all 13 routes, 0 recording failures |
-| `make parity-rerecord UNIT=integrations` | 48/48 files identical in reverse order, including the manifest |
-| `make parity UNIT=integrations` | **33/47 (0.70)**, 0 execution errors, 12 unexplained differences, 9 read-cost overruns |
-| Isolated replay with the Round 13 proposed expectations | **43/47 (0.91)**, 0 execution errors, 5 unexplained differences, 1 read-cost overrun |
-| `make parity-selftest UNIT=integrations` | **204/204 (100%)** comparator mutations detected, plus 8/8 token mutations |
-| `make parity-mutate UNIT=integrations SEED=1` | 20 buildable Go mutants. The official gate declined to replay them after the 33/47 unmutated baseline. Kill rate and must-kill survivors are unmeasured. |
-| Reduced-corpus diagnostic mutation with seed 1 | **19/20 (95%)**, 0 must-kill survivors, 0 unbuilt mutants, on the 43 passing diagnostic cases |
+| `make parity UNIT=integrations` | **43/47 (0.91)**, 47 executed, 0 execution errors, 5 unexplained differences, 1 read-cost overrun, no stale or uncovered rules |
+| `make parity-selftest UNIT=integrations` | **204/204 (100%)** comparator mutations and **8/8** token mutations detected |
+| `make parity-mutate UNIT=integrations SEED=1` | 20 buildable mutants selected. The runner requires every baseline case to pass before replaying mutants. The official kill rate and survivor count are unmeasured. |
 | `go build ./...`, `go vet ./...`, `make arch`, `make lint` | Passed, 0 lint issues |
-| `lanecheck -unit integrations` against Round 12 | 0 violations |
-| Firestore and Redis `go test -race -count=1` | Passed in `internal/integrations`, `internal/adapters/integrationsstore`, `cmd/parityd`, and `cmd/apid` |
+| `lanecheck -unit integrations` | 0 violations against Round 13 |
+| Firestore and Redis `go test -race -count=1` | Passed for `internal/integrations`, `internal/adapters/integrationsstore`, `cmd/parityd`, and `cmd/apid` |
 
-The Python app ran against a loopback Firestore emulator with synthetic data. The Go
-replay used loopback Firestore and Redis. The Go adapter now returns the recorded
-plain-text internal error and saves one Firestore read in developer authorization.
-It reads global app metadata after the shell's deletion check. Owner projection
-reads retain their own transaction fences.
+Round 13 applied the [case-specific expectations](requests/round-13-expectations.md)
+on the integration branch. The 47 recorded cases cover all 13 Slice 1a routes.
+The shared staging mount is limited to local demo emulators. Slices 1b, 2b, and 3
+remain gated and unmounted.
 
-The staged adapter tests exercise forced deletion-authority errors, mid-request
-deletion, messaging seat policy, developer grants, numeric boundaries, and
-injected peer projections. The live Python recorder keeps messaging rollout
-off and returns a provider-unavailable error for nonempty Typesense search.
-A route inventory test pins all 13 method and path pairs. Round 12 restricts
-the apid mount to local demo emulators.
+## Dependencies for the four failing cases
 
-The [Round 13 expectations request](requests/round-13-expectations.md) lists each
-proposed Captain entry and the four remaining shared-shell or owner-port cases.
-The isolated replay used a temporary copy of the corpus. Every `expect_go`
-value in the lane corpus is null.
+| Case suffix after `integrations-` | Measured difference | Required owner change |
+| --- | --- | --- |
+| `memories-locked-preview` | 500 instead of 200 with one memory | Memories must expose the canonical and historical list through `MemoryViews`, with merged ordering and pagination, a validated projection, and the lock flag. Then bind it in the shared staging composition. The current Go Memories adapter exposes review detail only. |
+| `conversations-filter-and-segment-limit` | One extra conversation | Conversations Read must expose the integration list projection and bind it to the staging view. Validate required summary fields before converting them to strings, preserve valid empty overviews, and supply the redacted summary and transcript. The first-party list converts both an absent overview and an empty overview to the same empty string. |
+| `developer-memories-key-invalid` | 403 detail is `Invalid API key` instead of `Invalid integrationAPI key` | The HTTP shell must expose the matched route pattern to the shared developer-key authenticator. Integrations can then select the Memories wording while keeping the same key check and the generic wording on the other routes. |
+| `developer-search-body-required` | Same 422 response with 2 Firestore reads against a ceiling of 0 | The HTTP shell must support an opt-in pure decoder after the bounded body read and before admission. The search endpoint can use the existing decoder there. Valid requests still need key verification and deletion admission. |
 
-Replay killed nine mutants in the reduced-corpus run. Package tests killed ten.
-The survivor duplicates the deletion-refusal call in `store.go`. Its first call
-always returns an error, so the injected second call is unreachable.
+The owner boundaries are defined in [the read-port request](requests/app-api-reads.md).
