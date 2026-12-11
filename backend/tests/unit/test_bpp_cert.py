@@ -77,6 +77,10 @@ class World:
         monkeypatch.setattr(cert, 'parallel_sample', lambda _uid: False)
         monkeypatch.setenv('REDIS_DB_HOST', 'synthetic')
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'bpp_shared_owner_cache': 100}))
+        from config import refactor_modes
+
+        # Keep shadow-mode unit tests independent of the wall clock after BPP_CERT_MODE's shadow expiry.
+        monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
         monkeypatch.setenv('BPP_CERT_MODE', 'on')
 
     def transaction(self):
@@ -144,7 +148,10 @@ def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account
     'raw, expected',
     [('', 'off'), ('off', 'off'), ('shadow', 'shadow'), ('ON', 'on'), ('serve', 'off'), ('true', 'off'), ('1', 'off')],
 )
-def test_unknown_values_are_off(raw, expected):
+def test_unknown_values_are_off(raw, expected, monkeypatch):
+    from config import refactor_modes
+
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
     assert cert.mode({'BPP_CERT_MODE': raw}) == expected
 
 
