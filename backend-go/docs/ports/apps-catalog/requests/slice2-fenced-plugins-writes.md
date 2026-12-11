@@ -17,7 +17,7 @@ To: `gp-00-captain` (`internal/platform/docstore`). From: `gp-17-appscatalog` (S
    func (t *Tx) Blocked(uid string) (bool, error)
    ```
 
-   **Why.** A review is the reviewer's write under the creator's app. Account-deletion purge writes the creator's marker and then deletes the creator's apps with their subcollections (`backend/database/user_data_deletion.py:134-145`). With the creator's marker read in the write transaction, a review either commits before the purge reaches the app, so the purge deletes it with the app, or it is refused. The Slice 1 30 s creator-marker memory is right for listings and wrong for this write.
+   **Why.** A review is the reviewer's write under the creator's app. Account-deletion purge writes the creator's marker before it deletes the creator's apps (`backend/database/user_data_deletion.py:134-145`). The write reads the creator's marker inside the transaction, so a review either commits before the marker exists or is refused.
 3. **Add `plugins_data` and `testers` to `globalTransactional`**, for the Slice 2b admin routes:
    - approve and reject: `backend/database/apps.py:373-376`;
    - popular: `:113-116`;

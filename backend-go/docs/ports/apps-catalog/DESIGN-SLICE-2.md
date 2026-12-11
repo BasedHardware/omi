@@ -26,15 +26,15 @@ Cost columns: **F r/w** is Firestore document reads and writes, **R** is Redis c
 
 | # | Method, path | Python | Auth | Effect | Python cost per call | Go cost per call |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `POST /v1/apps/review` | `:1491-1527` | user | upsert own review; push to owner when text | F 0r(C)/1r(M) + creator marker (30 s memory) + 1r tester when private and not owner; 1w. R 1 GET projection (+1 SETEX on M), 1 GET reviews, 1 EVAL. X 1 push | F 3r (tenant marker, app, creator marker) + 1r tester when the rule needs it; 1w, all in one fenced transaction. R 1 EVAL. X 1 push |
-| 2 | `PATCH /v1/apps/{app_id}/review` | `:1530-1568` | user | edit own existing review; push when text | same as 1 | same as 1. The EVAL refuses when no entry exists (404), so no prior GET |
-| 3 | `PATCH /v1/apps/{app_id}/review/reply` | `:1571-1607` | user | owner sets `response` on one review; push to reviewer | F 0/1r app; 1w. R 1-2 GET, 1 EVAL. X 1 push | F 3r, 1w (fenced). R 1 GET (entry for the Firestore copy), 1 EVAL. X 1 push |
+| 1 | `POST /v1/apps/review` | `:1491-1527` | user | upsert own review; push to owner when text | F 0r(C)/1r(M) + 1r tester when private and not owner; 1w. R 1 GET projection (+1 SETEX on M), 1 GET reviews, 1 EVAL. X 1 push | F 3r (tenant marker, app, and the creator's marker read inside the transaction) + 1r tester when the rule needs it; 1w, all in one fenced transaction. R 1 `PING` (preflight, before the transaction), 1 EVAL. X 1 push |
+| 2 | `PATCH /v1/apps/{app_id}/review` | `:1530-1568` | user | edit own existing review; push when text | same as 1 | F as 1. R 1 `GET plugins:{app_id}:reviews` (preflight, before the transaction; an absent entry is `404` before any write), 1 EVAL, which also refuses when no entry exists. X 1 push |
+| 3 | `PATCH /v1/apps/{app_id}/review/reply` | `:1571-1607` | user | owner sets `response` on one review; push to reviewer | F 0/1r app; 1w. R 1-2 GET, 1 EVAL. X 1 push | F 3r, 1w (fenced). R 1 `GET plugins:{app_id}:reviews` (preflight, before the transaction, and the entry for the Firestore copy), 1 EVAL. X 1 push |
 | 4 | `PATCH /v1/apps/{app_id}/change-visibility` | `:1617-1640` | user | owner flips `private`; an MCP app going public returns to review | F 0/1r; 1w. R 1 GET, 1-3 DEL, 1-2 PUBLISH | F 2r, 1w (fenced). R 1 DEL projection; when approved 1 DEL + 1 PUBLISH catalog; when popular and MCP 1 DEL + 1 PUBLISH popular |
 | 5 | `DELETE /v1/apps/{app_id}` | `:1359-1370` | user | owner deletes the app document | F 0/1r; 1 delete. R 1 GET, 1-2 DEL, 0-1 PUBLISH | F 2r, 1 delete (fenced). R 1 DEL projection; when approved 1 DEL + 1 PUBLISH |
 | 6 | `POST /v1/apps/enable` | `:2533-2658` | user | SADD enabled set; INCR install counter on first enable by a counted user; outbound setup probe | F 0/1r app + 0-2r tester. R 1 GET projection, 0-1 GET entitlement, 1 SADD, 0-1 INCR. X 0-1 HTTP GET (pinned), 1 product event | F 2r + 1r tester when needed (one fenced read). R 0-1 GET entitlement, 1 SADD, 0-1 INCR. X 0-1 HTTP GET (`safehttp`), 1 product event |
 | 7 | `POST /v1/apps/disable` | `:2661-2676` | user | SREM enabled set; DECR on removal by a counted user | R 3-4. F 0/1r app + 0-1r tester. X 1 product event | R 1 SREM (reply gives the removal count); only when it is 1: F 1r app + 0-1r tester, R 0-1 DECR. X 1 product event |
 | 8 | `GET /v1/personas` | `:1147-1160` | user | read own persona (full `App`, including prompts) | F 1 query (limit 1) | F 1 marker + 1 query (limit 1), fenced read |
-| 9 | `POST /v1/app/thumbnails` | `:2777-2807` | user | upload one public image (≤ 10 MiB part, `utils/multipart.py:22`) | X 1 GCS write + temp file | X 1 GCS write from memory, no temp file |
+| 9 | `POST /v1/app/thumbnails` | `:2777-2807` | user | upload one public image (≤ 10 MiB part, `utils/multipart.py:22`) | X 1 GCS write + temp file | X 1 GCS write from memory, `Content-Type: image/jpeg` fixed, no temp file |
 
 ### Slice 2b: Opus-gated (25 routes, 26 decorators)
 
@@ -130,7 +130,7 @@ Every 2a user write runs under the shell's deletion gate (`GateEnforced`) and in
 5. decides with `SurfaceActOn` and the route check;
 6. writes.
 
-Account-deletion purge writes the creator's marker before it deletes the creator's apps (`database/user_data_deletion.py:134-145`). A write that read "not deleting" inside the transaction therefore either commits before the purge reaches that app, so the purge deletes it with the app, or it reads the marker and is refused (`404 App not found`, as `_app_is_available` answers). It cannot leave a review document under a deleted app.
+Account-deletion purge writes the creator's marker before it deletes the creator's apps (`database/user_data_deletion.py:134-145`). A write that reads the creator's marker inside the transaction therefore either commits before the marker exists or reads it and is refused (`404 App not found`). The fence decides admission only. Erasure coverage for every key 2a writes is a gate item in SCA-8351.
 
 The projection `apps:projection:v2:{id}` is **deleted** after every committed write that changes the app (visibility, delete), as Python does. Go never writes it: Slice 1 detail reads the document, and Python's readers refill it from the document.
 
@@ -142,7 +142,7 @@ The projection `apps:projection:v2:{id}` is **deleted** after every committed wr
   - edit (2): refuse with `0` when the entry is absent (404 `Review not found`). Otherwise set `score, review, username (when sent), updated_at, uid` and keep `rated_at, response, responded_at`.
   - reply (3): refuse with `0` when the entry is absent (404). Otherwise set only `response, responded_at`.
 - **Departure R1 (field-scoped merge).** Python builds the whole entry from a GET and writes it whole, so a reply and a concurrent edit by the reviewer can each drop the other's fields from the read model. Go merges only the fields the route owns, so both survive. The Firestore copy keeps Python's whole-entry `set`: no route serves from it.
-- **Departure R2 (Redis down).** The Lua merge is strict in Python too (`set_app_review_cache` has no fail-open). Go refuses with `503 review_store_unavailable` **before** the Firestore write when the Redis GET or preflight fails. When the EVAL fails after the commit, the answer is `503`, and a retry rewrites both stores with the same content (idempotent per reviewer).
+- **Departure R2 (Redis down).** The Lua merge is strict in Python too (`set_app_review_cache` has no fail-open). Go refuses with `503 review_store_unavailable` **before** the fenced transaction when its Redis preflight fails. The preflight is `PING` for route 1 and `GET plugins:{app_id}:reviews` for routes 2 and 3, whose reply also answers `404 review_not_found` before any write. When the EVAL fails after the commit, the answer is `503`, and a retry rewrites both stores with the same content (idempotent per reviewer).
 - **Push.** One `Notify` call through the shared port (request `slice2-notify-port`) after both writes, with Python's titles and bodies (`utils/notifications.py:632-654`). A failed push does not fail the route, as in Python, where the senders log and return.
 - `rating_avg` and the weighted rank are computed on read (Slice 1). No counter is written, so concurrent reviews cannot make an average drift.
 
@@ -154,7 +154,7 @@ The projection `apps:projection:v2:{id}` is **deleted** after every committed wr
   - when the app was approved: `DEL cache:<b64(get_public_approved_apps_data:v2)>` and `PUBLISH cache_invalidation` with Python's payload (`utils/apps.py:611-619`; `database/redis_pubsub.py`), so Python instances drop their 30 s copy within about 1 s;
   - for 4, when the app is popular and has MCP: the same for the popular key (`utils/apps.py:363-377`);
   - Go's own 30 s snapshot (Slice 1) is dropped in the replica that wrote. The other Go replicas keep Slice 1's 30 s bound.
-- Delete keeps Python's footprint for parity.
+- Delete is one `Delete` of `plugins_data/{app_id}` in the fenced transaction, followed by the invalidations above.
 
 ### Enable and disable (routes 6-7)
 
@@ -171,7 +171,12 @@ The projection `apps:projection:v2:{id}` is **deleted** after every committed wr
 ### Own persona and thumbnails (routes 8-9)
 
 - 8: a `FencedRead` with the tenant marker and the query `uid == tenant`, `capabilities array_contains persona`, limit 1. A malformed document is 404, as is a document whose `uid` differs. The response is the unreduced `App` (the owner's own prompts), with the same serialisation rules as Slice 1 detail (sorted sets, rule `set-order`).
-- 9: the body is limited to the 10 MiB part. A new ULID; one public object write through the shared upload port (request `slice2-object-upload`) to `{BUCKET_APP_THUMBNAILS}/{id}.jpg` with `Cache-Control: public, no-cache`, from memory, no temp file. The response is `{thumbnail_url, thumbnail_id}` with Python's URL form (`utils/other/storage.py:2472-2477`, the same helper as Slice 1 detail). `ConfigFrom` refuses an empty bucket for this route.
+- 9: the body is limited to the 10 MiB part. A new ULID; one public object write through the shared upload port (request `slice2-object-upload`) to `{BUCKET_APP_THUMBNAILS}/{id}.jpg` with `Content-Type: image/jpeg` (a fixed value; the client's part header is never used) and `Cache-Control: public, no-cache`, from memory, no temp file. The response is `{thumbnail_url, thumbnail_id}` with Python's URL form (`utils/other/storage.py:2472-2477`, the same helper as Slice 1 detail). `ConfigFrom` refuses an empty bucket for this route.
+
+### Staging gate
+
+- Erasure coverage for every key 2a writes is a gate item in SCA-8351. Routes 1-3 and 5-7 do not stage or cut over before that item is closed.
+- Slice 2a staging also waits on the gate items in SCA-8351 that touch routes 1-9.
 
 ### Policies (first stated in Go)
 
@@ -189,23 +194,23 @@ Each route declares its reasons once: `app_not_found`, `not_owner`, `own_app_rev
 
 ## Slice 2b: invariants the Opus gate must accept
 
-Nothing here is built before the gate. The gate reviews these invariants together with the private findings tracked in SCA-8351.
+Nothing here is built before the gate. The gate reviews these invariants together with the gate items in SCA-8351. Slice 2a staging also waits on the gate items in SCA-8351 that touch routes 1-9.
 
 ### Money (routes 10-11)
 
 - **M1. One writer of the entitlement.** `users:{uid}:paid_apps:{app_id}` (TTL from the subscription period plus a one-day grace, `utils/apps.py:856-864`) is written only by the Stripe webhook in `backend/routers/payment.py` (`:1955`, `:2465`). No apps route writes or extends it. Go's apps unit reads it (2a enable, Slice 1 detail) and never writes it.
 - **M2. Stripe object creation is idempotent.** Product, price and payment link carry a Stripe `Idempotency-Key` derived from `(app_id, price_cents, plan, app document update_time)`. A retry of the same request, or two replicas handling the same update, makes at most one set of objects.
-- **M3. Link ids are committed with CAS.** `payment_product_id`, `payment_price_id`, `payment_link_id` and `payment_link` are written by `UpdateAtVersion` on the version read before the Stripe calls. A conflict re-reads the document, and the Stripe objects of the losing attempt are recorded for deactivation, never served.
+- **M3. Link ids are committed with CAS.** `payment_product_id`, `payment_price_id`, `payment_link_id` and `payment_link` are written by `UpdateAtVersion` on the version read before the Stripe calls. On a conflict Go re-reads the document and deactivates the Stripe objects its attempt created. The document holds only the ids of the committed attempt.
 - **M4. The destination account is decided once.** The connected account (`transfer_data.destination`) is the creator's Stripe Connect account read at link creation (`utils/apps.py:816-828`). A link is created only with a non-empty destination; otherwise the route answers `409 payout_account_required` before any Stripe call.
-- **M5. Price is validated before any write.** The price must be finite and positive, with at most two decimals and `payment_plan == monthly_recurring`. Python skips link creation for a non-positive price (`utils/apps.py:810-812`); Go refuses `422` before the Firestore write, so no paid app exists without a link because of a bad price.
+- **M5. Price is validated before any write.** The price must be finite and positive, with at most two decimals, and `payment_plan == monthly_recurring`. Otherwise Go answers `422` before any Firestore or Stripe write. Every committed paid app carries a link.
 - **M6. The payment link projection.** `?client_reference_id=uid_{uid}`, and hidden for Play builds (Slice 1). The webhook strips `uid_` (`payment.py:1922-1925`). The prefix is a contract between the two and changes in neither alone.
 
 ### Credentials (routes 14-17, 20-22)
 
 - **K1. API keys.** The raw secret leaves the process once, in the create response. Only `sha256(hex)` is stored (`utils/apps.py:1189-1201`), and list never returns the hash (`database/apps.py:661-670`). Owner checks read the document inside the fenced transaction. Revocation is a `Delete` that reports whether a document was removed (`database/apps.py:673-683`).
 - **K2. OAuth state.** It is single-use: `SETEX` at creation (`utils/mcp_client.py:881-895`) and `GETDEL` at consumption (`:897-910`). The callback trusts only `(app_id, uid)` from the state and re-checks `uid == owner` on the document (`routers/apps.py:2296-2300`).
-- **K3. PKCE and token commit.** The commit compares and sets on the stored `code_verifier` in one transaction (`database/apps.py:299-340`); a superseded callback is `409` and enables nothing. Authorize rotates only the verifier by field path (`:258-270`). Every Go token write (callback, refresh) is a transaction that re-reads the token map and writes only the fields it obtained.
-- **K4. Credentials never reach a response or a log.** `redact_app_credentials` (`models/app.py:44-62`) applies to every read that returns an app document, including the admin queue and persona lookups. No token, secret, OAuth state or PKCE value is logged (shell rule D6).
+- **K3. PKCE and token commit.** The callback commits in one transaction that compares and sets the stored `code_verifier`; a superseded callback is `409` and enables nothing. Authorize rotates only the verifier, by field path. Callback and refresh each write tokens in a transaction that re-reads the token map and writes only the fields that call obtained.
+- **K4. Credentials never reach a response or a log.** `redact_app_credentials` (`models/app.py:44-62`) applies to every read that returns an app document, including the admin queue and persona lookups. No token, secret, OAuth state or PKCE value is logged (shell rule D6). The shell's access log records `GET /v1/apps/mcp/callback` by path only, with its query string (`code`, `state`) redacted.
 - **K5. Every outbound call to a developer- or provider-controlled URL goes through `safehttp`** with pinned addresses, as `utils/mcp_client.py` does (`:50-72`, `:86-101`).
 
 ### Plugin transport (routes 18-19)
@@ -217,14 +222,14 @@ Nothing here is built before the gate. The gate reviews these invariants togethe
 ### Identity (route 13)
 
 - **I1.** The source ID token is verified with revocation, its `uid` equals `old_id`, its provider is `anonymous`, and the user record is enabled and has no providers. Every failure is the same `403` (`:2035-2059`).
-- **I2.** Ownership moves app by app, each in a transaction that compares and sets `uid == old_id`. Each projection is deleted after its commit. A partial run is resumable because the CAS skips moved apps.
+- **I2.** Each app moves in its own transaction, which writes `uid = new_id` only when the stored `uid == old_id`; its projection is deleted after that commit. A rerun moves only the apps still owned by `old_id`.
 - **I3.** Memory migration and persona regeneration are handed to Python (request `slice2-python-handoff`) by an idempotency key `(old_id, new_id)`, after all ownership commits.
 
 ### Moderation (routes 23-34)
 
 - **A1.** `AuthAdminKey` only. Every admin write logs `(route, target, admin principal)` as an audit line.
-- **A2.** Approve and reject update `approved` and `status` together (`database/apps.py:373-376`), then invalidate the catalog and the projection, then push Python's text. **Departure D-A1:** a missing app is `404` before any write; Python answers `500` after attempting the update.
-- **A3.** `popular` is an `Update` (404 on a missing app). **Departure D-A2:** Python's merge-set creates a stub document for an unknown id (`database/apps.py:113-116`).
+- **A2.** Approve and reject update `approved` and `status` together (`database/apps.py:373-376`), then invalidate the catalog and the projection, then push Python's text. A missing app is `404` before any write.
+- **A3.** `popular` is an `Update` of an existing document. An unknown id is `404` and writes nothing.
 - **A4.** Tester writes are full replacement (23), ArrayUnion (24) and ArrayRemove (25) on `testers/{uid}`, as Python. They need `testers` in the global transaction list (request `slice2-fenced-plugins-writes`).
 - **A5.** `conversation_summary_app_ids` is read by every user's conversation processing. Go writes it only from routes 33 and 34, with `SADD`/`SREM` reply counts deciding the message and the 404.
 
@@ -247,32 +252,32 @@ Nothing here is built before the gate. The gate reviews these invariants togethe
 | Testers | Firestore `testers/{uid}` | admin (2b) | read only |
 | App API keys | Firestore `plugins_data/{id}/api_keys/{key}` | keys routes (2b) | untouched |
 | Stripe objects | Stripe product, price and payment link per app; ids on the app document | create and update (2b) | untouched |
-| Logos, thumbnails | GCS `{BUCKET_PLUGINS_LOGOS}/{app_id}.png`, `{BUCKET_APP_THUMBNAILS}/{id}.jpg`, public | create, update, personas, thumbnails | thumbnails only, through the upload port |
+| Logos, thumbnails | GCS `{BUCKET_PLUGINS_LOGOS}/{app_id}.png`, `{BUCKET_APP_THUMBNAILS}/{id}.jpg`, public | create, update, personas, thumbnails | thumbnails only, through the upload port, `Content-Type: image/jpeg` |
 | Process temp files | `_temp/apps/{id}.png`, `_temp/thumbnails/{id}.jpg` | Python upload routes | none: Go uploads from memory |
 | Product events | the telemetry sink | enable and disable | through the shared sink |
 
-**Deletion and erasure.** Account deletion purges the creator's apps with their subcollections and projections, and deletes the public catalog key (`database/user_data_deletion.py:134-145`). It holds the marker throughout, which the 2a fence reads. Go adds no new place where account data lives. Every key Go writes is one Python already writes, with the same shape and lifetime, so Python's erasure covers it. This slice does not change Python's erasure.
+**Deletion and erasure.** Account deletion writes the creator's marker before it purges the creator's apps (`database/user_data_deletion.py:134-145`), and holds the marker throughout; the 2a fence reads it. The keys 2a writes are in the table above: the review document and its read-model entry, the enabled set, the install counter and the thumbnail object. Erasure coverage for every key 2a writes is a gate item in SCA-8351. Routes 1-3 and 5-7 depend on that gate item before staging or cutover. This slice does not change Python's erasure.
 
 ## Crash and race table (2a)
 
 | Step or interleaving | Durable at that point | Who finishes | A retry sees | A concurrent account deletion sees |
 | --- | --- | --- | --- | --- |
-| Review: crash after the Firestore commit, before the Redis merge | review document; read model unchanged | nobody (no rebuild exists, as in Python) | the retry rewrites both stores with the same content | the reviewer's marker refuses the retry; the creator's purge deletes the document with the app |
+| Review: crash after the Firestore commit, before the Redis merge | review document; read model unchanged | nobody (no rebuild exists, as in Python) | the retry rewrites both stores with the same content | the reviewer's marker refuses the retry; erasure coverage for every key 2a writes is a gate item in SCA-8351. |
 | Review: Redis down at the start | nothing | refused `503` before Firestore | the same until Redis answers | n/a |
 | Two reviews by the same user at once | both commit; the last EVAL wins in Redis; Firestore keeps the last commit | both | either entry; Redis and Firestore can differ by order; only Redis is served | n/a |
 | Review by A while the owner replies to A | each EVAL sets only its own fields (R1) | both | both the edit and the reply | n/a |
-| Review while the creator starts account deletion | the creator's marker is written before the purge | the fenced transaction | `404` once the marker is read; or it committed earlier and the purge removes it with the app | no review document survives under a purged app |
+| Review while the creator starts account deletion | the creator's marker is written before the purge | the fenced transaction | `404` once the marker is read; or it committed before the marker | Erasure coverage for every key 2a writes is a gate item in SCA-8351. |
 | Review while the reviewer starts account deletion | marker | the shell gate or the fence | the gate response | the transaction reads the marker and commits nothing |
 | Visibility flip concurrent with an admin approve | Firestore serialises both transactions; the fields differ except for the MCP re-entry, whose transaction re-reads and decides on current fields | both | current fields | n/a |
 | Visibility or delete: crash after commit, before the cache invalidation | new document; old catalog in Redis | catalog TTL (600 s or 1800 s); Python process copies 30 s; Go snapshots 30 s | the retry invalidates (delete is `404` on retry; the invalidation is lost, bounded by TTL as Python) | n/a |
-| Delete concurrent with a review of the same app | the transaction that reads second sees the other's write | Firestore aborts the loser | a review after delete is `404`; a delete after review removes the app (subcollections stay, as in Python) | n/a |
+| Delete concurrent with a review of the same app | the transaction that reads second sees the other's write | Firestore aborts the loser | a review after delete is `404`; a delete after review removes the app document | n/a |
 | Enable twice at once by one user | one SADD returns 1 | the one with reply 1 | INCR once | n/a |
 | Enable: crash between SADD and INCR | membership without count | nobody | counter low by one; a retry's SADD returns 0 (no second INCR) | n/a |
 | Disable twice at once by one user | one SREM returns 1 | the one with reply 1 | DECR at most once | n/a |
 | Disable: crash between SREM and DECR | removal without count | nobody | counter high by one; the retry is `404` | n/a |
 | Enable: setup probe times out | nothing | refused `503` | the probe again | n/a |
 | Enable while the creator starts deletion | marker | the fence | `404` | the app is not added |
-| Thumbnail: crash after the upload, before the response | one unreferenced public object | nobody | a new id and a new object | the object is not account data (no uid on it) and no document refers to it |
+| Thumbnail: crash after the upload, before the response | one unreferenced public object | nobody | a new id and a new object | the object is user-uploaded image content with no uid in its name; no document refers to it. Erasure coverage for every key 2a writes is a gate item in SCA-8351. |
 | Any 2a write after the tenant's marker exists | none | the gate | the gate response | nothing is written |
 
 ## Crash and race table (2b, for the gate)
@@ -281,9 +286,9 @@ Nothing here is built before the gate. The gate reviews these invariants togethe
 | --- | --- | --- |
 | Create: logo uploaded, a later step fails | orphan public logo object | validate before upload; the document names the object only in the commit that creates the app |
 | Create: Firestore committed, Stripe product created, price call fails | app document without link fields; orphan product | M2 keys make the retry reuse the product; the document stays unpaid-visible until M3 commits; a reconciler lists products without a committed link |
-| Update: price changed, new link created, CAS conflict | two links for one app | M3: the loser's link is recorded and deactivated, never written to the document |
+| Update: price changed, new link created, CAS conflict | two links for one app | M3: the attempt that loses the CAS deactivates the link it created; the document holds only the committed link |
 | Callback and authorize interleave | verifier rotated during the exchange | K3: the commit compares the verifier; a stale callback is `409` and enables nothing |
-| Callback and refresh interleave | both hold tokens | K3: both transactions re-read the token map; the later write merges fields, not the map |
+| Callback and refresh interleave | both hold tokens | K3: each transaction re-reads the token map and writes only its own fields; both sets of fields are kept |
 | Zapier grant replayed in parallel | one SET NX wins | P2: the loser is `401 already used` |
 | Migrate-owner crash mid-loop | some apps moved | I2: the CAS resumes from the unmoved apps; I3 runs after the last commit |
 | Approve concurrent with an owner update | Firestore serialises | A2: the transaction writes only `approved` and `status` |
@@ -322,7 +327,7 @@ Final Redis state is compared, including `plugins:{id}:installs`, `plugins:{id}:
 
    Layout: `internal/api/appscatalog/{writes,reviews,enable,thumbnails}.go`, `rules/{actOn,review}.go`, `internal/adapters/appsstore/{writes,installs,reviews_lua}.go`. The effects come from the shared ports named in `requests/`.
 
-ETA for 2a: 16 hours (rules 2, fenced writes and Lua 5, enable and probe 3, handlers and wire 3, corpus 3). Slice 2b is not estimated until the gate rules on M1-M6, K1-K5, P1-P3, I1-I3 and A1-A5 and on the private findings.
+ETA for 2a: 16 hours (rules 2, fenced writes and Lua 5, enable and probe 3, handlers and wire 3, corpus 3). Slice 2b is not estimated until the gate rules on M1-M6, K1-K5, P1-P3, I1-I3 and A1-A5 and on the gate items in SCA-8351.
 
 ## Requests filed with this design
 
