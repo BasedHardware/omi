@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
+	"go/token"
+	"go/types"
 	"slices"
 	"strings"
 )
@@ -15,7 +18,11 @@ const apixPackage = "internal/platform/apix"
 
 // apiUnit returns an API package's unit root, internal/api/<unit>.
 func apiUnit(dir string) string {
-	return strings.Join(strings.Split(dir, "/")[:3], "/")
+	parts := strings.Split(dir, "/")
+	if len(parts) < 3 || parts[0] != "internal" || parts[1] != apiDir {
+		return ""
+	}
+	return strings.Join(parts[:3], "/")
 }
 
 // apiJobApart is why an API unit and a job or stream family never import each other.
@@ -162,4 +169,76 @@ func callMisuse(module string, s source) []string {
 		return true
 	})
 	return problems
+}
+
+// The shell implements registration and its test kit wires a server for tests.
+func ownsHTTP(dir string) bool {
+	return apiUnit(dir) != "" || roleOf(dir) == roleRoot || dir == apixPackage || dir == apixPackage+"/apitest"
+}
+
+// httpOwnership follows compiler identities, including aliases declared in
+// another package, inferred variables and bound registration methods.
+func httpOwnership(file *ast.File, fset *token.FileSet, info *types.Info, apix string) []string {
+	var problems []string
+	seen := map[int]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		name := httpDeclaration(id, info, apix)
+		pos := fset.Position(id.Pos())
+		if name != "" && !seen[pos.Line] {
+			seen[pos.Line] = true
+			problems = append(problems, fmt.Sprintf("%s: %s belongs in internal/api/<unit>, only cmd/ wires HTTP units", pos, name))
+		}
+		return true
+	})
+	return problems
+}
+
+func httpDeclaration(id *ast.Ident, info *types.Info, apix string) string {
+	obj := info.Uses[id]
+	if fn, ok := obj.(*types.Func); ok && fn.Pkg() != nil {
+		switch fn.Pkg().Path() {
+		case apix:
+			if fn.Name() == "Mount" || fn.Name() == "MountReadOnly" {
+				return "apix." + fn.Name()
+			}
+		case "net/http":
+			if fn.Name() == "Handle" || fn.Name() == "HandleFunc" {
+				return "http." + fn.Name()
+			}
+		}
+	}
+	if _, ok := obj.(*types.TypeName); !ok {
+		obj = info.Defs[id]
+		if _, ok := obj.(*types.Var); !ok {
+			return ""
+		}
+	}
+	return httpType(obj.Type(), apix)
+}
+
+func httpType(t types.Type, apix string) string {
+	for {
+		switch typ := types.Unalias(t).(type) {
+		case *types.Pointer:
+			t = typ.Elem()
+		case *types.Slice:
+			t = typ.Elem()
+		case *types.Array:
+			t = typ.Elem()
+		case *types.Named:
+			obj := typ.Obj()
+			if obj.Pkg() != nil && obj.Pkg().Path() == apix && (obj.Name() == "Unit" || obj.Name() == "Route") {
+				return "apix." + obj.Name()
+			}
+			return ""
+		case *types.Map:
+			t = typ.Elem()
+		case *types.Alias, *types.Basic, *types.Chan, *types.Interface, *types.Signature, *types.Struct, *types.Tuple, *types.TypeParam, *types.Union:
+			return ""
+		}
+	}
 }

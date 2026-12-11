@@ -161,9 +161,8 @@ var heading = regexp.MustCompile(`(?m)^#{1,6}[ \t]+(.+)$`)
 func designRule(t *tree) []string {
 	units := map[string]bool{}
 	for _, s := range t.sources {
-		parts := strings.Split(s.dir, "/")
-		if len(parts) >= 3 && parts[0] == "internal" && parts[1] == apiDir {
-			units[parts[2]] = true
+		if unit := apiUnit(s.dir); unit != "" {
+			units[strings.TrimPrefix(unit, "internal/api/")] = true
 		}
 	}
 	var problems []string

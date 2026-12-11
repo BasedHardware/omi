@@ -91,3 +91,30 @@ func (e scanContentionError) Unwrap() error { return e.error }
 func (e scanContentionError) GRPCStatus() *status.Status {
 	return status.New(codes.Aborted, e.Error())
 }
+
+// AfterRow returns a copy resumed after row, replacing any initial offset
+// or inclusive start. The projection must include every ordered field.
+func (s GroupScan) AfterRow(row ScanRow) (GroupScan, error) {
+	if row.Path == "" {
+		return GroupScan{}, ErrPath
+	}
+	s.StartPath, s.Offset = "", 0
+	s.AfterPath = row.Path
+	s.After = make([]any, len(s.Orders))
+	for i, order := range s.Orders {
+		var value any = row.Fields
+		for part := range strings.SplitSeq(order.Field, ".") {
+			fields, ok := value.(map[string]any)
+			if !ok {
+				return GroupScan{}, ErrPath
+			}
+			var found bool
+			value, found = fields[part]
+			if !found {
+				return GroupScan{}, ErrPath
+			}
+		}
+		s.After[i] = value
+	}
+	return s, nil
+}

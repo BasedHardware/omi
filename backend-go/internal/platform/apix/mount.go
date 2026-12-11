@@ -46,12 +46,7 @@ func (s *Server) Mount(u Unit) error {
 	facts := make([]rules.RouteFacts, len(u.Routes))
 	for i, route := range u.Routes {
 		facts[i] = s.facts(route)
-		if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {
-			problems = append(problems, route.Method+" "+route.Pattern+": invalid Policy.BYOK")
-		}
-		for _, problem := range rules.ValidateRoute(facts[i]) {
-			problems = append(problems, route.Method+" "+route.Pattern+": "+problem)
-		}
+		problems = append(problems, routeProblems(route, facts[i])...)
 	}
 	problems = append(problems, s.sharedProblems(u, facts)...)
 	if len(problems) == 0 {
@@ -233,4 +228,19 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 		})
 	}
 	return f
+}
+
+func routeProblems(route Route, facts rules.RouteFacts) []string {
+	prefix := route.Method + " " + route.Pattern + ": "
+	var problems []string
+	if !route.Policy.Effect.valid() {
+		problems = append(problems, prefix+"invalid Policy.Effect")
+	}
+	if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {
+		problems = append(problems, prefix+"invalid Policy.BYOK")
+	}
+	for _, problem := range rules.ValidateRoute(facts) {
+		problems = append(problems, prefix+problem)
+	}
+	return problems
 }

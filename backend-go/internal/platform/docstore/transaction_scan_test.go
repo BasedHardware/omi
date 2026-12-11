@@ -44,7 +44,10 @@ func TestTxScanChildrenPagesWithinTheOwnerAndProjectsFields(t *testing.T) {
 				t.Errorf("page = %#v, want %#v", rows, want)
 				return nil
 			}
-			page.AfterPath, page.After = rows[0].Path, []any{rows[0].Fields["rank"]}
+			page, readErr = page.AfterRow(rows[0])
+			if readErr != nil {
+				return readErr
+			}
 		}
 		rows, readErr := tx.ScanChildren(parent, page)
 		if len(rows) != 0 {
@@ -244,5 +247,23 @@ func TestTxScanChildrenFullDocumentIncludesLowerBoundAndPages(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAfterRowUsesOrderAndRequiresProjectedFields(t *testing.T) {
+	t.Parallel()
+	scan := docstore.GroupScan{Orders: []docstore.ScanOrder{{Field: "meta.rank", Descending: true}, {Field: "name"}}, Offset: 4}
+	row := docstore.ScanRow{Path: "notes/a", Fields: map[string]any{"meta": map[string]any{"rank": 3}, "name": nil}}
+	next, err := scan.AfterRow(row)
+	if err != nil || next.AfterPath != row.Path || len(next.After) != 2 || next.After[0] != 3 || next.After[1] != nil || next.Offset != 0 || scan.After != nil {
+		t.Fatalf("%+v %v", next, err)
+	}
+	delete(row.Fields, "name")
+	if _, fieldErr := scan.AfterRow(row); !errors.Is(fieldErr, docstore.ErrPath) {
+		t.Fatal(fieldErr)
+	}
+	byID, err := (docstore.GroupScan{StartPath: "notes/a"}).AfterRow(row)
+	if err != nil || byID.StartPath != "" || byID.AfterPath != row.Path || len(byID.After) != 0 {
+		t.Fatalf("%+v %v", byID, err)
 	}
 }
