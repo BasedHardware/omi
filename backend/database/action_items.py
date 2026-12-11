@@ -984,41 +984,24 @@ def update_action_item(
     )
 
 
-def _mirror_completion_to_conversation(
+def mirror_completion_to_conversation(
     uid: str, action_item_id: str, completed: Any, task: Optional[Dict[str, Any]] = None
 ) -> None:
     """A task ticked anywhere (the Tasks page, chat, a reminder sync) is the same commitment its
     conversation lists in its own copy: keep that copy in step, or the conversation goes on showing
-    it open. Called by the store after a write that changed the task, with the row it had already
-    read where it has one. The task's own write has landed and never fails because of this."""
+    it open. Called after a write that changed the task (the store's writes, a chat edit's undo), with
+    the row already read where there is one. The task's own write has landed and never fails because of this."""
     if type(completed) is not bool:
         return
     try:
         from database import conversations as conversations_db
-        from utils.conversations.layer import read_product
 
         task = task or get_action_item(uid, action_item_id) or {}
         conversation_id = task.get('conversation_id')
-        if not conversation_id:
-            return
-        # Product conversations only: never write into a recording row or a tombstone.
-        conversation = read_product(conversations_db.get_conversation, uid, conversation_id)
-        if not conversation or conversations_db.is_soft_deleted(conversation):
-            return
-        rows = (conversation.get('structured') or {}).get('action_items') or []
-        changed = False
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            # A row linked to one task follows only that task; an unlinked row follows its wording.
-            linked = row.get('target_task_id')
-            same = linked == action_item_id if linked else row.get('description') == task.get('description')
-            if same and bool(row.get('completed')) != completed:
-                row['completed'] = completed
-                row['completed_at'] = datetime.now(timezone.utc) if completed else None
-                changed = True
-        if changed:
-            conversations_db.update_conversation_action_items(uid, conversation_id, rows)
+        if conversation_id:
+            conversations_db.set_task_completion_on_action_items(
+                uid, conversation_id, action_item_id, task.get('description'), completed
+            )
     except Exception as exc:
         logger.error(f'Failed to mirror task completion to its conversation: {exc}')
 
@@ -1637,7 +1620,7 @@ class FirestoreActionItems:
                 if changed:
                     self._post_commit(lambda: bump_action_items_list_version(uid))
                     self._post_commit(
-                        lambda: _mirror_completion_to_conversation(uid, action_item_id, update_data.get('completed'))
+                        lambda: mirror_completion_to_conversation(uid, action_item_id, update_data.get('completed'))
                     )
                 if update_data.get('completed') is True:
                     self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
@@ -1665,7 +1648,7 @@ class FirestoreActionItems:
             self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
         self._post_commit(
-            lambda: _mirror_completion_to_conversation(
+            lambda: mirror_completion_to_conversation(
                 uid, action_item_id, update_data.get('completed'), {**existing_data, 'id': action_item_id}
             )
         )
@@ -1911,7 +1894,7 @@ class FirestoreActionItems:
             if update_data.get('completed') is True:
                 self._post_commit(lambda item_id=entry['id']: _record_followup_completion(uid, item_id))
             self._post_commit(
-                lambda item_id=entry['id'], done=update_data.get('completed'): _mirror_completion_to_conversation(
+                lambda item_id=entry['id'], done=update_data.get('completed'): mirror_completion_to_conversation(
                     uid, item_id, done
                 )
             )
@@ -2098,7 +2081,7 @@ class FirestoreActionItems:
         self._save_receipt(owner, mutation_id, digest, True)
         self._post_commit(lambda: bump_action_items_list_version(self.space_id))
         self._post_commit(
-            lambda: _mirror_completion_to_conversation(
+            lambda: mirror_completion_to_conversation(
                 self.space_id, action_item_id, payload.get('completed'), {**current, 'id': action_item_id}
             )
         )
