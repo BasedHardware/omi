@@ -173,7 +173,9 @@ def test_artifact_cleanup_refreshes_what_it_touched(monkeypatch):
     artifacts[1]._doc['erasure_requested'] = True
     artifacts[0]._doc.update(capture_at=datetime(2026, 10, 21, tzinfo=timezone.utc).timestamp(), duration_seconds=1)
     monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *a: artifacts)
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
     store = SimpleNamespace(client=None, namespace='batch_pipeline_dev')
     now = datetime(2026, 10, 21, tzinfo=timezone.utc)
+    retention.CLEANUP.reset()
     assert retention.cleanup_completed_artifacts(store, now, delete_uri=lambda *a: None) == 2
     assert calls == [('batch_pipeline_dev', [('artifacts', 'a1'), ('artifacts', 'a2')])]

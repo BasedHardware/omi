@@ -1041,6 +1041,30 @@ def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> st
     return _reason_label(family, value, enum)
 
 
+class BatchCleanupRowOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_rows_total{outcome}``: one per due artifact receipt cleanup handled (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    KEPT = 'kept'
+    HELD = 'held'
+    PARKED = 'parked'
+    DEFERRED = 'deferred'
+    RETRY = 'retry'
+    OVERFLOW = 'overflow'
+    LATE = 'late'
+    WAITING = 'waiting'
+
+
+class BatchCleanupObjectOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_objects_total{outcome}``: one per object delete cleanup attempted (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    GONE = 'gone'
+    FAILED = 'failed'
+
+
 class SummaryAutoRetryOutcome(StrEnum):
     """``omi_summary_auto_retry_total{outcome}``: one per automatic summary retry sweep row (SCA-6950)."""
 
