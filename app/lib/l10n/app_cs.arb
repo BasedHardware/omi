@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Čeká na zpracování",
     "heldAudioWaitingStatus": "Čeká na zpracování",
     "heldAudioKeptNotice": "Uloženo ve vašem telefonu. Naše servery ji uchovávají 60 dní.",
-    "heldAudioUpgradeToProcess": "Upgradujte pro okamžité zpracování"
+    "heldAudioUpgradeToProcess": "Upgradujte pro okamžité zpracování",
+    "deviceCalendarTitle": "Kalendář zařízení",
+    "deviceCalendarConnectBody": "Synchronizujte kalendáře z tohoto zařízení pro poznámky ze schůzek a chat.",
+    "deviceCalendarAccessOff": "Přístup ke kalendáři je vypnutý. Zapněte jej v Nastavení.",
+    "deviceCalendarNoCalendars": "Na tomto zařízení nejsou žádné kalendáře.",
+    "deviceCalendarOnThisDevice": "V tomto zařízení",
+    "deviceCalendarSynced": "Kalendář synchronizován"
 }

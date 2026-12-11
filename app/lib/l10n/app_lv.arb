@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Gaida apstrādi",
     "heldAudioWaitingStatus": "Gaida apstrādi",
     "heldAudioKeptNotice": "Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.",
-    "heldAudioUpgradeToProcess": "Jauniniet, lai apstrādātu tūlīt"
+    "heldAudioUpgradeToProcess": "Jauniniet, lai apstrādātu tūlīt",
+    "deviceCalendarTitle": "Ierīces kalendārs",
+    "deviceCalendarConnectBody": "Sinhronizējiet šīs ierīces kalendārus sanāksmju piezīmēm un tērzēšanai.",
+    "deviceCalendarAccessOff": "Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.",
+    "deviceCalendarNoCalendars": "Šajā ierīcē nav kalendāru.",
+    "deviceCalendarOnThisDevice": "Šajā ierīcē",
+    "deviceCalendarSynced": "Kalendārs sinhronizēts"
 }

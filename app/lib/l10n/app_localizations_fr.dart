@@ -17351,4 +17351,23 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Téléphone chaud, en pause';
+
+  @override
+  String get deviceCalendarTitle => 'Calendrier de l\'appareil';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synchronisez les calendriers de cet appareil pour les notes de réunion et le chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accès au calendrier est désactivé. Activez-le dans les paramètres.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Aucun calendrier sur cet appareil.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Sur cet appareil';
+
+  @override
+  String get deviceCalendarSynced => 'Calendrier synchronisé';
 }

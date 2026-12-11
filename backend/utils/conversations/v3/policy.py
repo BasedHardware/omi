@@ -77,6 +77,15 @@ CAPTURE_SKEW = timedelta(seconds=10)
 FINISH_WAIT = timedelta(minutes=5)
 
 
+def outline_recovery_target(row):
+    return (
+        row.get('v3_derived')
+        and row.get('status') == 'completed'
+        and row.get('v3_process_failure_reason') == 'outline'
+        and not any(row.get(key) for key in ('discarded', 'deleted', 'is_locked'))
+    )
+
+
 def needs_open_reconcile(row, *, promote_llm=False):
     return row.get('v3_derived') and (
         row.get('status') == 'in_progress'
@@ -301,6 +310,9 @@ def builder_eligible(row):
         and row.get('data_protection_level') != 'private'
         and row.get('started_at')
         and not row.get('_v3_unreadable')
+        # A size-held recording none of whose lines a claim owns (conversations_v3.freeze_size_held) has nothing
+        # to plan; left in, its emptied transcript would read as one that has not landed yet.
+        and not (row.get('_v3_size_held') and not row.get('transcript_segments'))
     )
 
 

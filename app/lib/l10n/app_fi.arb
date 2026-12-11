@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Odottaa käsittelyä",
     "heldAudioWaitingStatus": "Odottaa käsittelyä",
     "heldAudioKeptNotice": "Tallennettu puhelimeesi. Palvelimemme säilyttävät sitä 60 päivää.",
-    "heldAudioUpgradeToProcess": "Päivitä niin käsitellään heti"
+    "heldAudioUpgradeToProcess": "Päivitä niin käsitellään heti",
+    "deviceCalendarTitle": "Laitteen kalenteri",
+    "deviceCalendarConnectBody": "Synkronoi tämän laitteen kalenterit kokousmuistiinpanoja ja keskusteluja varten.",
+    "deviceCalendarAccessOff": "Kalenterin käyttö on poistettu käytöstä. Ota se käyttöön asetuksissa.",
+    "deviceCalendarNoCalendars": "Tässä laitteessa ei ole kalentereita.",
+    "deviceCalendarOnThisDevice": "Tässä laitteessa",
+    "deviceCalendarSynced": "Kalenteri synkronoitu"
 }

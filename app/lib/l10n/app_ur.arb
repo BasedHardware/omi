@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "پروسیسنگ کا انتظار",
     "heldAudioWaitingStatus": "پروسیسنگ کا انتظار",
     "heldAudioKeptNotice": "آپ کے فون پر محفوظ ہے۔ ہمارے سرورز اسے 60 دن رکھتے ہیں۔",
-    "heldAudioUpgradeToProcess": "ابھی پروسیسنگ کے لیے اپ گریڈ کریں"
+    "heldAudioUpgradeToProcess": "ابھی پروسیسنگ کے لیے اپ گریڈ کریں",
+    "deviceCalendarTitle": "ڈیوائس کیلنڈر",
+    "deviceCalendarConnectBody": "میٹنگ نوٹس اور چیٹ کے لیے اس ڈیوائس کے کیلنڈرز کی ہم وقت سازی کریں۔",
+    "deviceCalendarAccessOff": "کیلنڈر تک رسائی بند ہے۔ ترتیبات میں اسے آن کریں۔",
+    "deviceCalendarNoCalendars": "اس ڈیوائس پر کوئی کیلنڈر نہیں ہے۔",
+    "deviceCalendarOnThisDevice": "اس ڈیوائس پر",
+    "deviceCalendarSynced": "کیلنڈر کی ہم وقت سازی مکمل ہو گئی"
 }

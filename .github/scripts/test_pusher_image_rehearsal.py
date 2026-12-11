@@ -564,7 +564,7 @@ class RehearsalTest(unittest.TestCase):
 
     def test_provenance_refuses_a_stale_qualification(self):
         def command(args, reason):
-            if reason == "fresh_main_unavailable":
+            if reason in {"fresh_main_ref_unavailable", "fresh_main_api_unavailable"}:
                 return "4" * 40
             if reason == "qualification_run_unavailable":
                 return '{"head_repository":{"full_name":"BasedHardware/omi"}}'
@@ -586,15 +586,19 @@ class RehearsalTest(unittest.TestCase):
 
     def test_provenance_checks_qualified_repository_source_run_and_registry_parity(self):
         source = self.proof["source_sha"]
-        main = "4" * 40
+        fetched_main = iter(("3" * 40, "4" * 40))
+        api_main = iter(("4" * 40, "4" * 40))
         prod_repo, digest = CANDIDATE.split("@")
         dev_repo = "gcr.io/based-hardware-dev/backend-pusher"
         seen = []
+        result = {}
 
         def command(args, reason):
             seen.append((args, reason))
-            if reason == "fresh_main_unavailable":
-                return main
+            if reason == "fresh_main_ref_unavailable":
+                return next(fetched_main)
+            if reason == "fresh_main_api_unavailable":
+                return next(api_main)
             if reason == "qualification_run_unavailable":
                 return '{"head_repository":{"full_name":"BasedHardware/omi"}}'
             if reason == "qualification_workflow_unavailable":
@@ -610,12 +614,23 @@ class RehearsalTest(unittest.TestCase):
             return ""
 
         with patch.object(helper, "run", side_effect=command):
-            self.assertEqual(helper.check_provenance(self.proof)["receipt"], "qualified")
+            self.assertEqual(helper.check_provenance(self.proof, result)["receipt"], "qualified")
 
         commands = {reason: args for args, reason in seen}
+        self.assertEqual(result["fresh_main_check"]["status"], "matched")
+        attempts = result["fresh_main_check"]["attempts"]
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0]["comparison"], "mismatch")
+        self.assertEqual(attempts[0]["origin_main"]["sha"], "3" * 40)
+        self.assertEqual(attempts[0]["github_api_main"]["sha"], "4" * 40)
+        self.assertEqual(attempts[1]["comparison"], "match")
+        for attempt in attempts:
+            for read_name in ("origin_main", "github_api_main"):
+                datetime.fromisoformat(attempt[read_name]["started_at"].replace("Z", "+00:00"))
+                datetime.fromisoformat(attempt[read_name]["finished_at"].replace("Z", "+00:00"))
         self.assertIn(f"head_sha={source}", commands["release_eligibility_unavailable"][2])
         self.assertIn("--require-first-attempt", commands["source_admission_failed"])
-        self.assertEqual(commands["source_not_merged"][-2:], [source, main])
+        self.assertEqual(commands["source_not_merged"][-2:], [source, "4" * 40])
         # Main may move past the source (David 2026-11-28); no closure diff is taken.
         self.assertNotIn("source_or_chart_closure_changed", commands)
         self.assertNotIn("source_closure_unavailable", commands)
@@ -636,6 +651,29 @@ class RehearsalTest(unittest.TestCase):
                 PRIOR,
             ],
         )
+
+    def test_fresh_main_persistent_mismatch_refuses_with_safe_read_details(self):
+        result = {}
+
+        def command(args, reason):
+            if reason == "fresh_main_ref_unavailable":
+                return "3" * 40
+            if reason == "fresh_main_api_unavailable":
+                return "4" * 40
+            return ""
+
+        with patch.object(helper, "run", side_effect=command):
+            with self.assertRaises(helper.Refused) as refused:
+                helper.check_fresh_main(result)
+
+        self.assertEqual(str(refused.exception), "fetch_fresh_main")
+        check = result["fresh_main_check"]
+        self.assertEqual(check["status"], "mismatch")
+        self.assertEqual(len(check["attempts"]), helper.FRESH_MAIN_ATTEMPTS)
+        self.assertEqual(check["attempts"][-1]["comparison"], "mismatch")
+        self.assertEqual(check["attempts"][-1]["origin_main"]["sha"], "3" * 40)
+        self.assertEqual(check["attempts"][-1]["github_api_main"]["sha"], "4" * 40)
+        self.assertNotIn("stderr", json.dumps(check))
 
 
 if __name__ == "__main__":

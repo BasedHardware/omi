@@ -35,13 +35,13 @@ SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
 
 class ReconcileRequest(BaseModel):
-    """A builder task. ``stage``, ``cid`` and ``lane`` are set only for an account whose stages run on
-    their own queues (utils/conversations/v3/handoff.py). ``finish_landed_at`` marks a held End's
-    post-commit wake and carries its triggering speech timestamp."""
+    """A builder task. ``stage`` and ``cid`` can target one summary or outline recovery. ``lane`` routes
+    split-queue accounts (utils/conversations/v3/handoff.py). ``finish_landed_at`` carries the
+    speech timestamp for a held End's post-commit wake."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
-    stage: Literal['summary'] | None = None
+    stage: Literal['summary', 'outline_open'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
@@ -59,7 +59,13 @@ class ReconcileRequest(BaseModel):
 
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen = {} if seen is None else seen
-    if body.stage == handoff.SUMMARY and body.cid:
+    if body.stage == 'outline_open':
+        if not body.cid:
+            raise HTTPException(422, 'Missing outline recovery conversation ID')
+        outcome = await service.reconcile(
+            body.uid, on_open=True, promote_llm=True, outline_retry=True, conversation_id=body.cid
+        )
+    elif body.stage == handoff.SUMMARY and body.cid:
         # One conversation's summary, handed off by the task that grouped the account.
         outcome = await service.run_summary_task(body.uid, body.cid)
     elif body.finish_landed_at is not None:

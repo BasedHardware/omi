@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "בהמתנה לעיבוד",
     "heldAudioWaitingStatus": "בהמתנה לעיבוד",
     "heldAudioKeptNotice": "ההקלטה נשמרת בטלפון שלך. השרתים שלנו שומרים אותה 60 ימים.",
-    "heldAudioUpgradeToProcess": "שדרג לעיבוד מיידי"
+    "heldAudioUpgradeToProcess": "שדרג לעיבוד מיידי",
+    "deviceCalendarTitle": "יומן המכשיר",
+    "deviceCalendarConnectBody": "סנכרון יומנים מהמכשיר הזה עבור סיכומי פגישות וצ'אט.",
+    "deviceCalendarAccessOff": "הגישה ליומן כבויה. הפעל אותה בהגדרות.",
+    "deviceCalendarNoCalendars": "אין יומנים במכשיר הזה.",
+    "deviceCalendarOnThisDevice": "במכשיר הזה",
+    "deviceCalendarSynced": "היומן סונכרן"
 }

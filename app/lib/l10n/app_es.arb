@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Pendiente de procesar",
     "heldAudioWaitingStatus": "Pendiente de procesar",
     "heldAudioKeptNotice": "Se guarda en tu teléfono. Nuestros servidores lo conservan 60 días.",
-    "heldAudioUpgradeToProcess": "Mejora tu plan para procesarlo ahora"
+    "heldAudioUpgradeToProcess": "Mejora tu plan para procesarlo ahora",
+    "deviceCalendarTitle": "Calendario del dispositivo",
+    "deviceCalendarConnectBody": "Sincroniza los calendarios de este dispositivo para las notas de reuniones y el chat.",
+    "deviceCalendarAccessOff": "El acceso al calendario está desactivado. Actívalo en Configuración.",
+    "deviceCalendarNoCalendars": "No hay calendarios en este dispositivo.",
+    "deviceCalendarOnThisDevice": "En este dispositivo",
+    "deviceCalendarSynced": "Calendario sincronizado"
 }
