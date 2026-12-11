@@ -1185,10 +1185,10 @@ checks:
     lanes: ["local", "ci"]
     reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
-    command: ["backend/test.sh", "tests/unit/test_listen_pusher_stack_ci_wiring.py::test_targeted_scope_fetch_preserves_shallow_checkout_diff"]
-    triggers: [".github/actions/detect-changes/action.yml", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/checks-manifest.yaml"]
+    command: ["python3", ".github/scripts/hermetic_scope_fetch_check.py"]
+    triggers: [".github/actions/detect-changes/action.yml", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/scripts/hermetic_scope_fetch_check.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the backend merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout"
+    reason: "the backend merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout; the ci lane runs the stdlib-plus-pyyaml entry point because Hygiene has no pytest environment"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]

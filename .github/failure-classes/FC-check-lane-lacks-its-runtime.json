@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-check-lane-lacks-its-runtime",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A deterministic check runs a command whose runtime the lane executing it does not provide, so the check can never report its assertion: the lane goes red before the fixture runs, main loses a required green, and the coverage the check claims is never exercised.",
+  "canonical_prevention": "Keep every manifest check's command inside the runtime its lanes install, and share one implementation between the ci-lane entry point and the pytest fixture so the two cannot drift: .github/scripts/hermetic_scope_fetch_check.py runs the detect-changes fetch/scope scenario on stdlib plus pyyaml, which is what the Hygiene lane installs, and the backend unit fixture calls the same run_case.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/hermetic_scope_fetch_check.py",
+    ".github/checks-manifest.yaml"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/checks-manifest.yaml",
+    ".github/scripts/hermetic_scope_fetch_check.py",
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py"
+  ],
+  "status": "open"
+}
