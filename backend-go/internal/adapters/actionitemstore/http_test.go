@@ -192,8 +192,8 @@ func TestAnItemLivesThroughCreateReadUpdateCompleteAndDelete(t *testing.T) {
 		t.Errorf("reopened = %v", reopened)
 	}
 	out, err := a.do(t, a.call, "DELETE /v1/action-items/{action_item_id}", item(id))
-	if err != nil || out.Status != 204 || out.Body != nil || a.stored(t, id) != nil {
-		t.Fatalf("delete: status %d body %v err %v", out.Status, out.Body, err)
+	if err != nil || out.Status != 204 || out.Header["Content-Type"] != "application/json" || out.Body != nil || a.stored(t, id) != nil {
+		t.Fatalf("delete: status %d headers %v body %v err %v", out.Status, out.Header, out.Body, err)
 	}
 	for _, route := range []string{"GET /v1/action-items/{action_item_id}", "DELETE /v1/action-items/{action_item_id}"} {
 		if gone := a.refused(t, a.call, route, item(id)); gone.Status != 404 || gone.Detail != "Action item not found" {

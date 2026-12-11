@@ -1,0 +1,359 @@
+{
+  "cases": [
+    {
+      "id": "action-items-accept-missing-token",
+      "sha256": "4b4ec2fa57b8c1e0acd31e365d3156434ff2c6e20f02135df1bd793e87ba68c1"
+    },
+    {
+      "id": "action-items-accept-unknown-token",
+      "sha256": "8382cab4451cf1b55fcfc4d74ff21263e877037e61d58dcade38c2ef93b9aea2"
+    },
+    {
+      "id": "action-items-batch-create-empty",
+      "sha256": "87197e37fe99b130fcc41e32df908280398cd26d1264f8203ae615f2521aeb03"
+    },
+    {
+      "id": "action-items-batch-create-one-invalid",
+      "sha256": "ca8cda1e83cb5d1e23b69caabf9e8e2356f7b6710dd07ed1d7c8b94eb8e86db7"
+    },
+    {
+      "id": "action-items-batch-create-two",
+      "sha256": "04a89a4f6c3207f70e684dd0565cacf5f83861183c8a759c5096327911b22a2e"
+    },
+    {
+      "id": "action-items-batch-delete-basic",
+      "sha256": "3f09908770c3a1a68ff731d33d5ec5e0efbf81ff7b46e74829bcb4fcbd248c74"
+    },
+    {
+      "id": "action-items-batch-delete-locked-refused",
+      "sha256": "af1bd980641084c3aef3b1db99a0a93120bb83713353d5cf9554248429ece2b1"
+    },
+    {
+      "id": "action-items-batch-delete-missing-ids-reported",
+      "sha256": "361c478b61b014b00b393effa9f8325e0ebd0f89c8703cf7cbeb9621f05f5f0e"
+    },
+    {
+      "id": "action-items-batch-delete-no-ids",
+      "sha256": "750a7c3c16f773d8fa362c16813604a56a3269fd46e1519033f472f44c6676b4"
+    },
+    {
+      "id": "action-items-conversation-count-empty",
+      "sha256": "21e944250c0f23c25d768b35d2833184a1a6f130db535ee992aced3d7f09dfae"
+    },
+    {
+      "id": "action-items-conversation-count",
+      "sha256": "cd129d12ceb967784c0bd55a5f65ccccbb3a454ef27793f877510c90d6934050"
+    },
+    {
+      "id": "action-items-conversation-delete",
+      "sha256": "79340bc1412b0f9017370ac3af31cf40bb2f7b1c10ddc92ae474646f142d12ad"
+    },
+    {
+      "id": "action-items-conversation-items-deleted-conversation",
+      "sha256": "b314f291eaf143a37361bdb1ad192118e3e9729ba2a180533feb61a0a206cd0e"
+    },
+    {
+      "id": "action-items-conversation-items-locked-conversation",
+      "sha256": "3a012edee142f8fb637d09fd2481b79cf04d58d6f1591ea452e3dbad246b3501"
+    },
+    {
+      "id": "action-items-conversation-items-missing-conversation",
+      "sha256": "08684c944ad57ab9a84e5242840a2d4d3437c7a043cd4eec708de761bab16481"
+    },
+    {
+      "id": "action-items-conversation-items",
+      "sha256": "9018493a1b4f8c743aafcbb6f848bc8c8cf89e17ec70f9b7bdbd94793b9135e9"
+    },
+    {
+      "id": "action-items-create-due-disagrees-with-due-at",
+      "sha256": "f2b04a0b586a577d815046e5342531117225470aa6aa040c1ecd418b284e3e04"
+    },
+    {
+      "id": "action-items-create-minimal",
+      "sha256": "b3c74f754c0a9e8904bba9c6cb98f651abf00d09d98c982192d722892dc2945e"
+    },
+    {
+      "id": "action-items-create-missing-description",
+      "sha256": "3a3e2cae93c256947465b4240b8cdae020fb0412270d9619d6670c7ce2ed73b3"
+    },
+    {
+      "id": "action-items-create-naive-due-at",
+      "sha256": "674d161c5bc2c89a84e66af8a8a46702bff1be8ac36efecc02ac1ed165c280b4"
+    },
+    {
+      "id": "action-items-create-same-title-no-key-is-second-task",
+      "sha256": "25fe0ee7516dfed99d5d25224623f6278cd9311dfe7a039c29a4117031427185"
+    },
+    {
+      "id": "action-items-create-source-conversation-missing",
+      "sha256": "6fc46f80e291c94b941f068fcea51ae3761556dec7a6023b940eaef7cc3953aa"
+    },
+    {
+      "id": "action-items-create-source-conversation-visible",
+      "sha256": "ce6be90b9170a05c6beba4115676b18bd91c38045682b61a5593eff95d49fe11"
+    },
+    {
+      "id": "action-items-create-status-disagrees-with-completed",
+      "sha256": "a1d68ce04ede9255891b2eab631962a08797358c2343d66a621c000bcb211da7"
+    },
+    {
+      "id": "action-items-create-with-due-instant",
+      "sha256": "c05b426c37360dbed2eace16b919084d767a0b1604b4d1cc32f868331f0242d3"
+    },
+    {
+      "id": "action-items-d1-batch-delete-deleting-owner",
+      "sha256": "83dce9be3565396ed2fd62d47fe5836b6efa6848689d5a712eb519bc294b0d8b"
+    },
+    {
+      "id": "action-items-d1-batch-update-deleting-owner",
+      "sha256": "4bcf6b502dc95b21155dae13555f92bdb78b4c4df4a8296ffffdbc1239728e4c"
+    },
+    {
+      "id": "action-items-d1-create-deleting-owner",
+      "sha256": "38c15f10a46fe489c754d9c9c974f9fc362274492efd67cec5156efac7921577"
+    },
+    {
+      "id": "action-items-d1-update-deleting-owner",
+      "sha256": "bae9f8e0be904fd0c594d940b432a327b2b9ab93fa4d6e29fd04bf34f24e488c"
+    },
+    {
+      "id": "action-items-d2-create-effects-after-quiesce",
+      "sha256": "5e146ba0be8c7c15188d4110071252b880e7a49436f6b09d147f597606917990"
+    },
+    {
+      "id": "action-items-d2-delete-effects-after-quiesce",
+      "sha256": "50589d65ebd2c12054cbdc943f3e761081532a6ed51d74e215d27f09e5a866c1"
+    },
+    {
+      "id": "action-items-d2-toggle-shared-completion-notifies-once",
+      "sha256": "b5a2b59dcd241a471bdbd456ca1af3946d37e5841dda2254e839636368e7d1b8"
+    },
+    {
+      "id": "action-items-d7-create-retry-embeds-once",
+      "sha256": "6384383b2d3b887fede393d5706f569e8c3b083d3a243f5f0baef8fbc6bf113f"
+    },
+    {
+      "id": "action-items-delete-locked",
+      "sha256": "2397456a255c492e5d95d66a928e693f68d09b4b62bb4aa1a9e60fd6bb2cfa71"
+    },
+    {
+      "id": "action-items-delete-missing",
+      "sha256": "e73161360a36fde6832d9724f9d195415799374e6890f3fc300148dd5de6c16b"
+    },
+    {
+      "id": "action-items-enhanced-owner-get",
+      "sha256": "08e3637aea12dcbf899a6b93d63f7db90eee6cc6337135d2a961755bd80e6d04"
+    },
+    {
+      "id": "action-items-get-full-row",
+      "sha256": "9b95c95fb50ff2fb0707deb201985498a4924d30085eb3da5bf3b1615db51485"
+    },
+    {
+      "id": "action-items-get-legacy-row",
+      "sha256": "e961371e7bb5b6776894b7239d0f5573e9ec189221b490ec6f4627fbdbc5b66b"
+    },
+    {
+      "id": "action-items-get-locked",
+      "sha256": "f6213cc0d04e43c0efce7bc8b1d961cba82f161236c1b795a45c83579befc2c9"
+    },
+    {
+      "id": "action-items-get-malformed-row",
+      "sha256": "ae03806bd6a6b6d4000aa5d700abf5c91da7455b97447badfd9958c440630f66"
+    },
+    {
+      "id": "action-items-get-missing",
+      "sha256": "bad4a17bfdd518a34a770053d71e06a8be26af3414a6b982b46a4b8c391093bc"
+    },
+    {
+      "id": "action-items-get-soft-deleted-locked",
+      "sha256": "9b077c7e061033625c799b232f5667eb4e12133e245a4af730cd9686746b8633"
+    },
+    {
+      "id": "action-items-get-soft-deleted",
+      "sha256": "3498c4464f491aee64d3977b0956b2d0c56b70a13485f02aa1dcdba2ce3cd90f"
+    },
+    {
+      "id": "action-items-get-string-timestamps",
+      "sha256": "8e979a50fdcd542e172bca687157697ae4e8ad8454d8a87de0825bafec7bb3a0"
+    },
+    {
+      "id": "action-items-ids-all",
+      "sha256": "75c3d7f6890576a4c095aac076508b5a71e53c102652b8fbeae01c30c41b3db8"
+    },
+    {
+      "id": "action-items-ids-completed-false",
+      "sha256": "2aa97eb82123d019b875776642b8503ea47ba5cda0960e14216422d7f9aa76ed"
+    },
+    {
+      "id": "action-items-list-backwards-range",
+      "sha256": "bc5bf5fd65570a21cc2e20c849ef3362a8be49fb41b58c5b1048e9065c8b5063"
+    },
+    {
+      "id": "action-items-list-bad-completed",
+      "sha256": "3d8a061a9aa4182ddc2e18ff959e5cbf2823b0b4bfce852e2408f61f6fe38a9f"
+    },
+    {
+      "id": "action-items-list-completed-false",
+      "sha256": "bd97ea270d1a64b725300022f13d7475daeafd99da5bde70edf4152e8cb7eb31"
+    },
+    {
+      "id": "action-items-list-completed-true",
+      "sha256": "9819acd0de2b8fbae39732b26623d53d98a08cb897f69766eca24ca6c4781186"
+    },
+    {
+      "id": "action-items-list-conversation-filter",
+      "sha256": "4e22e17d44cc608262d3134d6a3ba07a39a52d53426a1a2afb0a6407a31c179b"
+    },
+    {
+      "id": "action-items-list-created-range",
+      "sha256": "bae967e821eee1c1dedd4b0a2ff60ef952a0bf003e57c13d4e85b72ba90901d3"
+    },
+    {
+      "id": "action-items-list-default",
+      "sha256": "ca390e7caeaa93a40f6102d71bb67d0309bd33e743ccf0267a77ac157c97a549"
+    },
+    {
+      "id": "action-items-list-due-range",
+      "sha256": "5dd2408249f7fcafaa4ccb382eed2b9da864b3f198c74444ef4d47c0fe036f9e"
+    },
+    {
+      "id": "action-items-list-limit-offset-has-more",
+      "sha256": "a5501573fdcefc1ef80f1fe6ec2176859013ca568e24937c64c014abe62920c9"
+    },
+    {
+      "id": "action-items-list-limit-too-large",
+      "sha256": "064e6c3203ee2da6bf56741268e01ce65c716cf284d278f0dfbe9eecc4ebf638"
+    },
+    {
+      "id": "action-items-list-locked-description-truncated",
+      "sha256": "fbfa6321542434f4b8011a83a87666a010ab33923ba9cb53d6cdacbe07b7de62"
+    },
+    {
+      "id": "action-items-list-skips-malformed-row",
+      "sha256": "729723bba1adacd3abaf10f2974698d4b5ff59a37684f2c4c1e162dc205e4590"
+    },
+    {
+      "id": "action-items-list-stale-windows-client-served",
+      "sha256": "3a220ec9e069f50c1456238a9393abe016a0a00b4b23932ddf1dda53b5eba038"
+    },
+    {
+      "id": "action-items-pending-sync",
+      "sha256": "f3c4bb68fb041eb72b54f3728fbee817fb9937ccfb93f5b0a1bdc729319bf9cd"
+    },
+    {
+      "id": "action-items-plain-owner-get",
+      "sha256": "ea85871bb138285e6642297805aed6478b3f89d34b0a0fd9e59cbaaafd0e02b3"
+    },
+    {
+      "id": "action-items-reorder-basic",
+      "sha256": "381b73d3ea67a84bfcd0c9a596cb146d75d6a8b6fdc6d8c0a28f4f7fe6efecd8"
+    },
+    {
+      "id": "action-items-reorder-indent-out-of-range",
+      "sha256": "8b834fc54d476095a9eb42cbdfe3e47f728921a6bab560af8fd5245c4aaadce2"
+    },
+    {
+      "id": "action-items-reorder-missing-and-noop",
+      "sha256": "98cb135807308a0aeb25b96dfd8a5e88125e52328611c27f4a2fde6750f048ba"
+    },
+    {
+      "id": "action-items-search-limit-too-large",
+      "sha256": "d1a0310745d6590e043155a8a11865e21a859fad9675267fb3b2ce3da5a24b9f"
+    },
+    {
+      "id": "action-items-search-missing-query",
+      "sha256": "221aec5060692d25eb55d0586a9ded9b298227a87ca2ae4d21373b6c8f41bfbb"
+    },
+    {
+      "id": "action-items-share-locked-item",
+      "sha256": "e3765c5f9898eca9d378ca8ea2f3725f9ec1dbef6a46638bc965a35881695f8b"
+    },
+    {
+      "id": "action-items-share-missing-item",
+      "sha256": "9b7c08a3efa3fde95a97f191b42273d3bf9d5bf62dd17db62a591074a901a3ed"
+    },
+    {
+      "id": "action-items-share-too-many",
+      "sha256": "6779d273f7260bb3a7340a116e59143793ef9f5230ef4f0e21d353907c9daf94"
+    },
+    {
+      "id": "action-items-shared-unknown-token",
+      "sha256": "a523afc93e2e044bab841305250bda52bd3bd4b1c4835a4a59d4ed7f60d69c13"
+    },
+    {
+      "id": "action-items-sync-batch-clears-due",
+      "sha256": "04b806adb414420580217122d80ad4a1da5091ee70e6735b85f0146713516ce3"
+    },
+    {
+      "id": "action-items-sync-batch-empty",
+      "sha256": "2a6bfc856b06af3095abb4409ffaf187422b7bf0dde014de6e4b62f3b99f381d"
+    },
+    {
+      "id": "action-items-sync-batch-mixed",
+      "sha256": "ec96f168ce337825fe01b74bc007f3f1747546cb9525febd2fbb789ad05b12ba"
+    },
+    {
+      "id": "action-items-toggle-already-complete-keeps-first-time",
+      "sha256": "60235e9a803b8cf195c4e465d5239281009fe4718f593ee47604f721e7e30f58"
+    },
+    {
+      "id": "action-items-toggle-complete",
+      "sha256": "8d0bc902c8e9fae73141cf3c957cdc92a4f42b4309268e983ee9c24dc320822e"
+    },
+    {
+      "id": "action-items-toggle-missing-query",
+      "sha256": "dd5c01ad45040076fb021e9cb686c80af9eb636bd45b0556e0dd8f83689356c8"
+    },
+    {
+      "id": "action-items-toggle-reopen",
+      "sha256": "2c6e957082f72c111a9ae151f68e58e8a1e45e5d2ec0d366d6c3c5ae183ccfba"
+    },
+    {
+      "id": "action-items-update-clear-due",
+      "sha256": "fd224fee6002dd67f65fb0ca11a8818cd2475bab413a3392750bb7f17e945ea0"
+    },
+    {
+      "id": "action-items-update-complete-via-status",
+      "sha256": "bf6dabe1901b2e0fc0c193d17d4c077ea6fbbe9d47a8af1c84db14f1c9b7e491"
+    },
+    {
+      "id": "action-items-update-description-trimmed",
+      "sha256": "3ccaca449cd08206dccbc2fe292a83365b62ce0f33951fba2fcd50351938c93c"
+    },
+    {
+      "id": "action-items-update-locked",
+      "sha256": "be42f12adcbd5c444d9ff57c0cf73cebe2a9d4b0aae1a127255fd9833ad79697"
+    },
+    {
+      "id": "action-items-update-missing",
+      "sha256": "cbcff2986e35084b4a35b85b3ab28de4ebe63649964e2bda143bee32fe7e658a"
+    },
+    {
+      "id": "action-items-update-no-known-field",
+      "sha256": "598667d026fe25cf5a8ca875a6f8d862b7c176dde40c4d06b9cc30c8c93be36c"
+    },
+    {
+      "id": "action-items-update-null-description",
+      "sha256": "791d0bb564a0d55f78f43f5967170c24fe5697f8408ef7227bbbad2f1b91f12d"
+    },
+    {
+      "id": "action-items-update-unchanged-is-noop",
+      "sha256": "55355aa22007a2267d6e904c06ebe7d15aa2a2c6bd3fa6d29557c3b8b9064d0e"
+    }
+  ],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_item_fence.py": "3718459db5984f6a9c7f8f17e3aa57c7f0f2fa80ccb49f5cbf7ab14f297d0990",
+    "backend/database/action_items.py": "e3e3edb545f7e1f8e112c6ed93acffd93bf8c9eb6bc1c56971d90df09f36d233",
+    "backend/database/action_items_cache.py": "414cd504ca46677afaeed735e31768dde61ae7e4a1f34bc4609e1ca118b137a9",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/routers/action_items.py": "96cdc7e0e85d7fd5ed2efc20c062e23e93be3195eff6f0e87abcc0b995cfb077",
+    "backend/utils/action_items_list_guard.py": "a80883b86693bbb500866e43d35aa4c4e4e61ea0ee884c17792a35d2f3a080b4",
+    "backend/utils/other/list_budget.py": "abfb036c5823ca6b9b1542f97ce684da4dd3fd60e8926d3a3ed9390a22a4571b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "action-items"
+}

@@ -148,7 +148,9 @@ func (u unit) routes() []apix.Route {
 	}
 }
 
-func noContent(struct{}) apix.Output { return apix.Output{Status: 204} }
+func noContent(struct{}) apix.Output {
+	return apix.Output{Status: 204, Header: map[string]string{"Content-Type": "application/json"}}
+}
 
 // known turns a port's refusal into the response the unit gives for it. Anything else,
 // including an *apix.Error a decision returned, passes through unchanged.

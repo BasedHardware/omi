@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	corpusDir = "../../../parity/corpus/action-items"
-	corpusUID = "uid-test-1"
+	corpusDir  = "../../../parity/corpus/action-items"
+	casePrefix = "action-items-"
+	corpusUID  = "uid-test-1"
 	// fenced marks a case the deletion fence refuses: the handler passes the store's refusal
 	// to the shell, which answers it.
 	fenced = -1
@@ -26,11 +27,10 @@ const (
 
 // parityCase is the half of a parity-case/v1 file a lane writes: what is stored, and the request.
 type parityCase struct {
-	Schema string          `json:"schema"`
-	Unit   string          `json:"unit"`
-	ID     string          `json:"id"`
-	Rules  []string        `json:"rules"`
-	Then   json.RawMessage `json:"then"`
+	Schema string   `json:"schema"`
+	Unit   string   `json:"unit"`
+	ID     string   `json:"id"`
+	Rules  []string `json:"rules"`
 	Given  struct {
 		Clock     string                     `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
@@ -89,7 +89,7 @@ func goStatus() map[int][]string {
 
 func loadCorpus(t *testing.T) []parityCase {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(corpusDir, "*.json"))
+	files, err := filepath.Glob(filepath.Join(corpusDir, casePrefix+"*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func loadCorpus(t *testing.T) []parityCase {
 
 // A lane writes given and when and never a then: the recorder is the only writer of what
 // Python answered.
-func TestTheCorpusIsWellFormedUnrecordedAndUsesOnlySyntheticAccounts(t *testing.T) {
+func TestTheCorpusIsWellFormedAndUsesOnlySyntheticAccounts(t *testing.T) {
 	t.Parallel()
 	cases := loadCorpus(t)
 	if len(cases) < 40 {
@@ -122,15 +122,15 @@ func TestTheCorpusIsWellFormedUnrecordedAndUsesOnlySyntheticAccounts(t *testing.
 	expected := map[string]bool{}
 	for _, ids := range goStatus() {
 		for _, id := range ids {
-			if expected[id] {
+			if expected[casePrefix+id] {
 				t.Errorf("case %s has two expected statuses", id)
 			}
-			expected[id] = true
+			expected[casePrefix+id] = true
 		}
 	}
 	for _, c := range cases {
-		if c.Schema != "parity-case/v1" || c.Unit != "action-items" || len(c.Rules) == 0 || string(c.Then) != "null" {
-			t.Errorf("%s: schema %q unit %q rules %v then %s", c.ID, c.Schema, c.Unit, c.Rules, c.Then)
+		if c.Schema != "parity-case/v1" || c.Unit != "action-items" || len(c.Rules) == 0 {
+			t.Errorf("%s: schema %q unit %q rules %v", c.ID, c.Schema, c.Unit, c.Rules)
 		}
 		if _, err := time.Parse(time.RFC3339, c.Given.Clock); err != nil {
 			t.Errorf("%s: clock %q", c.ID, c.Given.Clock)
@@ -245,7 +245,7 @@ func TestTheGoHalfOfEveryCorpusCaseAnswersWithItsExpectedStatus(t *testing.T) {
 	want := map[string]int{}
 	for status, ids := range goStatus() {
 		for _, id := range ids {
-			want[id] = status
+			want[casePrefix+id] = status
 		}
 	}
 	for _, c := range loadCorpus(t) {
