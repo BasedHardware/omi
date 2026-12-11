@@ -27,7 +27,7 @@ Add the 16 routes of `backend/routers/support_ops.py` to the integration README 
 
 | Route rows | Needs | Owner |
 | --- | --- | --- |
-| 1–2, 4–6, 10–15 (row 3 queries every plane) | G2 target plane, `TargetState` | apix, account deletion (`account-deletion-custody.md`) |
+| 1–2, 4–6, 10–15 (row 3 queries every plane) | `TargetState` on the pinned data plane; G2 target plane for `users/{uid}/...` reads; a cross-plane write fence for Slice 2 | apix, account deletion (`account-deletion-custody.md`) |
 | 1 | subscription and monthly-usage projection | payments / users |
 | 2 | conversations metadata-only window query | conversations-read |
 | 10, 16–17 | chat message read and decrypt (`backend/database/chat.py` `decrypt_message_payload`) | chat |
@@ -42,4 +42,4 @@ The support owner should name the callers of:
 - `GET /v1/support/lookup` and `/v1/support/trace` (`backend/routers/support.py`). These overlap support-service rows 21–23. If they have no callers, subtract them rather than port them.
 - The tracking page behind the unauthenticated `GET /v1/fair-use/case/{case_ref}/status`. The page that consumes it was not found in this lane.
 
-Also name the readers of `support_audit_log`, so the Go rows know whether they must keep writing it.
+Also name the readers of `support_audit_log`, so the Go rows know whether they must keep writing it. Go rows omit `email_sha256` (SA-D15); say if a reader depends on it.

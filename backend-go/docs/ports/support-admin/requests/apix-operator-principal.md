@@ -24,6 +24,8 @@ Wire it in `cmd/apid/auth.go` next to the Firebase verifier.
 
 This unit's admin routes read `X-Admin-Key` only. `AdminKey.Authenticate` also reads `Secret-Key` (`auth_admin.go:42-45`). Proposed: a policy field or a second class that names the single header. Neither may change the behaviour of existing `AuthAdminKey` routes.
 
+The comparison must not reveal the key's length. `subtle.ConstantTimeCompare` returns early on a length mismatch (`auth_admin.go:46`). Compare HMAC-SHA256 of the presented and configured values under a per-process random key, and refuse a presented value over 1 KiB before hashing (`../DESIGN.md` C2). Existing routes may adopt this too; it changes no status or body.
+
 ## 3. Operator identity on the principal
 
 ```go
@@ -37,7 +39,8 @@ type Principal struct {
 The authenticator fills in `Mechanism`, `Principal` (`admin_key:<ADMIN_KEY_ID>` or the Firebase uid), `Actor` and `ActorVerified`.
 
 - **`Actor`:** from `X-Admin-User`, one line of 1–64 bytes. A missing or invalid value is refused with 403 `operator_required`.
-- **`ActorVerified`:** true only when `X-Admin-Assertion` carries a Firebase ID token whose uid equals `X-Admin-User` and has `adminData/{uid}`.
+- **`ActorVerified`:** true only when `X-Admin-Assertion` carries a Firebase ID token whose uid equals `X-Admin-User` and has `adminData/{uid}`. The token check covers signature, `aud` equal to the Firebase project id, `iss` equal to `https://securetoken.google.com/<project>`, and `exp`/`iat`/`auth_time`, as `internal/adapters/firebaseauth/verifier.go` already does. It must also check **revocation**: the account is not disabled, and `auth_time` is not before its `tokensValidAfterTime`, which is the Admin SDK's `VerifyIDTokenAndCheckRevoked`. The verifier has no revocation check today. Please add one as an opt-in for this check, without changing ordinary user auth.
+- **Scope:** `ActorVerified` covers operator reads through this unit only. While M6 (`AuthAdminKeyUID`, `ADMIN_KEY_AUTH_ENABLED` default true) serves user routes, a key holder can read as any uid without a named actor. Retiring M6 is outside this unit.
 
 Keeping this in the shell means a second admin unit cannot reintroduce an unattributed path. Existing `AuthAdminKey` users (telemetry, updates) opt in per route.
 
