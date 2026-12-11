@@ -93,6 +93,7 @@ func startAt(t *testing.T, clk clock.Clock, table map[string]gatewaytest.Lane, f
 
 // front is the test-only stand-in for apix.Server.
 func front(t *testing.T, unit apix.Unit) http.Handler {
+	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route, path, ok := match(unit, r)
 		if !ok {

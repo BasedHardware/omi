@@ -153,7 +153,7 @@ func input(headers map[string]string, body string) apix.Input {
 func (f fixture) post(t *testing.T, pattern string, in apix.Input) (apix.Output, error) {
 	t.Helper()
 	for _, r := range f.unit.Routes {
-		if r.Pattern == pattern && r.Method == "POST" {
+		if r.Pattern == pattern && r.Method == methodPost {
 			call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthSignedToken, Tenant: "uid-test-1"}})
 			return r.Handle(t.Context(), call, in)
 		}

@@ -81,7 +81,8 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	server, err := apix.New(cfg.shell, apix.Authenticators{}, unused{}, unused{}, registry, clock.System{}, logger)
+	authenticators := make(apix.Authenticators)
+	server, err := apix.New(cfg.shell, authenticators, unused{}, unused{}, registry, clock.System{}, logger)
 	if err != nil {
 		return err
 	}

@@ -33,6 +33,8 @@ type Body []byte
 // MarshalJSON returns the body unchanged.
 func (b Body) MarshalJSON() ([]byte, error) { return b, nil }
 
+const methodPost = "POST"
+
 type unit struct {
 	cfg   Config
 	ports Ports
@@ -47,9 +49,9 @@ func New(cfg Config, ports Ports) apix.Unit {
 		Routes: []apix.Route{
 			{Method: "GET", Pattern: RouteHealth, Policy: healthPolicy(), Handle: u.health},
 			u.service("GET", RouteReady, apix.BodyNone, apix.TimeoutDefault, u.ready),
-			u.service("POST", RouteEmbeddings, maxEmbeddingsBody, apix.TimeoutDefault, u.embeddings),
-			u.service("POST", RouteChat, maxChatBody, apix.TimeoutStream, u.chat),
-			u.service("POST", RouteOperations, maxKeyedBody, apix.TimeoutStream, u.keyedChat),
+			u.service(methodPost, RouteEmbeddings, maxEmbeddingsBody, apix.TimeoutDefault, u.embeddings),
+			u.service(methodPost, RouteChat, maxChatBody, apix.TimeoutStream, u.chat),
+			u.service(methodPost, RouteOperations, maxKeyedBody, apix.TimeoutStream, u.keyedChat),
 			u.service("GET", RouteOperation, apix.BodyNone, apix.TimeoutDefault, u.keyedLookup),
 		},
 	}

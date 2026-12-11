@@ -124,8 +124,8 @@ func TestKeysAreByteCompatibleWithPython(t *testing.T) {
 		PlaintextHex                          string `json:"plaintext_hex"`
 		SealedHex                             string `json:"sealed_hex"`
 	}
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatal(err)
+	if decodeErr := json.Unmarshal(raw, &v); decodeErr != nil {
+		t.Fatal(decodeErr)
 	}
 	ring, err := newKeyRing(v.Secret, "")
 	if err != nil {
@@ -174,14 +174,14 @@ func TestACommittedOperationIsReplayedAndItsLedgerRecordIsWrittenWithIt(t *testi
 	if err != nil || first.HasReplay {
 		t.Fatalf("first claim: %+v %v", first, err)
 	}
-	if _, err := b.store.Claim(t.Context(), call, op, "token-b", canonical); keyedCode(t, err) != rules.KeyedPending {
-		t.Fatalf("a second request while the first runs: %v", err)
+	if _, actionErr := b.store.Claim(t.Context(), call, op, "token-b", canonical); keyedCode(t, actionErr) != rules.KeyedPending {
+		t.Fatalf("a second request while the first runs: %v", actionErr)
 	}
-	if _, err := b.store.Claim(t.Context(), call, op, "token-b", []byte(`other`)); keyedCode(t, err) != rules.KeyedConflict {
-		t.Fatalf("a different body under the same key: %v", err)
+	if _, actionErr := b.store.Claim(t.Context(), call, op, "token-b", []byte(`other`)); keyedCode(t, actionErr) != rules.KeyedConflict {
+		t.Fatalf("a different body under the same key: %v", actionErr)
 	}
-	if _, err := b.store.Lookup(t.Context(), call, op); keyedCode(t, err) != rules.KeyedPending {
-		t.Fatalf("lookup while pending: %v", err)
+	if _, actionErr := b.store.Lookup(t.Context(), call, op); keyedCode(t, actionErr) != rules.KeyedPending {
+		t.Fatalf("lookup while pending: %v", actionErr)
 	}
 	body := []byte(`{"id":"chatcmpl-test"}`)
 	e := entry(op.ID, 1, 250)

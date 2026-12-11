@@ -220,7 +220,12 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 	}
 	got.Attempts = g.collection("llm_gateway_attempts")
 	sort.Slice(got.Attempts, func(i, j int) bool {
-		return got.Attempts[i]["retry_ordinal"].(int64) < got.Attempts[j]["retry_ordinal"].(int64)
+		left, leftOK := got.Attempts[i]["retry_ordinal"].(int64)
+		right, rightOK := got.Attempts[j]["retry_ordinal"].(int64)
+		if !leftOK || !rightOK {
+			t.Fatal("ledger attempt missing integer retry_ordinal")
+		}
+		return left < right
 	})
 	got.UserDays = len(g.collection("llm_gateway_user_days"))
 	if uid != "" && !bytes.ContainsRune([]byte(uid), '/') {
