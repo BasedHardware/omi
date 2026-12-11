@@ -1,0 +1,10 @@
+unit: memories
+python_commit: 27e89f32a434a2118b38613f0d9fd05562c38cf1
+sources:
+  - backend/routers/memories.py
+  - backend/database/review_queue.py
+  - backend/database/read_boundary.py
+  - backend/models/product_memory.py
+  - backend/models/memory_evidence.py
+  - backend/utils/other/endpoints.py
+  - backend/utils/rate_limit_config.py
