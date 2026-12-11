@@ -23,8 +23,6 @@ const (
 	// fenced marks a case the deletion fence refuses: the handler passes the store's refusal
 	// to the shell, which answers it.
 	fenced = -1
-	// The Captain reserved this recorded route for Conversations Write.
-	unmounted = -2
 )
 
 // parityCase is the half of a parity-case/v1 file a lane writes: what is stored, and the request.
@@ -65,10 +63,9 @@ func goStatus() map[int][]string {
 			"reorder-basic", "reorder-integer-string", "reorder-missing-and-noop", "sync-batch-mixed", "sync-batch-empty", "sync-batch-clears-due",
 			"conversation-items", "conversation-count", "conversation-count-empty",
 		},
-		204:       {"d2-delete-effects-after-quiesce"},
-		304:       {"list-cached-matching-etag"},
-		unmounted: {"conversation-delete"},
-		400:       {"list-backwards-range", "list-backwards-due-range"},
+		204: {"d2-delete-effects-after-quiesce"},
+		304: {"list-cached-matching-etag"},
+		400: {"list-backwards-range", "list-backwards-due-range"},
 		402: {
 			"get-locked", "update-locked", "delete-locked", "batch-delete-locked-refused",
 			"conversation-items-locked-conversation", "share-locked-item",
@@ -242,7 +239,6 @@ func (a api) route(method, path string) (apix.Route, map[string]string, bool) {
 }
 
 // Exercise the action-items handlers directly, with the same fixtures as parityd.
-// The migrated conversation DELETE fixture also checks that this unit does not mount it.
 func TestTheGoHalfOfEveryCorpusCaseAnswersWithItsExpectedStatus(t *testing.T) {
 	t.Parallel()
 	a := serve(t, options{})
@@ -274,13 +270,7 @@ func TestTheGoHalfOfEveryCorpusCaseAnswersWithItsExpectedStatus(t *testing.T) {
 		}
 		mounted, values, found := a.route(c.When.Method, c.When.Path)
 		if !found {
-			if want[c.ID] != unmounted {
-				t.Errorf("%s: %s %s is not a route of the unit", c.ID, c.When.Method, c.When.Path)
-			}
-			continue
-		}
-		if want[c.ID] == unmounted {
-			t.Errorf("%s: %s %s belongs to Conversations Write", c.ID, c.When.Method, c.When.Path)
+			t.Errorf("%s: %s %s is not a route of the unit", c.ID, c.When.Method, c.When.Path)
 			continue
 		}
 		principal := apix.Principal{Class: apix.AuthNone}

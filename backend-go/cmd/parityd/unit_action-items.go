@@ -78,10 +78,11 @@ func actionItemEffectsMiddleware(k *Kit, worker queue.Handler, next http.Handler
 			}
 			go func() {
 				defer k.Background.Done()
-				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				background := context.WithoutCancel(ctx)
+				drainCtx, cancel := context.WithTimeout(background, 10*time.Second)
 				defer cancel()
-				defer requestQueue.close(k)
-				if err := requestQueue.drain(ctx, worker); err != nil {
+				defer requestQueue.close(background, k)
+				if err := requestQueue.drain(drainCtx, worker); err != nil {
 					k.Log.Error("action-items parity effects did not settle", "error", err)
 				}
 			}()
@@ -150,8 +151,8 @@ func (r *actionItemQueueRun) open(ctx context.Context, databaseURL string) error
 	}
 	name := "action_items_parity_" + strings.ToLower(rand.Text())
 	schema := pgx.Identifier{name}.Sanitize()
-	if _, err := r.admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		return err
+	if _, createErr := r.admin.Exec(ctx, "CREATE SCHEMA "+schema); createErr != nil {
+		return createErr
 	}
 	r.schema = schema
 	options := target.Query()
@@ -174,11 +175,11 @@ func (r *actionItemQueueRun) open(ctx context.Context, databaseURL string) error
 	return nil
 }
 
-func (r *actionItemQueueRun) close(k *Kit) {
+func (r *actionItemQueueRun) close(ctx context.Context, k *Kit) {
 	if r.store != nil {
 		r.store.Close()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if r.schema != "" {
 		if _, err := r.admin.Exec(ctx, "DROP SCHEMA "+r.schema+" CASCADE"); err != nil {
@@ -350,18 +351,18 @@ func (v *actionItemVectorFixture) reserve(ctx context.Context, guard queue.Guard
 		FilterDigest *string  `json:"filter_digest"`
 		FullOwner    bool     `json:"full_owner"`
 	}{IDs: mutation.affectedIDs}
-	encoded, err := json.Marshal(scope)
-	if err != nil {
-		return "", err
+	encoded, encodeErr := json.Marshal(scope)
+	if encodeErr != nil {
+		return "", encodeErr
 	}
 	scopeDigest := sha256.Sum256(encoded)
 
 	var primary string
 	owner := guard.Tenant()
-	err = v.docs.Fenced(ctx, guard, owner, func(tx *docstore.Tx) error {
-		route, err := readActionItemVectorRoute(tx, mutation.ref, owner)
-		if err != nil {
-			return err
+	err := v.docs.Fenced(ctx, guard, owner, func(tx *docstore.Tx) error {
+		route, readErr := readActionItemVectorRoute(tx, mutation.ref, owner)
+		if readErr != nil {
+			return readErr
 		}
 		primary = route.PrimaryNamespace
 		if _, exists := route.Pending[mutation.operation]; exists {
