@@ -1,8 +1,8 @@
 # updates: what is verified, and by what
 
-Python read at `origin/main` `e9e08bd04a0830f85bf77a0f7e02686989cde551`.
+Parity activation is based on `origin/go-port/integration` at `ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The selected Python route and registry sources match `origin/main` at `decc2bd6a7542adc69d1123900840e8931dd338f`.
 
-**The parity corpus is unrecorded.** The swarm's harness (`backend-go/docs/port-lane.md`, `cmd/parityd`, `make parity*`, `backend/testing/port_goldens`) is not on `origin/go-port/integration` (checked at `911abdbeb42` and again at `72203ffa5ca`, 2026-12-10; the second adds the `cmd/apid` skeleton, not the harness). The 76 cases under `backend-go/parity/corpus/updates/` are `given` and `when` only, with `"then": null` and `expect_go` null. No PARITY line exists for this unit. Nothing below is an oracle comparison in the harness's sense; each claim names its own layer.
+The parity factory wires the 12 implemented routes to `apitest.Handler` with the GitHub provider stub, real Redis and Firestore emulator. The shell rejects the firmware latest route’s optional-account policy on this base, preventing the full unit from mounting. Policy, preview and channel-pointer reads use `updatesstore.Documents`. The maintenance-notice flag is off in these fixtures. The other nine routes still need their Go handlers and adapters. Captain registration is in `requests/parityd-registration.md`.
 
 ## Layers
 
@@ -12,9 +12,26 @@ Python read at `origin/main` `e9e08bd04a0830f85bf77a0f7e02686989cde551`.
 | Route replay (handlers) | every request recorded from the Python route functions, through the Go route's `Handle` (decode, handler, encode): status, detail, body, page bytes, cache headers | `internal/api/updates/handlers_test.go` | pass: 67 firmware, 93 desktop, 228 policy requests |
 | Adapter on real Redis | the release-list plan and the pointer cache on a real server, with keys and values in Python's shape | `internal/adapters/updatesstore/*_test.go` (`scripts/with-redis.sh`) | pass: 23 tests, `-race` |
 | GitHub client on a recorded page | pagination, failure classes, breaker | `internal/adapters/githubreleases/client_test.go` | pass: 8 tests, `-race` |
-| Parity harness | Go against recorded Python responses, documents, effects and cost | `parity/corpus/updates/` | **not run: unrecorded** |
+| Parity harness | Go against recorded Python responses, documents, effects and cost | `parity/corpus/updates/` | see the activation run below |
 
-Not covered by any layer: the `apix` shell around the handlers (authentication, body bound, error mapping, the 422 wire shape), because `apix.Server.Mount` and `apitest.Handler` are stubs on integration; every Firestore read and write, because no adapter exists (`requests/docstore-global.md`).
+## Activation run
+
+`make parity-record UNIT=updates` recorded 76 cases with zero failures from Python source revision `4fa9fbde6652`.
+`make parity-selftest UNIT=updates` detected 305 of 305 comparator mutations.
+The full replay used only the temporary factory registration and hit the shell mount refusal.
+
+```text
+PARITY unit=updates score=0.00 passed=0 total=76 failed=76 errors=0 unexplained=565 cost_over=0 rules_uncovered=0 stale=0 executed=76 comparisons=871 python=4fa9fbde6652 harness=324991fd5eb6
+```
+
+A local diagnostic made the firmware latest route anonymous so the shell would mount it.
+The appcast invalid platform, trailing newline and policy negative build cases passed after Go added the missing FastAPI validation context.
+The diagnostic still fails on 16 cases for missing Go routes, five cases for documented departures on implemented routes, and one case that requires the authenticated firmware audience.
+Because the baseline fails, `make parity-mutate UNIT=updates` refused to score any mutant.
+
+```text
+PARITY unit=updates score=0.71 passed=54 total=76 failed=22 errors=0 unexplained=118 cost_over=1 rules_uncovered=0 stale=0 executed=76 comparisons=791 python=4fa9fbde6652 harness=324991fd5eb6
+```
 
 ## Vector parity
 
@@ -49,8 +66,6 @@ Each mutant was applied with `go test -overlay` from a scratch copy; the working
 | Answer "nothing" when the release list is unknown (drop the U1 branch of `live.nothing`) | `desktop.go` | `TestWhenTheReleaseListIsUnavailableEveryRouteSaysAskAgainAndNeverNothing`, `TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherChannelSaysAskAgain` |
 | Treat an absent or empty last-known-good list as good | `adapters/updatesstore/releases.go` | `TestAFailedRefreshWithNoLastGoodListIsUnavailableNotEmpty`, `TestAnEmptyRefreshWithNoLastGoodListIsAnAnswerCachedForAMinute`, `TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable`, `TestTheUnitServesFirmwareThroughTheRealCacheAndSaysAskAgainWhenItCannot` |
 
-`make parity-mutate UNIT=updates` has not run (no harness).
-
 ## The corpus
 
 `corpus/gen_cases.py` writes the cases from the same synthetic release sets and manifests the vectors use; it never writes a `then` and leaves a recorded case untouched. 76 cases (floor in `parity/units.json`: 30).
@@ -79,11 +94,11 @@ Departure cases, all with `expect_go` null for the captain:
 | U10 | `updates-u10-appcast-pointer-without-published-at` |
 | U11 | `updates-u11-platform-trailing-newline` |
 
-Sixteen of the cases exercise the nine routes that are not built in Go; they are the oracle those routes will be built against. Three inputs in the cases are this lane's reading of the spec and need the harness's answer before recording: `requests/parity-harness-inputs.md`.
+Sixteen of the cases exercise the nine routes that are not built in Go; they are the oracle those routes will be built against. The recorder supports GitHub provider fixtures, query matching and Redis seeds.
 
 ## Cost per request (from the code, not measured)
 
-"GH" is one GitHub API call. Python columns are read from the Python source; no production metric was fetched.
+"GH" is one GitHub API call. The Python column comes from source. The parity harness measures Firestore operations through the store’s RPC accounting hooks.
 
 | Request | Python | Go as built |
 | --- | --- | --- |
@@ -91,13 +106,13 @@ Sixteen of the cases exercise the nine routes that are not built in Go; they are
 | firmware, list cold, GitHub answers | 1 GET, 1 to 20 GH, 2 SET | 1 GET, 1 to 20 GH, 3 SET (the third is the last-good time) |
 | firmware, GitHub failing | 2 GET, 1 to 20 GH, 1 SET | 2 to 3 GET (live, last good, its time), at most 1 GH and 0 while the breaker is open, 0 to 1 SET |
 | desktop macOS, both pointers cached | 2 GET; with probability 0.01 also the legacy list | 2 GET |
-| desktop macOS, pointers cold | 2 GET, 4 Firestore reads, 4 SET | not built (no Firestore adapter); designed the same |
+| desktop macOS, pointers cold | 2 GET, 4 Firestore reads, 4 SET | 2 GET, up to 4 Firestore reads, 4 SET on valid pointers |
 | desktop Windows or Linux | 4 GET that cannot hit, plus the legacy list | the legacy list only (U7) |
-| update-policy | 1 Firestore read per process per 60 s | the port is asked on every request; the 60 s cache belongs to the adapter, which is not built |
+| update-policy | 1 Firestore read per process per 60 s | 1 Firestore read per request in the parity adapter |
 | clear-cache | 7 DEL | 7 DEL |
 
 ## What would change these claims
 
 - A change to any path in `sources.yaml`: regenerate the vectors and rerun the rule and route tests.
-- The `apix` shell landing: rerun the handler tests through `apitest.Handler` and add `apitest.CheckPolicies`, `CheckSeries` and `CheckDepartures`. The two registration files wait for the document-store adapters: `WIRING.md`.
-- The harness landing: `make parity-record UNIT=updates`, then `make parity UNIT=updates`, `parity-selftest`, `parity-mutate`.
+- Captain registration makes the parity factory available without a local change to `cmd/parityd/main.go`.
+- Re-run `make parity UNIT=updates`, `make parity-selftest UNIT=updates` and `make parity-mutate UNIT=updates` after changes.

@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {},
     "id_seed": 1,
@@ -215,12 +215,47 @@
   },
   "id": "updates-firmware-stable-newest-eligible",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "firmware-candidate"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "changelog": "",
+      "draft": false,
+      "is_legacy_secure_dfu": true,
+      "min_app_version": null,
+      "min_app_version_code": null,
+      "min_version": "3.0.10",
+      "ota_update_steps": [],
+      "version": "v3.0.16",
+      "zip_url": "https://example.com/Omi_CV1_v3.0.16.zip"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "github.releases",
+        "method": "GET",
+        "path": "/repos/BasedHardware/omi/releases"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [],

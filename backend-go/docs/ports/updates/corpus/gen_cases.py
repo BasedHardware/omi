@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[4]
 VECTORS = json.loads((ROOT / "internal/api/updates/rules/testdata/vectors.json").read_text())
 OUT = ROOT / "parity/corpus/updates"
 
-CLOCK = "2026-12-10T21:00:00Z"
+CLOCK = "2026-12-13T21:00:00Z"
 # apitest.TestAdminKey: the admin key both runtimes are started with under the harness.
 ADMIN_KEY = "apitest-admin-key-0123456789abcdef"
 UID = "uid-test-1"
@@ -433,7 +433,7 @@ case(
                     "updated_at": "2026-12-09 18:30:00+00:00",
                 },
                 "manifest": POINTERS[channel],
-                "cached_at": "2026-12-10T20:58:00+00:00",
+                "cached_at": "2026-12-13T20:58:00+00:00",
             }
         )
         for channel in ("stable", "beta")

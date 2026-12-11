@@ -15,8 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
-// store stands in for the document store's pointer read, which this package does not have
-// yet (docs/ports/updates/requests/docstore-global.md). It returns what the test set.
+// store supplies controlled pointer reads for the Redis fallback tests.
 type store struct {
 	mu      sync.Mutex
 	release *rules.PointerRelease

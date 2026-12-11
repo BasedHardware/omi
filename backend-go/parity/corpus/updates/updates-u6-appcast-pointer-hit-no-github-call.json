@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {
       "desktop_release_manifests/v0.11.250+11250-macos": {
@@ -262,13 +262,34 @@
   },
   "id": "updates-u6-appcast-pointer-hit-no-github-call",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "U6",
     "desktop-pointer"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "$text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 0.11.250</title>\n      <sparkle:version>11250</sparkle:version>\n      <sparkle:shortVersionString>0.11.250</sparkle:shortVersionString>\n      <description><![CDATA[<ul><li>&#128027; Fixed a crash</li><li>&#9889; New &amp; improved &lt;search&gt;</li></ul>]]></description>\n      <pubDate>2026-12-03T00:00:00Z</pubDate>\n      <enclosure url=\"https://github.com/BasedHardware/omi/releases/download/v0.11.250+11250-macos/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"sig==\" />\n      <sparkle:criticalUpdate />\n    </item>\n  </channel>\n</rss>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "max-age=300",
+      "content-type": "application/xml"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [],

@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {
       "desktop_update_policy/current": {
@@ -64,12 +64,42 @@
   },
   "id": "updates-update-policy-other-platform",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "policy"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "active": false,
+      "can_dismiss": true,
+      "cta_text": "Download latest",
+      "download_url": "https://api.omi.me/v2/desktop/download/latest?channel=stable",
+      "id": "current",
+      "latest_build_number": null,
+      "maximum_build_number": null,
+      "message": null,
+      "platforms": null,
+      "severity": "none",
+      "title": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [],

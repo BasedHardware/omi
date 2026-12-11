@@ -1,4 +1,4 @@
-# updatesstore: the updates unit's caches in Redis
+# updatesstore: Redis caches and Firestore registry reads
 
 Implements the release-list cache and the channel pointer cache that
 `backend/utils/github_releases.py` and `backend/utils/desktop_update_resolver.py` keep through
@@ -19,16 +19,14 @@ fetched. It is a sibling key because the list's own value must stay a bare list 
 `updates.Pointers` port (live cache, then the document store through `PointerSource`, then the
 last-known-good copy).
 
-Not here yet: the Firestore half (channel pointers, manifests, beta admission, break-glass
-audits, previews, update policy). Every one of those documents is in a root collection, and
-`platform/docstore` has no non-tenant read or transaction
-(`docs/ports/updates/requests/docstore-global.md`). Until it exists nothing implements
-`PointerSource`; the resolver's tests set what the store would return.
+`Documents` reads channel pointers, release manifests, previews and update policy through
+`docstore.Store.ReadGlobal`. Administrative registry writes still need adapters and routes.
 
-Tests run on a real Redis server (`scripts/with-redis.sh`); each test has its own key namespace.
+Tests run on the Firestore emulator and a real Redis server. Redis tests use distinct key namespaces.
 
 | Rule | Test |
 | --- | --- |
+| A missing Firestore pointer is distinct from a pointer to a missing manifest. A valid pointer resolves its recorded generation and timestamp. | `TestDesktopChannelRegistryDistinguishesMissingPointerFromMissingManifest` |
 | The keys are Python's: `cache:` + base64 of `github_releases_omi`, `github_releases_desktop`, `desktop_update_pointer:<platform>:<channel>`. | `TestTheKeysAreTheOnesPythonUses` |
 | A cached list, as Python writes it, is served without asking GitHub. | `TestACachedListIsServedWithoutAskingGitHub` |
 | A miss refreshes with the feed's own tag filter; a complete list is recorded, exactly as GitHub sent it, as live (300 s) and last good (24 h) with its time. | `TestAMissRefreshesFromGitHubAndRecordsTheListAsLiveAndLastGood`, `TestTheFirmwareFeedKeepsFirmwareTags` |

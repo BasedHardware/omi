@@ -1,7 +1,7 @@
 {
   "expect_go": null,
   "given": {
-    "clock": "2026-12-10T21:00:00Z",
+    "clock": "2026-12-13T21:00:00Z",
     "faults": [],
     "firestore": {
       "desktop_preview_manifests/new-onboarding:abababababababababababababababababababab": {
@@ -68,12 +68,33 @@
   },
   "id": "updates-preview-immutable",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "preview"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "$text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta http-equiv=\"refresh\" content=\"2;url=https://storage.googleapis.com/omi_macos_updates/previews/new-onboarding/abababababababababababababababababababab/Omi-Preview.dmg\">\n    <title>Download Omi Preview (new-onboarding) for macOS</title>\n    <style>\n        * { box-sizing: border-box; }\n        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0a0a;\n               color: #f5f5f5; font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; }\n        main { width: min(620px, calc(100% - 48px)); padding: 40px; border: 1px solid #2a2a2a; border-radius: 16px;\n               background: #121212; text-align: center; }\n        h1 { margin: 0 0 12px; font-size: 28px; }\n        p { color: #b6b6b6; line-height: 1.5; }\n        code { display: block; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: #1c1c1c;\n               color: #e8e8e8; font-size: 13px; }\n        a { color: #ffffff; }\n        .notes { white-space: pre-wrap; }\n        .meta { margin-top: 24px; text-align: left; font-size: 13px; color: #909090; }\n    </style>\n</head>\n<body>\n    <main>\n        <h1>Downloading Omi Preview (new-onboarding)</h1>\n        <p>Your macOS preview download should start automatically.</p>\n        <p><a href=\"https://storage.googleapis.com/omi_macos_updates/previews/new-onboarding/abababababababababababababababababababab/Omi-Preview.dmg\">Download the preview DMG</a></p>\n        <p class=\"notes\">Try the &lt;new&gt; &quot;flow&quot; &amp; report</p>\n        <div class=\"meta\">\n            <p>Preview branch: <strong>new-onboarding</strong></p>\n            <p>Approved source commit:</p>\n            <code>abababababababababababababababababababab</code>\n            <p>Build time: 2026-12-01T10:00:00Z</p>\n        </div>\n    </main>\n</body>\n</html>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200
+  },
   "unit": "updates",
   "when": {
     "headers": [],
