@@ -101,6 +101,10 @@
       "sha256": "2cde474c323b5823f818eb312cf2cc80ed9c7f5ae570614a4d664145ae589a2f"
     },
     {
+      "id": "conversations-read-detail-stored-emoji",
+      "sha256": "34f22c43da915bb9351362580cdb8d8f8676275f650697571e3a0383445f470e"
+    },
+    {
       "id": "conversations-read-detail-unsupported-shape",
       "sha256": "97abb43d67329b805b4c552a710e1816908b5bddda1fd0f68026f1f4feeb6acc"
     },
@@ -203,6 +207,10 @@
     {
       "id": "conversations-read-transcripts-models-empty",
       "sha256": "d3b0789a30eb66e9ccf5252565c7379e702eaa4722a288746de71ff21dc962bd"
+    },
+    {
+      "id": "conversations-read-transcripts-provider-order",
+      "sha256": "a624127ee049f82fa03f9c71267ea2b3e703dc61db0e4a908bf049eabd05003d"
     }
   ],
   "python": {
