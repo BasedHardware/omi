@@ -4,7 +4,6 @@ package staging
 import (
 	"context"
 	"errors"
-	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apiratelimit"
@@ -106,7 +105,7 @@ func (s stagedReads) ActionItemPage(ctx context.Context, call apix.Call, q devel
 		fields["id"] = row.ID
 		rows = append(rows, fields)
 	}
-	return developer.Page{Rows: rows, Headers: map[string]string{"X-Reads": strconv.Itoa(page.Documents)}}, err
+	return developer.Page{Rows: rows}, err
 }
 
 func (s stagedReads) Folders(ctx context.Context, call apix.Call) ([]developer.Document, error) {
