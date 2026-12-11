@@ -17215,6 +17215,69 @@ class AppLocalizationsId extends AppLocalizations {
   String get capturePhoneWarm => 'Ponsel hangat, dijeda';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Dapatkan $days hari gratis lagi. Uji coba Anda kini berlaku hingga $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Dapatkan $days Hari Gratis Lagi';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Selesai. Uji coba gratis Anda kini berlaku hingga $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/bln untuk tahun pertama Anda';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/bln untuk tahun berikutnya';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Ditagih setahun sekali: $amount pada $date, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Paket Anda beralih ke tahunan. Ditagih setahun sekali: $amount pada $date, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Tetap dengan $price/bln';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Selesai. Anda akan ditagih $amount pada $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ditagih pada $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Setara $price/bln selama setahun, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Paket Anda beralih ke tahunan. Setara $price/bln selama setahun, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Pertahankan paket saya';
+
+  @override
   String get deviceCalendarTitle => 'Kalender Perangkat';
 
   @override

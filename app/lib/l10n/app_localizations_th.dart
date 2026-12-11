@@ -17108,6 +17108,69 @@ class AppLocalizationsTh extends AppLocalizations {
   String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'รับฟรีเพิ่มอีก $days วัน ช่วงทดลองใช้ของคุณจะมีถึง $date';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'รับฟรีเพิ่มอีก $days วัน';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'เรียบร้อย ช่วงทดลองใช้ฟรีของคุณมีถึง $date';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/เดือน ในปีแรก';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/เดือน ในปีถัดไป';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'เรียกเก็บปีละครั้ง: $amount ในวันที่ $date จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'แผนของคุณจะเปลี่ยนเป็นรายปี เรียกเก็บปีละครั้ง: $amount ในวันที่ $date จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'อยู่ต่อในราคา $price/เดือน';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'เรียบร้อย คุณจะถูกเรียกเก็บ $amount ในวันที่ $date';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount เรียกเก็บในวันที่ $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'เท่ากับ $price/เดือน ตลอดหนึ่งปี จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'แผนของคุณจะเปลี่ยนเป็นรายปี เท่ากับ $price/เดือน ตลอดหนึ่งปี จากนั้นปีละ $renewal วันนี้ไม่มีการเรียกเก็บเงิน';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'คงแผนของฉันไว้';
+
+  @override
   String get deviceCalendarTitle => 'ปฏิทินอุปกรณ์';
 
   @override

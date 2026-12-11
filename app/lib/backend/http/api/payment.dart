@@ -205,6 +205,41 @@ Future<bool> acceptRetentionOffer() async {
   return response != null && response.statusCode == 200;
 }
 
+/// The cancel-flow test for this reader and the reason they chose (`backend/utils/cancel_flow_offer.py`). The
+/// server assigns the arm; null when it cannot be read, and then the last step is unchanged.
+Future<wire.GeneratedCancelFlowOfferResponse?> getCancelFlowOffer(String? reason) async {
+  try {
+    final url = reason == null
+        ? '${Env.apiBaseUrl}v1/payments/cancel-flow-offer'
+        : '${Env.apiBaseUrl}v1/payments/cancel-flow-offer?reason=${Uri.encodeQueryComponent(reason)}';
+    final response = await makeApiCall(
+      url: url,
+      headers: {},
+      method: 'GET',
+      body: '',
+    );
+    if (response == null || response.statusCode != 200) return null;
+    return wire.GeneratedCancelFlowOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Takes the offer the GET showed; the server re-decides and applies it. True when it applied.
+Future<bool> acceptCancelFlowOffer(String? reason) async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/cancel-flow-offer',
+      headers: {},
+      method: 'POST',
+      body: jsonEncode({'reason': reason}),
+    );
+    return response != null && response.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The monthly-to-yearly switch for this reader; with [preview], Stripe's charge today and renewal
 /// date. Null when it cannot be read: the offer is optional and never throws into its host screen.
 /// This build can show the switch price test's first-year price, so it always says so.

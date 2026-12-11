@@ -17232,6 +17232,69 @@ class AppLocalizationsUk extends AppLocalizations {
   String get capturePhoneWarm => 'Телефон нагрівається, пауза';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Отримайте ще $days днів безкоштовно. Тепер ваш пробний період триває до $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Отримати ще $days днів безкоштовно';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Готово. Тепер ваш безкоштовний пробний період триває до $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/міс. у перший рік';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/міс. у наступний рік';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Оплата раз на рік: $amount $date, потім $renewal на рік. Сьогодні нічого не списується.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Ваш план переходить на річну оплату. Оплата раз на рік: $amount $date, потім $renewal на рік. Сьогодні нічого не списується.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Залишитися за $price/міс.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Готово. Сума $amount буде списана $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount буде списано $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Це $price/міс. протягом року, потім $renewal на рік. Сьогодні нічого не списується.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Ваш план переходить на річну оплату. Це $price/міс. протягом року, потім $renewal на рік. Сьогодні нічого не списується.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Зберегти мій план';
+
+  @override
   String get deviceCalendarTitle => 'Календар пристрою';
 
   @override

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-cancel-step-light.png",
+      "platform": "mobile-ios",
+      "description": "Last cancel step, light, real widgets: control (today's screen), monthly trial too expensive (US$16.58/mo headline, billed line under it in normal text, plan switches to yearly), paid yearly too expensive (next year), trial with another reason (14 more free days)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-cancel-offer-confirm-light.png",
+      "platform": "mobile-ios",
+      "description": "Confirm step after Stay for US$16.58/mo (App Review 3.1.2): the amount billed and its date is the title, the per-month figure is the secondary line; monthly trial (Switch to Yearly) and paid yearly (Keep My Plan)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-cancel-step-dark.png",
+      "platform": "mobile-ios",
+      "description": "The same states in dark, plus the paid yearly confirm step",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
