@@ -7,9 +7,8 @@
 // instead of verifying a token. Nothing here is safe to expose: production gets its own
 // binary (cmd/apid). cmd/jobd is the precedent for a binary of this kind.
 //
-// A unit registers itself from its own file, cmd/parityd/unit_<id>.go, the only file its
-// lane owns here (see register). This file is the whole kit and a frozen harness path; the parts of the kit
-// that need only the standard library are in tools/parity/kit.
+// Unit factories live in cmd/parityd/unit_<id>.go. The integration lane owns the
+// registry here. The standard-library-only helpers live in tools/parity/kit.
 package main
 
 import (
@@ -94,8 +93,10 @@ func (k *Kit) Serve(unit apix.Unit, deps apitest.Deps) Mount {
 type unitFactory func(k *Kit) (Mount, error)
 
 var registered = map[string]unitFactory{
-	"pilot": mountPilot,
-	"users": mountUsers,
+	"conversations-read": mountConversationsRead,
+	"memories":           mountMemories,
+	"pilot":              mountPilot,
+	"users":              mountUsers,
 }
 
 func unitIDs() []string {

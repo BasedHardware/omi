@@ -10,10 +10,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
 
-func init() {
-	registered["conversations-read"] = mountConversationsRead
-}
-
 func mountConversationsRead(k *Kit) (Mount, error) {
 	gate, err := apigate.New(k.Docs, time.Second)
 	if err != nil {

@@ -79,6 +79,22 @@ func TestLanecheckAcceptsADiffInsideTheUnitsPaths(t *testing.T) {
 	}
 }
 
+func TestLanecheckAcceptsRecordingAnUnrecordedCase(t *testing.T) {
+	t.Parallel()
+	const candidate = "backend-go/parity/corpus/pilot/pilot-unused.json"
+	d := diffOf(
+		map[string]string{
+			pilotCase: `{"id":"pilot-list-empty","then":null}`,
+			candidate: `{"id":"pilot-unused","then":null}`,
+		},
+		map[string]string{pilotCase: `{"id":"pilot-list-empty","then":{"status":200}}`},
+		nil,
+	)
+	if got := kinds(t, d); got != "" {
+		t.Errorf("violations %q, want none", got)
+	}
+}
+
 func TestLanecheckRefusesEachWayOfMovingTheGoalposts(t *testing.T) {
 	t.Parallel()
 	recorded := `{"id":"pilot-list-empty","then":{"status":200,"body":[]},"expect_go":null}`

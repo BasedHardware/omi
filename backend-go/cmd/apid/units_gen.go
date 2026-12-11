@@ -9,7 +9,9 @@ func mounts() []mount {
 		{name: "actionitems", build: mountActionitems},
 		{name: "appscatalog", build: mountAppsCatalog},
 		{name: "authsession", build: mountAuthSession},
+		{name: "conversations", build: mountConversations},
 		{name: "edge", build: mountEdge},
+		{name: "memories", build: mountMemories},
 		{name: "telemetry", build: mountTelemetry},
 	}
 }

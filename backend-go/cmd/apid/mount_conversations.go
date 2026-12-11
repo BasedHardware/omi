@@ -5,12 +5,13 @@ import (
 	"errors"
 	"strings"
 
+	"google.golang.org/api/option"
+	"google.golang.org/api/storage/v1"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
-	"google.golang.org/api/option"
-	"google.golang.org/api/storage/v1"
 )
 
 func mountConversations(b *builder) (apix.Unit, error) {

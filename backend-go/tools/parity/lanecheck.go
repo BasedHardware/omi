@@ -108,10 +108,17 @@ func corpusRules(c change, d laneDiff) []violation {
 		return manifestRules(c.Path, before, hadBefore, after, hasAfter)
 	}
 	if !hasAfter {
-		if hadBefore {
-			return []violation{{"case_deleted", c.Path, "a recorded case was deleted"}}
+		if !hadBefore {
+			return nil
 		}
-		return nil
+		var was map[string]json.RawMessage
+		if err := json.Unmarshal(before, &was); err != nil {
+			return []violation{{"case_unreadable", c.Path, "at base: " + err.Error()}}
+		}
+		if bytes.Equal(bytes.TrimSpace(was["then"]), []byte("null")) {
+			return nil
+		}
+		return []violation{{"case_deleted", c.Path, "a recorded case was deleted"}}
 	}
 	var now map[string]json.RawMessage
 	if err := json.Unmarshal(after, &now); err != nil {
@@ -124,7 +131,7 @@ func corpusRules(c change, d laneDiff) []violation {
 		}
 	}
 	var found []violation
-	if hadBefore && !sameJSON(was["then"], now["then"]) {
+	if hadBefore && !isNull(was["then"]) && !sameJSON(was["then"], now["then"]) {
 		found = append(found, violation{"then_edited", c.Path, "`then` is written only by the Python recorder; this diff changes a recorded one"})
 	}
 	if !isNull(now["expect_go"]) && !sameJSON(was["expect_go"], now["expect_go"]) {
