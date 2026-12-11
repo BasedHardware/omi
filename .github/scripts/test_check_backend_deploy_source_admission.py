@@ -1191,8 +1191,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "github.ref == 'refs/heads/main'",
-            "github.ref == 'refs/heads/release'",
+            "github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'repair-traffic-only'",
+            "github.ref == 'refs/heads/release' &&\n      github.event.inputs.mode == 'repair-traffic-only'",
         )
         self.assertIn("traffic-only repair must use exactly the main-ref recovery condition", CHECKER.validate(root))
 

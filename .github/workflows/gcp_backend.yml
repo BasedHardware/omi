@@ -22,6 +22,8 @@
 #   recover-pump-cap    SCA-3318 one-time service-level cap correction on the dark pump.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
+#   plan-pipeline-ledger-ttl  Show the exact production TTL target without Google credentials.
+#   enable-pipeline-ledger-ttl  Enable that policy after the protected prod approval.
 
 name: Deploy Backend to Cloud RUN
 
@@ -95,6 +97,8 @@ on:
           - recover-pump-cap
           - recover-split
           - probe-app-icon
+          - plan-pipeline-ledger-ttl
+          - enable-pipeline-ledger-ttl
       deploy_targets:
         description: 'Deploy all backend surfaces or Cloud Run only'
         required: true
@@ -250,6 +254,98 @@ env:
   X_OAUTH_REDIRECT_URI: ${{ vars.X_OAUTH_REDIRECT_URI }}
 
 jobs:
+  plan-pipeline-ledger-ttl:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BasedHardware/omi' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'plan-pipeline-ledger-ttl' || inputs.mode == 'enable-pipeline-ledger-ttl')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate TTL dispatch
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" != 0000000000000000000000000000000000000000 ]] || {
+            echo '::error::TTL requires a non-zero, lowercase full release_sha.'
+            exit 1
+          }
+          jq -e '.inputs |
+            .environment == "prod" and .deploy_targets == "cloud-run-only" and
+            .cloud_run_service == "all" and
+            .break_glass_lock == "false" and .skip_eligibility_proof == "false" and
+            .deploy_gateway == "false" and
+            ([.release_branch, .service_images, .break_glass_confirm, .break_glass_reason]
+              | all(. == "" or . == null)) and
+            (.requested_by | test("[^[:space:]]"))' "$GITHUB_EVENT_PATH" >/dev/null
+      - name: Checkout main workflow controls and history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: |
+            .github/scripts/verify_backend_release_admission.py
+          sparse-checkout-cone-mode: false
+      - name: Verify release eligibility and show the TTL policy target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          test "$WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$(git cat-file -t "$RELEASE_SHA")" = commit
+          git merge-base --is-ancestor "$RELEASE_SHA" "$WORKFLOW_SHA"
+          git diff --quiet "$RELEASE_SHA" "$WORKFLOW_SHA" -- \
+            .github/workflows/gcp_backend.yml .github/scripts/verify_backend_release_admission.py || {
+              echo '::error::The main workflow or admission controls differ from the pinned release_sha.'
+              exit 1
+            }
+          proof="$RUNNER_TEMP/pipeline-ledger-release-proof.json"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${RELEASE_SHA}&per_page=100" > "$proof"
+          python3 .github/scripts/verify_backend_release_admission.py \
+            --sha "$RELEASE_SHA" --repository "$GITHUB_REPOSITORY" --workflow-runs "$proof"
+          printf 'SHA: %s\n\nProposed change: enable TTL on `projects/based-hardware/databases/omi-uc1/collectionGroups/pipeline_ledger/fields/expires_at`.\n' \
+            "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  enable-pipeline-ledger-ttl:
+    needs: plan-pipeline-ledger-ttl
+    if: inputs.mode == 'enable-pipeline-ledger-ttl'
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+    steps:
+      - name: Authenticate with the existing production deploy identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+          create_credentials_file: false
+          token_format: access_token
+        id: auth
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Enable and verify the production pipeline ledger TTL
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          target=(--project=based-hardware --database=omi-uc1 --collection-group=pipeline_ledger)
+          gcloud firestore fields ttls update expires_at "${target[@]}" --enable-ttl --quiet
+          gcloud firestore fields ttls list "${target[@]}" --format=json |
+            jq -er '.[] | select(
+              .name == "projects/based-hardware/databases/omi-uc1/collectionGroups/pipeline_ledger/fields/expires_at" and
+              .ttlConfig.state == "ACTIVE"
+            ) | [.name, .ttlConfig.state] | @tsv' | tee -a "$GITHUB_STEP_SUMMARY"
+
   validate-production-boundary:
     outputs:
       integration_only: ${{ steps.boundary.outputs.integration_only }}
