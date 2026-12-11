@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ServerTimestamp is a field value resolved by Firestore at commit time.
+const ServerTimestamp = firestore.ServerTimestamp
+
 // Errors a caller can match with errors.Is.
 var (
 	// ErrOwnerDeleting means the owner's deletion marker forbids the write.

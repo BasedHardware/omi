@@ -36,7 +36,7 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 	result := make([]ScanRow, 0, len(rows))
 	for _, row := range rows {
 		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		result = append(result, ScanRow{Path: path, Fields: row.Data()})
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
 }

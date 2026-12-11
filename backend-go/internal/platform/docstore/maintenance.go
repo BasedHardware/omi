@@ -3,6 +3,7 @@ package docstore
 import (
 	"context"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
@@ -75,8 +76,9 @@ func (s GroupScan) orderPage(query firestore.Query) firestore.Query {
 
 // ScanRow contains indexed metadata rather than an unrestricted document.
 type ScanRow struct {
-	Path   string
-	Fields map[string]any
+	Path       string
+	Fields     map[string]any
+	UpdateTime time.Time
 }
 
 // ScanGroup reads one bounded page of projected metadata.
@@ -123,7 +125,7 @@ func (s *Store) scanProjected(ctx context.Context, scan GroupScan, group bool) (
 	result := make([]ScanRow, 0, len(rows))
 	for _, row := range rows {
 		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		result = append(result, ScanRow{Path: path, Fields: row.Data()})
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
 }

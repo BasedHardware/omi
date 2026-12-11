@@ -79,8 +79,9 @@ func TestReaderScanChildrenPagesWithinParentAndProjectsFields(t *testing.T) {
 	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	created := since.Add(time.Minute)
 	fields := map[string]any{"created_at": created, "extra": "unprojected"}
-	seedReaderDoc(t, raw, prefix+"b", fields)
-	seedReaderDoc(t, raw, prefix+"a", fields)
+	bUpdated := seedReaderDoc(t, raw, prefix+"b", fields)
+	aUpdated := seedReaderDoc(t, raw, prefix+"a", fields)
+	updates := map[string]time.Time{"a": aUpdated, "b": bUpdated}
 	seedReaderDoc(t, raw, prefix+"too-old", map[string]any{"created_at": since})
 	seedReaderDoc(t, raw, "users/other/sync_content_ledger/c", fields)
 
@@ -104,6 +105,9 @@ func TestReaderScanChildrenPagesWithinParentAndProjectsFields(t *testing.T) {
 		}
 		if len(page) != 1 || page[0].Path != prefix+id || len(page[0].Fields) != 1 || page[0].Fields["created_at"] != created {
 			t.Fatalf("page for %s = %+v", id, page)
+		}
+		if !page[0].UpdateTime.Equal(updates[id]) {
+			t.Fatalf("update time for %s = %v, want %v", id, page[0].UpdateTime, updates[id])
 		}
 		scan.After = []any{page[0].Fields["created_at"]}
 		scan.AfterPath = page[0].Path
