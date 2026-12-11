@@ -17,8 +17,7 @@ const (
 )
 
 // ChildScanner reads one bounded, projected page of a collection under a document that
-// belongs to no account. docstore.Store has no such read yet: this is the signature
-// docs/ports/edge/requests/docstore-global-reads.md asks for.
+// belongs to no account.
 type ChildScanner interface {
 	ScanGlobalChildren(ctx context.Context, parent docstore.Ref, scan docstore.GroupScan) ([]docstore.ScanRow, error)
 }
@@ -34,8 +33,7 @@ type Trends struct {
 	children ChildScanner
 }
 
-// NewTrends returns the store. children may be nil until docstore can read a non-tenant
-// child collection; Topics then fails and the route answers 500.
+// NewTrends returns the store. A nil child scanner makes Topics fail closed.
 func NewTrends(docs GlobalScanner, children ChildScanner) *Trends {
 	return &Trends{docs: docs, children: children}
 }
@@ -60,7 +58,7 @@ func (t *Trends) Categories(ctx context.Context, call apix.Call) ([]rules.TrendC
 			category.Category = text(row.Fields["category"])
 			category.Type = text(row.Fields["type"])
 			if at, isTime := row.Fields["created_at"].(time.Time); isTime {
-				category.CreatedAt = rules.PyISOTime(at, "+00:00")
+				category.CreatedAt = rules.PyISOTime(at, "Z")
 			}
 			out = append(out, category)
 		}

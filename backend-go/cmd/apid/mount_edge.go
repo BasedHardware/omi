@@ -24,9 +24,6 @@ var errEdgeFlagStore = errors.New("edge: OMI_FLAGS_FIRESTORE_PROJECT is set and 
 //     client "no flags" from a deployment that configures a store would turn flags off.
 //   - The builder has no metrics registry, so GET /metrics answers 500 to a caller holding
 //     the secret, never an empty exposition.
-//
-// Trend topics wait on a docstore read of a non-tenant child collection; until then
-// GET /v1/trends answers 500 when a category exists.
 func mountEdge(b *builder) (apix.Unit, error) {
 	metricsSecret, _ := b.Env("METRICS_SECRET")
 	mapsKey, _ := b.Env("GOOGLE_MAPS_API_KEY")
@@ -43,7 +40,7 @@ func mountEdge(b *builder) (apix.Unit, error) {
 	}
 	return edge.Unit(edge.Ports{
 		Flags:    edgestore.NewFlags(edgestore.FlagsConfig{VersionKey: edgestore.FlagsVersionKey}, b.Clock, b.Log),
-		Trends:   edgestore.NewTrends(b.Docs, nil),
+		Trends:   edgestore.NewTrends(b.Docs, b.Docs),
 		MapCache: edgestore.NewMapCache(b.Redis, b.Log),
 		Maps:     maps,
 		Metrics:  edgestore.NewMetrics(nil),

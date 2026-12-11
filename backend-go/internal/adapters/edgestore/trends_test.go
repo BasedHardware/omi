@@ -31,7 +31,7 @@ func TestCategoriesReadsEveryTrendsDocumentWithPythonsFields(t *testing.T) {
 		t.Fatalf("Categories: %v", err)
 	}
 	want := []rules.TrendCategory{
-		{ID: "a", Category: "ceo", Type: "best", CreatedAt: "2024-05-01T12:00:00.250000+00:00"},
+		{ID: "a", Category: "ceo", Type: "best", CreatedAt: "2024-05-01T12:00:00.250000Z"},
 		{Category: "company", Type: "worst"},
 		{Category: "sports"},
 	}
@@ -45,12 +45,30 @@ func TestCategoriesReadsEveryTrendsDocumentWithPythonsFields(t *testing.T) {
 	}
 }
 
-func TestTopicsFailsUntilDocstoreCanReadANonTenantChildCollection(t *testing.T) {
+func TestTopicsFailsWithoutAChildScanner(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
 	_, err := NewTrends(bench.Store, nil).Topics(t.Context(), apitest.CallForTest(t, "uid-test-1"), "a")
 	if !errors.Is(err, ErrNoChildScan) {
 		t.Fatalf("Topics error = %v, want ErrNoChildScan", err)
+	}
+}
+
+func TestTopicsReadsTheRequestedCategoryChildren(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	for category, topic := range map[string]string{"selected": "Timing", "other": "Different topic"} {
+		ref := bench.Raw.Collection(trendsCollection).Doc(category).Collection(topicsCollection).Doc("topic-1")
+		if _, err := ref.Set(t.Context(), map[string]any{
+			"id": "topic-1", "topic": topic, "memory_ids": []string{"m1", "m2"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NewTrends(bench.Store, bench.Store).Topics(t.Context(), apitest.CallForTest(t, "uid-test-1"), "selected")
+	want := rules.TrendTopic{ID: "topic-1", Topic: "Timing", Memories: 2}
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("Topics = %+v, %v; want %+v", got, err, want)
 	}
 }
 

@@ -71,7 +71,7 @@ Which released clients still call the retired routes: `contracts/client-compat/c
 | --- | --- | --- | --- |
 | Firestore (flag database) | `omi_flags_meta/state`, collection `omi_flags` | 15 | `docstore.Store.ReadGlobal` (the state document) and `ScanGlobal` (the rules) on a store opened for the flag database. The builder has no such store yet (request `requests/apid-flag-store.md`); until it does the unit mounts only where no flag project is configured |
 | Firestore (main database) | collection `trends` | 16 | `docstore.Store.ScanGlobal` |
-| Firestore (main database) | collections `trends/{id}/topics` | 16 | no `docstore` read exists for a child of a non-tenant document (request `requests/docstore-global-reads.md`); until it does a response with any category is a 500 |
+| Firestore (main database) | collections `trends/{id}/topics` | 16 | `docstore.ScanGlobalChildren`, projected and paged |
 | Redis | `omi_flags:version` | 15 | `redisx`, bounded at 250 ms |
 | Redis | `staticmap:<sha256>` | 3 | `redisx` |
 | External | `GET https://maps.googleapis.com/maps/api/staticmap?…&key=…` (paid) | 3 | an `http.Client` the adapter owns (10 s, no redirects, 16 MiB bound), as `internal/adapters/speech` and `integrations` do |
@@ -149,6 +149,8 @@ No route in this unit owns custody, money or deletion; nothing is durable except
 
 ## Departures from Python
 
+SECURITY-FINDING: count=2 (redacted — see private tracker SCA-8351)
+
 Shared departures that this unit instantiates: **D1** (a POST for an account being deleted gets the gate response and nothing is written: case `edge-proactivity-outcome-deleting-owner`), **D3** (closed reasons: the 502 and the degraded 200s below each have one), **D4** (rows 1, 2, 4, 16 gain a policy), **D9** (row 14's body is bounded at 64 KiB; no other route reads one), **D10** (configuration read once). **D7**: the paid Static Maps request has no provider-side idempotency key, so "paid once" is the content-addressed cache and the lock, not `call.Operation`; case `edge-static-map-repeat-is-cache-hit` asserts no outbound effect when the render is cached, and `TestStaticMapRendersOnceCachesTheResultAndReleasesTheLock` asserts one for two identical requests.
 
 Unit departures. Each but E1 has a parity case with `"then": null` and `expect_go` left null for the captain; a case marked *pending* is under `pending-cases/` because `parity-case/v1` cannot express it yet (`ORACLE.md`).
@@ -156,8 +158,6 @@ Unit departures. Each but E1 has a parity case with `"then": null` and `expect_g
 | Id | Python | Go | Why it is healthier | Case |
 | --- | --- | --- | --- | --- |
 | E1 flags-bounded-staleness | A warm process serves its last snapshot for as long as the store is unreadable (`utils/omi_flags.py:163-172`); a cold one serves `version: null` | A snapshot the store has not confirmed for more than 10 min is not served; the response is `version: null, flags: []` | One answer from the whole fleet during an outage, an alertable reason, and a stated bound on how old a kill switch's value can be. The response is the contract's existing "unreadable" form, so no client changes. | none: one request cannot hold a snapshot for ten minutes. Asserted by `TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows` (emulator) and `TestFlagsAnswersNullVersionAndNoFlagsWhenTheSnapshotMayNotBeServed` |
-| E2 trends-closed-shape | Whatever fields a `trends` or topic document holds are returned (`response_model=List`, `routers/trends.py:10`) | Category: `id`, `category`, `type`, `created_at`, `topics`; topic: `id`, `topic`, `memories_count`. Other stored fields are not returned. | A public route cannot leak a field someone later adds to the document. These are the only fields any writer in the tree ever set (`database/trends.py:73-85`). | `edge-trends-extra-fields-not-returned` |
-| E3 metrics-non-ascii-token | A bearer token with a non-ASCII character makes `hmac.compare_digest` raise, which is a 500 (`routers/metrics.py:16`) | 401, the same as any other wrong token | A wrong credential is never a server error. | `edge-metrics-non-ascii-token` |
 | E4 pins-ascii-numbers | `float()` also accepts non-ASCII digits and Unicode whitespace (`utils/static_map.py:149-150`) | ASCII decimal numbers (sign, digits with `_` separators, fraction, exponent) with ASCII whitespace trimmed; anything else is the same 400 | The accepted grammar is written down and tested instead of inherited from an interpreter. | `edge-static-map-pins-non-ascii-digits` |
 | E5 trends-no-partial-success | A category whose topic read fails is dropped from a 200 (`database/trends.py:56-58`) | A store failure is a 500 with reason `trends_unreadable`. A category with no `id` field is still skipped: that is data, not a failure. | A reader can tell "no data" from "could not read". | `edge-trends-topics-unreadable` (pending) |
 | E6 flags-list-elements | A list element of any type is passed through `str()` (`utils/omi_flags.py:66-68`) | Strings, integers, floats, booleans and null convert as Python does; a map or list inside `allow_uids`, `deny_uids` or `surfaces` fails the refresh and the held snapshot is kept | No rule can match a uid that is the printed form of a container. | `edge-flags-nested-list-element` (pending) |
@@ -186,7 +186,7 @@ READMEs; the cases are in `ORACLE.md`.
 | `edge.trends.list`, `edge.trends.skip` | known categories with their topics, most mentioned first; a category with no id is skipped |
 | `edge.metrics.auth`, `edge.metrics.exposition` | only the configured secret is accepted; the exposition is Prometheus text |
 | `openapi` | marks the two cases written from the OpenAPI operation alone |
-| `D1`, `D7`, `E2` to `E9` | the departures below, by id |
+| `D1`, `D7`, `E4` to `E9` | the departures below, by id |
 
 ## Subtract list (not ported)
 
@@ -237,7 +237,6 @@ Requests to shared owners, each a file under `requests/`:
 
 | File | To | Until it is answered |
 | --- | --- | --- |
-| `docstore-global-reads.md` | captain | `GET /v1/trends` is a 500 when a category exists |
 | `apid-flag-store.md` | captain | the unit does not mount where a flag project is configured |
 | `apid-metrics-registry.md` | captain | `GET /metrics` is a 500 for a caller holding the secret |
 | `apix-output-reason.md` | `gp-01-apix` | every 200 is counted `ok`: the degraded-flags and paid-render reasons are computed and dropped |
@@ -245,6 +244,5 @@ Requests to shared owners, each a file under `requests/`:
 | `apix-header-values.md` | `gp-01-apix` | a repeated `X-App-Platform` or `X-App-Build` may be read where Python ignores it |
 | `harness-binary-bodies.md`, `harness-case-config.md` | `wave0-cloud-harness` | 17 cases wait under `pending-cases/` |
 | `retired-route-manifest-rate-limits.md` | captain | `CheckPolicies` will report the retired routes |
-| `lint-sha1-rollout-bucket.md` | captain | `make lint` reports G401 and G505 on `internal/api/edge/hash.go`, the PostHog-compatible rollout bucket |
 
 ETA: 9 hours (rules 2, adapters 3, handlers and shell wiring 2, oracle corpus and documents 2), of which the shell wiring and the recorded oracle wait on `go-port/integration`.

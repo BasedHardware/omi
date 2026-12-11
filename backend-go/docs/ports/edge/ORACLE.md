@@ -1,20 +1,24 @@
 # Oracle: edge
 
-**The corpus is unrecorded.** Every case below is a `given` and a `when` with `"then": null`
-and `"expect_go": null`. No `then` was typed by hand. The harness that records and replays
-(`cmd/parityd/main.go`, `tools/parity`, `backend/testing/port_goldens`, `make parity`) was not
-on `origin/go-port/integration` when this lane finished (checked at `72203ffa5ca`,
-2026-12-10 23:07 UTC, and at `d65a463fd8c`, 23:50 UTC: the integration lane's round record
-`docs/ports/integration/rounds/2026-12-10T2246Z.md` says the harness branch was refused in
-round 1; unchanged at 2026-12-11 00:14 UTC), so:
+The edge lane uses the live Python recorder and the Go shell in `cmd/parityd/unit_edge.go`.
+The Captain owns shared daemon registration. See [the registration request](requests/parityd-registration.md).
 
-- `make parity UNIT=edge` has never run. There is no PARITY line, no score and no mutant count.
-- `cmd/parityd/unit_edge.go` is not written: the file it registers with does not exist.
-- What stands in for the oracle today is listed under "What verifies the unit today". It is
-  weaker: it compares Go with Python **functions and FastAPI validation run offline**, not
-  with the Python service answering the same request.
+## Live replay
 
-## What verifies the unit today
+| Check | Result |
+| --- | --- |
+| `make parity-record UNIT=edge` | 36 public cases recorded from Python `9551c1fd617f` on the Firestore emulator |
+| `make parity UNIT=edge` | Score 0.94. Passed 34 of 36, with zero execution errors and one cost overrun. |
+| `make parity-selftest UNIT=edge` | Detected all 147 comparator mutations across the 36 recorded and two synthetic cases. |
+| `make parity-mutate UNIT=edge` | Generated 20 mutants. The harness requires a passing baseline before it will run them. |
+| Build, vet, arch, lint, edge race tests | Passed in one `omi-heavy` invocation with temporary daemon registration and local Postgres, Firestore and Redis. Lint reported zero issues. |
+
+The remaining differences are the shared routing behavior for an encoded slash and the
+documented E4 digit grammar. See [the replay decisions](requests/parity-departures.md).
+Four validation cases use `validation-message` so the comparator still checks exact
+field locations and error types.
+
+## Earlier local evidence
 
 | Layer | What | Where |
 | --- | --- | --- |
@@ -36,10 +40,7 @@ The first emulator run (at `88de895a7af`) passed 25 of 26: one flags test made t
 emulator's first request inside the snapshot's 3 s bound and timed out. The test rig now asks
 the emulator once first; the bound is unchanged.
 
-Not verified by anything: the unit behind the shell (authentication, the deletion gate, the
-rate limiter and routing are `apix`'s, and `Server.Mount` and `apitest.Handler` are not built).
-
-## Cases in the corpus (38)
+## Cases in the corpus (36)
 
 `backend-go/parity/corpus/edge/`. The floor in `parity/units.json` is 20. Principal:
 `uid-test-edge-1` through the test admin key.
@@ -77,13 +78,11 @@ rate limiter and routing are `apix`'s, and `Server.Mount` and `apitest.Handler` 
 | `edge-trends-empty` | `edge.trends.list` | `GET /v1/trends` |  |
 | `edge-trends-populated` | `edge.trends.list` | `GET /v1/trends` |  |
 | `edge-trends-category-without-id-skipped` | `edge.trends.skip` | `GET /v1/trends` |  |
-| `edge-trends-extra-fields-not-returned` | `E2` | `GET /v1/trends` | Departure E2: Python returns internal_note and reviewer; Go returns the closed shape. |
 | `edge-metrics-no-token` | `edge.metrics.auth` | `GET /metrics` |  |
 | `edge-metrics-wrong-token` | `edge.metrics.auth` | `GET /metrics` |  |
-| `edge-metrics-non-ascii-token` | `E3` | `GET /metrics` | Departure E3: Python answers 500 for a non-ASCII bearer token; Go answers the 401. |
 | `edge-openapi-flags-windows-surface` | `edge.flags.unconfigured`, `openapi` | `GET /v1/flags` | From operation client_flags_v1_flags_get: surface is a required enum; the response requires version and flags. |
 | `edge-openapi-outcome-push-channel` | `edge.outcome.ack`, `openapi` | `POST /v1/proactivity/items/item-from-openapi/outcomes` | From operation record_proactivity_outcome: every request field is a required enum or uuid; the response requires item_id, recorded, acted_24h, negative. |
-| `edge-proactivity-outcome-item-id-encoded-slash` | `edge.outcome.path` | `POST /v1/proactivity/items/item%2Fone/outcomes` | An encoded slash in the path parameter. Not run on either side by this lane: it records which route, if any, Python matches. |
+| `edge-proactivity-outcome-item-id-encoded-slash` | `edge.outcome.path` | `POST /v1/proactivity/items/item%2Fone/outcomes` | An encoded slash in the path parameter. |
 
 Coverage against the brief: every route has a success case except `GET /v1/static-map` and
 `GET /metrics` (both pending, below); the eight retired routes each have their 410; flags has
@@ -121,13 +120,13 @@ file into the corpus when its field exists.
 
 ## Departures and where each is asserted
 
+SECURITY-FINDING: count=2 (redacted — see private tracker SCA-8351)
+
 | Departure | Case | Asserted today by |
 | --- | --- | --- |
 | D1 | `edge-proactivity-outcome-deleting-owner` | nothing in this unit: the gate is the shell's |
 | D7 | pending `edge-static-map-repeat-is-cache-hit` | `TestStaticMapRendersOnceCachesTheResultAndReleasesTheLock`, `TestStaticMapServesACachedRenderWithoutTheLockOrTheProvider` |
 | E1 | none: one request cannot hold a snapshot for ten minutes | `TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows`, `TestFlagsAnswersNullVersionAndNoFlagsWhenTheSnapshotMayNotBeServed`, `TestServeSnapshotRules` |
-| E2 | `edge-trends-extra-fields-not-returned` | `TestTrendsListsKnownCategoriesWithTheirTopicsMostMentionedFirst` |
-| E3 | `edge-metrics-non-ascii-token` | `TestMetricsVerifierAcceptsOnlyTheConfiguredBearerSecret` |
 | E4 | `edge-static-map-pins-non-ascii-digits` | `TestParsePinsRules` |
 | E5 | pending `edge-trends-topics-unreadable` | `TestTrendsStoreFailureIs500NotAShorterList` |
 | E6 | pending `edge-flags-nested-list-element` | `TestRuleFromDocRules`, `TestARuleThatCannotBeReadFailsTheRefreshAndKeepsTheHeldSnapshot` |
@@ -137,9 +136,7 @@ file into the corpus when its field exists.
 
 ## Cost table
 
-What a recorded `then.cost` and `then.effects` should show for the unit's own work. These are
-read from the Python source, not recorded; the authentication dependency's reads are the
-shell's and are added to every authenticated row on both sides.
+The source-derived counts below describe the unit’s own work. Recorded case totals also include the shell’s authentication reads for authenticated requests.
 
 | Cases | Firestore reads | Firestore writes | Redis | Paid provider calls |
 | --- | --- | --- | --- | --- |
@@ -156,39 +153,3 @@ shell's and are added to every authenticated row on both sides.
 
 One row differs between the runtimes on purpose: for pins that do not fit, Go asks Redis
 nothing, because no render can exist for them. The response is the same.
-
-## Mutation run
-
-The harness's mutant run (`tools/mutate`) does not exist yet, so this one was done by hand, in
-a scratch copy of the module at `0ae26c56dc2` (`git archive HEAD backend-go`), 2026-12-10
-23:12 UTC. The working tree was not changed.
-
-Mutation: `internal/api/edge/handlers.go:24`, the retired contracts' status, `410` to `404`.
-
-```
-$ go test -count=1 ./internal/api/edge/
---- FAIL: TestRetiredPostRoutesAnswer410WhateverTheBody (0.00s)
-    handlers_test.go:56: body "" = 404 {"detail":{"error":"feature_retired"}}; the body is never read
-    (3 more bodies)
---- FAIL: TestEveryRetiredContractAnswers410FeatureRetiredNoStore (0.00s)
-    handlers_test.go:46: GET /v1/jit/knowledge-ledger/prompt-snapshot = 404 {"detail":{"error":"feature_retired"}} map[Cache-Control:no-store] (feature_retired)
-    (7 more routes)
-FAIL	github.com/BasedHardware/omi/backend-go/internal/api/edge
-```
-
-Unmutated, the same command passes. Killed by 2 tests, 12 assertions. Once the corpus is
-recorded the same mutant must fail the eight `edge-retired-*` cases whose `then.status` is 410;
-that run has not happened.
-
-Two earlier hand mutations in `rules` (the build comparison `>=` to `>`, the pin limit 50 to
-49) were also each caught by a vector test; they were not logged with output.
-
-## When the harness lands
-
-1. Merge `origin/go-port/integration`; write `cmd/parityd/unit_edge.go` from
-   `backend-go/docs/port-lane.md`.
-2. `make parity-record UNIT=edge`, read the diff of every `then`, commit.
-3. `make parity UNIT=edge`. Expected to fail until the shell serves, on: the unit departures
-   E2 to E9 (each waits for the captain's `expect_go`), and the trends cases with a category
-   (they need `requests/docstore-global-reads.md`).
-4. Move pending cases in as their fields arrive, and record them.

@@ -19,17 +19,42 @@
   },
   "id": "edge-proactivity-outcome-deleting-owner",
   "normalize": [],
+  "python": {
+    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "in_progress"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
   "unit": "edge",
   "when": {
     "headers": [
       [
         "authorization",
-        "Bearer <test admin key>uid-test-edge-deleting"
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-deleting"
       ]
     ],
     "json": {
