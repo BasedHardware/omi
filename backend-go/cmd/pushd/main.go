@@ -95,7 +95,7 @@ func serveUntil(ctx context.Context, srv *server, httpServer *http.Server, serve
 		return fmt.Errorf("pushd serve: %w", err)
 	case <-ctx.Done():
 	}
-	deadline := cfg.shutdownGrace + cfg.drainTimeout + 15*time.Second
+	deadline := cfg.shutdownGrace + cfg.drainTimeout + cfg.custodyDrainGrace + 15*time.Second
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	drainErr := srv.shutdown(drain)

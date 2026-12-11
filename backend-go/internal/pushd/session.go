@@ -34,17 +34,48 @@ const (
 	ActReply
 	// ActProcessClose: an external or legacy process frame signals the end of recording.
 	ActProcessClose
-	// ActCustody: the frame needed durable audio custody, which is not ported. The binary
-	// counts it; a serving binary never admits such a session.
+	// ActCustody: an accepted opcode-101 run of a private-cloud session. Run is what the
+	// binary's custody session buffers: the token for its conversation is registered before
+	// the run is buffered (custody row 1).
 	ActCustody
+	// ActConversation: opcode 103 on a private-cloud session. Switch names the conversation
+	// being left; the custody session cuts the open window before the new id applies.
+	ActConversation
 )
 
 // Action is the result of one frame.
 type Action struct {
-	Kind  ActionKind
-	Reply []byte
-	Close Process
+	Kind   ActionKind
+	Reply  []byte
+	Close  Process
+	Run    CustodyRun
+	Switch ConversationSwitch
 }
+
+// CustodyRun is one accepted opcode-101 run for the durable private-cloud window, after
+// audio-timeline v2 continuity: what Python's append_window_run receives.
+type CustodyRun struct {
+	// ConversationID is the session's conversation when the run arrived; empty before the
+	// first 103, which Python commits under "unlinked".
+	ConversationID string
+	// Start is the run's start: listen's timestamp, or the v2 projected start after an
+	// overlap is trimmed.
+	Start float64
+	PCM   []byte
+	// GapBefore is v2 only: the run starts more than 2 ms after the last accepted run ended.
+	GapBefore bool
+	// Discontinuity is v2 only: the run starts beyond the continuity tolerance, so the open
+	// window must be cut before this run (pusher.py's positive-delta flush).
+	Discontinuity bool
+}
+
+// ConversationSwitch is one 103 on a private-cloud session.
+type ConversationSwitch struct {
+	From, To string
+}
+
+// discontinuityGap is pusher.py's run_gap_before threshold (delta > 0.002 s).
+const discontinuityGap = 0.002
 
 // Session is one /v1/trigger/listen connection's state. Handle is called only from the
 // receive loop; the queues are shared with the consumers and guard themselves.
@@ -88,9 +119,13 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 	case OpHeartbeat:
 		return Action{}
 	case OpConversationID:
+		from := s.conversationID
 		s.conversationID = f.ConversationID
 		s.generation++
 		s.hasLastEnd = false
+		if s.settings.PrivateCloudSync {
+			return Action{Kind: ActConversation, Switch: ConversationSwitch{From: from, To: f.ConversationID}}
+		}
 		return Action{}
 	case OpTranscript:
 		memoryID := f.Transcript.MemoryID
@@ -135,13 +170,14 @@ func (s *Session) process(p Process) Action {
 
 // audio applies audio-timeline v2 continuity, then feeds the optional consumers.
 func (s *Session) audio(a Audio) Action {
-	pcm := a.PCM
+	run := CustodyRun{ConversationID: s.conversationID, Start: a.Start, PCM: a.PCM}
 	if s.timelineV2 {
 		var keep bool
-		if pcm, keep = s.continue2(a.Start, pcm); !keep {
+		if run, keep = s.continue2(run); !keep {
 			return Action{}
 		}
 	}
+	pcm := run.PCM
 	if s.settings.AudioApps {
 		s.appBuffer = s.extend(s.appBuffer, pcm, QueueAppBuffer)
 	}
@@ -157,30 +193,37 @@ func (s *Session) audio(a Audio) Action {
 		s.webhookBuffer = nil
 	}
 	if s.settings.PrivateCloudSync {
-		return Action{Kind: ActCustody}
+		return Action{Kind: ActCustody, Run: run}
 	}
 	return Action{}
 }
 
 // continue2 is the v2 continuity rule: an exact replay of accepted audio is ignored, an
-// overlap is trimmed to its new tail, and a gap simply starts a new run.
-func (s *Session) continue2(start float64, pcm []byte) ([]byte, bool) {
+// overlap is trimmed to its new tail and continues from the accepted end, and a gap starts
+// a new run that the custody window must not concatenate across.
+func (s *Session) continue2(run CustodyRun) (CustodyRun, bool) {
 	bytesPerSecond := float64(s.sampleRate * 2)
-	runEnd := start + float64(len(pcm))/bytesPerSecond
-	if s.hasLastEnd && start-s.lastEnd < -AudioTimelineTolerance {
-		if runEnd <= s.lastEnd+AudioTimelineTolerance {
-			return nil, false
+	runEnd := run.Start + float64(len(run.PCM))/bytesPerSecond
+	if s.hasLastEnd {
+		delta := run.Start - s.lastEnd
+		run.GapBefore = delta > discontinuityGap
+		run.Discontinuity = delta > AudioTimelineTolerance
+		if delta < -AudioTimelineTolerance {
+			if runEnd <= s.lastEnd+AudioTimelineTolerance {
+				return CustodyRun{}, false
+			}
+			overlap := int((s.lastEnd - run.Start) * bytesPerSecond)
+			overlap -= overlap % 2
+			if overlap >= len(run.PCM) {
+				return CustodyRun{}, false
+			}
+			run.PCM = run.PCM[overlap:]
+			run.Start = s.lastEnd
+			runEnd = s.lastEnd + float64(len(run.PCM))/bytesPerSecond
 		}
-		overlap := int((s.lastEnd - start) * bytesPerSecond)
-		overlap -= overlap % 2
-		if overlap >= len(pcm) {
-			return nil, false
-		}
-		pcm = pcm[overlap:]
-		runEnd = s.lastEnd + float64(len(pcm))/bytesPerSecond
 	}
 	s.lastEnd, s.hasLastEnd = runEnd, true
-	return pcm, true
+	return run, true
 }
 
 func (s *Session) extend(buffer, pcm []byte, name string) []byte {

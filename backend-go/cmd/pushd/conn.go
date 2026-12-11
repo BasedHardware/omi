@@ -21,6 +21,9 @@ type connection struct {
 	params     pushd.Params
 	timelineV2 bool
 	session    *pushd.Session
+	// custody is the socket's producer-token custody, nil unless the owner has private cloud
+	// sync and every custody port is present.
+	custody *custodySession
 
 	mu        sync.Mutex
 	closeCode int
@@ -74,7 +77,7 @@ func (c *connection) run(ctx context.Context) {
 		return
 	}
 	if settings.PrivateCloudSync {
-		s.m.unported.WithLabelValues("private_cloud_custody").Inc()
+		c.custody = c.openCustody(settings)
 	}
 	c.session = pushd.NewSession(c.params, c.timelineV2, settings, s.m)
 	defer c.session.Close()
@@ -89,6 +92,12 @@ func (c *connection) run(ctx context.Context) {
 
 	c.receive(ctx)
 	close(stop)
+	if c.custody != nil {
+		// Every call the receive loop made has returned: the tail commits once, then the
+		// process owns the producer release.
+		c.custody.tail(ctx)
+		s.drains.handoff(c.custody)
+	}
 	code, reason := c.terminal()
 	c.drain(&workers, cancelWork)
 	failed := reason == reasonApplication || reason == reasonReceiveTimeout
@@ -157,10 +166,23 @@ func (c *connection) peerClosed(err error) {
 func (c *connection) act(ctx context.Context, a pushd.Action) {
 	s := c.srv
 	switch a.Kind {
-	case pushd.ActNone, pushd.ActCustody:
+	case pushd.ActNone:
+	case pushd.ActCustody:
+		if c.custody != nil {
+			c.custodyFailed(c.custody.audio(ctx, a.Run))
+		}
+	case pushd.ActConversation:
+		if c.custody != nil {
+			c.custodyFailed(c.custody.switchConversation(ctx, a.Switch))
+		}
 	case pushd.ActProcessClose:
-		// Private-cloud sessions are refused until custody handles this close action.
 		s.m.recordFinalizationRequest(a.Close)
+		// The close notice commits the open window and marks the conversation's producer
+		// release before any legacy reply, as pusher.py's 104 branch does; a failed commit
+		// closes the socket without a reply.
+		if c.custody != nil && c.custodyFailed(c.custody.processClose(ctx, a.Close.ConversationID)) {
+			return
+		}
 		if a.Reply != nil && !s.send(ctx, c.ws, a.Reply) {
 			c.closeFor(pushd.CloseInternal, reasonApplication)
 		}
@@ -169,6 +191,46 @@ func (c *connection) act(ctx context.Context, a pushd.Action) {
 			c.closeFor(pushd.CloseInternal, reasonApplication)
 		}
 	}
+}
+
+// openCustody builds the socket's custody session, or counts the session as unported when
+// this binary lacks a custody port: a serving binary is refused at startup in that case.
+func (c *connection) openCustody(settings pushd.Settings) *custodySession {
+	s := c.srv
+	if !s.sinks.custody.complete() {
+		s.m.unported.WithLabelValues("private_cloud_custody").Inc()
+		return nil
+	}
+	buffer := s.sinks.custody.windows(c.params.SampleRate, newCustodyRoot(), c.timelineV2)
+	custody := newCustodySession(c.params.UID, settings.Encrypted, s.sinks.custody, buffer, s.m, s.log)
+	custody.closing = c.isClosing
+	if c.params.AudioCustody != nil {
+		ws := c.ws
+		custody.ack = func(ctx context.Context, r pushd.Receipt) error {
+			frame, err := pushd.AudioCustodyAckFrame(r)
+			if err != nil {
+				return err
+			}
+			if !s.send(ctx, ws, frame) {
+				return errCustodyAck
+			}
+			return nil
+		}
+	}
+	return custody
+}
+
+// custodyFailed closes the socket 1011 on a custody error and reports whether it did.
+func (c *connection) custodyFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	reason := reasonCustody
+	if errors.Is(err, errCustodyAck) {
+		reason = reasonApplication
+	}
+	c.closeFor(pushd.CloseInternal, reason)
+	return true
 }
 
 // drain gives the consumers drainTimeout to empty their queues, then cancels in-flight

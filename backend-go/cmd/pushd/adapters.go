@@ -31,7 +31,7 @@ func unported() []string {
 		"realtime app integrations (trigger_realtime_integrations)",
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
 		"speaker learning (run_authorized_person_learning)",
-		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
+		"private-cloud custody windows (C1 window buffer and C2 pushdrecord producer tokens; the C3 session waits for both)",
 	}
 }
 

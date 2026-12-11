@@ -26,10 +26,13 @@ type server struct {
 
 	mu    sync.Mutex
 	conns map[*connection]struct{}
+
+	// drains owns closed private-cloud sockets' producer release at process scope.
+	drains *drainRegistry
 }
 
 func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
-	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}}
+	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}, drains: newDrainRegistry(m, log)}
 }
 
 // routes serves the pod. lifetime outlives every socket: consumers run
@@ -177,7 +180,8 @@ func (s *server) sessions() int {
 
 // shutdown drains the pod: readiness fails, new sockets are refused 1001, open sockets get
 // shutdownGrace to end and are then closed 1012 (uvicorn's restart code), every socket's
-// queues drain.
+// queues drain, and closed private-cloud sockets get custodyDrainGrace to release their
+// producer tokens before each settled one is abandoned (drain_registry.go).
 func (s *server) shutdown(ctx context.Context) error {
 	s.beginDrain()
 	if s.cfg.shutdownGrace > 0 {
@@ -195,10 +199,13 @@ func (s *server) shutdown(ctx context.Context) error {
 		c.closeFor(pushd.CloseServiceRestart, reasonShutdown)
 	}
 	waitUntil(ctx, func() bool { return s.sessions() == 0 })
+	var errs []error
 	if s.sessions() != 0 {
-		return errors.New("pushd sockets still open at the shutdown deadline")
+		// A socket still inside a custody call keeps its token held: it is never abandoned.
+		errs = append(errs, errors.New("pushd sockets still open at the shutdown deadline"))
 	}
-	return nil
+	errs = append(errs, s.drains.shutdown(ctx, s.cfg.custodyDrainGrace))
+	return errors.Join(errs...)
 }
 
 func waitUntil(ctx context.Context, done func() bool) {

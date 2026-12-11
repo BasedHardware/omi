@@ -70,7 +70,9 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 			return sinks{}, closeAll, errors.Join(custodyErr, closeAll())
 		}
 		closers = append(closers, release)
-		s.custody = custody
+		// The window buffer (C1) and the token port (C2) are not built yet, so no custody
+		// session is created and serve stays refused (adapters.go unported).
+		s.custody = custodyPorts{writer: custody}
 		s.settings = fencedSettings{owner: owner, inner: s.settings}
 	}
 	return s, closeAll, nil
